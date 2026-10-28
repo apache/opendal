@@ -211,4 +211,112 @@ public sealed class ListBehaviorTest : BehaviorTestBase
         Assert.Contains(entries, e => e.Path == path && e.Metadata.IsDeleted
             && (generation == null || e.Metadata.Version == generation));
     }
+
+    [Fact]
+    public void ListBehavior_EnumerateEntries_CrossesBatchBoundaries()
+    {
+        if (!Supports(c => c.List && c.Write && c.CreateDir))
+        {
+            return;
+        }
+
+        // More files than one native batch holds, so enumeration must fetch
+        // several batches.
+        var dir = NewPath("enumerate") + "/";
+        Op.CreateDir(dir);
+        const int fileCount = 300;
+        for (var i = 0; i < fileCount; i++)
+        {
+            Op.Write($"{dir}file-{i:D3}", RandomBytes(1));
+        }
+
+        var files = Op.EnumerateEntries(dir)
+            .Where(e => e.Metadata.IsFile)
+            .Select(e => e.Path)
+            .ToList();
+
+        Assert.Equal(fileCount, files.Count);
+        Assert.Equal(
+            Op.List(dir).Where(e => e.Metadata.IsFile).Select(e => e.Path).Order(StringComparer.Ordinal),
+            files.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ListBehavior_EnumerateEntriesAsync_ListsRecursively()
+    {
+        if (!Supports(c => c.List && c.Write && c.CreateDir))
+        {
+            return;
+        }
+
+        var dir = NewPath("enumerate-async") + "/";
+        await Op.CreateDirAsync(dir, CT);
+        await Op.WriteAsync($"{dir}a.txt", RandomBytes(10), cancellationToken: CT);
+        await Op.WriteAsync($"{dir}nested/b.txt", RandomBytes(20), cancellationToken: CT);
+
+        var entries = new List<Entry>();
+        await foreach (var entry in Op.EnumerateEntriesAsync(dir, new ListOptions { Recursive = true }, CT))
+        {
+            entries.Add(entry);
+        }
+
+        Assert.Contains(entries, e => e.Path.EndsWith("a.txt", StringComparison.Ordinal));
+        Assert.Contains(entries, e => e.Path.EndsWith("nested/b.txt", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ListBehavior_EnumerateEntries_StopsEarlyAndRestartsAsync()
+    {
+        if (!Supports(c => c.List && c.Write && c.CreateDir))
+        {
+            return;
+        }
+
+        var dir = NewPath("enumerate-early") + "/";
+        await Op.CreateDirAsync(dir, CT);
+        await Op.WriteAsync($"{dir}a.txt", RandomBytes(1), cancellationToken: CT);
+        await Op.WriteAsync($"{dir}b.txt", RandomBytes(1), cancellationToken: CT);
+
+        var sequence = Op.EnumerateEntriesAsync(dir, cancellationToken: CT);
+        await foreach (var _ in sequence)
+        {
+            break;
+        }
+
+        // A new enumeration starts a fresh listing.
+        var count = 0;
+        await foreach (var entry in sequence)
+        {
+            if (entry.Metadata.IsFile)
+            {
+                count++;
+            }
+        }
+
+        Assert.Equal(2, count);
+        Assert.Equal(2, Op.EnumerateEntries(dir).Count(e => e.Metadata.IsFile));
+    }
+
+    [Fact]
+    public async Task ListBehavior_EnumerateEntriesAsync_HonorsCancellation()
+    {
+        if (!Supports(c => c.List && c.Write && c.CreateDir))
+        {
+            return;
+        }
+
+        var dir = NewPath("enumerate-cancel") + "/";
+        await Op.CreateDirAsync(dir, CT);
+        await Op.WriteAsync($"{dir}a.txt", RandomBytes(1), cancellationToken: CT);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var _ in Op.EnumerateEntriesAsync(dir, cancellationToken: cts.Token))
+            {
+            }
+        });
+    }
 }

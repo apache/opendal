@@ -224,8 +224,8 @@
         {
           "binding": "go",
           "language": "go",
-          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/aliyun-drive\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(aliyun-drive.Scheme, opendal.OperatorOptions{\n\t\"drive_type\": \"...\",\n})",
-          "full": "import (\n\t\"github.com/apache/opendal-go-services/aliyun-drive\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(aliyun-drive.Scheme, opendal.OperatorOptions{\n\t// The Root of this backend.\n\t//\n\t// All operations will happen under this root.\n\t//\n\t// Default to `/` if not set.\n\t// \"root\": \"...\",\n\n\t// The access_token of this backend.\n\t//\n\t// Solution for client-only purpose. #4733\n\t//\n\t// Required if no client_id, client_secret and refresh_token are provided.\n\t// \"access_token\": \"...\",\n\n\t// The client_id of this backend.\n\t//\n\t// Required if no access_token is provided.\n\t// \"client_id\": \"...\",\n\n\t// The client_secret of this backend.\n\t//\n\t// Required if no access_token is provided.\n\t// \"client_secret\": \"...\",\n\n\t// The refresh_token of this backend.\n\t//\n\t// Required if no access_token is provided.\n\t// \"refresh_token\": \"...\",\n\n\t// The drive_type of this backend.\n\t//\n\t// All operations will happen under this type of drive.\n\t//\n\t// Available values are `default`, `backup` and `resource`.\n\t//\n\t// Fallback to default if not set or no other drives can be found.\n\t\"drive_type\": \"...\",\n})"
+          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/aliyun_drive\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(aliyun_drive.Scheme, opendal.OperatorOptions{\n\t\"drive_type\": \"...\",\n})",
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/aliyun_drive\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(aliyun_drive.Scheme, opendal.OperatorOptions{\n\t// The Root of this backend.\n\t//\n\t// All operations will happen under this root.\n\t//\n\t// Default to `/` if not set.\n\t// \"root\": \"...\",\n\n\t// The access_token of this backend.\n\t//\n\t// Solution for client-only purpose. #4733\n\t//\n\t// Required if no client_id, client_secret and refresh_token are provided.\n\t// \"access_token\": \"...\",\n\n\t// The client_id of this backend.\n\t//\n\t// Required if no access_token is provided.\n\t// \"client_id\": \"...\",\n\n\t// The client_secret of this backend.\n\t//\n\t// Required if no access_token is provided.\n\t// \"client_secret\": \"...\",\n\n\t// The refresh_token of this backend.\n\t//\n\t// Required if no access_token is provided.\n\t// \"refresh_token\": \"...\",\n\n\t// The drive_type of this backend.\n\t//\n\t// All operations will happen under this type of drive.\n\t//\n\t// Available values are `default`, `backup` and `resource`.\n\t//\n\t// Fallback to default if not set or no other drives can be found.\n\t\"drive_type\": \"...\",\n})"
         }
       ]
     },
@@ -1079,8 +1079,8 @@
         {
           "binding": "go",
           "language": "go",
-          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/cloudflare-kv\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(cloudflare-kv.Scheme, opendal.OperatorOptions{\n})",
-          "full": "import (\n\t\"github.com/apache/opendal-go-services/cloudflare-kv\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(cloudflare-kv.Scheme, opendal.OperatorOptions{\n\t// The token used to authenticate with CloudFlare.\n\t// \"api_token\": \"...\",\n\n\t// The account ID used to authenticate with CloudFlare. Used as URI path parameter.\n\t// \"account_id\": \"...\",\n\n\t// The namespace ID. Used as URI path parameter.\n\t// \"namespace_id\": \"...\",\n\n\t// The default ttl for write operations.\n\t// \"default_ttl\": \"10s\",\n\n\t// Root within this backend.\n\t// \"root\": \"...\",\n})"
+          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/cloudflare_kv\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(cloudflare_kv.Scheme, opendal.OperatorOptions{\n})",
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/cloudflare_kv\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(cloudflare_kv.Scheme, opendal.OperatorOptions{\n\t// The token used to authenticate with CloudFlare.\n\t// \"api_token\": \"...\",\n\n\t// The account ID used to authenticate with CloudFlare. Used as URI path parameter.\n\t// \"account_id\": \"...\",\n\n\t// The namespace ID. Used as URI path parameter.\n\t// \"namespace_id\": \"...\",\n\n\t// The default ttl for write operations.\n\t// \"default_ttl\": \"10s\",\n\n\t// Root within this backend.\n\t// \"root\": \"...\",\n})"
         }
       ]
     },
@@ -2425,8 +2425,8 @@
         {
           "binding": "go",
           "language": "go",
-          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/gcs-grpc\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(gcs-grpc.Scheme, opendal.OperatorOptions{\n\t\"bucket\": \"...\",\n})",
-          "full": "import (\n\t\"github.com/apache/opendal-go-services/gcs-grpc\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(gcs-grpc.Scheme, opendal.OperatorOptions{\n\t// Root path for all operations.\n\t// \"root\": \"...\",\n\n\t// Bucket name.\n\t\"bucket\": \"...\",\n\n\t// gRPC endpoint.\n\t// \"endpoint\": \"...\",\n\n\t// OAuth 2.0 scope.\n\t// \"scope\": \"...\",\n\n\t// Service account used by the GCE metadata server.\n\t// \"service_account\": \"...\",\n\n\t// Base64-encoded service account credential.\n\t// \"credential\": \"...\",\n\n\t// Path to a service account credential file.\n\t// \"credential_path\": \"...\",\n\n\t// Send requests without authentication.\n\t// \"skip_signature\": \"true\",\n\n\t// Disable the GCE metadata credential provider.\n\t// \"disable_vm_metadata\": \"true\",\n\n\t// Disable environment and well-known credential loading.\n\t// \"disable_config_load\": \"true\",\n\n\t// OAuth 2.0 access token.\n\t// \"token\": \"...\",\n})"
+          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/gcs_grpc\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(gcs_grpc.Scheme, opendal.OperatorOptions{\n\t\"bucket\": \"...\",\n})",
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/gcs_grpc\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(gcs_grpc.Scheme, opendal.OperatorOptions{\n\t// Root path for all operations.\n\t// \"root\": \"...\",\n\n\t// Bucket name.\n\t\"bucket\": \"...\",\n\n\t// gRPC endpoint.\n\t// \"endpoint\": \"...\",\n\n\t// OAuth 2.0 scope.\n\t// \"scope\": \"...\",\n\n\t// Service account used by the GCE metadata server.\n\t// \"service_account\": \"...\",\n\n\t// Base64-encoded service account credential.\n\t// \"credential\": \"...\",\n\n\t// Path to a service account credential file.\n\t// \"credential_path\": \"...\",\n\n\t// Send requests without authentication.\n\t// \"skip_signature\": \"true\",\n\n\t// Disable the GCE metadata credential provider.\n\t// \"disable_vm_metadata\": \"true\",\n\n\t// Disable environment and well-known credential loading.\n\t// \"disable_config_load\": \"true\",\n\n\t// OAuth 2.0 access token.\n\t// \"token\": \"...\",\n})"
         }
       ]
     },
@@ -4337,8 +4337,8 @@
         {
           "binding": "go",
           "language": "go",
-          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/mini-moka\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(mini-moka.Scheme, opendal.OperatorOptions{\n})",
-          "full": "import (\n\t\"github.com/apache/opendal-go-services/mini-moka\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(mini-moka.Scheme, opendal.OperatorOptions{\n\t// Sets the max capacity of the cache.\n\t//\n\t// Refer to [`mini-moka::sync::CacheBuilder::max_capacity`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.max_capacity)\n\t// \"max_capacity\": \"1000\",\n\n\t// Sets the time to live of the cache.\n\t//\n\t// Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live)\n\t// \"time_to_live\": \"10s\",\n\n\t// Sets the time to idle of the cache.\n\t//\n\t// Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle)\n\t// \"time_to_idle\": \"10s\",\n\n\t// root path of this backend\n\t// \"root\": \"...\",\n})"
+          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/mini_moka\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(mini_moka.Scheme, opendal.OperatorOptions{\n})",
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/mini_moka\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(mini_moka.Scheme, opendal.OperatorOptions{\n\t// Sets the max capacity of the cache.\n\t//\n\t// Refer to [`mini-moka::sync::CacheBuilder::max_capacity`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.max_capacity)\n\t// \"max_capacity\": \"1000\",\n\n\t// Sets the time to live of the cache.\n\t//\n\t// Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live)\n\t// \"time_to_live\": \"10s\",\n\n\t// Sets the time to idle of the cache.\n\t//\n\t// Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle)\n\t// \"time_to_idle\": \"10s\",\n\n\t// root path of this backend\n\t// \"root\": \"...\",\n})"
         }
       ]
     },
@@ -8443,8 +8443,8 @@
         {
           "binding": "go",
           "language": "go",
-          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/vercel-artifacts\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(vercel-artifacts.Scheme, opendal.OperatorOptions{\n})",
-          "full": "import (\n\t\"github.com/apache/opendal-go-services/vercel-artifacts\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(vercel-artifacts.Scheme, opendal.OperatorOptions{\n\t// The access token for Vercel.\n\t// \"access_token\": \"...\",\n\n\t// The endpoint for the Vercel artifacts API.\n\t//\n\t// Defaults to `https://api.vercel.com`.\n\t// \"endpoint\": \"...\",\n\n\t// The Vercel team ID. When set, the `teamId` query parameter\n\t// is appended to all API requests.\n\t// \"team_id\": \"...\",\n\n\t// The Vercel team slug. When set, the `slug` query parameter\n\t// is appended to all API requests.\n\t// \"team_slug\": \"...\",\n})"
+          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/vercel_artifacts\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(vercel_artifacts.Scheme, opendal.OperatorOptions{\n})",
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/vercel_artifacts\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(vercel_artifacts.Scheme, opendal.OperatorOptions{\n\t// The access token for Vercel.\n\t// \"access_token\": \"...\",\n\n\t// The endpoint for the Vercel artifacts API.\n\t//\n\t// Defaults to `https://api.vercel.com`.\n\t// \"endpoint\": \"...\",\n\n\t// The Vercel team ID. When set, the `teamId` query parameter\n\t// is appended to all API requests.\n\t// \"team_id\": \"...\",\n\n\t// The Vercel team slug. When set, the `slug` query parameter\n\t// is appended to all API requests.\n\t// \"team_slug\": \"...\",\n})"
         }
       ]
     },
@@ -8486,8 +8486,8 @@
         {
           "binding": "go",
           "language": "go",
-          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/vercel-blob\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(vercel-blob.Scheme, opendal.OperatorOptions{\n})",
-          "full": "import (\n\t\"github.com/apache/opendal-go-services/vercel-blob\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(vercel-blob.Scheme, opendal.OperatorOptions{\n\t// root of this backend.\n\t//\n\t// All operations will happen under this root.\n\t// \"root\": \"...\",\n\n\t// vercel blob token.\n\t// \"token\": \"...\",\n})"
+          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/vercel_blob\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(vercel_blob.Scheme, opendal.OperatorOptions{\n})",
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/vercel_blob\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(vercel_blob.Scheme, opendal.OperatorOptions{\n\t// root of this backend.\n\t//\n\t// All operations will happen under this root.\n\t// \"root\": \"...\",\n\n\t// vercel blob token.\n\t// \"token\": \"...\",\n})"
         }
       ]
     },
@@ -8883,8 +8883,8 @@
         {
           "binding": "go",
           "language": "go",
-          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/yandex-disk\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(yandex-disk.Scheme, opendal.OperatorOptions{\n\t\"access_token\": \"...\",\n})",
-          "full": "import (\n\t\"github.com/apache/opendal-go-services/yandex-disk\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(yandex-disk.Scheme, opendal.OperatorOptions{\n\t// root of this backend.\n\t//\n\t// All operations will happen under this root.\n\t// \"root\": \"...\",\n\n\t// yandex disk oauth access_token.\n\t\"access_token\": \"...\",\n})"
+          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/yandex_disk\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(yandex_disk.Scheme, opendal.OperatorOptions{\n\t\"access_token\": \"...\",\n})",
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/yandex_disk\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(yandex_disk.Scheme, opendal.OperatorOptions{\n\t// root of this backend.\n\t//\n\t// All operations will happen under this root.\n\t// \"root\": \"...\",\n\n\t// yandex disk oauth access_token.\n\t\"access_token\": \"...\",\n})"
         }
       ]
     }

@@ -130,9 +130,15 @@ public final class ReaderOptions {
     public final long chunk = -1L;
 
     /**
-     * Controls the number of prefetched bytes ranges that can be buffered in memory during concurrent reading.
+     * Controls read-ahead during concurrent range reads.
      *
-     * <p>This option counts completed chunks buffered ahead of consumption, regardless of their size in bytes. The default of {@code 0} applies strict backpressure. Negative values fail with {@link OpenDALException.Code#ConfigInvalid}. This setting applies only to chunked reads enabled by {@link #chunk}.
+     * <p>Up to {@code prefetch} finished reads can each free a slot for another range read before OpenDAL collects their results.
+     *
+     * <p>The default, {@code 0}, disables these extra slots. Reads already submitted under {@link #concurrent} can still finish and wait to be collected.
+     *
+     * <p>Serial reads collect each result before starting the next read. Higher values can increase memory use.
+     *
+     * <p>This setting applies only to chunked reads enabled by {@link #chunk}. Negative values fail with {@link OpenDALException.Code#ConfigInvalid}.
      */
     @Builder.Default
     public final int prefetch = 0;

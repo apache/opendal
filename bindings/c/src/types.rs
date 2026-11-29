@@ -335,7 +335,15 @@ pub struct opendal_reader_options {
     pub has_gap: bool,
     /// Gap size for merging nearby range reads.
     pub gap: usize,
-    /// Number of prefetched byte ranges buffered during concurrent reads.
+    /// Read-ahead allowance for concurrent chunked reads.
+    ///
+    /// Up to `prefetch` finished reads can each free a slot for another range
+    /// read before OpenDAL collects their results. Zero (the default) disables
+    /// these extra slots. Reads already submitted under `concurrent` can still
+    /// finish and wait to be collected.
+    ///
+    /// Serial reads collect each result before starting the next read. Higher
+    /// values can increase memory use.
     pub prefetch: usize,
 }
 
@@ -484,7 +492,9 @@ impl opendal_reader_options {
         }
     }
 
-    /// \brief Set the number of prefetched byte ranges buffered during concurrent reads.
+    /// \brief Set the read-ahead allowance for concurrent chunked reads.
+    ///
+    /// @see opendal_reader_options::prefetch
     #[no_mangle]
     pub unsafe extern "C" fn opendal_reader_options_set_prefetch(
         opts: *mut opendal_reader_options,

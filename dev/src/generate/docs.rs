@@ -500,15 +500,18 @@ fn render_examples(
             comment: "// ",
             assign: |f| format!("config.put(\"{}\", {});", f.name, string_literal(value_of(f))),
         },
-        "go" => Syntax {
-            open: format!(
-                "import (\n	\"github.com/apache/opendal-go-services/{scheme}\"\n	opendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator({scheme}.Scheme, opendal.OperatorOptions{{\n",
-            ),
-            close: "})".to_string(),
-            indent: "	",
-            comment: "// ",
-            assign: |f| format!("\"{}\": {},", f.name, string_literal(value_of(f))),
-        },
+        "go" => {
+            let package = scheme.replace('-', "_");
+            Syntax {
+                open: format!(
+                    "import (\n	\"github.com/apache/opendal-go-services/{package}\"\n	opendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator({package}.Scheme, opendal.OperatorOptions{{\n",
+                ),
+                close: "})".to_string(),
+                indent: "	",
+                comment: "// ",
+                assign: |f| format!("\"{}\": {},", f.name, string_literal(value_of(f))),
+            }
+        }
         "c" => Syntax {
             open: "#include \"opendal.h\"\n\nopendal_operator_options *options = opendal_operator_options_new();\n".to_string(),
             close: format!(
@@ -556,6 +559,16 @@ fn render_examples(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn go_examples_use_companion_package_name() {
+        let (minimal, full) = render_examples("go", "aliyun-drive", &[], &[]);
+
+        for example in [minimal, full] {
+            assert!(example.contains("\"github.com/apache/opendal-go-services/aliyun_drive\""));
+            assert!(example.contains("opendal.NewOperator(aliyun_drive.Scheme,"));
+        }
+    }
 
     #[test]
     fn minimal_optional_fields_stay_active_in_full_examples() {

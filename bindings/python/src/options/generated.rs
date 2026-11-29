@@ -364,14 +364,12 @@ pub struct ReadOptions {
     /// while they wait to be consumed, in a read with `chunk` and a `concurrent`
     /// above one.
     ///
-    /// Such a read keeps at most `concurrent` chunks in flight or waiting,
-    /// counting chunks that have completed but have not been consumed. With the
-    /// default, `0`, completed chunks still wait in memory until they are
-    /// consumed, but they keep their slots, so once `concurrent` chunks are in
-    /// flight or waiting, a new request starts only after one is consumed. A
-    /// positive `prefetch` lets up to that many waiting chunks free their slots,
-    /// so up to `concurrent` plus `prefetch` chunks can be in flight or waiting,
-    /// at the cost of memory.
+    /// With the default `prefetch` of `0`, such a read keeps at most `concurrent`
+    /// chunks in flight or waiting. Completed chunks keep their slots until
+    /// consumed. Once all slots are occupied, a new request starts only after
+    /// a chunk is consumed. A positive `prefetch` lets up to that many waiting
+    /// chunks free their slots, so up to `concurrent` plus `prefetch` chunks can
+    /// be in flight or waiting, at the cost of memory.
     ///
     /// A positive `prefetch` cannot be combined with `content_type`,
     /// `cache_control`, or `content_disposition` in `read()`. Combining them

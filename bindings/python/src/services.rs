@@ -33,8 +33,6 @@ pub enum Scheme {
     Akamai,
     #[cfg(feature = "services-aliyun-drive")]
     AliyunDrive,
-    #[cfg(feature = "services-alluxio")]
-    Alluxio,
     #[cfg(feature = "services-azblob")]
     Azblob,
     #[cfg(feature = "services-azdls")]
@@ -235,8 +233,6 @@ impl_enum_to_str!(
         Akamai => "akamai",
         #[cfg(feature = "services-aliyun-drive")]
         AliyunDrive => "aliyun-drive",
-        #[cfg(feature = "services-alluxio")]
-        Alluxio => "alluxio",
         #[cfg(feature = "services-azblob")]
         Azblob => "azblob",
         #[cfg(feature = "services-azdls")]

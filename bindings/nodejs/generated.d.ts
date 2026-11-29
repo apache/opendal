@@ -1727,73 +1727,239 @@ export interface StatOptions {
   overrideContentDisposition?: string
 }
 
+/**
+ * Options for write operations.
+ *
+ * Each condition checks the file currently stored at the write path, and
+ * the service evaluates it atomically with the write's visible commit:
+ *
+ * - A false condition fails the write with
+ * an error whose message includes `ConditionNotMatch` and leaves the previously
+ * visible file unchanged. `writer()` and `writerSync()` do not access storage, so depending on
+ * the service, a check against the stored file fails the returned
+ * writer's `write()` or `close()`.
+ * - A condition the service does not advertise through its capability fails
+ * the write with an error whose message includes `Unsupported`; OpenDAL never
+ * silently drops a condition. A service that cannot preserve a
+ * combination of conditions also returns `Unsupported`.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ * an error whose message includes `Conflict`.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
 export interface WriteOptions {
   /**
-   * Append bytes into a path.
+   * Sets append mode for this operation.
    *
-   * ### Notes
+   * ### Capability
    *
-   * - It always appends content to the end of the file.
-   * - It will create file if the path does not exist.
+   * Check `Capability.writeCanAppend` before using this option.
+   *
+   * ### Behavior
+   *
+   * - By default, write operations overwrite existing files
+   * - When append is set to true:
+   *   - New data will be appended to the end of existing file
+   *   - If file doesn't exist, it will be created
+   * - If not supported, will return an error
+   *
+   * This operation allows adding data to existing files instead of overwriting them.
    */
   append?: boolean
   /**
-   * Set the chunk of op.
+   * Sets chunk size for buffered writes.
    *
-   * If chunk is set, the data will be chunked by the underlying writer.
+   * ### Capability
    *
-   * ## NOTE
+   * Check `Capability.writeMultiMinSize` and `Capability.writeMultiMaxSize` for size limits.
    *
-   * A service could have their own minimum chunk size while perform write
-   * operations like multipart uploads. So the chunk size may be larger than
-   * the given buffer size.
+   * ### Behavior
+   *
+   * - By default, OpenDAL buffers data until it reaches the service's
+   * `Capability.writeMultiMinSize` and then writes everything
+   * buffered at once; a service without that minimum receives each write
+   * as it arrives
+   * - `0n` has the same behavior as omitting it
+   * - When chunk size is set:
+   *   - Data will be buffered until reaching chunk size
+   *   - Each chunk reaches the service writer as one write; a service may
+   * add requests, such as the ones that start and complete an S3
+   * multipart upload
+   *   - Last chunk may be smaller than chunk size
+   * - Important considerations:
+   *   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+   * size below `Capability.writeMultiMinSize` to that minimum
+   * and lowers one above `Capability.writeMultiMaxSize` to
+   * that maximum
+   *   - Smaller chunks increase API calls and costs
+   *   - Larger chunks increase memory usage, but improve performance and reduce costs
+   *
+   * ### Performance Impact
+   *
+   * Setting appropriate chunk size can:
+   * - Reduce number of API calls
+   * - Improve overall throughput
+   * - Lower operation costs
+   * - Better utilize network bandwidth
    */
   chunk?: bigint
-  /** Set the [Content-Type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Type) of op. */
+  /**
+   * Sets `Content-Type` header for this write operation.
+   *
+   * ## Capability
+   *
+   * Check `Capability.writeWithContentType` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Type as system metadata on the target file
+   * - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows specifying the media type of the content being written.
+   */
   contentType?: string
-  /** Set the [Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition) of op. */
+  /**
+   * Sets Content-Disposition header for this write request.
+   *
+   * ### Capability
+   *
+   * Check `Capability.writeWithContentDisposition` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Disposition as system metadata on the target file
+   * - The value should follow HTTP Content-Disposition header format
+   * - Common values include:
+   *   - `inline` - Content displayed within browser
+   *   - `attachment` - Content downloaded as file
+   *   - `attachment; filename="example.jpg"` - Downloaded with specified filename
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows controlling how the content should be displayed or downloaded.
+   */
   contentDisposition?: string
-  /** Set the [Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control) of op. */
+  /**
+   * Sets Cache-Control header for this write operation.
+   *
+   * ### Capability
+   *
+   * Check `Capability.writeWithCacheControl` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Cache-Control as system metadata on the target file
+   * - The value should follow HTTP Cache-Control header format
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows controlling caching behavior for the written content.
+   *
+   * ### Use Cases
+   *
+   * - Setting browser cache duration
+   * - Configuring CDN behavior
+   * - Optimizing content delivery
+   * - Managing cache invalidation
+   *
+   * ### References
+   *
+   * - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
+   * - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
+   */
   cacheControl?: string
-  /** Set the [Content-Encoding] https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Encoding of op. */
+  /**
+   * Sets Content-Encoding header for this write request.
+   *
+   * ### Capability
+   *
+   * Check `Capability.writeWithContentEncoding` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Encoding as system metadata on the target file
+   * - The value should follow HTTP Content-Encoding header format
+   * - Common values include:
+   *   - `gzip` - Content encoded using gzip compression
+   *   - `deflate` - Content encoded using deflate compression
+   *   - `br` - Content encoded using Brotli compression
+   *   - `identity` - No encoding applied (default value)
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows specifying the encoding applied to the content being written.
+   */
   contentEncoding?: string
   /**
-   * Sets user metadata of op.
+   * Sets user metadata for this write request.
    *
-   * If chunk is set, the user metadata will be attached to the object during write.
+   * ### Capability
    *
-   * ## NOTE
+   * Check `Capability.writeWithUserMetadata` before using this feature.
    *
+   * ### Behavior
+   *
+   * - If supported, the user metadata will be attached to the object during write
+   * - Accepts key-value pairs where both key and value are strings
+   * - Some services, such as `s3`, return keys in lowercase
    * - Services may have limitations for user metadata, for example:
    *   - Key length is typically limited (e.g., 1024 bytes)
    *   - Value length is typically limited (e.g., 4096 bytes)
    *   - Total metadata size might be limited
    *   - Some characters might be forbidden in keys
+   * - If not supported, the metadata will be ignored
+   *
+   * User metadata provides a way to attach custom metadata to objects during write operations.
+   * A later `stat()` or `statSync()` returns this metadata as `userMetadata`
+   * when the service exposes user metadata.
    */
   userMetadata?: Record<string, string>
   /**
-   * Sets if-match condition of op.
+   * Write only when the file at the write path has this exact ETag.
    *
-   * This operation provides conditional write functionality based on ETag matching,
-   * helping prevent unintended overwrites in concurrent scenarios.
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag, or a missing file, fails the
+   * write with an error whose message includes `ConditionNotMatch`. Only concrete
+   * ETag values are portable; a wildcard such as `"*"` has no portable
+   * meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.writeWithIfMatch`.
    */
   ifMatch?: string
   /**
-   * Sets if-none-match condition of op.
+   * Write only when the file at the write path does not have this ETag.
    *
-   * This operation provides conditional write functionality based on ETag non-matching,
-   * useful for preventing overwriting existing resources or ensuring unique writes.
+   * With a concrete ETag value, the condition succeeds when the file has
+   * a different ETag or does not exist; the write then replaces or
+   * creates the file. A file whose ETag equals this value fails the write
+   * with an error whose message includes `ConditionNotMatch`. Only concrete ETag
+   * values are portable; a wildcard such as `"*"` has no portable meaning
+   * here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.writeWithIfNoneMatch`. Some services, such
+   * as `s3`, support `ifNotExists` but not `ifNoneMatch`; use
+   * `ifNotExists` when you only need to guard against
+   * an existing file.
    */
   ifNoneMatch?: string
   /**
-   * Sets if_not_exists condition of op.
+   * Write only when no file exists at the write path.
    *
-   * This operation provides a way to ensure write operations only create new resources
-   * without overwriting existing ones, useful for implementing "create if not exists" logic.
+   * The condition succeeds when the path is empty, so the write creates
+   * the file. An existing file fails the write with
+   * an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.writeWithIfNotExists`.
    */
   ifNotExists?: boolean
   /**
-   * Sets concurrent of op.
+   * Sets concurrent write operations for this writer.
+   *
+   * ## Behavior
    *
    * - By default, OpenDAL writes files sequentially
    * - When concurrent is set:
@@ -1801,6 +1967,25 @@ export interface WriteOptions {
    *   - Write operations return immediately without waiting if tasks space are available
    *   - Close operation ensures all writes complete in order
    *   - Memory usage increases with concurrency level
+   * - If not supported, falls back to sequential writes
+   *
+   * `write()` and `writeSync()` without `chunk` pass their content to the
+   * service writer as one write. A service that splits the buffer
+   * internally, such as `fs` with `direct_io` on Linux, can write the
+   * parts concurrently.
+   *
+   * This feature significantly improves performance when:
+   * - Writing large files
+   * - Network latency is high
+   * - Storage service supports concurrent uploads like multipart uploads
+   *
+   * ## Performance Impact
+   *
+   * Setting appropriate concurrency can:
+   * - Increase write throughput
+   * - Reduce total write time
+   * - Better utilize available bandwidth
+   * - Trade memory for performance
    *
    * The value must be an integer between 0 and 4294967295.
    */

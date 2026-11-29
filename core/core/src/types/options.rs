@@ -682,8 +682,11 @@ pub struct StatOptions {
 ///
 /// - A false condition fails the write with
 ///   [`crate::ErrorKind::ConditionNotMatch`] and leaves the previously
-///   visible file unchanged. Depending on the service, the error may surface
-///   when the write starts, while writing, or when closing the writer.
+///   visible file unchanged. Creating a writer does not access storage, so
+///   depending on the service, a check against the stored file fails while
+///   writing or when closing the writer. Combining `if_not_changed` with a
+///   conflicting `if_match` or `if_version_match` fails before the writer
+///   exists, without accessing storage.
 /// - A condition the service does not advertise through its capability fails
 ///   the write with [`crate::ErrorKind::Unsupported`]; OpenDAL never
 ///   silently drops a condition. A service that cannot preserve a
@@ -806,7 +809,7 @@ pub struct WriteOptions {
     ///
     /// - If supported, the user metadata will be attached to the object during write
     /// - Accepts key-value pairs where both key and value are strings
-    /// - Keys are case-insensitive in most services
+    /// - Some services, such as `s3`, return keys in lowercase
     /// - Services may have limitations for user metadata, for example:
     ///   - Key length is typically limited (e.g., 1024 bytes)
     ///   - Value length is typically limited (e.g., 4096 bytes)
@@ -815,7 +818,8 @@ pub struct WriteOptions {
     /// - If not supported, the metadata will be ignored
     ///
     /// User metadata provides a way to attach custom metadata to objects during write operations.
-    /// This metadata can be retrieved later when reading the object.
+    /// A later stat returns this metadata when the service exposes user metadata.
+    /// [`crate::Reader::metadata`] may omit it, for example on `fs`.
     pub user_metadata: Option<HashMap<String, String>>,
 
     /// Sets how long the new file lives after the write commits.
@@ -948,6 +952,11 @@ pub struct WriteOptions {
     ///   - Memory usage increases with concurrency level
     /// - If not supported, falls back to sequential writes
     ///
+    /// [`crate::Operator::write_with`] and [`crate::Operator::write_options`]
+    /// without `chunk` pass the whole buffer to the service writer as one
+    /// write. A service that splits the buffer internally, such as `fs` with
+    /// `direct_io` on Linux, can write the parts concurrently.
+    ///
     /// This feature significantly improves performance when:
     /// - Writing large files
     /// - Network latency is high
@@ -969,14 +978,22 @@ pub struct WriteOptions {
     ///
     /// ### Behavior
     ///
-    /// - By default, OpenDAL sets optimal chunk size based on service capabilities
+    /// - By default, OpenDAL buffers data until it reaches the service's
+    ///   [`crate::Capability::write_multi_min_size`] and then writes everything
+    ///   buffered at once; a service without that minimum receives each write
+    ///   as it arrives
     /// - `Some(0)` has the same behavior as `None`
     /// - When chunk size is set:
     ///   - Data will be buffered until reaching chunk size
-    ///   - One API call will be made per chunk
+    ///   - Each chunk reaches the service writer as one write; a service may
+    ///     add requests, such as the ones that start and complete an S3
+    ///     multipart upload
     ///   - Last chunk may be smaller than chunk size
     /// - Important considerations:
-    ///   - Some services require minimum chunk sizes (e.g. S3's EntityTooSmall error)
+    ///   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+    ///     size below [`crate::Capability::write_multi_min_size`] to that minimum
+    ///     and lowers one above [`crate::Capability::write_multi_max_size`] to
+    ///     that maximum
     ///   - Smaller chunks increase API calls and costs
     ///   - Larger chunks increase memory usage, but improve performance and reduce costs
     ///

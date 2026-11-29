@@ -220,6 +220,8 @@ enum Js {
     LossyBigInt,
     /// An `Option<Timestamp>` as an ISO 8601 `string` that must parse.
     Timestamp,
+    /// An `Option<HashMap<String, String>>` as a `Record<string, string>`.
+    StringMap,
     /// A `BytesRange` as the `offset` and `size` `bigint`s, which
     /// `bigint_to_u64` checks.
     OffsetSize,
@@ -234,6 +236,7 @@ impl Js {
             Js::U32 | Js::LossyBigInt => OptionKind::OptionUsize,
             Js::Count | Js::U32OrZero => OptionKind::Usize,
             Js::Timestamp => OptionKind::OptionTimestamp,
+            Js::StringMap => OptionKind::OptionStringMap,
             Js::OffsetSize => OptionKind::BytesRange,
         }
     }
@@ -425,6 +428,73 @@ const READER_OPTIONS: JsOptions = JsOptions {
     ],
 };
 
+const WRITE_OPTIONS: JsOptions = JsOptions {
+    name: "WriteOptions",
+    module: "write",
+    fields: &[
+        ("append", Js::Bool),
+        ("chunk", Js::LossyBigInt),
+        ("content_type", Js::String),
+        ("content_disposition", Js::String),
+        ("cache_control", Js::String),
+        ("content_encoding", Js::String),
+        ("user_metadata", Js::StringMap),
+        ("if_match", Js::String),
+        ("if_none_match", Js::String),
+        ("if_not_exists", Js::Bool),
+        ("concurrent", Js::Count),
+    ],
+    renamed: &[],
+    docs: &[],
+    // JS writes go through `write()`, `writeSync()`, and the writers that
+    // `writer()` and `writerSync()` return. JS has no `if_not_changed` and no
+    // reader metadata, and the write `chunk` is a `bigint`.
+    rewrites: &[
+        (
+            concat!(
+                "Creating a writer does not access storage, so\n",
+                "depending on the service, a check against the stored file fails while\n",
+                "writing or when closing the writer. Combining `if_not_changed` with a\n",
+                "conflicting `ifMatch` or `if_version_match` fails before the writer\n",
+                "exists, without accessing storage.",
+            ),
+            concat!(
+                "`writer()` and `writerSync()` do not access storage, so depending on\n",
+                "the service, a check against the stored file fails the returned\n",
+                "writer's `write()` or `close()`.",
+            ),
+        ),
+        (
+            concat!(
+                "A later stat returns this metadata when the service exposes user metadata.\n",
+                "`crate::Reader::metadata` may omit it, for example on `fs`.",
+            ),
+            concat!(
+                "A later `stat()` or `statSync()` returns this metadata as `userMetadata`\n",
+                "when the service exposes user metadata.",
+            ),
+        ),
+        (
+            concat!(
+                "`crate::Operator::write_with` and `crate::Operator::write_options`\n",
+                "without `chunk` pass the whole buffer to the service writer as one\n",
+                "write. A service that splits the buffer internally, such as `fs` with\n",
+                "`direct_io` on Linux, can write the parts concurrently.",
+            ),
+            concat!(
+                "`write()` and `writeSync()` without `chunk` pass their content to the\n",
+                "service writer as one write. A service that splits the buffer\n",
+                "internally, such as `fs` with `direct_io` on Linux, can write the\n",
+                "parts concurrently.",
+            ),
+        ),
+        (
+            "`0` has the same behavior as omitting it\n- When chunk size is set:",
+            "`0n` has the same behavior as omitting it\n- When chunk size is set:",
+        ),
+    ],
+};
+
 /// Render model for one field of a napi options object.
 #[derive(Serialize)]
 struct OptionsField {
@@ -461,6 +531,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
         &DELETE_OPTIONS,
         &READ_OPTIONS,
         &READER_OPTIONS,
+        &WRITE_OPTIONS,
     ] {
         let rendered = render_options(&parsed, options, &capabilities)?;
         fs::write(
@@ -660,6 +731,10 @@ fn js_type(name: &str, form: Js) -> JsType {
                 "the operation.",
             ],
         },
+        Js::StringMap => infallible(
+            "Option<std::collections::HashMap<String, String>>",
+            format!("value.{name}"),
+        ),
         Js::OffsetSize => JsType {
             rs_type: "Option<napi::bindgen_prelude::BigInt>",
             expr: "super::bytes_range(value.offset, value.size)?".to_string(),
@@ -766,21 +841,25 @@ fn render_crate_reference_links(line: &str) -> String {
 /// or `None` to keep the code span as written.
 ///
 /// napi-rs exposes snake_case Rust names in lower camel case, so an exposed
-/// field of these options like `start_after` reads `startAfter`, a renamed
-/// one like the read `override_content_type` reads `contentType`, and a core
-/// capability like `Capability::list_with_start_after` reads
-/// `Capability.listWithStartAfter`, the getter on the JS `Capability` that
-/// `op.capability()` returns. A core `range` has no single JS name, so it
-/// stays as written.
+/// field of these options like `start_after` or `ListOptions::start_after`
+/// reads `startAfter`, a renamed one like the read `override_content_type`
+/// reads `contentType`, and a core capability like
+/// `Capability::list_with_start_after` reads `Capability.listWithStartAfter`,
+/// the getter on the JS `Capability` that `op.capability()` returns. A core
+/// `range` has no single JS name, so it stays as written.
 fn js_code_span(
     code: &str,
     options: &JsOptions,
     capabilities: &[CapabilityField],
 ) -> Option<String> {
+    let field = code
+        .strip_prefix(options.name)
+        .and_then(|field| field.strip_prefix("::"))
+        .unwrap_or(code);
     if let Some(&(name, ..)) = options
         .fields
         .iter()
-        .find(|&&(name, form)| name == code && form != Js::OffsetSize)
+        .find(|&&(name, form)| name == field && form != Js::OffsetSize)
     {
         return Some(heck::AsLowerCamelCase(js_name(options, name)).to_string());
     }
@@ -906,12 +985,13 @@ mod tests {
         doc
     }
 
-    const ALL_OPTIONS: [&JsOptions; 5] = [
+    const ALL_OPTIONS: [&JsOptions; 6] = [
         &LIST_OPTIONS,
         &STAT_OPTIONS,
         &DELETE_OPTIONS,
         &READ_OPTIONS,
         &READER_OPTIONS,
+        &WRITE_OPTIONS,
     ];
 
     #[test]
@@ -982,6 +1062,16 @@ mod tests {
             err.contains("ReaderOptions has no field `prefetch`"),
             "{err}"
         );
+
+        for name in ["user_metadata", "if_not_exists"] {
+            let mut missing = core_options("WriteOptions");
+            missing.fields.retain(|field| field.name != name);
+            let err = render(missing, &WRITE_OPTIONS).unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("WriteOptions has no field `{name}`")),
+                "{err}"
+            );
+        }
 
         // A kind change must fail, whether or not JS supports the new kind:
         // `limit` must not change its JS type, `startAfter` must not turn
@@ -1084,6 +1174,38 @@ mod tests {
                 OptionKind::OptionString,
                 "ReaderOptions::if_unmodified_since is OptionString",
             ),
+            // The write `chunk` must stay a `bigint`, `concurrent` a checked
+            // count, `userMetadata` a string record, and the flags booleans.
+            (
+                &WRITE_OPTIONS,
+                "chunk",
+                OptionKind::OptionU64,
+                "WriteOptions::chunk is OptionU64",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "concurrent",
+                OptionKind::OptionUsize,
+                "WriteOptions::concurrent is OptionUsize",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "user_metadata",
+                OptionKind::OptionString,
+                "WriteOptions::user_metadata is OptionString",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "if_not_exists",
+                OptionKind::OptionString,
+                "WriteOptions::if_not_exists is OptionString",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "content_encoding",
+                OptionKind::OptionStringMap,
+                "WriteOptions::content_encoding is OptionStringMap",
+            ),
         ] {
             let mut changed = core_options(options.name);
             let field = changed.fields.iter_mut().find(|f| f.name == name).unwrap();
@@ -1137,6 +1259,46 @@ mod tests {
                  ``ifModifiedSince`; otherwise the read returns`"
             ),
             "{err}"
+        );
+
+        let mut reworded = core_options("WriteOptions");
+        let user_metadata = reworded
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "user_metadata")
+            .unwrap();
+        for line in &mut user_metadata.doc {
+            *line = line.replace("A later stat returns", "A later lookup returns");
+        }
+        let err = render(reworded, &WRITE_OPTIONS).unwrap_err().to_string();
+        assert!(
+            err.contains(
+                "WriteOptions docs no longer contain `A later stat returns this metadata when \
+                 the service exposes user metadata."
+            ),
+            "{err}"
+        );
+
+        // The write `chunk` is a `bigint`, but `concurrent` is a `number`, so
+        // only `chunk` reads `0n`.
+        let mut other = core_options("WriteOptions");
+        let concurrent = other
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "concurrent")
+            .unwrap();
+        concurrent
+            .doc
+            .push("- `Some(0)` has the same behavior as `None`".to_string());
+        let rendered = render(other, &WRITE_OPTIONS).unwrap();
+        let concurrent = field_doc(&rendered, "concurrent");
+        assert!(
+            concurrent.contains(&"- `0` has the same behavior as omitting it"),
+            "{concurrent:?}"
+        );
+        assert!(
+            field_doc(&rendered, "chunk").contains(&"- `0n` has the same behavior as omitting it"),
+            "{rendered}"
         );
 
         // A rewrite only changes the text it was written for, so the same
@@ -1210,6 +1372,104 @@ mod tests {
             "Reader::fetch",
         ] {
             assert!(!docs.contains(rust), "ReaderOptions docs contain `{rust}`");
+        }
+    }
+
+    #[test]
+    fn test_write_options_docs_use_node_wording() {
+        let rendered = render(core_options("WriteOptions"), &WRITE_OPTIONS).unwrap();
+        let struct_text = rendered[..rendered.find("#[napi(object)]").unwrap()]
+            .lines()
+            .filter_map(|line| line.strip_prefix("///"))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        // A writer checks the options and capabilities when it is created,
+        // and a check against the stored file fails its `write()` or
+        // `close()`. JS has no `if_not_changed`.
+        assert!(
+            struct_text.contains(
+                "leaves the previously visible file unchanged. `writer()` and `writerSync()` do \
+                 not access storage, so depending on the service, a check against the stored \
+                 file fails the returned writer's `write()` or `close()`."
+            ),
+            "{struct_text}"
+        );
+        // JS readers return no metadata.
+        let user_metadata = field_doc(&rendered, "user_metadata").join(" ");
+        assert!(
+            user_metadata.ends_with(
+                "A later `stat()` or `statSync()` returns this metadata as `userMetadata` when \
+                 the service exposes user metadata."
+            ),
+            "{user_metadata}"
+        );
+        // A one-shot JS write without `chunk` reaches the service writer as
+        // one write. The service can split it internally for concurrent writes.
+        let concurrent = field_doc(&rendered, "concurrent").join(" ");
+        assert!(
+            concurrent.contains(
+                "`write()` and `writeSync()` without `chunk` pass their content to the service \
+                 writer as one write. A service that splits the buffer internally, such as \
+                 `fs` with `direct_io` on Linux, can write the parts concurrently."
+            ),
+            "{concurrent}"
+        );
+        // The write `chunk` is a `bigint`.
+        let chunk = field_doc(&rendered, "chunk").join(" ");
+        assert!(
+            chunk.contains("- `0n` has the same behavior as omitting it -"),
+            "{chunk}"
+        );
+        // Core links `if_not_exists` as a field of `WriteOptions`.
+        let if_none_match = field_doc(&rendered, "if_none_match").join(" ");
+        assert!(
+            if_none_match.contains(
+                "support `ifNotExists` but not `ifNoneMatch`; use `ifNotExists` when you only"
+            ),
+            "{if_none_match}"
+        );
+        let docs: String = rendered
+            .lines()
+            .filter(|line| line.trim_start().starts_with("///"))
+            .collect();
+        for rust in [
+            "Creating a writer",
+            "if_not_changed",
+            "Reader::metadata",
+            "A later stat",
+            "crate::Operator",
+            "`0` has",
+            "WriteOptions::",
+            "if_not_exists",
+        ] {
+            assert!(!docs.contains(rust), "WriteOptions docs contain `{rust}`");
+        }
+    }
+
+    #[test]
+    fn test_write_options_docs_keep_nested_lists() {
+        // Core nests list items under `When concurrent is set:` and others;
+        // napi-rs keeps the indentation in `generated.d.ts`.
+        let rendered = render(core_options("WriteOptions"), &WRITE_OPTIONS).unwrap();
+        for expected in [
+            concat!(
+                "    /// - When append is set to true:\n",
+                "    ///   - New data will be appended to the end of existing file\n",
+                "    ///   - If file doesn't exist, it will be created\n",
+                "    /// - If not supported, will return an error\n",
+            ),
+            concat!(
+                "    /// - When concurrent is set:\n",
+                "    ///   - Multiple write operations can execute in parallel\n",
+            ),
+            concat!(
+                "    /// - When chunk size is set:\n",
+                "    ///   - Data will be buffered until reaching chunk size\n",
+            ),
+            "    /// - Important considerations:\n    ///   - Some services require minimum chunk sizes,",
+        ] {
+            assert!(rendered.contains(expected), "missing `{expected}`");
         }
     }
 
@@ -1363,6 +1623,29 @@ mod tests {
                     "checksum",
                 ][..],
             ),
+            (
+                &WRITE_OPTIONS,
+                &[
+                    "append: Option<bool>,",
+                    "chunk: Option<napi::bindgen_prelude::BigInt>,",
+                    "content_type: Option<String>,",
+                    "content_disposition: Option<String>,",
+                    "cache_control: Option<String>,",
+                    "content_encoding: Option<String>,",
+                    "user_metadata: Option<std::collections::HashMap<String, String>>,",
+                    "if_match: Option<String>,",
+                    "if_none_match: Option<String>,",
+                    "if_not_exists: Option<bool>,",
+                    "concurrent: Option<f64>,",
+                ][..],
+                &[
+                    "content_language",
+                    "expires",
+                    "if_version_match",
+                    "if_version_not_match",
+                    "if_not_changed",
+                ][..],
+            ),
         ] {
             let name = options.name;
             let rendered = render(core_options(name), options).unwrap();
@@ -1488,6 +1771,40 @@ mod tests {
     }
 
     #[test]
+    fn test_write_options_conversion() {
+        let rendered = render(core_options("WriteOptions"), &WRITE_OPTIONS).unwrap();
+        assert!(
+            rendered.contains("impl TryFrom<WriteOptions> for opendal::options::WriteOptions {")
+        );
+        // The conversion on main: strings and user metadata pass through,
+        // omitted flags are `false`, `concurrent` must be a count, `chunk`
+        // drops its sign and high bits, and `checksum` keeps its default.
+        for line in [
+            "            append: value.append.unwrap_or_default(),\n",
+            "            cache_control: value.cache_control,\n",
+            "            content_type: value.content_type,\n",
+            "            content_disposition: value.content_disposition,\n",
+            "            content_encoding: value.content_encoding,\n",
+            "            user_metadata: value.user_metadata,\n",
+            "            if_match: value.if_match,\n",
+            "            if_none_match: value.if_none_match,\n",
+            "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
+            concat!(
+                "            concurrent: value\n",
+                "                .concurrent\n",
+                "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
+                "                .transpose()?\n",
+                "                .unwrap_or_default(),\n",
+            ),
+            "            chunk: value.chunk.map(|v| v.get_u64().1 as usize),\n",
+            "            ..Default::default()\n        })\n",
+        ] {
+            assert!(rendered.contains(line), "{line}");
+        }
+        assert!(!rendered.contains("checksum"));
+    }
+
+    #[test]
     fn test_options_conversion_parses_timestamps() {
         let stat = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
         assert!(stat.contains("impl TryFrom<StatOptions> for opendal::options::StatOptions {"));
@@ -1587,6 +1904,17 @@ mod tests {
         assert_eq!(
             js_doc(&lines, &STAT_OPTIONS, &core_capabilities()),
             ["Set `overrideContentType`, `chunk_size`, `range`, or `gap`."]
+        );
+
+        // A field written with its struct's name reads its JS name, while a
+        // field of another struct or an unknown one stays as written.
+        let lines = [
+            "Use `WriteOptions::if_not_exists`, `ReadOptions::chunk`, or `WriteOptions::glob`."
+                .to_string(),
+        ];
+        assert_eq!(
+            js_doc(&lines, &WRITE_OPTIONS, &core_capabilities()),
+            ["Use `ifNotExists`, `ReadOptions::chunk`, or `WriteOptions::glob`."]
         );
     }
 
@@ -1744,6 +2072,11 @@ mod tests {
     #[test]
     fn test_options_docs_use_js_capability_names() {
         let specification_link = "[conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)";
+        // The web references that core gives `cacheControl` stay as written.
+        let web_links = [
+            "[MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)",
+            "[RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)",
+        ];
         // Core links each version or condition option to the capability that
         // it requires.
         for (options, expected) in [
@@ -1794,6 +2127,25 @@ mod tests {
                     ("chunk", "`Capability.statWithIfModifiedSince`"),
                 ][..],
             ),
+            (
+                &WRITE_OPTIONS,
+                &[
+                    ("append", "`Capability.writeCanAppend`"),
+                    ("chunk", "`Capability.writeMultiMinSize`"),
+                    ("chunk", "`Capability.writeMultiMaxSize`"),
+                    ("content_type", "`Capability.writeWithContentType`"),
+                    (
+                        "content_disposition",
+                        "`Capability.writeWithContentDisposition`",
+                    ),
+                    ("cache_control", "`Capability.writeWithCacheControl`"),
+                    ("content_encoding", "`Capability.writeWithContentEncoding`"),
+                    ("user_metadata", "`Capability.writeWithUserMetadata`"),
+                    ("if_match", "`Capability.writeWithIfMatch`"),
+                    ("if_none_match", "`Capability.writeWithIfNoneMatch`"),
+                    ("if_not_exists", "`Capability.writeWithIfNotExists`"),
+                ][..],
+            ),
         ] {
             let rendered = render(core_options(options.name), options).unwrap();
             for (name, capability) in expected {
@@ -1801,16 +2153,19 @@ mod tests {
                 assert!(doc.contains(capability), "{name}: {doc}");
             }
             assert!(rendered.contains(&format!("/// See the {specification_link}\n")));
-            // Rust capability paths and rustdoc link syntax stay out of the generated docs.
+            // Rust capability paths and rustdoc link syntax stay out of the
+            // generated docs.
             for line in rendered
                 .lines()
                 .filter(|l| l.trim_start().starts_with("///"))
             {
                 assert!(!line.contains("Capability::"), "{line}");
-                assert!(
-                    !line.replace(specification_link, "").contains('['),
-                    "{line}"
-                );
+                let line = web_links
+                    .iter()
+                    .fold(line.replace(specification_link, ""), |line, link| {
+                        line.replace(link, "")
+                    });
+                assert!(!line.contains('['), "{line}");
             }
         }
     }
@@ -1854,7 +2209,11 @@ mod tests {
     /// use the JS name, error kinds are described by message, `Some(0)` and
     /// `None` read as JS, and paragraphs that point to the Rust performance
     /// guide are dropped.
-    fn expected_js_paragraphs(core_doc: &[String], names: &[(&str, String)]) -> Vec<String> {
+    fn expected_js_paragraphs(
+        struct_name: &str,
+        core_doc: &[String],
+        names: &[(&str, String)],
+    ) -> Vec<String> {
         let text = core_doc.join("\n");
         let text = Regex::new(r"\[([^\]]*)\]\[crate::docs::specs::conditional_operations\]")
             .unwrap()
@@ -1873,7 +2232,7 @@ mod tests {
             .replace_all(&text, |c: &regex::Captures| {
                 format!("`Capability.{}`", camel(&c[1]))
             });
-        let text = Regex::new(r"`(\w+)`")
+        let text = Regex::new(&format!(r"`(?:{struct_name}::)?(\w+)`"))
             .unwrap()
             .replace_all(&text, |c: &regex::Captures| {
                 match names.iter().find(|(core, _)| *core == &c[1]) {
@@ -1944,6 +2303,38 @@ mod tests {
                 (
                     "`ifModifiedSince`; otherwise the read returns",
                     "`ifModifiedSince`; otherwise creating the reader fails with",
+                ),
+            ],
+            "WriteOptions" => &[
+                (
+                    "Creating a writer does not access storage, so depending on the service, a \
+                     check against the stored file fails while writing or when closing the \
+                     writer. Combining `if_not_changed` with a conflicting `ifMatch` or \
+                     `if_version_match` fails before the writer exists, without accessing \
+                     storage.",
+                    "`writer()` and `writerSync()` do not access storage, so depending on the \
+                     service, a check against the stored file fails the returned writer's \
+                     `write()` or `close()`.",
+                ),
+                (
+                    "A later stat returns this metadata when the service exposes user metadata. \
+                     `crate::Reader::metadata` may omit it, for example on `fs`.",
+                    "A later `stat()` or `statSync()` returns this metadata as `userMetadata` \
+                     when the service exposes user metadata.",
+                ),
+                (
+                    "`crate::Operator::write_with` and `crate::Operator::write_options` without \
+                     `chunk` pass the whole buffer to the service writer as one write. A \
+                     service that splits the buffer internally, such as `fs` with `direct_io` \
+                     on Linux, can write the parts concurrently.",
+                    "`write()` and `writeSync()` without `chunk` pass their content to the \
+                     service writer as one write. A service that splits the buffer \
+                     internally, such as `fs` with `direct_io` on Linux, can write the \
+                     parts concurrently.",
+                ),
+                (
+                    "`0` has the same behavior as omitting it - When chunk size is set:",
+                    "`0n` has the same behavior as omitting it - When chunk size is set:",
                 ),
             ],
             _ => &[],
@@ -2021,7 +2412,7 @@ mod tests {
             let struct_doc = rendered[..rendered.find("#[napi(object)]").unwrap()]
                 .lines()
                 .filter_map(|line| line.strip_prefix("///"));
-            let expected = node_wording(name, expected_js_paragraphs(&core.doc, &names));
+            let expected = node_wording(name, expected_js_paragraphs(name, &core.doc, &names));
             assert!(!expected.is_empty(), "core `{name}` has no doc");
             assert_eq!(paragraphs(struct_doc), expected, "doc of `{name}`");
 
@@ -2044,7 +2435,8 @@ mod tests {
                             .find(|&&(field, ..)| js_name(options, field) == member)
                             .unwrap_or_else(|| panic!("`{name}::{member}` has no core field"));
                         let doc = &core.fields.iter().find(|f| f.name == field).unwrap().doc;
-                        let mut expected = node_wording(name, expected_js_paragraphs(doc, &names));
+                        let mut expected =
+                            node_wording(name, expected_js_paragraphs(name, doc, &names));
                         match form {
                             Js::Timestamp => expected.push(timestamp_note.to_string()),
                             Js::Count => expected.push(count_note.to_string()),

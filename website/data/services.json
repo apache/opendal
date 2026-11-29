@@ -3014,7 +3014,9 @@
       "name": "hdfs-native",
       "scheme": "hdfs-native",
       "groups": [
-        "General"
+        "General",
+        "Credentials",
+        "Deprecated"
       ],
       "configs": [
         {
@@ -3035,7 +3037,7 @@
           "name": "enable_append",
           "type": "bool",
           "required": false,
-          "group": "General",
+          "group": "Deprecated",
           "deprecated": {
             "since": "0.57.0",
             "note": "HDFS Native append capability is enabled by default and this option is no longer needed."
@@ -3047,7 +3049,47 @@
           "type": "map",
           "required": false,
           "group": "General",
-          "comments": "other options for hdfs client"
+          "comments": "Hadoop configuration properties for the client, such as\n`dfs.client.socket-timeout`.\n\nThese properties override the values from the Hadoop configuration\nfiles. See `config_dir` for the files the client reads."
+        },
+        {
+          "name": "config_dir",
+          "type": "string",
+          "required": false,
+          "group": "General",
+          "example": "/etc/hadoop/conf",
+          "comments": "Directory that contains the Hadoop configuration files.\n\nThe client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and\n`mapred-site.xml` from one directory: `config_dir` when it is set,\notherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting\n`config_dir` stops the client from reading the files in\n`HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override\nthe values from these files.\n\nBuilding the service fails with `ConfigInvalid` when `config_dir` is\nnot a directory."
+        },
+        {
+          "name": "user",
+          "type": "string",
+          "required": false,
+          "group": "Credentials",
+          "example": "alice",
+          "comments": "HDFS user that the client acts as.\n\nWithout Kerberos, the NameNode accepts this name as the caller. When\n`user` is unset, the client uses `HADOOP_USER_NAME`, then the operating\nsystem user.\n\nWith Kerberos, the authenticated principal impersonates this user. The\ncluster must allow the impersonation through its `hadoop.proxyuser.*`\nsettings. When `user` is unset, the client uses `HADOOP_PROXY_USER`;\nwhen that is also unset, it acts as the principal."
+        },
+        {
+          "name": "kerberos_principal",
+          "type": "string",
+          "required": false,
+          "group": "Credentials",
+          "example": "alice@EXAMPLE.COM",
+          "comments": "Kerberos principal that the client authenticates as.\n\nSet `hadoop.security.authentication` to `kerberos` in `options` or in\nthe Hadoop configuration files. With any `kerberos_*` option, building\nthe service, for example through `Operator::new`, fails with\n`ConfigInvalid` when the effective value is unset or exactly `simple`,\nbecause the client would ignore the Kerberos settings and connect with\nsimple authentication. Other values pass this check, and building does\nnot connect to the cluster, so other authentication problems surface on\nthe first operation.\n\nWithout `kerberos_keytab` or `kerberos_cache`, the client looks up this\nprincipal's tickets in the default credential cache. When no\n`kerberos_*` option is set, a client with Kerberos authentication uses\nthe default principal of the default credential cache."
+        },
+        {
+          "name": "kerberos_keytab",
+          "type": "string",
+          "required": false,
+          "group": "Credentials",
+          "example": "/etc/security/keytabs/alice.keytab",
+          "comments": "Path to the keytab that the client obtains Kerberos tickets from.\n\nRequires `kerberos_principal`. The client keeps the tickets in an\nin-memory credential cache that belongs to this service, unless\n`kerberos_cache` is set."
+        },
+        {
+          "name": "kerberos_cache",
+          "type": "string",
+          "required": false,
+          "group": "Credentials",
+          "example": "FILE:/tmp/krb5cc_alice",
+          "comments": "Kerberos credential cache that the client reads tickets from.\n\nRequires `kerberos_principal`. With `kerberos_keytab`, the client also\nstores the tickets it obtains from the keytab in this cache."
         }
       ],
       "examples": [
@@ -3055,19 +3097,19 @@
           "binding": "rust",
           "language": "rust",
           "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"hdfs-native\", [\n])?;",
-          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"hdfs-native\", [\n    // work dir of this backend\n    // (\"root\".to_string(), \"...\".to_string()),\n\n    // name_node of this backend\n    // (\"name_node\".to_string(), \"...\".to_string()),\n\n    // other options for hdfs client\n    // (\"options\".to_string(), \"{\\\"key\\\":\\\"value\\\"}\".to_string()),\n])?;"
+          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"hdfs-native\", [\n    // --- General ---\n    // work dir of this backend\n    // (\"root\".to_string(), \"...\".to_string()),\n\n    // name_node of this backend\n    // (\"name_node\".to_string(), \"...\".to_string()),\n\n    // Hadoop configuration properties for the client, such as\n    // `dfs.client.socket-timeout`.\n    //\n    // These properties override the values from the Hadoop configuration\n    // files. See `config_dir` for the files the client reads.\n    // (\"options\".to_string(), \"{\\\"key\\\":\\\"value\\\"}\".to_string()),\n\n    // Directory that contains the Hadoop configuration files.\n    //\n    // The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and\n    // `mapred-site.xml` from one directory: `config_dir` when it is set,\n    // otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting\n    // `config_dir` stops the client from reading the files in\n    // `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override\n    // the values from these files.\n    //\n    // Building the service fails with `ConfigInvalid` when `config_dir` is\n    // not a directory.\n    // (\"config_dir\".to_string(), \"/etc/hadoop/conf\".to_string()),\n    // --- Credentials ---\n    // HDFS user that the client acts as.\n    //\n    // Without Kerberos, the NameNode accepts this name as the caller. When\n    // `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating\n    // system user.\n    //\n    // With Kerberos, the authenticated principal impersonates this user. The\n    // cluster must allow the impersonation through its `hadoop.proxyuser.*`\n    // settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`;\n    // when that is also unset, it acts as the principal.\n    // (\"user\".to_string(), \"alice\".to_string()),\n\n    // Kerberos principal that the client authenticates as.\n    //\n    // Set `hadoop.security.authentication` to `kerberos` in `options` or in\n    // the Hadoop configuration files. With any `kerberos_*` option, building\n    // the service, for example through `Operator::new`, fails with\n    // `ConfigInvalid` when the effective value is unset or exactly `simple`,\n    // because the client would ignore the Kerberos settings and connect with\n    // simple authentication. Other values pass this check, and building does\n    // not connect to the cluster, so other authentication problems surface on\n    // the first operation.\n    //\n    // Without `kerberos_keytab` or `kerberos_cache`, the client looks up this\n    // principal's tickets in the default credential cache. When no\n    // `kerberos_*` option is set, a client with Kerberos authentication uses\n    // the default principal of the default credential cache.\n    // (\"kerberos_principal\".to_string(), \"alice@EXAMPLE.COM\".to_string()),\n\n    // Path to the keytab that the client obtains Kerberos tickets from.\n    //\n    // Requires `kerberos_principal`. The client keeps the tickets in an\n    // in-memory credential cache that belongs to this service, unless\n    // `kerberos_cache` is set.\n    // (\"kerberos_keytab\".to_string(), \"/etc/security/keytabs/alice.keytab\".to_string()),\n\n    // Kerberos credential cache that the client reads tickets from.\n    //\n    // Requires `kerberos_principal`. With `kerberos_keytab`, the client also\n    // stores the tickets it obtains from the keytab in this cache.\n    // (\"kerberos_cache\".to_string(), \"FILE:/tmp/krb5cc_alice\".to_string()),\n])?;"
         },
         {
           "binding": "python",
           "language": "python",
           "minimal": "import opendal\n\noperator = opendal.Operator(\n    \"hdfs-native\",\n)",
-          "full": "import opendal\n\noperator = opendal.Operator(\n    \"hdfs-native\",\n    # work dir of this backend\n    # root=\"...\",\n\n    # name_node of this backend\n    # name_node=\"...\",\n\n    # other options for hdfs client\n    # options=\"{\\\"key\\\":\\\"value\\\"}\",\n)"
+          "full": "import opendal\n\noperator = opendal.Operator(\n    \"hdfs-native\",\n    # --- General ---\n    # work dir of this backend\n    # root=\"...\",\n\n    # name_node of this backend\n    # name_node=\"...\",\n\n    # Hadoop configuration properties for the client, such as\n    # `dfs.client.socket-timeout`.\n    #\n    # These properties override the values from the Hadoop configuration\n    # files. See `config_dir` for the files the client reads.\n    # options=\"{\\\"key\\\":\\\"value\\\"}\",\n\n    # Directory that contains the Hadoop configuration files.\n    #\n    # The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and\n    # `mapred-site.xml` from one directory: `config_dir` when it is set,\n    # otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting\n    # `config_dir` stops the client from reading the files in\n    # `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override\n    # the values from these files.\n    #\n    # Building the service fails with `ConfigInvalid` when `config_dir` is\n    # not a directory.\n    # config_dir=\"/etc/hadoop/conf\",\n    # --- Credentials ---\n    # HDFS user that the client acts as.\n    #\n    # Without Kerberos, the NameNode accepts this name as the caller. When\n    # `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating\n    # system user.\n    #\n    # With Kerberos, the authenticated principal impersonates this user. The\n    # cluster must allow the impersonation through its `hadoop.proxyuser.*`\n    # settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`;\n    # when that is also unset, it acts as the principal.\n    # user=\"alice\",\n\n    # Kerberos principal that the client authenticates as.\n    #\n    # Set `hadoop.security.authentication` to `kerberos` in `options` or in\n    # the Hadoop configuration files. With any `kerberos_*` option, building\n    # the service, for example through `Operator::new`, fails with\n    # `ConfigInvalid` when the effective value is unset or exactly `simple`,\n    # because the client would ignore the Kerberos settings and connect with\n    # simple authentication. Other values pass this check, and building does\n    # not connect to the cluster, so other authentication problems surface on\n    # the first operation.\n    #\n    # Without `kerberos_keytab` or `kerberos_cache`, the client looks up this\n    # principal's tickets in the default credential cache. When no\n    # `kerberos_*` option is set, a client with Kerberos authentication uses\n    # the default principal of the default credential cache.\n    # kerberos_principal=\"alice@EXAMPLE.COM\",\n\n    # Path to the keytab that the client obtains Kerberos tickets from.\n    #\n    # Requires `kerberos_principal`. The client keeps the tickets in an\n    # in-memory credential cache that belongs to this service, unless\n    # `kerberos_cache` is set.\n    # kerberos_keytab=\"/etc/security/keytabs/alice.keytab\",\n\n    # Kerberos credential cache that the client reads tickets from.\n    #\n    # Requires `kerberos_principal`. With `kerberos_keytab`, the client also\n    # stores the tickets it obtains from the keytab in this cache.\n    # kerberos_cache=\"FILE:/tmp/krb5cc_alice\",\n)"
         },
         {
           "binding": "nodejs",
           "language": "javascript",
           "minimal": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"hdfs-native\", {\n});",
-          "full": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"hdfs-native\", {\n  // work dir of this backend\n  // root: \"...\",\n\n  // name_node of this backend\n  // name_node: \"...\",\n\n  // other options for hdfs client\n  // options: \"{\\\"key\\\":\\\"value\\\"}\",\n});"
+          "full": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"hdfs-native\", {\n  // --- General ---\n  // work dir of this backend\n  // root: \"...\",\n\n  // name_node of this backend\n  // name_node: \"...\",\n\n  // Hadoop configuration properties for the client, such as\n  // `dfs.client.socket-timeout`.\n  //\n  // These properties override the values from the Hadoop configuration\n  // files. See `config_dir` for the files the client reads.\n  // options: \"{\\\"key\\\":\\\"value\\\"}\",\n\n  // Directory that contains the Hadoop configuration files.\n  //\n  // The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and\n  // `mapred-site.xml` from one directory: `config_dir` when it is set,\n  // otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting\n  // `config_dir` stops the client from reading the files in\n  // `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override\n  // the values from these files.\n  //\n  // Building the service fails with `ConfigInvalid` when `config_dir` is\n  // not a directory.\n  // config_dir: \"/etc/hadoop/conf\",\n  // --- Credentials ---\n  // HDFS user that the client acts as.\n  //\n  // Without Kerberos, the NameNode accepts this name as the caller. When\n  // `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating\n  // system user.\n  //\n  // With Kerberos, the authenticated principal impersonates this user. The\n  // cluster must allow the impersonation through its `hadoop.proxyuser.*`\n  // settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`;\n  // when that is also unset, it acts as the principal.\n  // user: \"alice\",\n\n  // Kerberos principal that the client authenticates as.\n  //\n  // Set `hadoop.security.authentication` to `kerberos` in `options` or in\n  // the Hadoop configuration files. With any `kerberos_*` option, building\n  // the service, for example through `Operator::new`, fails with\n  // `ConfigInvalid` when the effective value is unset or exactly `simple`,\n  // because the client would ignore the Kerberos settings and connect with\n  // simple authentication. Other values pass this check, and building does\n  // not connect to the cluster, so other authentication problems surface on\n  // the first operation.\n  //\n  // Without `kerberos_keytab` or `kerberos_cache`, the client looks up this\n  // principal's tickets in the default credential cache. When no\n  // `kerberos_*` option is set, a client with Kerberos authentication uses\n  // the default principal of the default credential cache.\n  // kerberos_principal: \"alice@EXAMPLE.COM\",\n\n  // Path to the keytab that the client obtains Kerberos tickets from.\n  //\n  // Requires `kerberos_principal`. The client keeps the tickets in an\n  // in-memory credential cache that belongs to this service, unless\n  // `kerberos_cache` is set.\n  // kerberos_keytab: \"/etc/security/keytabs/alice.keytab\",\n\n  // Kerberos credential cache that the client reads tickets from.\n  //\n  // Requires `kerberos_principal`. With `kerberos_keytab`, the client also\n  // stores the tickets it obtains from the keytab in this cache.\n  // kerberos_cache: \"FILE:/tmp/krb5cc_alice\",\n});"
         }
       ]
     },

@@ -42,6 +42,9 @@ kms-rustls-tls = ["hdfs-native/kms-rustls-tls"]
 asyncband = { workspace = true, features = ["once-cell"] }
 bytes = { workspace = true }
 futures = { workspace = true }
+# Keep `hadoop-native` on the version that `hdfs-native` uses. The service
+# reads the effective Hadoop configuration with it to validate Kerberos settings.
+hadoop-native = { version = "0.1.0" }
 hdfs-native = { version = "0.15.1" }
 log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.59.5", default-features = false }

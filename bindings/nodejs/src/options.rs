@@ -24,7 +24,9 @@ use std::collections::HashMap;
 use crate::validate::parse_count;
 
 mod list;
+mod stat;
 pub use list::ListOptions;
+pub use stat::StatOptions;
 
 /// Convert a JavaScript `BigInt` into a `u64` offset or size.
 ///
@@ -62,89 +64,6 @@ fn parse_timestamp(value: &str, field: &str) -> napi::Result<Timestamp> {
             format!("{field} must be an ISO 8601 timestamp, for example 2024-01-01T00:00:00Z"),
         )
     })
-}
-
-#[napi(object)]
-#[derive(Debug)]
-pub struct StatOptions {
-    /**
-     * Sets version for this operation.
-     * Retrieves data of a specified version of the given path.
-     */
-    pub version: Option<String>,
-
-    /**
-     * Sets if-match condition for this operation.
-     * If file exists and its etag doesn't match, an error will be returned.
-     */
-    pub if_match: Option<String>,
-
-    /**
-     * Sets if-none-match condition for this operation.
-     * If file exists and its etag matches, an error will be returned.
-     */
-    pub if_none_match: Option<String>,
-
-    /**
-     * Sets if-modified-since condition for this operation.
-     * If file exists and hasn't been modified since the specified time, an error will be returned.
-     * ISO 8601 formatted date string
-     * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
-     */
-    pub if_modified_since: Option<String>,
-
-    /**
-     * Sets if-unmodified-since condition for this operation.
-     * If file exists and has been modified since the specified time, an error will be returned.
-     * ISO 8601 formatted date string
-     * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
-     */
-    pub if_unmodified_since: Option<String>,
-
-    /**
-     * Specifies the content-type header for presigned operations.
-     * Only meaningful when used along with presign.
-     */
-    pub override_content_type: Option<String>,
-
-    /**
-     * Specifies the cache-control header for presigned operations.
-     * Only meaningful when used along with presign.
-     */
-    pub override_cache_control: Option<String>,
-
-    /**
-     * Specifies the content-disposition header for presigned operations.
-     * Only meaningful when used along with presign.
-     */
-    pub override_content_disposition: Option<String>,
-}
-
-impl TryFrom<StatOptions> for opendal::options::StatOptions {
-    type Error = napi::Error;
-
-    fn try_from(value: StatOptions) -> napi::Result<Self> {
-        let if_modified_since = value
-            .if_modified_since
-            .map(|v| parse_timestamp(&v, "ifModifiedSince"))
-            .transpose()?;
-        let if_unmodified_since = value
-            .if_unmodified_since
-            .map(|v| parse_timestamp(&v, "ifUnmodifiedSince"))
-            .transpose()?;
-
-        Ok(Self {
-            if_modified_since,
-            if_unmodified_since,
-            version: value.version,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            override_content_type: value.override_content_type,
-            override_cache_control: value.override_cache_control,
-            override_content_disposition: value.override_content_disposition,
-            ..Default::default()
-        })
-    }
 }
 
 #[napi(object)]

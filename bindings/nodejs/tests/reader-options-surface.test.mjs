@@ -122,7 +122,10 @@ describe('ReaderOptions keeps its historical surface', () => {
   }
 
   for (const [method, open] of READERS) {
-    test(`${method} converts each member as main did`, async () => {
+    test(`${method} reads with chunk, concurrent, and prefetch, and converts chunk and gap as main did`, async () => {
+      // Which `concurrent` and `prefetch` reach core is not observable on
+      // memory; the generator test `test_reader_options_conversion` pins
+      // their conversion.
       assert.equal(await readAll(await open(op, file, { chunk: 0, concurrent: 0, prefetch: 0 })), content)
       assert.equal(await readAll(await open(op, file, { chunk: 4, concurrent: 2, prefetch: 1 })), content)
       // `chunk` reaches core: only a reader with a positive `chunk` stats the

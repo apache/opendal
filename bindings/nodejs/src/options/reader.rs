@@ -55,7 +55,7 @@ pub struct ReaderOptions {
     /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    /// the given chunk size. Without `chunk`, `reader()` and `readerSync()` do not read concurrently.
     ///
     /// The value must be an integer between 0 and 4294967295.
     pub concurrent: Option<f64>,
@@ -90,7 +90,8 @@ pub struct ReaderOptions {
     /// concurrency settings.
     pub prefetch: Option<u32>,
 
-    /// Readers returned by `reader()` and `readerSync()` read sequentially, so `gap` has no effect.
+    /// Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
+    /// `gap`, which merges nearby ranges, has no effect.
     pub gap: Option<napi::bindgen_prelude::BigInt>,
 
     /// Read only when the file has this exact ETag.

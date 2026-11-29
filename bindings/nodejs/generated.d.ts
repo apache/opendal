@@ -1364,7 +1364,7 @@ export interface ReaderOptions {
    * files concurrently on supported storage services.
    *
    * By setting `concurrent`, opendal will fetch chunks concurrently with
-   * the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+   * the given chunk size. Without `chunk`, `reader()` and `readerSync()` do not read concurrently.
    *
    * The value must be an integer between 0 and 4294967295.
    */
@@ -1401,7 +1401,10 @@ export interface ReaderOptions {
    * concurrency settings.
    */
   prefetch?: number
-  /** Readers returned by `reader()` and `readerSync()` read sequentially, so `gap` has no effect. */
+  /**
+   * Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
+   * `gap`, which merges nearby ranges, has no effect.
+   */
   gap?: bigint
   /**
    * Read only when the file has this exact ETag.

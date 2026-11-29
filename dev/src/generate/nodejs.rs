@@ -379,13 +379,21 @@ const READER_OPTIONS: JsOptions = JsOptions {
     docs: &[(
         "gap",
         &[
-            "Readers returned by `reader()` and `readerSync()` read sequentially, so `gap` has no effect.",
+            "Readers returned by `reader()` and `readerSync()` read the whole file as one range, so",
+            "`gap`, which merges nearby ranges, has no effect.",
         ],
     )],
     // `reader()` and `readerSync()` read the whole file, without a suffix
-    // range or `content_length_hint`, so a positive `chunk` makes them stat
-    // the file before they return.
+    // range, `content_length_hint`, or `Reader::fetch`, so a positive `chunk`
+    // makes them stat the file before they return.
     rewrites: &[
+        (
+            concat!(
+                "Without `chunk`, only `crate::Reader::fetch`\n",
+                "reads concurrently, with one request per merged range.",
+            ),
+            "Without `chunk`, `reader()` and `readerSync()` do not read concurrently.",
+        ),
         (
             concat!(
                 "Creating the reader checks the options and capabilities\n",
@@ -411,8 +419,8 @@ const READER_OPTIONS: JsOptions = JsOptions {
              to learn its length.",
         ),
         (
-            "otherwise the read returns",
-            "otherwise creating the reader fails with",
+            "`ifModifiedSince`; otherwise the read returns",
+            "`ifModifiedSince`; otherwise creating the reader fails with",
         ),
     ],
 };
@@ -1124,8 +1132,29 @@ mod tests {
         }
         let err = render(reworded, &READER_OPTIONS).unwrap_err().to_string();
         assert!(
-            err.contains("ReaderOptions docs no longer contain `otherwise the read returns`"),
+            err.contains(
+                "ReaderOptions docs no longer contain \
+                 ``ifModifiedSince`; otherwise the read returns`"
+            ),
             "{err}"
+        );
+
+        // A rewrite only changes the text it was written for, so the same
+        // words in another member's doc stay as core wrote them.
+        let mut other = core_options("ReaderOptions");
+        let version = other
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "version")
+            .unwrap();
+        version
+            .doc
+            .push("Check it first; otherwise the read returns early.".to_string());
+        let rendered = render(other, &READER_OPTIONS).unwrap();
+        let version = field_doc(&rendered, "version").join(" ");
+        assert!(
+            version.ends_with("Check it first; otherwise the read returns early."),
+            "{version}"
         );
     }
 
@@ -1150,6 +1179,14 @@ mod tests {
         ] {
             assert!(struct_text.contains(expected), "{struct_text}");
         }
+        let concurrent = field_doc(&rendered, "concurrent").join(" ");
+        assert!(
+            concurrent.contains(
+                "the given chunk size. Without `chunk`, `reader()` and `readerSync()` do not read \
+                 concurrently."
+            ),
+            "{concurrent}"
+        );
         let chunk = field_doc(&rendered, "chunk").join(" ");
         for expected in [
             "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn \
@@ -1170,6 +1207,7 @@ mod tests {
             "earlier read",
             "Creating the reader",
             "the read returns",
+            "Reader::fetch",
         ] {
             assert!(!docs.contains(rust), "ReaderOptions docs contain `{rust}`");
         }
@@ -1883,6 +1921,11 @@ mod tests {
             ],
             "ReaderOptions" => &[
                 (
+                    "Without `chunk`, only `crate::Reader::fetch` reads concurrently, with one \
+                     request per merged range.",
+                    "Without `chunk`, `reader()` and `readerSync()` do not read concurrently.",
+                ),
+                (
                     "Creating the reader checks the options and capabilities without accessing \
                      storage, so a missing file or a failed condition surfaces when reading from it.",
                     "Without a positive `chunk`, `reader()` and `readerSync()` check the options and \
@@ -1899,8 +1942,8 @@ mod tests {
                      learn its length.",
                 ),
                 (
-                    "otherwise the read returns",
-                    "otherwise creating the reader fails with",
+                    "`ifModifiedSince`; otherwise the read returns",
+                    "`ifModifiedSince`; otherwise creating the reader fails with",
                 ),
             ],
             _ => &[],
@@ -1936,8 +1979,8 @@ mod tests {
                 "ReaderOptions",
                 "gap",
                 &[
-                    "Readers returned by `reader()` and `readerSync()` read sequentially, so `gap` \
-                   has no effect.",
+                    "Readers returned by `reader()` and `readerSync()` read the whole file as one \
+                     range, so `gap`, which merges nearby ranges, has no effect.",
                 ],
             ),
             (

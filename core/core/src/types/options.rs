@@ -502,7 +502,8 @@ pub struct ReaderOptions {
     /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    /// the given chunk size. Without `chunk`, only [`crate::Reader::fetch`]
+    /// reads concurrently, with one request per merged range.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.

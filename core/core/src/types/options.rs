@@ -37,8 +37,8 @@ use std::collections::HashMap;
 /// - A service-side conflict unrelated to these conditions surfaces as
 ///   [`crate::ErrorKind::Conflict`].
 ///
-/// Once every condition holds, deleting a missing file remains a successful
-/// no-op.
+/// With valid, supported options, deleting a missing file remains a
+/// successful no-op once every condition holds.
 ///
 /// See the [conditional operation specification][crate::docs::specs::conditional_operations]
 /// for the complete cross-operation contract.

@@ -214,6 +214,16 @@ const STAT_OPTIONS: JsOptions = JsOptions {
     ],
 };
 
+const DELETE_OPTIONS: JsOptions = JsOptions {
+    name: "DeleteOptions",
+    module: "delete",
+    fields: &[
+        ("version", OptionKind::OptionString),
+        ("recursive", OptionKind::Bool),
+        ("if_match", OptionKind::OptionString),
+    ],
+};
+
 /// Render model for one field of a napi options object.
 #[derive(Serialize)]
 struct OptionsField {
@@ -244,7 +254,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 
     let dir = workspace_dir.join("bindings/nodejs/src/options");
     fs::create_dir_all(&dir)?;
-    for options in [&LIST_OPTIONS, &STAT_OPTIONS] {
+    for options in [&LIST_OPTIONS, &STAT_OPTIONS, &DELETE_OPTIONS] {
         let rendered = render_options(&parsed, options, &capabilities)?;
         fs::write(
             dir.join(format!("{}.rs", options.module)),
@@ -307,21 +317,11 @@ fn render_options(
         });
     }
 
-    let mut doc = js_doc(&core.doc, options, capabilities);
-    if struct_name == LIST_OPTIONS.name {
-        for line in &mut doc {
-            *line = line.replace(
-                "`crate::ErrorKind::Unsupported`",
-                "an error whose message includes `Unsupported`",
-            );
-        }
-    }
-
     let mut env = Environment::new();
     env.add_template("options_rs", include_str!("nodejs/options_rs.j2"))?;
     Ok(env.get_template("options_rs")?.render(context! {
         name => struct_name,
-        doc => doc,
+        doc => js_doc(&core.doc, options, capabilities),
         fields => Serde(&fields),
         conversions => Serde(&conversions),
         fallible => fallible,
@@ -391,6 +391,9 @@ fn js_type(struct_name: &str, field: &OptionField) -> Result<JsType> {
 /// `[conditional operation specification][crate::docs::specs::conditional_operations]`
 /// keeps only its text. Code spans that name a JS property then use its JS
 /// name (see [`js_code_span`]); other code spans stay as written.
+///
+/// JS errors carry no `ErrorKind`, so `crate::ErrorKind::Unsupported` reads
+/// "an error whose message includes `Unsupported`".
 fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField]) -> Vec<String> {
     lines
         .iter()
@@ -398,6 +401,10 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
             rewrite_code_spans(&strip_crate_reference_links(line), |code| {
                 js_code_span(code, options, capabilities)
             })
+            .replace(
+                "`crate::ErrorKind::Unsupported`",
+                "an error whose message includes `Unsupported`",
+            )
         })
         .collect()
 }
@@ -559,7 +566,7 @@ mod tests {
 
     #[test]
     fn test_options_new_core_field_is_not_exposed() {
-        for options in [&LIST_OPTIONS, &STAT_OPTIONS] {
+        for options in [&LIST_OPTIONS, &STAT_OPTIONS, &DELETE_OPTIONS] {
             let core = core_options(options.name);
             let mut mutated = core.clone();
             mutated.fields.insert(
@@ -600,9 +607,18 @@ mod tests {
         let err = render(missing, &STAT_OPTIONS).unwrap_err().to_string();
         assert!(err.contains("StatOptions has no field `if_match`"), "{err}");
 
+        let mut missing = core_options("DeleteOptions");
+        missing.fields.retain(|field| field.name != "recursive");
+        let err = render(missing, &DELETE_OPTIONS).unwrap_err().to_string();
+        assert!(
+            err.contains("DeleteOptions has no field `recursive`"),
+            "{err}"
+        );
+
         // A kind change must fail, whether or not JS supports the new kind:
         // `limit` must not change its JS type, `startAfter` must not turn
-        // into a boolean, and `ifModifiedSince` must keep being parsed.
+        // into a boolean, `ifModifiedSince` must keep being parsed, and the
+        // delete `recursive` must stay a boolean.
         for (options, name, kind, expected) in [
             (
                 &LIST_OPTIONS,
@@ -627,6 +643,12 @@ mod tests {
                 "version",
                 OptionKind::OptionTimestamp,
                 "StatOptions::version is OptionTimestamp",
+            ),
+            (
+                &DELETE_OPTIONS,
+                "recursive",
+                OptionKind::OptionString,
+                "DeleteOptions::recursive is OptionString",
             ),
         ] {
             let mut changed = core_options(options.name);
@@ -656,31 +678,70 @@ mod tests {
     }
 
     #[test]
-    fn test_stat_options_keep_existing_js_fields() {
-        let rendered = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
-        let fields: Vec<&str> = napi_struct(&rendered)
-            .lines()
-            .filter_map(|line| line.strip_prefix("    pub "))
-            .collect();
-        // The members and order of `StatOptions` in `generated.d.ts` on main.
-        assert_eq!(
-            fields,
-            [
-                "version: Option<String>,",
-                "if_match: Option<String>,",
-                "if_none_match: Option<String>,",
-                "if_modified_since: Option<String>,",
-                "if_unmodified_since: Option<String>,",
-                "override_content_type: Option<String>,",
-                "override_cache_control: Option<String>,",
-                "override_content_disposition: Option<String>,",
-            ]
+    fn test_options_keep_existing_js_fields() {
+        // The members and order of each struct in `generated.d.ts` on main,
+        // and the core fields that JS does not expose.
+        for (options, expected, unexposed) in [
+            (
+                &STAT_OPTIONS,
+                &[
+                    "version: Option<String>,",
+                    "if_match: Option<String>,",
+                    "if_none_match: Option<String>,",
+                    "if_modified_since: Option<String>,",
+                    "if_unmodified_since: Option<String>,",
+                    "override_content_type: Option<String>,",
+                    "override_cache_control: Option<String>,",
+                    "override_content_disposition: Option<String>,",
+                ][..],
+                &["if_version_match", "if_version_not_match", "checksum"][..],
+            ),
+            (
+                &DELETE_OPTIONS,
+                &[
+                    "version: Option<String>,",
+                    "recursive: Option<bool>,",
+                    "if_match: Option<String>,",
+                ][..],
+                &[
+                    "if_none_match",
+                    "if_version_match",
+                    "if_version_not_match",
+                    "if_not_changed",
+                ][..],
+            ),
+        ] {
+            let name = options.name;
+            let rendered = render(core_options(name), options).unwrap();
+            let fields: Vec<&str> = napi_struct(&rendered)
+                .lines()
+                .filter_map(|line| line.strip_prefix("    pub "))
+                .collect();
+            assert_eq!(fields, expected, "{name}");
+            for unexposed in unexposed {
+                assert!(
+                    rendered.contains(&format!("            {unexposed}: Default::default(),\n")),
+                    "{name}::{unexposed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_delete_options_conversion() {
+        let rendered = render(core_options("DeleteOptions"), &DELETE_OPTIONS).unwrap();
+        assert!(
+            rendered.contains("impl From<DeleteOptions> for opendal::options::DeleteOptions {")
         );
-        for unexposed in ["if_version_match", "if_version_not_match", "checksum"] {
-            assert!(
-                rendered.contains(&format!("            {unexposed}: Default::default(),\n")),
-                "{unexposed}"
-            );
+        assert!(!rendered.contains("TryFrom"));
+        // The conversion on main: strings pass through, and an omitted
+        // `recursive` deletes a single object.
+        for line in [
+            "            version: value.version,\n",
+            "            recursive: value.recursive.unwrap_or_default(),\n",
+            "            if_match: value.if_match,\n",
+        ] {
+            assert!(rendered.contains(line), "{line}");
         }
     }
 
@@ -776,16 +837,103 @@ mod tests {
     }
 
     #[test]
+    fn test_js_doc_describes_unsupported_errors_by_message() {
+        let lines = [
+            "Fails with [`crate::ErrorKind::Unsupported`] when unsupported.",
+            "The operation returns [`crate::ErrorKind::Unsupported`] when the",
+            "A missing file returns [`crate::ErrorKind::NotFound`], a failed condition",
+            "[`crate::ErrorKind::ConditionNotMatch`], and some calls also return `Unsupported`.",
+        ]
+        .map(String::from);
+        // The rewrite applies to every options struct, not only `ListOptions`,
+        // and leaves other error kinds as written.
+        for options in [&LIST_OPTIONS, &STAT_OPTIONS, &DELETE_OPTIONS] {
+            assert_eq!(
+                js_doc(&lines, options, &core_capabilities()),
+                [
+                    "Fails with an error whose message includes `Unsupported` when unsupported.",
+                    "The operation returns an error whose message includes `Unsupported` when the",
+                    "A missing file returns `crate::ErrorKind::NotFound`, a failed condition",
+                    "`crate::ErrorKind::ConditionNotMatch`, and some calls also return `Unsupported`.",
+                ],
+                "{}",
+                options.name
+            );
+        }
+    }
+
+    #[test]
+    fn test_options_docs_describe_unsupported_errors_by_message() {
+        // Core's struct and field docs, as rendered for JS, for each struct.
+        for (options, expected) in [
+            (
+                &LIST_OPTIONS,
+                &[concat!(
+                    "/// The operation fails with an error whose message includes `Unsupported` when an option\n",
+                    "/// requires a capability that the operator lacks.\n",
+                    "#[napi(object)]",
+                )][..],
+            ),
+            (
+                &STAT_OPTIONS,
+                &[
+                    concat!(
+                        "/// not advertise through its capability returns\n",
+                        "/// an error whose message includes `Unsupported`; OpenDAL never silently drops a\n",
+                    ),
+                    concat!(
+                        "    /// The operation returns an error whose message includes `Unsupported` when the\n",
+                        "    /// service does not advertise `Capability.statWithIfMatch`.\n",
+                        "    pub if_match: Option<String>,",
+                    ),
+                    concat!(
+                        "    /// The operation returns an error whose message includes `Unsupported` when the\n",
+                        "    /// service does not advertise\n",
+                        "    /// `Capability.statWithIfUnmodifiedSince`.\n",
+                    ),
+                ][..],
+            ),
+            (
+                &DELETE_OPTIONS,
+                &[
+                    concat!(
+                        "/// - A condition the service does not advertise through its capability fails\n",
+                        "/// the delete with an error whose message includes `Unsupported`; OpenDAL never\n",
+                    ),
+                    concat!(
+                        "    /// The operation returns an error whose message includes `Unsupported` when the\n",
+                        "    /// service does not advertise `Capability.deleteWithIfMatch`.\n",
+                        "    pub if_match: Option<String>,",
+                    ),
+                ][..],
+            ),
+        ] {
+            let name = options.name;
+            let rendered = render(core_options(name), options).unwrap();
+            for expected in expected {
+                assert!(rendered.contains(expected), "{name}: {expected}");
+            }
+            assert!(
+                !rendered.contains("ErrorKind::Unsupported"),
+                "{name}: {rendered}"
+            );
+        }
+
+        // Other error kinds stay as core writes them.
+        let stat = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
+        assert!(stat.contains(
+            "/// `crate::ErrorKind::ConditionNotMatch`, and a condition the service does\n"
+        ));
+        let delete = render(core_options("DeleteOptions"), &DELETE_OPTIONS).unwrap();
+        assert!(delete.contains("/// `crate::ErrorKind::Conflict`.\n"));
+    }
+
+    #[test]
     fn test_list_options_docs_use_js_names() {
         let rendered = render(core_options("ListOptions"), &LIST_OPTIONS).unwrap();
         // Core writes `start_after` as a plain code span in the struct doc and
         // the capability as a rustdoc link in the field doc.
         assert!(rendered.contains("/// - Pagination: `limit`, `startAfter`.\n"));
-        assert!(rendered.contains(concat!(
-            "/// The operation fails with an error whose message includes `Unsupported` when an option\n",
-            "/// requires a capability that the operator lacks.\n",
-            "#[napi(object)]",
-        )));
         assert!(rendered.contains(
             "    /// Setting this requires `Capability.listWithStartAfter`.\n    pub start_after: Option<String>,"
         ));
@@ -799,29 +947,44 @@ mod tests {
     }
 
     #[test]
-    fn test_stat_options_docs_use_js_names() {
-        let rendered = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
-        // Core links each condition to the capability that it requires.
-        for (name, capability) in [
-            ("version", "`Capability.statWithVersion`"),
-            ("if_match", "`Capability.statWithIfMatch`"),
-            ("if_none_match", "`Capability.statWithIfNoneMatch`"),
-            ("if_modified_since", "`Capability.statWithIfModifiedSince`"),
+    fn test_options_docs_use_js_capability_names() {
+        // Core links each version or condition option to the capability that
+        // it requires.
+        for (options, expected) in [
             (
-                "if_unmodified_since",
-                "`Capability.statWithIfUnmodifiedSince`",
+                &STAT_OPTIONS,
+                &[
+                    ("version", "`Capability.statWithVersion`"),
+                    ("if_match", "`Capability.statWithIfMatch`"),
+                    ("if_none_match", "`Capability.statWithIfNoneMatch`"),
+                    ("if_modified_since", "`Capability.statWithIfModifiedSince`"),
+                    (
+                        "if_unmodified_since",
+                        "`Capability.statWithIfUnmodifiedSince`",
+                    ),
+                ][..],
+            ),
+            (
+                &DELETE_OPTIONS,
+                &[
+                    ("version", "`Capability.deleteWithVersion`"),
+                    ("if_match", "`Capability.deleteWithIfMatch`"),
+                ][..],
             ),
         ] {
-            let doc = field_doc(&rendered, name).join(" ");
-            assert!(doc.contains(capability), "{name}: {doc}");
-        }
-        // No Rust capability paths or rustdoc link syntax reach JS.
-        for line in rendered
-            .lines()
-            .filter(|l| l.trim_start().starts_with("///"))
-        {
-            assert!(!line.contains("Capability::"), "{line}");
-            assert!(!line.contains('['), "{line}");
+            let rendered = render(core_options(options.name), options).unwrap();
+            for (name, capability) in expected {
+                let doc = field_doc(&rendered, name).join(" ");
+                assert!(doc.contains(capability), "{name}: {doc}");
+            }
+            // No Rust capability paths or rustdoc link syntax reach JS.
+            for line in rendered
+                .lines()
+                .filter(|l| l.trim_start().starts_with("///"))
+            {
+                assert!(!line.contains("Capability::"), "{line}");
+                assert!(!line.contains('['), "{line}");
+            }
         }
     }
 }

@@ -565,8 +565,8 @@ struct OptionsSpec {
     cpp_rewrites: &'static [(&'static str, &'static str)],
 }
 
-/// Options structs generated into `include/options.hpp`. The other options
-/// structs are still hand-written in `include/data_structure.hpp`.
+/// Options structs generated into `include/options.hpp`. `CopyOptions` and
+/// `RenameOptions` are still hand-written in `include/data_structure.hpp`.
 const OPTIONS: &[OptionsSpec] = {
     use OptionKind::*;
 
@@ -777,6 +777,51 @@ const OPTIONS: &[OptionsSpec] = {
                 ),
             ],
         },
+        OptionsSpec {
+            name: "WriteOptions",
+            brief: "Options for write and writer operations.",
+            fields: &[
+                ("append", Bool),
+                ("cache_control", OptionString),
+                ("content_type", OptionString),
+                ("content_disposition", OptionString),
+                ("content_encoding", OptionString),
+                ("user_metadata", OptionStringMap),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_not_exists", Bool),
+                ("concurrent", Usize),
+                ("chunk", OptionUsize),
+            ],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            // C++ has no `if_not_changed`, `if_version_match`, or reader
+            // metadata, and `Operator::Write` is its one-shot write.
+            cpp_rewrites: &[
+                (
+                    "Creating a writer does not access storage, so depending on the service, \
+                     a check against the stored file fails while writing or when closing the \
+                     writer. Combining `if_not_changed` with a conflicting `if_match` or \
+                     `if_version_match` fails before the writer exists, without accessing \
+                     storage.",
+                    "`opendal::Operator::GetWriter` does not access storage, so depending on \
+                     the service, a check against the stored file fails the returned \
+                     writer's `opendal::Writer::Write` or `opendal::Writer::Close`.",
+                ),
+                (
+                    "A later stat returns this metadata when the service exposes user metadata. \
+                     [`crate::Reader::metadata`] may omit it, for example on `fs`.",
+                    "A later `opendal::Operator::Stat` returns this metadata when the service \
+                     exposes user metadata.",
+                ),
+                (
+                    "[`crate::Operator::write_with`] and [`crate::Operator::write_options`] \
+                     without `chunk` pass the whole buffer to the service writer as one write.",
+                    "`opendal::Operator::Write` without `chunk` passes the whole buffer to the \
+                     service writer as one write.",
+                ),
+            ],
+        },
     ]
 };
 
@@ -918,6 +963,14 @@ fn option_member(
             format!("ToFfiOptionalTimestamp({member})"),
             format!("optional_timestamp({bridge_field})?"),
         ),
+        // An empty map stays a set value, distinct from `std::nullopt`.
+        OptionKind::OptionStringMap => (
+            "std::optional<std::unordered_map<std::string, std::string>>",
+            "",
+            "OptionalStringMap",
+            format!("ToFfiOptionalStringMap({member})"),
+            format!("optional_string_map({bridge_field})"),
+        ),
         _ => bail!("the C++ bridge cannot carry `{options}::{name}` of kind {kind:?} yet"),
     };
     Ok(OptionMember {
@@ -935,7 +988,8 @@ fn option_member(
 /// `prefix` in the C++ header.
 ///
 /// - Each paragraph, heading, and list item is wrapped to fit the comment
-///   lines. An empty line separates paragraphs, as in core.
+///   lines. An empty line separates paragraphs, as in core. A nested list
+///   item keeps its indentation on each of its lines.
 /// - Rustdoc links become plain code spans, and reference-style links to
 ///   crate items keep their text, because Doxygen cannot resolve Rust paths:
 ///   ``[`Capability::list_with_limit`](crate::Capability::list_with_limit)``
@@ -975,7 +1029,14 @@ fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<Strin
         if text.ends_with('\\') {
             text.push_str("<!---->");
         }
-        lines.extend(wrap_doc(&text, prefix, HPP_COLUMN_LIMIT));
+        // A nested list item and its wrapped lines keep the item's
+        // indentation, which Doxygen reads as nesting.
+        let indent = &text[..text.len() - text.trim_start().len()];
+        lines.extend(
+            wrap_doc(&text, &format!("{prefix}{indent}"), HPP_COLUMN_LIMIT)
+                .into_iter()
+                .map(|line| format!("{indent}{line}")),
+        );
     }
     lines
 }
@@ -988,22 +1049,30 @@ const PERFORMANCE_GUIDE: &str = "Refer to the \
 /// The Markdown blocks of a core doc comment: each paragraph, heading, and
 /// list item with its lines joined, and whether a blank line precedes it in
 /// core.
+///
+/// A list item keeps the indentation that core's doc lines give it, so a
+/// nested item stays nested.
 fn doc_blocks(doc: &[String]) -> Vec<(bool, String)> {
     let mut blocks: Vec<(bool, String)> = Vec::new();
     let mut after_blank = false;
     let mut continues = false;
-    for line in doc {
-        let line = line.trim();
+    for raw in doc {
+        let line = raw.trim();
         if line.is_empty() {
             after_blank = !blocks.is_empty();
             continues = false;
             continue;
         }
         let heading = line.starts_with('#');
+        let item = line.starts_with("- ");
         match blocks.last_mut() {
-            Some((_, text)) if continues && !heading && !line.starts_with("- ") => {
+            Some((_, text)) if continues && !heading && !item => {
                 text.push(' ');
                 text.push_str(line);
+            }
+            _ if item => {
+                let indent = raw.len() - raw.trim_start().len();
+                blocks.push((after_blank, format!("{}{line}", &raw[..indent])));
             }
             _ => blocks.push((after_blank, line.to_string())),
         }
@@ -1463,7 +1532,7 @@ mod tests {
     }
 
     /// `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadRange`,
-    /// `ReadOptions`, and `ReaderOptions` as
+    /// `ReadOptions`, `ReaderOptions`, and `WriteOptions` as
     /// `bindings/cpp/include/data_structure.hpp` declared them on `main`
     /// before they were generated, copied verbatim.
     /// Callers depend on each member's name, type, default member initializer,
@@ -1573,6 +1642,24 @@ struct ReaderOptions {
   std::size_t prefetch{0};
 };"#;
 
+    const MAIN_WRITE_OPTIONS: &str = r#"/**
+ * @struct WriteOptions
+ * @brief Options for write and writer operations.
+ */
+struct WriteOptions {
+  bool append{false};
+  std::optional<std::string> cache_control;
+  std::optional<std::string> content_type;
+  std::optional<std::string> content_disposition;
+  std::optional<std::string> content_encoding;
+  std::optional<std::unordered_map<std::string, std::string>> user_metadata;
+  std::optional<std::string> if_match;
+  std::optional<std::string> if_none_match;
+  bool if_not_exists{false};
+  std::size_t concurrent{0};
+  std::optional<std::size_t> chunk;
+};"#;
+
     fn core_names() -> CppNames {
         CppNames::parse(&workspace_dir()).expect("parse core names")
     }
@@ -1615,6 +1702,7 @@ struct ReaderOptions {
             MAIN_READ_RANGE,
             MAIN_READ_OPTIONS,
             MAIN_READER_OPTIONS,
+            MAIN_WRITE_OPTIONS,
         ] {
             assert!(
                 code.contains(&code_lines(main)),
@@ -1624,11 +1712,12 @@ struct ReaderOptions {
             let head: String = main.lines().take(3).map(|l| format!("{l}\n")).collect();
             assert!(header.contains(&head), "header lacks:\n{head}");
         }
-        assert_eq!(header.matches("\nstruct ").count(), 6);
+        assert_eq!(header.matches("\nstruct ").count(), 7);
         // `ReadOptions` needs `ReadRange` declared before it.
         let position = |name: &str| header.find(&format!("\nstruct {name} {{\n")).unwrap();
         assert!(position("ReadRange") < position("ReadOptions"));
-        for include in ["<chrono>", "<cstdint>"] {
+        // `data_structure.hpp` included `<unordered_map>` for `WriteOptions`.
+        for include in ["<chrono>", "<cstdint>", "<unordered_map>"] {
             assert!(header.contains(&format!("\n#include {include}\n")));
         }
     }
@@ -1842,6 +1931,21 @@ single byte range, so `gap` has no effect.",
             "A read with a positive `chunk` and an open-ended or suffix range first stats the file to learn its length, unless `content_length_hint` is set or an earlier read from this reader observed the length. Unlike with [`ReadOptions::chunk`], an empty suffix range also stats the file. That stat carries the reader's version and conditions, so each of them also needs its stat capability, such as [`crate::Capability::stat_with_if_modified_since`] for `if_modified_since`; otherwise the read returns [`crate::ErrorKind::Unsupported`].",
             "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
         ),
+        (
+            "WriteOptions",
+            "Creating a writer does not access storage, so depending on the service, a check against the stored file fails while writing or when closing the writer. Combining `if_not_changed` with a conflicting `if_match` or `if_version_match` fails before the writer exists, without accessing storage.",
+            "`opendal::Operator::GetWriter` does not access storage, so depending on the service, a check against the stored file fails the returned writer's `opendal::Writer::Write` or `opendal::Writer::Close`.",
+        ),
+        (
+            "WriteOptions",
+            "A later stat returns this metadata when the service exposes user metadata. [`crate::Reader::metadata`] may omit it, for example on `fs`.",
+            "A later `opendal::Operator::Stat` returns this metadata when the service exposes user metadata.",
+        ),
+        (
+            "WriteOptions",
+            "[`crate::Operator::write_with`] and [`crate::Operator::write_options`] without `chunk` pass the whole buffer to the service writer as one write.",
+            "`opendal::Operator::Write` without `chunk` passes the whole buffer to the service writer as one write.",
+        ),
     ];
 
     #[test]
@@ -1953,7 +2057,6 @@ single byte range, so `gap` has no effect.",
         // text, so a reworded one must not slip through.
         for rust in [
             "[`",
-            "](",
             "crate::",
             "ErrorKind::",
             "`Capability::",
@@ -1963,13 +2066,19 @@ single byte range, so `gap` has no effect.",
         ] {
             assert!(!header.contains(rust), "header contains `{rust}`");
         }
+        // Links that stay point to web pages, such as `WriteOptions::cache_control`'s
+        // references.
+        for target in header.split("](").skip(1) {
+            assert!(target.starts_with("https://"), "header links to `{target}`");
+        }
 
         // Each referenced capability is a member of the generated C++ class.
         let capability_header = rendered("bindings/cpp/include/capability.hpp");
         for reference in header.split("`opendal::Capability::").skip(1) {
             let member = &reference[..reference.find('`').unwrap()];
             assert!(
-                capability_header.contains(&format!("  bool {member}{{false}};\n")),
+                capability_header.contains(&format!("  bool {member}{{false}};\n"))
+                    || capability_header.contains(&format!("  size_t {member}{{0}};\n")),
                 "capability.hpp lacks `{member}`"
             );
         }
@@ -1990,14 +2099,16 @@ single byte range, so `gap` has no effect.",
         for declaration in [
             "  std::string Read(std::string_view path, const ReadOptions &options);\n",
             "  Reader GetReader(std::string_view path, const ReaderOptions &options);\n",
+            "  void Write(std::string_view path, std::string_view data,\n             const WriteOptions &options);\n",
+            "  Writer GetWriter(std::string_view path, const WriteOptions &options);\n",
         ] {
             assert!(
                 operator.contains(declaration),
                 "opendal.hpp lacks {declaration}"
             );
         }
-        // Each `Operator` and `Reader` method that the docs name is declared
-        // in its class.
+        // Each `Operator`, `Reader`, and `Writer` method that the docs name is
+        // declared in its class.
         let class = |name: &str| {
             let body = &operator[operator.find(&format!("\nclass {name} {{\n")).unwrap()..];
             body[..body.find("\n};\n").unwrap()]
@@ -2011,7 +2122,7 @@ single byte range, so `gap` has no effect.",
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let methods = Regex::new(r"`opendal::(Operator|Reader)::(\w+)`").unwrap();
+        let methods = Regex::new(r"`opendal::(Operator|Reader|Writer)::(\w+)`").unwrap();
         let named: Vec<_> = methods.captures_iter(&header).collect();
         assert!(!named.is_empty());
         for method in named {
@@ -2141,6 +2252,45 @@ single byte range, so `gap` has no effect.",
             option_doc_lines(&doc[2..], HPP_DOC_PREFIX, &core_names())[0],
             "Refer to the [performance"
         );
+    }
+
+    #[test]
+    fn test_option_doc_lines_keep_nested_list_items() {
+        // Doc lines as core's parser gives them: a nested item keeps its
+        // indentation, and other lines are trimmed.
+        let doc = [
+            "- When chunk size is set:",
+            "  - Each chunk reaches the service writer as one write; a service may",
+            "add requests, such as the ones for an S3 multipart upload",
+            "  - Fails with [`crate::ErrorKind::Unsupported`]",
+            "- Last item",
+        ]
+        .map(String::from);
+        let names = core_names();
+        let expected = [
+            "- When chunk size is set:",
+            "  - Each chunk reaches the service writer as one write; a service may add",
+            "  requests, such as the ones for an S3 multipart upload",
+            "  - Fails with `Unsupported`",
+            "- Last item",
+        ];
+        assert_eq!(option_doc_lines(&doc, HPP_DOC_PREFIX, &names), expected);
+        assert!(
+            expected
+                .iter()
+                .all(|line| HPP_DOC_PREFIX.len() + line.len() <= HPP_COLUMN_LIMIT)
+        );
+        // A rewrite keeps the nesting.
+        let mut matched = [false];
+        assert_eq!(
+            option_doc_lines(
+                &rewrite_doc(&doc, &[("one write", "one write")], &mut matched),
+                HPP_DOC_PREFIX,
+                &names
+            ),
+            expected
+        );
+        assert_eq!(matched, [true]);
     }
 
     #[test]
@@ -2312,6 +2462,7 @@ single byte range, so `gap` has no effect.",
                 ("DeleteOptions", false),
                 ("ReadOptions", true),
                 ("ReaderOptions", true),
+                ("WriteOptions", false),
             ]
         );
 
@@ -2334,6 +2485,9 @@ single byte range, so `gap` has no effect.",
         assert!(rust.contains(
             "impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {\n    type Error = opendal::Error;\n"
         ));
+        assert!(
+            rust.contains("impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {")
+        );
     }
 
     #[test]
@@ -2449,6 +2603,42 @@ single byte range, so `gap` has no effect.",
                 OptionUsize,
                 "core `ReaderOptions::prefetch` has kind OptionUsize, but OPTIONS lists Usize",
             ),
+            (
+                "WriteOptions",
+                "append",
+                OptionString,
+                "core `WriteOptions::append` has kind OptionString, but OPTIONS lists Bool",
+            ),
+            (
+                "WriteOptions",
+                "cache_control",
+                Bool,
+                "core `WriteOptions::cache_control` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "WriteOptions",
+                "user_metadata",
+                OptionString,
+                "core `WriteOptions::user_metadata` has kind OptionString, but OPTIONS lists OptionStringMap",
+            ),
+            (
+                "WriteOptions",
+                "if_not_exists",
+                OptionString,
+                "core `WriteOptions::if_not_exists` has kind OptionString, but OPTIONS lists Bool",
+            ),
+            (
+                "WriteOptions",
+                "concurrent",
+                OptionUsize,
+                "core `WriteOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
+            (
+                "WriteOptions",
+                "chunk",
+                OptionU64,
+                "core `WriteOptions::chunk` has kind OptionU64, but OPTIONS lists OptionUsize",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2505,6 +2695,19 @@ single byte range, so `gap` has no effect.",
                 .unwrap_err()
                 .to_string(),
             "OPTIONS member `ReaderOptions::prefetch` is missing from core"
+        );
+        let mut without_user_metadata = parsed.clone();
+        without_user_metadata
+            .iter_mut()
+            .find(|s| s.name == "WriteOptions")
+            .unwrap()
+            .fields
+            .retain(|f| f.name != "user_metadata");
+        assert_eq!(
+            options_models(&without_user_metadata, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "OPTIONS member `WriteOptions::user_metadata` is missing from core"
         );
         assert_eq!(
             error("WriteOptions", &[("expires", OptionDuration)]),
@@ -2641,6 +2844,52 @@ single byte range, so `gap` has no effect.",
                     .to_string(),
                 format!(
                     "core `ReaderOptions` docs no longer contain `{from}`; review its C++ rewrite"
+                )
+            );
+        }
+
+        let write = OPTIONS.iter().find(|s| s.name == "WriteOptions").unwrap();
+        let rewordings = [
+            (None, "without accessing", "without contacting"),
+            (Some("user_metadata"), "may omit it", "can omit it"),
+            (
+                Some("concurrent"),
+                "pass the whole buffer",
+                "send the whole buffer",
+            ),
+        ];
+        assert_eq!(rewordings.len(), write.cpp_rewrites.len());
+        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
+            let (from, _) = write.cpp_rewrites[i];
+            let mut reworded = parsed_options();
+            let core = reworded
+                .iter_mut()
+                .find(|s| s.name == "WriteOptions")
+                .unwrap();
+            let doc = match field {
+                None => &mut core.doc,
+                Some(field) => {
+                    &mut core
+                        .fields
+                        .iter_mut()
+                        .find(|f| f.name == field)
+                        .unwrap()
+                        .doc
+                }
+            };
+            assert!(
+                doc.iter().any(|line| line.contains(core_text)),
+                "{core_text}"
+            );
+            for line in doc.iter_mut() {
+                *line = line.replace(core_text, reworded_text);
+            }
+            assert_eq!(
+                options_models(&reworded, OPTIONS, &core_names())
+                    .unwrap_err()
+                    .to_string(),
+                format!(
+                    "core `WriteOptions` docs no longer contain `{from}`; review its C++ rewrite"
                 )
             );
         }

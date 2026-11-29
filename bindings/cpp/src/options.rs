@@ -45,6 +45,16 @@ pub mod ffi {
         nanoseconds: u32,
     }
 
+    struct HashMapValue {
+        key: String,
+        value: String,
+    }
+
+    struct OptionalStringMap {
+        has_value: bool,
+        value: Vec<HashMapValue>,
+    }
+
     /// A C++ `ReadRange`, whose `kind` is its `ReadRange::Type`.
     struct FfiBytesRange {
         kind: u8,
@@ -104,6 +114,20 @@ pub mod ffi {
         gap: OptionalUsize,
         prefetch: usize,
     }
+
+    struct FfiWriteOptions {
+        append: bool,
+        cache_control: OptionalString,
+        content_type: OptionalString,
+        content_disposition: OptionalString,
+        content_encoding: OptionalString,
+        user_metadata: OptionalStringMap,
+        if_match: OptionalString,
+        if_none_match: OptionalString,
+        if_not_exists: bool,
+        concurrent: usize,
+        chunk: OptionalUsize,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -129,6 +153,17 @@ fn optional_timestamp(
     } else {
         Ok(None)
     }
+}
+
+fn optional_string_map(
+    v: ffi::OptionalStringMap,
+) -> Option<std::collections::HashMap<String, String>> {
+    v.has_value.then(|| {
+        v.value
+            .into_iter()
+            .map(|entry| (entry.key, entry.value))
+            .collect()
+    })
 }
 
 fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {
@@ -242,5 +277,30 @@ impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {
             // - `checksum`
             ..Default::default()
         })
+    }
+}
+
+impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
+    fn from(opts: ffi::FfiWriteOptions) -> Self {
+        Self {
+            append: opts.append,
+            cache_control: optional_string(opts.cache_control),
+            content_type: optional_string(opts.content_type),
+            content_disposition: optional_string(opts.content_disposition),
+            content_encoding: optional_string(opts.content_encoding),
+            user_metadata: optional_string_map(opts.user_metadata),
+            if_match: optional_string(opts.if_match),
+            if_none_match: optional_string(opts.if_none_match),
+            if_not_exists: opts.if_not_exists,
+            concurrent: opts.concurrent,
+            chunk: optional_usize(opts.chunk),
+            // Not exposed in C++ yet:
+            // - `content_language`
+            // - `expires`
+            // - `if_version_match`
+            // - `if_version_not_match`
+            // - `if_not_changed`
+            ..Default::default()
+        }
     }
 }

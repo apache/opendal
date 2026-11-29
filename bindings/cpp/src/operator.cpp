@@ -54,36 +54,6 @@ ffi::OptionalUsize ToFfiOptionalUsize(const std::optional<std::size_t> &value) {
   return ffi::OptionalUsize{false, 0};
 }
 
-rust::Vec<ffi::HashMapValue> ToFfiHashMap(
-    const std::unordered_map<std::string, std::string> &map) {
-  rust::Vec<ffi::HashMapValue> values;
-  values.reserve(map.size());
-  for (const auto &[key, value] : map) {
-    values.push_back({utils::rust_string(key), utils::rust_string(value)});
-  }
-  return values;
-}
-
-ffi::FfiWriteOptions ToFfiOptions(const WriteOptions &options) {
-  auto metadata = options.user_metadata.has_value()
-                      ? ToFfiHashMap(*options.user_metadata)
-                      : rust::Vec<ffi::HashMapValue>();
-  return ffi::FfiWriteOptions{
-      options.append,
-      ToFfiOptionalString(options.cache_control),
-      ToFfiOptionalString(options.content_type),
-      ToFfiOptionalString(options.content_disposition),
-      ToFfiOptionalString(options.content_encoding),
-      options.user_metadata.has_value(),
-      std::move(metadata),
-      ToFfiOptionalString(options.if_match),
-      ToFfiOptionalString(options.if_none_match),
-      options.if_not_exists,
-      options.concurrent,
-      ToFfiOptionalUsize(options.chunk),
-  };
-}
-
 ffi::FfiCopyOptions ToFfiOptions(const CopyOptions &options) {
   return ffi::FfiCopyOptions{
       options.if_not_exists,
@@ -181,7 +151,7 @@ void Operator::Write(std::string_view path, std::string_view data,
                      const WriteOptions &options) {
   CheckedOperator(operator_).write_options(
       utils::rust_str(path), utils::rust_slice<const uint8_t>(data),
-      ToFfiOptions(options));
+      utils::ToFfiOptions(options));
 }
 
 bool Operator::Exists(std::string_view path) {
@@ -293,8 +263,8 @@ Writer Operator::GetWriter(std::string_view path) {
 }
 
 Writer Operator::GetWriter(std::string_view path, const WriteOptions &options) {
-  return CheckedOperator(operator_).writer_options(utils::rust_str(path),
-                                                   ToFfiOptions(options));
+  return CheckedOperator(operator_).writer_options(
+      utils::rust_str(path), utils::ToFfiOptions(options));
 }
 
 Capability Operator::Info() {

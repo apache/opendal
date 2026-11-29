@@ -24,9 +24,11 @@
 #include <exception>
 #include <filesystem>
 #include <ios>
+#include <map>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 
 #include "gmock/gmock.h"
@@ -888,4 +890,268 @@ TEST(OptionsTest, ReaderOptionsStatNeedsStatCapabilityOnFs) {
   auto unmodified = op.GetReader("reader_fs", future);
   EXPECT_THAT([&] { ReadToEnd(unmodified); },
               ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
+}
+
+TEST(OptionsTest, WriteOptionsPositionalInitializerReachesBridge) {
+  // Every member in the order `data_structure.hpp` declared them before
+  // `WriteOptions` was generated.
+  const opendal::WriteOptions options{
+      /*append=*/true,
+      /*cache_control=*/"cache_control",
+      /*content_type=*/"content_type",
+      /*content_disposition=*/"content_disposition",
+      /*content_encoding=*/"content_encoding",
+      /*user_metadata=*/
+      std::unordered_map<std::string, std::string>{{"owner", "cpp"},
+                                                   {"Key", "Value"}},
+      /*if_match=*/"if_match",
+      /*if_none_match=*/"if_none_match",
+      /*if_not_exists=*/true,
+      /*concurrent=*/4,
+      /*chunk=*/16,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.append);
+  EXPECT_TRUE(ffi.cache_control.has_value);
+  EXPECT_EQ(std::string(ffi.cache_control.value), "cache_control");
+  EXPECT_TRUE(ffi.content_type.has_value);
+  EXPECT_EQ(std::string(ffi.content_type.value), "content_type");
+  EXPECT_TRUE(ffi.content_disposition.has_value);
+  EXPECT_EQ(std::string(ffi.content_disposition.value), "content_disposition");
+  EXPECT_TRUE(ffi.content_encoding.has_value);
+  EXPECT_EQ(std::string(ffi.content_encoding.value), "content_encoding");
+  EXPECT_TRUE(ffi.user_metadata.has_value);
+  std::map<std::string, std::string> user_metadata;
+  for (const auto &entry : ffi.user_metadata.value) {
+    user_metadata.emplace(std::string(entry.key), std::string(entry.value));
+  }
+  const std::map<std::string, std::string> expected{{"owner", "cpp"},
+                                                    {"Key", "Value"}};
+  EXPECT_EQ(user_metadata, expected);
+  EXPECT_EQ(ffi.user_metadata.value.size(), expected.size());
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "if_match");
+  EXPECT_TRUE(ffi.if_none_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_none_match.value), "if_none_match");
+  EXPECT_TRUE(ffi.if_not_exists);
+  EXPECT_EQ(ffi.concurrent, std::size_t{4});
+  EXPECT_TRUE(ffi.chunk.has_value);
+  EXPECT_EQ(ffi.chunk.value, std::size_t{16});
+}
+
+TEST(OptionsTest, WriteOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::WriteOptions options;
+  auto &[append, cache_control, content_type, content_disposition,
+         content_encoding, user_metadata, if_match, if_none_match,
+         if_not_exists, concurrent, chunk] = options;
+
+  EXPECT_EQ(&append, &options.append);
+  EXPECT_EQ(&cache_control, &options.cache_control);
+  EXPECT_EQ(&content_type, &options.content_type);
+  EXPECT_EQ(&content_disposition, &options.content_disposition);
+  EXPECT_EQ(&content_encoding, &options.content_encoding);
+  EXPECT_EQ(&user_metadata, &options.user_metadata);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&if_none_match, &options.if_none_match);
+  EXPECT_EQ(&if_not_exists, &options.if_not_exists);
+  EXPECT_EQ(&concurrent, &options.concurrent);
+  EXPECT_EQ(&chunk, &options.chunk);
+}
+
+TEST(OptionsTest, DefaultWriteOptionsReachBridgeAbsent) {
+  const opendal::WriteOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.append);
+  EXPECT_FALSE(ffi.cache_control.has_value);
+  EXPECT_FALSE(ffi.content_type.has_value);
+  EXPECT_FALSE(ffi.content_disposition.has_value);
+  EXPECT_FALSE(ffi.content_encoding.has_value);
+  EXPECT_FALSE(ffi.user_metadata.has_value);
+  EXPECT_TRUE(ffi.user_metadata.value.empty());
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_not_exists);
+  EXPECT_EQ(ffi.concurrent, std::size_t{0});
+  EXPECT_FALSE(ffi.chunk.has_value);
+}
+
+TEST(OptionsTest, WriteOptionsSucceedOnMemory) {
+  opendal::Operator op("memory");
+
+  opendal::WriteOptions headers;
+  headers.cache_control = "max-age=60";
+  headers.content_type = "text/plain";
+  headers.content_disposition = "inline";
+  headers.content_encoding = "identity";
+  headers.user_metadata =
+      std::unordered_map<std::string, std::string>{{"owner", "cpp"}};
+  opendal::WriteOptions if_not_exists;
+  if_not_exists.if_not_exists = true;
+  opendal::WriteOptions chunked;
+  chunked.concurrent = 2;
+  chunked.chunk = 3;
+  opendal::WriteOptions no_chunk;
+  no_chunk.concurrent = 2;
+  no_chunk.chunk = 0;
+  const std::pair<std::string, opendal::WriteOptions> cases[] = {
+      {"default", opendal::WriteOptions{}},
+      {"headers", headers},
+      {"if_not_exists", if_not_exists},
+      {"chunked", chunked},
+      {"no_chunk", no_chunk},
+  };
+  for (const auto &item : cases) {
+    op.Write("write_" + item.first, "0123456789", item.second);
+    auto writer = op.GetWriter("writer_" + item.first, item.second);
+    writer.Write("01234");
+    writer.Write("56789");
+    writer.Close();
+    for (const auto &path : {"write_" + item.first, "writer_" + item.first}) {
+      EXPECT_EQ(op.Read(path), "0123456789") << path;
+    }
+  }
+
+  for (const auto &path : {"write_headers", "writer_headers"}) {
+    const auto metadata = op.Stat(path);
+    EXPECT_EQ(metadata.cache_control, "max-age=60") << path;
+    EXPECT_EQ(metadata.content_type, "text/plain") << path;
+    EXPECT_EQ(metadata.content_disposition, "inline") << path;
+    EXPECT_EQ(metadata.content_encoding, "identity") << path;
+    const std::unordered_map<std::string, std::string> expected{
+        {"owner", "cpp"}};
+    EXPECT_EQ(metadata.user_metadata, expected) << path;
+  }
+
+  // On `memory`, an empty map stays a set value, while `std::nullopt` sets
+  // no user metadata.
+  opendal::WriteOptions empty;
+  empty.user_metadata = std::unordered_map<std::string, std::string>{};
+  op.Write("write_empty_metadata", "data", empty);
+  const auto empty_metadata = op.Stat("write_empty_metadata").user_metadata;
+  ASSERT_TRUE(empty_metadata.has_value());
+  EXPECT_TRUE(empty_metadata->empty());
+  EXPECT_EQ(op.Stat("write_default").user_metadata, std::nullopt);
+}
+
+TEST(OptionsTest, WriteOptionsErrorsStartWithErrorKind) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("write_errors", "hello");
+
+  // `memory` supports none of these, so each one fails before the write
+  // reaches storage.
+  const auto info = op.Info();
+  ASSERT_FALSE(info.write_can_append);
+  ASSERT_FALSE(info.write_with_if_match);
+  ASSERT_FALSE(info.write_with_if_none_match);
+  opendal::WriteOptions append;
+  append.append = true;
+  opendal::WriteOptions if_match;
+  if_match.if_match = "\"etag\"";
+  opendal::WriteOptions if_none_match;
+  if_none_match.if_none_match = "\"etag\"";
+  const std::pair<std::string, opendal::WriteOptions> cases[] = {
+      {"append", append},
+      {"if_match", if_match},
+      {"if_none_match", if_none_match},
+  };
+  for (const auto &item : cases) {
+    for (const char *path : {"write_errors", "write_errors_missing"}) {
+      const auto unsupported = ThrowsMessage<std::exception>(
+          AllOf(StartsWith("Unsupported"),
+                HasSubstr("with the arguments " + item.first + ".")));
+      EXPECT_THAT([&] { op.Write(path, "data", item.second); }, unsupported)
+          << item.first << " on " << path;
+      EXPECT_THAT([&] { op.GetWriter(path, item.second); }, unsupported)
+          << item.first << " on " << path;
+    }
+  }
+  EXPECT_EQ(op.Read("write_errors"), "hello");
+  EXPECT_FALSE(op.Exists("write_errors_missing"));
+
+  // A false condition fails the write and leaves the file unchanged. On
+  // `memory`, a writer reports it when it closes.
+  ASSERT_TRUE(info.write_with_if_not_exists);
+  opendal::WriteOptions if_not_exists;
+  if_not_exists.if_not_exists = true;
+  const auto condition_not_match =
+      ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch"));
+  EXPECT_THAT([&] { op.Write("write_errors", "data", if_not_exists); },
+              condition_not_match);
+  auto writer = op.GetWriter("write_errors", if_not_exists);
+  writer.Write("data");
+  EXPECT_THAT([&] { writer.Close(); }, condition_not_match);
+  EXPECT_EQ(op.Read("write_errors"), "hello");
+}
+
+TEST(OptionsTest, WriteOptionsWithoutCapabilityAreIgnored) {
+  // `dashmap` cannot store user metadata, and `fs` stores none of these
+  // headers, so each write succeeds without them.
+  ReaderOptionsTempDir dir;
+  opendal::Operator dashmap("dashmap");
+  opendal::Operator fs("fs", {{"root", dir.path()}});
+  ASSERT_FALSE(dashmap.Info().write_with_user_metadata);
+  const auto info = fs.Info();
+  ASSERT_FALSE(info.write_with_cache_control || info.write_with_content_type ||
+               info.write_with_content_disposition ||
+               info.write_with_content_encoding);
+
+  opendal::WriteOptions user_metadata;
+  user_metadata.user_metadata =
+      std::unordered_map<std::string, std::string>{{"owner", "cpp"}};
+  dashmap.Write("ignored", "data", user_metadata);
+  EXPECT_EQ(dashmap.Read("ignored"), "data");
+  EXPECT_EQ(dashmap.Stat("ignored").user_metadata, std::nullopt);
+
+  opendal::WriteOptions headers;
+  headers.cache_control = "max-age=60";
+  headers.content_type = "text/plain";
+  headers.content_disposition = "inline";
+  headers.content_encoding = "identity";
+  fs.Write("ignored", "data", headers);
+  EXPECT_EQ(fs.Read("ignored"), "data");
+  const auto metadata = fs.Stat("ignored");
+  EXPECT_EQ(metadata.cache_control, std::nullopt);
+  EXPECT_EQ(metadata.content_type, std::nullopt);
+  EXPECT_EQ(metadata.content_disposition, std::nullopt);
+  EXPECT_EQ(metadata.content_encoding, std::nullopt);
+}
+
+TEST(OptionsTest, WriteOptionsAppendAndConditionOnFs) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  ASSERT_TRUE(op.Info().write_can_append);
+
+  // Appending to a missing file creates it.
+  opendal::WriteOptions append;
+  append.append = true;
+  op.Write("append", "hello", append);
+  auto writer = op.GetWriter("append", append);
+  writer.Write(" world");
+  writer.Close();
+  EXPECT_EQ(op.Read("append"), "hello world");
+
+  // Creating a writer does not check the condition; writing or closing it
+  // does.
+  opendal::WriteOptions if_not_exists;
+  if_not_exists.if_not_exists = true;
+  auto existing = op.GetWriter("append", if_not_exists);
+  EXPECT_THAT(
+      [&] {
+        existing.Write("data");
+        existing.Close();
+      },
+      ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
+  EXPECT_EQ(op.Read("append"), "hello world");
 }

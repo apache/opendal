@@ -27,6 +27,8 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 
 #include "utils/rust_converter.hpp"
 
@@ -79,6 +81,18 @@ ffi::options::OptionalTimestamp ToFfiOptionalTimestamp(
   return ffi::options::OptionalTimestamp{
       true, static_cast<std::int64_t>(seconds),
       static_cast<std::uint32_t>(nanoseconds)};
+}
+
+ffi::options::OptionalStringMap ToFfiOptionalStringMap(
+    const std::optional<std::unordered_map<std::string, std::string>> &value) {
+  rust::Vec<ffi::options::HashMapValue> values;
+  if (value.has_value()) {
+    values.reserve(value->size());
+    for (const auto &[key, item] : *value) {
+      values.push_back({rust_string(key), rust_string(item)});
+    }
+  }
+  return ffi::options::OptionalStringMap{value.has_value(), std::move(values)};
 }
 
 ffi::options::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {
@@ -148,6 +162,22 @@ ffi::options::FfiReaderOptions ToFfiOptions(const ReaderOptions &options) {
       ToFfiOptionalUsize(options.chunk),
       ToFfiOptionalUsize(options.gap),
       options.prefetch,
+  };
+}
+
+ffi::options::FfiWriteOptions ToFfiOptions(const WriteOptions &options) {
+  return ffi::options::FfiWriteOptions{
+      options.append,
+      ToFfiOptionalString(options.cache_control),
+      ToFfiOptionalString(options.content_type),
+      ToFfiOptionalString(options.content_disposition),
+      ToFfiOptionalString(options.content_encoding),
+      ToFfiOptionalStringMap(options.user_metadata),
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      options.if_not_exists,
+      options.concurrent,
+      ToFfiOptionalUsize(options.chunk),
   };
 }
 

@@ -45,6 +45,16 @@ pub mod ffi {
         nanoseconds: u32,
     }
 
+    struct HashMapValue {
+        key: String,
+        value: String,
+    }
+
+    struct OptionalStringMap {
+        has_value: bool,
+        value: Vec<HashMapValue>,
+    }
+
     /// A C++ `ReadRange`, whose `kind` is its `ReadRange::Type`.
     struct FfiBytesRange {
         kind: u8,
@@ -84,6 +94,17 @@ fn optional_timestamp(
     } else {
         Ok(None)
     }
+}
+
+fn optional_string_map(
+    v: ffi::OptionalStringMap,
+) -> Option<std::collections::HashMap<String, String>> {
+    v.has_value.then(|| {
+        v.value
+            .into_iter()
+            .map(|entry| (entry.key, entry.value))
+            .collect()
+    })
 }
 
 fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {

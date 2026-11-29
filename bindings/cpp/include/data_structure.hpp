@@ -42,24 +42,6 @@ class Entry {
 };
 
 /**
- * @struct WriteOptions
- * @brief Options for write and writer operations.
- */
-struct WriteOptions {
-  bool append{false};
-  std::optional<std::string> cache_control;
-  std::optional<std::string> content_type;
-  std::optional<std::string> content_disposition;
-  std::optional<std::string> content_encoding;
-  std::optional<std::unordered_map<std::string, std::string>> user_metadata;
-  std::optional<std::string> if_match;
-  std::optional<std::string> if_none_match;
-  bool if_not_exists{false};
-  std::size_t concurrent{0};
-  std::optional<std::size_t> chunk;
-};
-
-/**
  * @struct CopyOptions
  * @brief Options for copy operations.
  */

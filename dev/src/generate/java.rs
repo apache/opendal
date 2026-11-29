@@ -1655,16 +1655,24 @@ mod tests {
                     );
                 }
             }
-            if matches!(class.name, "ReadOptions" | "StatOptions") {
-                for field in [
-                    "overrideContentType",
-                    "overrideCacheControl",
-                    "overrideContentDisposition",
-                ] {
-                    assert_field(
+            for field in [
+                "overrideContentType",
+                "overrideCacheControl",
+                "overrideContentDisposition",
+            ] {
+                match class.name {
+                    "ReadOptions" => assert_field(
                         field,
                         &["<p>This option is only meaningful when used along with presign."],
-                    );
+                    ),
+                    "StatOptions" => assert_field(
+                        field,
+                        &[
+                            "response header override from services that support it",
+                            "including for presigned stat requests.",
+                        ],
+                    ),
+                    _ => {}
                 }
             }
         }

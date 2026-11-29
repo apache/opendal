@@ -20,9 +20,9 @@
 /// Options for stat operations.
 ///
 /// Each condition checks the file being observed, and every condition must
-/// hold for the stat to return metadata. A missing file fails the stat with
-/// `crate::ErrorKind::NotFound` no matter which conditions are set. An
-/// existing file that fails a condition returns
+/// hold for the stat to return metadata. With valid, supported options, stat
+/// returns `crate::ErrorKind::NotFound` for a missing file. An existing
+/// file that fails a condition returns
 /// `crate::ErrorKind::ConditionNotMatch`, and a condition the service does
 /// not advertise through its capability returns
 /// `crate::ErrorKind::Unsupported`; OpenDAL never silently drops a
@@ -100,19 +100,16 @@ pub struct StatOptions {
     /// the operation.
     pub if_unmodified_since: Option<String>,
 
-    /// Specify the content-type header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-type` response header override from services that
+    /// support it, including for presigned stat requests.
     pub override_content_type: Option<String>,
 
-    /// Specify the `cache-control` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `cache-control` response header override from services that
+    /// support it, including for presigned stat requests.
     pub override_cache_control: Option<String>,
 
-    /// Specify the `content-disposition` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-disposition` response header override from services
+    /// that support it, including for presigned stat requests.
     pub override_content_disposition: Option<String>,
 }
 

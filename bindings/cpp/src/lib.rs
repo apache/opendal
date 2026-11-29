@@ -67,21 +67,6 @@ mod ffi {
         value: usize,
     }
 
-    struct FfiWriteOptions {
-        append: bool,
-        cache_control: OptionalString,
-        content_type: OptionalString,
-        content_disposition: OptionalString,
-        content_encoding: OptionalString,
-        has_user_metadata: bool,
-        user_metadata: Vec<HashMapValue>,
-        if_match: OptionalString,
-        if_none_match: OptionalString,
-        if_not_exists: bool,
-        concurrent: usize,
-        chunk: OptionalUsize,
-    }
-
     struct FfiCopyOptions {
         if_not_exists: bool,
         if_match: OptionalString,
@@ -142,6 +127,8 @@ mod ffi {
         type FfiReadOptions = crate::options::ffi::FfiReadOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiReaderOptions = crate::options::ffi::FfiReaderOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiWriteOptions = crate::options::ffi::FfiWriteOptions;
     }
 
     extern "Rust" {
@@ -339,35 +326,6 @@ fn optional_usize(v: ffi::OptionalUsize) -> Option<usize> {
     v.has_value.then_some(v.value)
 }
 
-fn user_metadata(
-    has_value: bool,
-    values: Vec<ffi::HashMapValue>,
-) -> Option<HashMap<String, String>> {
-    has_value.then(|| {
-        values
-            .into_iter()
-            .map(|value| (value.key, value.value))
-            .collect()
-    })
-}
-
-fn write_options(opts: ffi::FfiWriteOptions) -> od::options::WriteOptions {
-    od::options::WriteOptions {
-        append: opts.append,
-        cache_control: optional_string(opts.cache_control),
-        content_type: optional_string(opts.content_type),
-        content_disposition: optional_string(opts.content_disposition),
-        content_encoding: optional_string(opts.content_encoding),
-        user_metadata: user_metadata(opts.has_user_metadata, opts.user_metadata),
-        if_match: optional_string(opts.if_match),
-        if_none_match: optional_string(opts.if_none_match),
-        if_not_exists: opts.if_not_exists,
-        concurrent: opts.concurrent,
-        chunk: optional_usize(opts.chunk),
-        ..Default::default()
-    }
-}
-
 fn copy_options(opts: ffi::FfiCopyOptions) -> od::options::CopyOptions {
     od::options::CopyOptions {
         if_not_exists: opts.if_not_exists,
@@ -402,7 +360,7 @@ impl Operator {
     fn write_options(&self, path: &str, bs: &[u8], opts: ffi::FfiWriteOptions) -> Result<()> {
         Ok(self
             .0
-            .write_options(path, bs.to_vec(), write_options(opts))
+            .write_options(path, bs.to_vec(), opts.into())
             .map(|_| ())?)
     }
 
@@ -514,9 +472,7 @@ impl Operator {
     }
 
     fn writer_options(&self, path: &str, opts: ffi::FfiWriteOptions) -> Result<*mut Writer> {
-        let writer = Box::into_raw(Box::new(Writer(
-            self.0.writer_options(path, write_options(opts))?,
-        )));
+        let writer = Box::into_raw(Box::new(Writer(self.0.writer_options(path, opts.into())?)));
         Ok(writer)
     }
 

@@ -1437,16 +1437,31 @@ impl Service for S3Backend {
         let error_ctx = ErrorContext::new(ServiceOperation("HeadObject"))
             .with_caller_condition(args.is_conditional());
         let checksum = args.checksum() && self.core.capability.read_with_checksum;
+        // S3 can return 200 when If-Match passes and If-Unmodified-Since fails.
+        let if_unmodified_since = args.if_match().and_then(|_| args.if_unmodified_since());
         let resp = self.core.s3_head_object(ctx, path, args).await?;
 
-        let status = resp.status();
-
-        match status {
-            StatusCode::OK => Ok(RpStat::new(parse_into_s3_metadata(
-                path,
-                resp.headers(),
-                checksum,
-            )?)),
+        match resp.status() {
+            StatusCode::OK => {
+                let metadata = parse_into_s3_metadata(path, resp.headers(), checksum)?;
+                if let Some(cutoff) = if_unmodified_since {
+                    let last_modified = metadata.last_modified().ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::Unsupported,
+                            "cannot verify If-Unmodified-Since with If-Match without Last-Modified",
+                        )
+                    })?;
+                    // Last-Modified has whole-second precision, so comparing it to the
+                    // cutoff is equivalent to comparing with the sent HTTP-date.
+                    if last_modified > cutoff {
+                        return Err(Error::new(
+                            ErrorKind::ConditionNotMatch,
+                            "object was modified after If-Unmodified-Since",
+                        ));
+                    }
+                }
+                Ok(RpStat::new(metadata))
+            }
             _ => Err(parse_error(error_ctx, resp)),
         }
     }
@@ -1731,6 +1746,67 @@ mod tests {
     use reqsign_core::ProvideCredential;
 
     use super::*;
+
+    struct StatHeadResponse(Option<&'static str>);
+
+    impl HttpTransport for StatHeadResponse {
+        async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
+            assert_eq!(request.method(), Method::HEAD);
+            let mut response = Response::builder().header(http::header::CONTENT_LENGTH, "0");
+            if let Some(last_modified) = self.0 {
+                response = response.header(http::header::LAST_MODIFIED, last_modified);
+            }
+            Ok(response
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_stat_with_if_match_and_if_unmodified_since() -> Result<()> {
+        const LAST_MODIFIED: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+        let epoch = Timestamp::from_second(0)?;
+        let op = Operator::new(
+            S3Builder::default()
+                .bucket("example")
+                .region("us-east-1")
+                .skip_signature(),
+        )?;
+        let with_response = |last_modified| {
+            let transport = HttpTransporter::new(StatHeadResponse(last_modified));
+            op.clone()
+                .with_context(OperationContext::new().with_http_transport(transport))
+        };
+
+        let only_date = with_response(None)
+            .stat_with("file")
+            .if_unmodified_since(epoch)
+            .await?;
+        assert_eq!(only_date.last_modified(), None);
+
+        for (last_modified, cutoff_millis, expected_error) in [
+            (Some(LAST_MODIFIED), 0, None),
+            (Some(LAST_MODIFIED), 999, None),
+            (Some("invalid date"), 0, Some(ErrorKind::Unexpected)),
+            (Some(LAST_MODIFIED), -1, Some(ErrorKind::ConditionNotMatch)),
+            (None, 0, Some(ErrorKind::Unsupported)),
+        ] {
+            let result = with_response(last_modified)
+                .stat_with("file")
+                .if_match("\"etag\"")
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis)?)
+                .await;
+            assert_eq!(
+                result.as_ref().err().map(Error::kind),
+                expected_error,
+                "cutoff {cutoff_millis} ms and Last-Modified {last_modified:?}"
+            );
+            if let Ok(metadata) = result {
+                assert_eq!(metadata.last_modified(), Some(epoch));
+            }
+        }
+        Ok(())
+    }
 
     struct ReadChecksumTransport {
         requests: Arc<Mutex<Vec<(Method, bool)>>>,

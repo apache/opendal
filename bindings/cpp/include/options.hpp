@@ -791,9 +791,6 @@ struct CopyOptions {
   /// the value to plan copied ranges. An incorrect value can therefore cause
   /// incomplete copy planning or failed requests.
   ///
-  /// A service can ignore this value when its copy operation already reports an
-  /// authoritative copied size.
-  ///
   /// This option does not pin the source object or protect the copy from a
   /// concurrent source change. Set it only when the caller can guarantee that
   /// the value describes the object that the service will copy, for example by

@@ -558,8 +558,7 @@ fn test_copy_options_carry_every_field() {
         chunk: bridge_usize(Some(16)),
     };
 
-    // The options that C++ does not expose keep their core defaults, as on
-    // `main`.
+    // The options that C++ does not expose keep their core defaults.
     let expected = CopyOptions {
         if_not_exists: true,
         if_match: Some("if_match".to_string()),

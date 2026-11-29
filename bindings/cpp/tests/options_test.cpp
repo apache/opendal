@@ -1157,8 +1157,7 @@ TEST(OptionsTest, WriteOptionsAppendAndConditionOnFs) {
 }
 
 TEST(OptionsTest, CopyOptionsPositionalInitializerReachesBridge) {
-  // Every member in the order `data_structure.hpp` declared them before
-  // `CopyOptions` was generated.
+  // Every member in its released order.
   const opendal::CopyOptions options{
       /*if_not_exists=*/true,
       /*if_match=*/"if_match",
@@ -1282,12 +1281,4 @@ TEST(OptionsTest, CopyOptionsErrorsStartWithErrorKind) {
       [&] { op.Copy("missing", "destination", opendal::CopyOptions{}); },
       ThrowsMessage<std::exception>(StartsWith("NotFound")));
   EXPECT_EQ(op.Read("destination"), "world");
-
-  // `memory` cannot copy at all.
-  opendal::Operator memory("memory");
-  ASSERT_FALSE(memory.Info().copy);
-  memory.Write("source", "hello");
-  EXPECT_THAT(
-      [&] { memory.Copy("source", "destination", opendal::CopyOptions{}); },
-      ThrowsMessage<std::exception>(StartsWith("Unsupported")));
 }

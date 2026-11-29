@@ -835,7 +835,8 @@ const OPTIONS: &[OptionsSpec] = {
             ],
             cpp_doc: &[],
             cpp_member_docs: &[],
-            // C++ has no copier, and `Operator::Copy` returns no metadata.
+            // C++ has no copier, and `Operator::Copy` returns no metadata. A service
+            // that reports the copied size skips the hint only for that metadata.
             cpp_rewrites: &[
                 (
                     "It can use the value to plan copied ranges and to construct the returned \
@@ -843,6 +844,11 @@ const OPTIONS: &[OptionsSpec] = {
                      failed requests, or incorrect result metadata.",
                     "It can use the value to plan copied ranges. An incorrect value can \
                      therefore cause incomplete copy planning or failed requests.",
+                ),
+                (
+                    "A service can ignore this value when its copy operation already reports an \
+                     authoritative copied size.",
+                    "",
                 ),
                 (
                     "Sets concurrent copy operations for this copier.",
@@ -1024,8 +1030,9 @@ fn option_member(
 ///   and ``[`crate::layers::SimulateLayer`]`` keep only their code span, and
 ///   `[the specification][crate::docs::specs::checksum]` reads
 ///   `the specification`.
-/// - Code spans that name a core capability or error kind use their C++
-///   spelling (see `cpp_code_span`); other code spans stay as written.
+/// - Code spans that name a core capability, an error kind, or a `Self::`
+///   member use their C++ spelling (see `cpp_code_span`); other code spans
+///   stay as written.
 /// - Outside code spans, `\` becomes `\\` and `@` becomes `\@`, so Doxygen
 ///   shows them instead of reading a command. Code spans stay verbatim.
 /// - A paragraph that ends with a backslash gets an empty HTML comment,
@@ -1205,8 +1212,8 @@ fn strip_crate_reference_links(line: &str) -> String {
     out
 }
 
-/// The C++ spelling of a code span that names a core capability or error
-/// kind, or `None` to keep the code span as written.
+/// The C++ spelling of a code span that names a core capability, an error
+/// kind, or a `Self::` member, or `None` to keep the code span as written.
 ///
 /// - A core capability such as `Capability::list_with_start_after` reads
 ///   `opendal::Capability::list_with_start_after`, the member of the
@@ -1280,7 +1287,8 @@ fn doxygen_text(text: &str) -> String {
 /// change the public C++ member type, or if a spec's `cpp_doc` does not name
 /// one of its fields, because the doc would then list stale members. It also
 /// fails if a C++ member doc documents no listed field, if a `BytesRange`
-/// field has no C++ doc, or if a C++ rewrite matches no core doc text.
+/// field has no C++ doc, if a C++ rewrite matches no core doc text, or if a
+/// doc names `Self::x` for a field `x` that C++ does not expose.
 fn options_models(
     parsed: &[core_options::OptionsStruct],
     specs: &[OptionsSpec],
@@ -1350,6 +1358,17 @@ fn options_models(
             );
         }
         let member_docs: Vec<&[String]> = member_docs.iter().map(Vec::as_slice).collect();
+        for line in core_doc.iter().chain(member_docs.iter().copied().flatten()) {
+            for reference in line.split("`Self::").skip(1) {
+                let member = reference.split('`').next().unwrap_or_default();
+                if !spec.fields.iter().any(|(name, _)| *name == member) {
+                    bail!(
+                        "`{}` docs name `Self::{member}`, which C++ does not expose",
+                        spec.name
+                    );
+                }
+            }
+        }
         if !spec.cpp_doc.is_empty() {
             let cpp_doc = spec.cpp_doc.join(" ");
             if let Some((name, _)) = spec
@@ -2003,6 +2022,11 @@ single byte range, so `gap` has no effect.",
             "CopyOptions",
             "It can use the value to plan copied ranges and to construct the returned metadata. An incorrect value can therefore cause incomplete copy planning, failed requests, or incorrect result metadata.",
             "It can use the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests.",
+        ),
+        (
+            "CopyOptions",
+            "A service can ignore this value when its copy operation already reports an authoritative copied size.",
+            "",
         ),
         (
             "CopyOptions",
@@ -2863,6 +2887,12 @@ single byte range, so `gap` has no effect.",
                 .to_string(),
             "OPTIONS member `CopyOptions::source_version` is missing from core"
         );
+        // In C++, `Self::source_version` names a member that this spec does
+        // not expose.
+        assert_eq!(
+            error("CopyOptions", &[("source_content_length_hint", OptionU64)]),
+            "`CopyOptions` docs name `Self::source_version`, which C++ does not expose"
+        );
         assert_eq!(
             error("WriteOptions", &[("expires", OptionDuration)]),
             "the C++ bridge cannot carry `WriteOptions::expires` of kind OptionDuration yet"
@@ -3054,6 +3084,11 @@ single byte range, so `gap` has no effect.",
                 "source_content_length_hint",
                 "construct the returned metadata",
                 "build the returned metadata",
+            ),
+            (
+                "source_content_length_hint",
+                "an authoritative copied size",
+                "an exact copied size",
             ),
             ("concurrent", "for this copier", "for the copier"),
         ];

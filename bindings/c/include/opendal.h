@@ -3411,6 +3411,10 @@ struct opendal_error *opendal_operator_copy(const struct opendal_operator *op,
  * It is **safe** under the cases below
  * * The memory pointed to by `src` and `dest` must contain a valid nul terminator at the end of
  *   the string.
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
+ *   store the caller's pointer, not a copy.
  *
  * # Panic
  *
@@ -3425,6 +3429,13 @@ struct opendal_error *opendal_operator_copy_with(const struct opendal_operator *
  * \brief Blocking copy the object from `src` to `dest` with options and optional cancellation.
  *
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
+ *   store the caller's pointer, not a copy.
  */
 struct opendal_error *opendal_operator_copy_with_cancel(const struct opendal_operator *op,
                                                         const char *src,
@@ -3489,6 +3500,13 @@ struct opendal_error *opendal_operator_copier(const struct opendal_operator *op,
  * @see opendal_operator_copier
  * @see opendal_copy_options
  * @return NULL if the operation succeeds, or an `opendal_error *` on failure.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
+ *   store the caller's pointer, not a copy.
  */
 struct opendal_error *opendal_operator_copier_with(const struct opendal_operator *op,
                                                    const char *src,
@@ -3502,6 +3520,13 @@ struct opendal_error *opendal_operator_copier_with(const struct opendal_operator
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
  * On cancellation or failure, writes NULL to `*copier` and returns an `opendal_error *`
  * (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
+ *   store the caller's pointer, not a copy.
  */
 struct opendal_error *opendal_operator_copier_with_cancel(const struct opendal_operator *op,
                                                           const char *src,

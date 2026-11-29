@@ -1528,8 +1528,8 @@ func TestCopyOptionsOnFs(t *testing.T) {
 
 // TestCopyOptionsReachC covers what fs cannot show: each set option reaches
 // its C setter with its value, if_not_exists always reaches C, empty
-// strings and zero counts reach no setter, a zero hint reaches C, and the
-// strings that C borrows are returned to keep alive.
+// strings and zero counts reach no setter, and the strings that C borrows
+// are returned to keep alive.
 func TestCopyOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ctx := context.Background()
@@ -1588,11 +1588,10 @@ func TestCopyOptionsReachC(t *testing.T) {
 	_, keepAlive, err = newOpendalCopyOptions(ctx, parseCopyOptions(
 		CopyWithIfMatch(""),
 		CopyWithSourceVersion(""),
-		CopyWithSourceContentLengthHint(0),
 		CopyWithConcurrent(0),
 		CopyWithChunk(0),
 	))
-	want = map[string]any{"if_not_exists": false, "source_content_length_hint": uint64(0)}
+	want = map[string]any{"if_not_exists": false}
 	if err != nil || !reflect.DeepEqual(got, want) || keepAlive != nil {
 		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
 	}

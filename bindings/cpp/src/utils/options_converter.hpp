@@ -30,5 +30,6 @@ namespace opendal::utils {
 ffi::options::FfiListOptions ToFfiOptions(const ListOptions &options);
 ffi::options::FfiStatOptions ToFfiOptions(const StatOptions &options);
 ffi::options::FfiDeleteOptions ToFfiOptions(const DeleteOptions &options);
+ffi::options::FfiReadOptions ToFfiOptions(const ReadOptions &options);
 
 }  // namespace opendal::utils

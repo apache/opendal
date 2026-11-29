@@ -24,10 +24,42 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
 namespace opendal {
+
+/**
+ * @struct ReadRange
+ * @brief Byte range used by read operations.
+ */
+struct ReadRange {
+  enum class Type : std::uint8_t {
+    FULL = 0,
+    OFFSET = 1,
+    RANGE = 2,
+    SUFFIX = 3,
+  };
+
+  Type type{Type::FULL};
+  std::uint64_t start{0};
+  std::uint64_t end{0};
+
+  static ReadRange Full() { return {}; }
+
+  static ReadRange Offset(std::uint64_t offset) {
+    return {Type::OFFSET, offset, 0};
+  }
+
+  static ReadRange Range(std::uint64_t start, std::uint64_t end) {
+    return {Type::RANGE, start, end};
+  }
+
+  static ReadRange Suffix(std::uint64_t size) {
+    return {Type::SUFFIX, 0, size};
+  }
+};
 
 /**
  * @struct ListOptions
@@ -190,6 +222,126 @@ struct DeleteOptions {
   /// With `true`, the operation returns `Unsupported` when the service does not
   /// advertise `opendal::Capability::delete_with_recursive`.
   bool recursive{false};
+};
+
+/**
+ * @struct ReadOptions
+ * @brief Options for read operations.
+ */
+/// Each condition checks the file being read, and every condition must hold for
+/// the read to proceed. Once the option and capability checks pass, a read that
+/// reaches storage fails with `NotFound` for a missing file, no matter which
+/// conditions are set. An existing file that fails a condition returns
+/// `ConditionNotMatch`, and a condition the service does not advertise through
+/// its capability returns `Unsupported`; OpenDAL never silently drops a
+/// condition. A read with an empty range, such as `ReadRange::Range(0, 0)`,
+/// validates the read options and capabilities, then returns an empty buffer
+/// without accessing storage or evaluating conditions against the file.
+///
+/// See the conditional operation specification for the complete cross-operation
+/// contract.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `NotFound`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct ReadOptions {
+  /// Read only this byte range of the file. For a file of `n` bytes:
+  ///
+  /// - `ReadRange::Full()`, the default, reads bytes `[0, n)`.
+  /// - `ReadRange::Offset(1024)` reads bytes `[1024, n)`.
+  /// - `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.
+  /// - `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.
+  ///
+  /// A `ReadRange::Range` whose `end` is past the end of the file fails the
+  /// read.
+  ReadRange range;
+  /// Read the given version of the file instead of the current one.
+  ///
+  /// This selects which stored version the read returns; it is not a condition
+  /// on the file. A version that does not exist returns `NotFound`.
+  ///
+  /// Check `opendal::Capability::read_with_version` before using this option.
+  std::optional<std::string> version;
+  /// Read only when the file has this exact ETag.
+  ///
+  /// The condition succeeds when the file exists and its ETag equals this
+  /// value. A file with a different ETag returns `ConditionNotMatch`; a missing
+  /// file returns `NotFound`. Only concrete ETag values are portable; a
+  /// wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_match`.
+  std::optional<std::string> if_match;
+  /// Read only when the file does not have this ETag.
+  ///
+  /// With a concrete ETag value, the condition succeeds when the file exists
+  /// with a different ETag. A file whose ETag equals this value returns
+  /// `ConditionNotMatch`; a missing file returns `NotFound`. Only concrete ETag
+  /// values are portable; a wildcard such as `"*"` has no portable meaning
+  /// here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_none_match`.
+  std::optional<std::string> if_none_match;
+  /// Read only when the file was modified after this timestamp.
+  ///
+  /// The condition succeeds when the file exists and was modified after this
+  /// time. A file not modified since this time returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_modified_since`.
+  std::optional<std::chrono::system_clock::time_point> if_modified_since;
+  /// Read only when the file was not modified after this timestamp.
+  ///
+  /// The condition succeeds when the file exists and was not modified after
+  /// this time. A file modified after this time returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_unmodified_since`.
+  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
+  /// Known content length of the object.
+  ///
+  /// This is an execution hint that allows OpenDAL to avoid extra metadata
+  /// requests while planning reads. It must not be used as an object identity
+  /// or consistency condition.
+  std::optional<std::uint64_t> content_length_hint;
+  /// Set `concurrent` for the operation.
+  ///
+  /// OpenDAL reads a file without concurrency by default. This is not efficient
+  /// for cases when users read large chunks of data. By setting `concurrent`
+  /// together with `chunk`, opendal will read files concurrently on supported
+  /// storage services.
+  ///
+  /// By setting `concurrent`, opendal will fetch chunks concurrently with the
+  /// given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+  std::size_t concurrent{0};
+  /// Set `chunk` for the operation.
+  ///
+  /// By default, OpenDAL reads the range with a single request instead of in
+  /// chunks. Users can set chunk based on their own needs. `0` has the same
+  /// behavior as `std::nullopt`.
+  ///
+  /// A read with a positive `chunk` and an open-ended or nonempty suffix range
+  /// first stats the file to learn its length, unless `content_length_hint` is
+  /// set. That stat carries the read's version and conditions, so each of them
+  /// also needs its stat capability, such as
+  /// `opendal::Capability::stat_with_if_modified_since` for
+  /// `if_modified_since`; otherwise the read returns `Unsupported`.
+  std::optional<std::size_t> chunk;
+  /// Each call to `opendal::Operator::Read` reads a single byte range, so `gap`
+  /// has no effect.
+  std::optional<std::size_t> gap;
+  /// Request a `content-type` response header override from services that
+  /// support it.
+  std::optional<std::string> override_content_type;
+  /// Request a `cache-control` response header override from services that
+  /// support it.
+  std::optional<std::string> override_cache_control;
+  /// Request a `content-disposition` response header override from services
+  /// that support it.
+  std::optional<std::string> override_content_disposition;
 };
 
 }  // namespace opendal

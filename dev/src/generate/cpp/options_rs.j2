@@ -34,10 +34,22 @@ pub mod ffi {
         value: usize,
     }
 
+    struct OptionalU64 {
+        has_value: bool,
+        value: u64,
+    }
+
     struct OptionalTimestamp {
         has_value: bool,
         seconds: i64,
         nanoseconds: u32,
+    }
+
+    /// A C++ `ReadRange`, whose `kind` is its `ReadRange::Type`.
+    struct FfiBytesRange {
+        kind: u8,
+        start: u64,
+        end: u64,
     }
 {%- for s in options %}
 
@@ -57,6 +69,10 @@ fn optional_usize(v: ffi::OptionalUsize) -> Option<usize> {
     v.has_value.then_some(v.value)
 }
 
+fn optional_u64(v: ffi::OptionalU64) -> Option<u64> {
+    v.has_value.then_some(v.value)
+}
+
 fn optional_timestamp(
     v: ffi::OptionalTimestamp,
 ) -> opendal::Result<Option<opendal::raw::Timestamp>> {
@@ -67,6 +83,15 @@ fn optional_timestamp(
         )?))
     } else {
         Ok(None)
+    }
+}
+
+fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {
+    match v.kind {
+        1 => opendal::BytesRange::new(v.start, None),
+        2 => opendal::BytesRange::new(v.start, Some(v.end.saturating_sub(v.start))),
+        3 => opendal::BytesRange::suffix(v.end),
+        _ => opendal::BytesRange::default(),
     }
 }
 {%- for s in options %}

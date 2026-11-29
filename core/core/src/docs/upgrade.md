@@ -18,6 +18,9 @@ that service with its own endpoint, credentials, and root. Verify that the
 paths resolve to the intended data and that the service supports the
 operations your application needs before switching.
 
+Python applications that compare `Scheme` members to integers or store their
+integer values need to migrate before upgrading. See the [Python upgrade guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#native-alluxio-service-removal).
+
 ## Deprecation of `FoyerLayer`
 
 `FoyerLayer` (`layers-foyer`) is deprecated in favor of `CacheLayer` (`layers-cache`) backed by `services::Foyer` (`services-foyer`):

@@ -252,8 +252,9 @@ struct ReadOptions {
   /// - `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.
   /// - `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.
   ///
-  /// A `ReadRange::Range` whose `end` is not after `start` reads nothing, and
-  /// one whose `end` is past the end of the file fails the read.
+  /// A `ReadRange::Range` whose `end` is not after `start` reads nothing.
+  /// Otherwise, a `ReadRange::Range` whose `end` is past the end of the file
+  /// fails the read.
   ReadRange range;
   /// Read the given version of the file instead of the current one.
   ///

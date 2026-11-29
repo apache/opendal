@@ -436,9 +436,12 @@ TEST(OptionsTest, ReadOptionsRangesReadOnMemory) {
       {opendal::ReadRange::Suffix(2), "89"},
       // A suffix reads at most the whole file.
       {opendal::ReadRange::Suffix(1024), "0123456789"},
-      // An `end` that is not after `start` reads nothing, as on `main`.
+      // An `end` that is not after `start` reads nothing, as on `main`, even
+      // past the end of the file.
       {opendal::ReadRange::Range(5, 5), ""},
       {opendal::ReadRange::Range(5, 3), ""},
+      {opendal::ReadRange::Range(11, 11), ""},
+      {opendal::ReadRange::Range(12, 11), ""},
   };
   for (const auto &item : cases) {
     opendal::ReadOptions options;
@@ -448,12 +451,17 @@ TEST(OptionsTest, ReadOptionsRangesReadOnMemory) {
         << item.first.end;
   }
 
-  // A range that ends past the end of the file fails.
+  // Otherwise, a range that ends past the end of the file fails.
   opendal::ReadOptions past_end;
   past_end.range = opendal::ReadRange::Range(0, 10);
   EXPECT_EQ(op.Read("read_ranges", past_end), "0123456789");
-  past_end.range = opendal::ReadRange::Range(0, 11);
-  EXPECT_THROW(op.Read("read_ranges", past_end), std::exception);
+  for (const auto &range :
+       {opendal::ReadRange::Range(0, 11), opendal::ReadRange::Range(2, 11),
+        opendal::ReadRange::Range(10, 11)}) {
+    past_end.range = range;
+    EXPECT_THROW(op.Read("read_ranges", past_end), std::exception)
+        << range.start << " " << range.end;
+  }
 }
 
 TEST(OptionsTest, ReadOptionsSucceedOnMemory) {

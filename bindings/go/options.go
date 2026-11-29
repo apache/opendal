@@ -160,9 +160,9 @@ var ffiListOptionsFree = newDirectFFI[func(opts *opendalListOptions)]("opendal_l
 // WithStatFn is a functional option for stat operations.
 //
 // Each condition checks the file being observed, and every condition must
-// hold for the stat to return metadata. A missing file fails the stat with
-// an `*Error` whose `Code()` is `CodeNotFound` no matter which conditions are set. An
-// existing file that fails a condition returns
+// hold for the stat to return metadata. With valid, supported options, stat
+// returns an `*Error` whose `Code()` is `CodeNotFound` for a missing file. An existing
+// file that fails a condition returns
 // an `*Error` whose `Code()` is `CodeConditionNotMatch`, and a condition the service does
 // not advertise through its capability returns
 // an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never silently drops a
@@ -275,9 +275,8 @@ func StatWithIfUnmodifiedSince(t time.Time) WithStatFn {
 
 // StatWithOverrideContentType sets the override_content_type option.
 //
-// Specify the content-type header that should be sent back by the operation.
-//
-// This option is only meaningful when used along with presign.
+// Request a `content-type` response header override from services that
+// support it, including for presigned stat requests.
 //
 // An empty string leaves it unset.
 func StatWithOverrideContentType(contentType string) WithStatFn {
@@ -288,9 +287,8 @@ func StatWithOverrideContentType(contentType string) WithStatFn {
 
 // StatWithOverrideCacheControl sets the override_cache_control option.
 //
-// Specify the `cache-control` header that should be sent back by the operation.
-//
-// This option is only meaningful when used along with presign.
+// Request a `cache-control` response header override from services that
+// support it, including for presigned stat requests.
 //
 // An empty string leaves it unset.
 func StatWithOverrideCacheControl(cacheControl string) WithStatFn {
@@ -301,9 +299,8 @@ func StatWithOverrideCacheControl(cacheControl string) WithStatFn {
 
 // StatWithOverrideContentDisposition sets the override_content_disposition option.
 //
-// Specify the `content-disposition` header that should be sent back by the operation.
-//
-// This option is only meaningful when used along with presign.
+// Request a `content-disposition` response header override from services
+// that support it, including for presigned stat requests.
 //
 // An empty string leaves it unset.
 func StatWithOverrideContentDisposition(contentDisposition string) WithStatFn {

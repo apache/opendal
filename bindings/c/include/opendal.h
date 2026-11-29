@@ -624,9 +624,9 @@ typedef struct opendal_delete_options {
  * \brief Options for stat operations.
  *
  * Each condition checks the file being observed, and every condition must
- * hold for the stat to return metadata. A missing file fails the stat with
- * `OPENDAL_NOT_FOUND` no matter which conditions are set. An
- * existing file that fails a condition returns
+ * hold for the stat to return metadata. With valid, supported options, stat
+ * returns `OPENDAL_NOT_FOUND` for a missing file. An existing
+ * file that fails a condition returns
  * `OPENDAL_CONDITION_NOT_MATCH`, and a condition the service does
  * not advertise through its capability returns
  * `OPENDAL_UNSUPPORTED`; OpenDAL never silently drops a
@@ -744,9 +744,8 @@ typedef struct opendal_stat_options {
    */
   int64_t if_unmodified_since;
   /**
-   * Specify the content-type header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+   * Request a `content-type` response header override from services that
+   * support it, including for presigned stat requests.
    *
    * NULL means unset. `opendal_stat_options_set_override_content_type()` stores this
    * pointer without copying the string, and `opendal_stat_options_free()` does not
@@ -755,9 +754,8 @@ typedef struct opendal_stat_options {
    */
   const char *override_content_type;
   /**
-   * Specify the `cache-control` header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+   * Request a `cache-control` response header override from services that
+   * support it, including for presigned stat requests.
    *
    * NULL means unset. `opendal_stat_options_set_override_cache_control()` stores
    * this pointer without copying the string, and `opendal_stat_options_free()` does
@@ -766,9 +764,8 @@ typedef struct opendal_stat_options {
    */
   const char *override_cache_control;
   /**
-   * Specify the `content-disposition` header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+   * Request a `content-disposition` response header override from services
+   * that support it, including for presigned stat requests.
    *
    * NULL means unset. `opendal_stat_options_set_override_content_disposition()`
    * stores this pointer without copying the string, and
@@ -3231,9 +3228,8 @@ void opendal_stat_options_set_if_unmodified_since(struct opendal_stat_options *o
 /**
  * \brief Set `override_content_type`.
  *
- * Specify the content-type header that should be sent back by the operation.
- *
- * This option is only meaningful when used along with presign.
+ * Request a `content-type` response header override from services that
+ * support it, including for presigned stat requests.
  *
  * The setter stores `override_content_type` without copying it, so the string must
  * stay valid until the operation that uses `opts` returns.
@@ -3247,9 +3243,8 @@ void opendal_stat_options_set_override_content_type(struct opendal_stat_options 
 /**
  * \brief Set `override_cache_control`.
  *
- * Specify the `cache-control` header that should be sent back by the operation.
- *
- * This option is only meaningful when used along with presign.
+ * Request a `cache-control` response header override from services that
+ * support it, including for presigned stat requests.
  *
  * The setter stores `override_cache_control` without copying it, so the string
  * must stay valid until the operation that uses `opts` returns.
@@ -3263,9 +3258,8 @@ void opendal_stat_options_set_override_cache_control(struct opendal_stat_options
 /**
  * \brief Set `override_content_disposition`.
  *
- * Specify the `content-disposition` header that should be sent back by the operation.
- *
- * This option is only meaningful when used along with presign.
+ * Request a `content-disposition` response header override from services
+ * that support it, including for presigned stat requests.
  *
  * The setter stores `override_content_disposition` without copying it, so the
  * string must stay valid until the operation that uses `opts` returns.

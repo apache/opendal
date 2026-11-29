@@ -122,7 +122,28 @@ class StatOptions:
 
 @final
 class WriteOptions:
-    """Options for `write` operations."""
+    """
+    Options for write operations.
+
+    Each condition checks the file currently stored at the write path, and
+    the service evaluates it atomically with the write's visible commit:
+
+    - A false condition fails the write with
+    `opendal.exceptions.ConditionNotMatch` and leaves the previously
+    visible file unchanged. In a write mode, `open()` does not access storage,
+    so depending on the service, a check against the stored file fails
+    while writing to the file or when closing it.
+    - A condition the service does not advertise through its capability fails
+    the write with `opendal.exceptions.Unsupported`; OpenDAL never
+    silently drops a condition. A service that cannot preserve a
+    combination of conditions also raises `opendal.exceptions.Unsupported`.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`, or as `OSError` from the `write()` or
+    `flush()` of a file from `open()`.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
 def _reconstruct_async_operator(scheme: str, map: dict[str, str]) -> AsyncOperator:
     """

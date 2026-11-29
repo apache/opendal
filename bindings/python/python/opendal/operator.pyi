@@ -607,7 +607,9 @@ class AsyncOperator:
             The byte offset to start reading from. Defaults to the start of
             the file.
         prefetch : int, optional
-            The number of completed chunks to buffer during concurrent reads.
+            The number of completed chunks that stop counting against
+            `concurrent` while they wait to be consumed, in a read with `chunk`
+            and a `concurrent` above one.
         size : int, optional
             The number of bytes to read from `offset`. Defaults to the rest of
             the file.
@@ -1225,7 +1227,9 @@ class Operator:
             The byte offset to start reading from. Defaults to the start of
             the file.
         prefetch : int, optional
-            The number of completed chunks to buffer during concurrent reads.
+            The number of completed chunks that stop counting against
+            `concurrent` while they wait to be consumed, in a read with `chunk`
+            and a `concurrent` above one.
         size : int, optional
             The number of bytes to read from `offset`. Defaults to the rest of
             the file.

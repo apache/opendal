@@ -360,12 +360,18 @@ pub struct ReadOptions {
     /// raise `opendal.exceptions.RangeNotSatisfied`, depending on the service
     /// and on `chunk`.
     pub offset: Option<u64>,
-    /// The number of completed chunks that a read with `chunk` and a
-    /// `concurrent` above one can buffer in memory before they are consumed.
+    /// The number of completed chunks that stop counting against `concurrent`
+    /// while they wait to be consumed, in a read with `chunk` and a `concurrent`
+    /// above one.
     ///
-    /// The default, `0`, buffers none, so the read keeps at most `concurrent`
-    /// chunks in flight or waiting. A higher value allows more aggressive
-    /// prefetching at the cost of memory.
+    /// Such a read keeps at most `concurrent` chunks in flight or waiting,
+    /// counting chunks that have completed but have not been consumed. With the
+    /// default, `0`, completed chunks still wait in memory until they are
+    /// consumed, but they keep their slots, so once `concurrent` chunks are in
+    /// flight or waiting, a new request starts only after one is consumed. A
+    /// positive `prefetch` lets up to that many waiting chunks free their slots,
+    /// so up to `concurrent` plus `prefetch` chunks can be in flight or waiting,
+    /// at the cost of memory.
     ///
     /// A positive `prefetch` cannot be combined with `content_type`,
     /// `cache_control`, or `content_disposition` in `read()`. Combining them

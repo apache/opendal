@@ -870,12 +870,18 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             (
                 "prefetch",
                 &[
-                    "The number of completed chunks that a read with `chunk` and a",
-                    "`concurrent` above one can buffer in memory before they are consumed.",
+                    "The number of completed chunks that stop counting against `concurrent`",
+                    "while they wait to be consumed, in a read with `chunk` and a `concurrent`",
+                    "above one.",
                     "",
-                    "The default, `0`, buffers none, so the read keeps at most `concurrent`",
-                    "chunks in flight or waiting. A higher value allows more aggressive",
-                    "prefetching at the cost of memory.",
+                    "Such a read keeps at most `concurrent` chunks in flight or waiting,",
+                    "counting chunks that have completed but have not been consumed. With the",
+                    "default, `0`, completed chunks still wait in memory until they are",
+                    "consumed, but they keep their slots, so once `concurrent` chunks are in",
+                    "flight or waiting, a new request starts only after one is consumed. A",
+                    "positive `prefetch` lets up to that many waiting chunks free their slots,",
+                    "so up to `concurrent` plus `prefetch` chunks can be in flight or waiting,",
+                    "at the cost of memory.",
                     "",
                     "A positive `prefetch` cannot be combined with `content_type`,",
                     "`cache_control`, or `content_disposition` in `read()`. Combining them",
@@ -1683,12 +1689,18 @@ mod tests {
         ),
         (
             "prefetch",
-            "The number of completed chunks that a read with `chunk` and a\n\
-             `concurrent` above one can buffer in memory before they are consumed.\n\
+            "The number of completed chunks that stop counting against `concurrent`\n\
+             while they wait to be consumed, in a read with `chunk` and a `concurrent`\n\
+             above one.\n\
              \n\
-             The default, `0`, buffers none, so the read keeps at most `concurrent`\n\
-             chunks in flight or waiting. A higher value allows more aggressive\n\
-             prefetching at the cost of memory.\n\
+             Such a read keeps at most `concurrent` chunks in flight or waiting,\n\
+             counting chunks that have completed but have not been consumed. With the\n\
+             default, `0`, completed chunks still wait in memory until they are\n\
+             consumed, but they keep their slots, so once `concurrent` chunks are in\n\
+             flight or waiting, a new request starts only after one is consumed. A\n\
+             positive `prefetch` lets up to that many waiting chunks free their slots,\n\
+             so up to `concurrent` plus `prefetch` chunks can be in flight or waiting,\n\
+             at the cost of memory.\n\
              \n\
              A positive `prefetch` cannot be combined with `content_type`,\n\
              `cache_control`, or `content_disposition` in `read()`. Combining them\n\
@@ -4175,6 +4187,21 @@ print(json.dumps(docs))
         assert!(prefetch.contains("raises `ValueError`"), "{prefetch}");
 
         assert!(doc("gap").ends_with("so `gap` has no effect."));
+        // Both `read` docstrings describe `prefetch` with the first sentence
+        // of its option doc.
+        let comments: String = operator
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("///"))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let summary = prefetch.split_once(". ").unwrap().0;
+        assert_eq!(
+            comments.matches(&format!("{summary}.")).count(),
+            2,
+            "Operator.read and AsyncOperator.read: {summary}"
+        );
+
         // `open` names the same deferred errors as `OpenKwargs`.
         let seek = "read methods, or from `seek()` when seeking from the end needs the";
         assert_eq!(

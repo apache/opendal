@@ -86,7 +86,7 @@ func (op *Operator) read(ctx context.Context, path string, opts ...WithReadFn) (
 	}
 
 	var cOpts *opendalReadOptions
-	var keepAlive readOptionsKeepAlive
+	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseReadOptions(opts...)
 		cOpts, keepAlive, err = newOpendalReadOptions(op.ctx, o)
@@ -100,225 +100,6 @@ func (op *Operator) read(ctx context.Context, path string, opts ...WithReadFn) (
 	})
 	runtime.KeepAlive(keepAlive)
 	return bytes, err
-}
-
-// WithReadFn is a functional option for read operations.
-type WithReadFn func(*readOptions)
-
-// ReadWithRange sets the byte range to read, starting at offset and reading
-// length bytes. To read a file with size n, offset must be in [0, n) and the
-// effective range is [offset, offset+length).
-func ReadWithRange(offset, length uint64) WithReadFn {
-	return func(o *readOptions) {
-		o.hasRange = true
-		o.hasRangeLength = true
-		o.rangeOffset = offset
-		o.rangeLength = length
-	}
-}
-
-// ReadWithRangeFrom sets the byte range to start at offset and read until the
-// end of the file, i.e. the range [offset, n) for a file of size n.
-func ReadWithRangeFrom(offset uint64) WithReadFn {
-	return func(o *readOptions) {
-		o.hasRange = true
-		o.hasRangeLength = false
-		o.rangeOffset = offset
-		o.rangeLength = 0
-	}
-}
-
-// ReadWithVersion sets the version of the object to read.
-func ReadWithVersion(version string) WithReadFn {
-	return func(o *readOptions) {
-		o.version = version
-	}
-}
-
-// ReadWithIfMatch sets the If-Match condition for the read operation.
-func ReadWithIfMatch(ifMatch string) WithReadFn {
-	return func(o *readOptions) {
-		o.ifMatch = ifMatch
-	}
-}
-
-// ReadWithIfNoneMatch sets the If-None-Match condition for the read operation.
-func ReadWithIfNoneMatch(ifNoneMatch string) WithReadFn {
-	return func(o *readOptions) {
-		o.ifNoneMatch = ifNoneMatch
-	}
-}
-
-// ReadWithIfModifiedSince sets the If-Modified-Since condition for the read operation.
-func ReadWithIfModifiedSince(t time.Time) WithReadFn {
-	return func(o *readOptions) {
-		millis := t.UnixMilli()
-		o.ifModifiedSince = &millis
-	}
-}
-
-// ReadWithIfUnmodifiedSince sets the If-Unmodified-Since condition for the read operation.
-func ReadWithIfUnmodifiedSince(t time.Time) WithReadFn {
-	return func(o *readOptions) {
-		millis := t.UnixMilli()
-		o.ifUnmodifiedSince = &millis
-	}
-}
-
-// ReadWithConcurrent sets the number of concurrent read tasks.
-func ReadWithConcurrent(concurrent uint) WithReadFn {
-	return func(o *readOptions) {
-		o.concurrent = concurrent
-	}
-}
-
-// ReadWithChunk sets the chunk size for each read request.
-func ReadWithChunk(chunk uint) WithReadFn {
-	return func(o *readOptions) {
-		o.chunk = chunk
-	}
-}
-
-// ReadWithGap sets the gap size for merging nearby range reads.
-func ReadWithGap(gap uint) WithReadFn {
-	return func(o *readOptions) {
-		o.gap = gap
-	}
-}
-
-// ReadWithContentLengthHint sets the known content length of the object.
-//
-// This is an execution hint that allows OpenDAL to avoid extra metadata
-// requests while planning reads. It must not be used as an object identity
-// or consistency condition.
-func ReadWithContentLengthHint(length uint64) WithReadFn {
-	return func(o *readOptions) {
-		o.contentLengthHint = &length
-	}
-}
-
-// ReadWithOverrideContentType sets the Content-Type to send back (presign only).
-func ReadWithOverrideContentType(contentType string) WithReadFn {
-	return func(o *readOptions) {
-		o.overrideContentType = contentType
-	}
-}
-
-// ReadWithOverrideCacheControl sets the Cache-Control to send back (presign only).
-func ReadWithOverrideCacheControl(cacheControl string) WithReadFn {
-	return func(o *readOptions) {
-		o.overrideCacheControl = cacheControl
-	}
-}
-
-// ReadWithOverrideContentDisposition sets the Content-Disposition to send back (presign only).
-func ReadWithOverrideContentDisposition(contentDisposition string) WithReadFn {
-	return func(o *readOptions) {
-		o.overrideContentDisposition = contentDisposition
-	}
-}
-
-type readOptions struct {
-	hasRange                   bool
-	hasRangeLength             bool
-	rangeOffset                uint64
-	rangeLength                uint64
-	version                    string
-	ifMatch                    string
-	ifNoneMatch                string
-	ifModifiedSince            *int64
-	ifUnmodifiedSince          *int64
-	concurrent                 uint
-	chunk                      uint
-	gap                        uint
-	contentLengthHint          *uint64
-	overrideContentType        string
-	overrideCacheControl       string
-	overrideContentDisposition string
-}
-
-func parseReadOptions(opts ...WithReadFn) *readOptions {
-	o := &readOptions{}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(o)
-	}
-	return o
-}
-
-type readOptionsKeepAlive struct {
-	strings [][]byte
-}
-
-func newOpendalReadOptions(ctx context.Context, o *readOptions) (*opendalReadOptions, readOptionsKeepAlive, error) {
-	cOpts := ffiReadOptionsNew.symbol(ctx)()
-	keepAlive := readOptionsKeepAlive{}
-
-	// fail frees the C-allocated options before returning
-	fail := func(err error) (*opendalReadOptions, readOptionsKeepAlive, error) {
-		ffiReadOptionsFree.symbol(ctx)(cOpts)
-		return nil, readOptionsKeepAlive{}, err
-	}
-
-	setString := func(value string, set func(*opendalReadOptions, string) ([]byte, error)) error {
-		if value == "" {
-			return nil
-		}
-		data, err := set(cOpts, value)
-		if err != nil {
-			return err
-		}
-		keepAlive.strings = append(keepAlive.strings, data)
-		return nil
-	}
-
-	if o.hasRange {
-		if o.hasRangeLength {
-			ffiReadOptionsSetRange.symbol(ctx)(cOpts, o.rangeOffset, o.rangeLength)
-		} else {
-			ffiReadOptionsSetRangeFrom.symbol(ctx)(cOpts, o.rangeOffset)
-		}
-	}
-	if err := setString(o.version, ffiReadOptionsSetVersion.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.ifMatch, ffiReadOptionsSetIfMatch.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.ifNoneMatch, ffiReadOptionsSetIfNoneMatch.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if o.ifModifiedSince != nil {
-		ffiReadOptionsSetIfModifiedSince.symbol(ctx)(cOpts, *o.ifModifiedSince)
-	}
-	if o.ifUnmodifiedSince != nil {
-		ffiReadOptionsSetIfUnmodifiedSince.symbol(ctx)(cOpts, *o.ifUnmodifiedSince)
-	}
-	if o.concurrent != 0 {
-		ffiReadOptionsSetConcurrent.symbol(ctx)(cOpts, o.concurrent)
-	}
-	if o.chunk != 0 {
-		ffiReadOptionsSetChunk.symbol(ctx)(cOpts, o.chunk)
-	}
-	if o.gap != 0 {
-		ffiReadOptionsSetGap.symbol(ctx)(cOpts, o.gap)
-	}
-	if o.contentLengthHint != nil {
-		ffiReadOptionsSetContentLengthHint.symbol(ctx)(cOpts, *o.contentLengthHint)
-	}
-	if err := setString(o.overrideContentType, ffiReadOptionsSetOverrideContentType.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.overrideCacheControl, ffiReadOptionsSetOverrideCacheControl.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.overrideContentDisposition, ffiReadOptionsSetOverrideContentDisposition.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-
-	return cOpts, keepAlive, nil
 }
 
 // WithReaderFn is a functional option for creating a Reader.
@@ -424,14 +205,18 @@ func parseReaderOptions(opts ...WithReaderFn) *readerOptions {
 	return o
 }
 
-func newOpendalReaderOptions(ctx context.Context, o *readerOptions) (*opendalReaderOptions, readOptionsKeepAlive, error) {
+type readerOptionsKeepAlive struct {
+	strings [][]byte
+}
+
+func newOpendalReaderOptions(ctx context.Context, o *readerOptions) (*opendalReaderOptions, readerOptionsKeepAlive, error) {
 	cOpts := ffiReaderOptionsNew.symbol(ctx)()
-	keepAlive := readOptionsKeepAlive{}
+	keepAlive := readerOptionsKeepAlive{}
 
 	// fail frees the C-allocated options before returning
-	fail := func(err error) (*opendalReaderOptions, readOptionsKeepAlive, error) {
+	fail := func(err error) (*opendalReaderOptions, readerOptionsKeepAlive, error) {
 		ffiReaderOptionsFree.symbol(ctx)(cOpts)
-		return nil, readOptionsKeepAlive{}, err
+		return nil, readerOptionsKeepAlive{}, err
 	}
 
 	setString := func(value string, set func(*opendalReaderOptions, string) ([]byte, error)) error {
@@ -539,7 +324,7 @@ func (op *Operator) Reader(ctx context.Context, path string, opts ...WithReaderF
 	}
 
 	var cOpts *opendalReaderOptions
-	var keepAlive readOptionsKeepAlive
+	var keepAlive readerOptionsKeepAlive
 	if len(opts) > 0 {
 		o := parseReaderOptions(opts...)
 		cOpts, keepAlive, err = newOpendalReaderOptions(op.ctx, o)
@@ -727,50 +512,6 @@ var ffiOperatorRead = newFFI(
 		}
 	},
 )
-
-var ffiReadOptionsNew = newDirectFFI[func() *opendalReadOptions]("opendal_read_options_new")
-
-var ffiReadOptionsFree = newDirectFFI[func(opts *opendalReadOptions)]("opendal_read_options_free")
-
-var ffiReadOptionsSetRange = newDirectFFI[func(opts *opendalReadOptions, offset, length uint64)]("opendal_read_options_set_range")
-
-var ffiReadOptionsSetRangeFrom = newDirectFFI[func(opts *opendalReadOptions, offset uint64)]("opendal_read_options_set_range_from")
-
-func newReadOptionsSetStringFFI(sym string) *FFI[func(*opendalReadOptions, string) ([]byte, error), func(*opendalReadOptions, *byte)] {
-	return newFFI(
-		contextKey(sym),
-		func(_ context.Context, cFunc func(opts *opendalReadOptions, value *byte)) func(*opendalReadOptions, string) ([]byte, error) {
-			return func(opts *opendalReadOptions, value string) ([]byte, error) {
-				data, err := byteSliceFromString(value)
-				if err != nil {
-					return nil, err
-				}
-				cFunc(opts, &data[0])
-				runtime.KeepAlive(data)
-				return data, nil
-			}
-		},
-	)
-}
-
-var ffiReadOptionsSetVersion = newReadOptionsSetStringFFI("opendal_read_options_set_version")
-var ffiReadOptionsSetIfMatch = newReadOptionsSetStringFFI("opendal_read_options_set_if_match")
-var ffiReadOptionsSetIfNoneMatch = newReadOptionsSetStringFFI("opendal_read_options_set_if_none_match")
-var ffiReadOptionsSetOverrideContentType = newReadOptionsSetStringFFI("opendal_read_options_set_override_content_type")
-var ffiReadOptionsSetOverrideCacheControl = newReadOptionsSetStringFFI("opendal_read_options_set_override_cache_control")
-var ffiReadOptionsSetOverrideContentDisposition = newReadOptionsSetStringFFI("opendal_read_options_set_override_content_disposition")
-
-var ffiReadOptionsSetIfModifiedSince = newDirectFFI[func(opts *opendalReadOptions, millis int64)]("opendal_read_options_set_if_modified_since")
-
-var ffiReadOptionsSetIfUnmodifiedSince = newDirectFFI[func(opts *opendalReadOptions, millis int64)]("opendal_read_options_set_if_unmodified_since")
-
-var ffiReadOptionsSetConcurrent = newDirectFFI[func(opts *opendalReadOptions, concurrent uint)]("opendal_read_options_set_concurrent")
-
-var ffiReadOptionsSetChunk = newDirectFFI[func(opts *opendalReadOptions, chunk uint)]("opendal_read_options_set_chunk")
-
-var ffiReadOptionsSetGap = newDirectFFI[func(opts *opendalReadOptions, gap uint)]("opendal_read_options_set_gap")
-
-var ffiReadOptionsSetContentLengthHint = newDirectFFI[func(opts *opendalReadOptions, length uint64)]("opendal_read_options_set_content_length_hint")
 
 var ffiOperatorReader = newFFI(
 	"opendal_operator_reader_with_cancel",

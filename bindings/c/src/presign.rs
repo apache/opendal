@@ -24,8 +24,8 @@ use opendal::raw::PresignedRequest as ocorePresignedRequest;
 use crate::cancel::{block_on_cancellable, opendal_cancel_token, CancellableError};
 use crate::error::opendal_error;
 use crate::operator::opendal_operator;
-use crate::options::opendal_stat_options;
-use crate::types::{opendal_delete_options, opendal_read_options, opendal_write_options};
+use crate::options::{opendal_delete_options, opendal_stat_options};
+use crate::types::{opendal_read_options, opendal_write_options};
 
 /// \brief The key-value pair for the headers of the presigned request.
 #[repr(C)]
@@ -308,6 +308,13 @@ pub unsafe extern "C" fn opendal_operator_presign_delete(
 /// writes the request to `*req` and returns NULL; free the request with
 /// `opendal_presigned_request_free()`. On failure, writes NULL to `*req` and
 /// returns an error that must be freed with `opendal_error_free()`.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+///   a copy of its string, which meets this.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_delete_with(
     op: &opendal_operator,
@@ -324,6 +331,13 @@ pub unsafe extern "C" fn opendal_operator_presign_delete_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*req` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+///   a copy of its string, which meets this.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_delete_with_cancel(
     op: &opendal_operator,
@@ -341,7 +355,11 @@ pub unsafe extern "C" fn opendal_operator_presign_delete_with_cancel(
     let opts = if opts.is_null() {
         core::options::DeleteOptions::default()
     } else {
-        (&*opts).into()
+        // SAFETY: `opts` is non-null, and the caller of this function passes
+        // options whose non-null `version` is a readable, nul-terminated C
+        // string, such as the copy that `opendal_delete_options_set_version`
+        // makes.
+        (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
 
@@ -382,6 +400,13 @@ pub unsafe extern "C" fn opendal_operator_presign_stat(
 /// writes the request to `*req` and returns NULL; free the request with
 /// `opendal_presigned_request_free()`. On failure, writes NULL to `*req` and
 /// returns an error that must be freed with `opendal_error_free()`.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+///   store the caller's pointer, not a copy.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_stat_with(
     op: &opendal_operator,
@@ -398,6 +423,13 @@ pub unsafe extern "C" fn opendal_operator_presign_stat_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*req` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+///   store the caller's pointer, not a copy.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_stat_with_cancel(
     op: &opendal_operator,

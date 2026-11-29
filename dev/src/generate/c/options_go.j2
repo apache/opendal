@@ -35,7 +35,7 @@ type With{{ o.go_prefix }}Fn func(*{{ o.go_private }})
 {%- endfor %}
 func {{ f.go_option }}({{ f.go_param }} {{ f.go_param_type }}) With{{ o.go_prefix }}Fn {
 	return func(o *{{ o.go_private }}) {
-		o.{{ f.go_field }} = {{ "&" if f.repr in ["owned_string", "flagged_millis"] else "" }}{{ f.go_param }}
+		o.{{ f.go_field }} = {{ "&" if f.repr in ["owned_string", "owned_string_keep_alive", "flagged_millis"] else "" }}{{ f.go_param }}
 	}
 }
 {%- endfor %}
@@ -56,11 +56,17 @@ func parse{{ o.go_prefix }}Options(opts ...With{{ o.go_prefix }}Fn) *{{ o.go_pri
 	}
 	return o
 }
-{% if o.go_borrows %}
+{% if o.go_keep_alive %}
 // newOpendal{{ o.go_prefix }}Options builds the C options from o. On error it frees
+{%- if o.go_borrows %}
 // them; otherwise the caller frees them. The C options borrow the returned
 // bytes, so the caller keeps them alive until the C call that uses the
 // options returns.
+{%- else %}
+// them; otherwise the caller frees them. The C setters copy the strings, and
+// the caller keeps the returned bytes alive until the C call that uses the
+// options returns.
+{%- endif %}
 func newOpendal{{ o.go_prefix }}Options(ctx context.Context, o *{{ o.go_private }}) (*opendal{{ o.go_prefix }}Options, [][]byte, error) {
 	cOpts := ffi{{ o.go_prefix }}OptionsNew.symbol(ctx)()
 	var keepAlive [][]byte
@@ -81,12 +87,17 @@ func newOpendal{{ o.go_prefix }}Options(ctx context.Context, o *{{ o.go_private 
 	if o.{{ f.go_field }} != nil {
 		if err := {{ f.go_ffi }}.symbol(ctx)(cOpts, *o.{{ f.go_field }}); err != nil {
 			ffi{{ o.go_prefix }}OptionsFree.symbol(ctx)(cOpts)
-			return nil, {{ "nil, " if o.go_borrows else "" }}err
+			return nil, {{ "nil, " if o.go_keep_alive else "" }}err
 		}
 	}
-{%- elif f.repr == "borrowed_string" %}
+{%- elif f.repr in ["owned_string_keep_alive", "borrowed_string"] %}
+{%- if f.repr == "owned_string_keep_alive" %}
+	if o.{{ f.go_field }} != nil {
+		data, err := {{ f.go_ffi }}.symbol(ctx)(cOpts, *o.{{ f.go_field }})
+{%- else %}
 	if o.{{ f.go_field }} != "" {
 		data, err := {{ f.go_ffi }}.symbol(ctx)(cOpts, o.{{ f.go_field }})
+{%- endif %}
 		if err != nil {
 			ffi{{ o.go_prefix }}OptionsFree.symbol(ctx)(cOpts)
 			return nil, nil, err
@@ -99,7 +110,7 @@ func newOpendal{{ o.go_prefix }}Options(ctx context.Context, o *{{ o.go_private 
 	}
 {%- endif %}
 {%- endfor %}
-	return cOpts, {{ "keepAlive, " if o.go_borrows else "" }}nil
+	return cOpts, {{ "keepAlive, " if o.go_keep_alive else "" }}nil
 }
 
 var ffi{{ o.go_prefix }}OptionsNew = newDirectFFI[func() *opendal{{ o.go_prefix }}Options]("{{ o.c_name }}_new")
@@ -119,9 +130,14 @@ var {{ f.go_ffi }} = newFFI(
 		}
 	},
 )
-{%- elif f.repr == "borrowed_string" %}
+{%- elif f.repr in ["owned_string_keep_alive", "borrowed_string"] %}
+{%- if f.repr == "owned_string_keep_alive" %}
+// {{ f.go_ffi }} returns the nul-terminated bytes that it passes to the C
+// setter, which copies them.
+{%- else %}
 // {{ f.go_ffi }} returns the nul-terminated bytes that the C options keep a
 // pointer to.
+{%- endif %}
 var {{ f.go_ffi }} = newFFI(
 	"{{ o.c_name }}_set_{{ f.name }}",
 	func(_ context.Context, cFunc func(opts *opendal{{ o.go_prefix }}Options, {{ f.go_field }} *byte)) func(opts *opendal{{ o.go_prefix }}Options, {{ f.go_field }} string) ([]byte, error) {

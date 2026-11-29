@@ -28,9 +28,9 @@ import (
 // WithListFn is a functional option for list operations.
 //
 // # Groups
-// - Traversal: `ListWithRecursive`.
-// - Pagination: `ListWithLimit`, `ListWithStartAfter`.
-// - Versioning: `ListWithVersions`, `ListWithDeleted`.
+//   - Traversal: `ListWithRecursive`.
+//   - Pagination: `ListWithLimit`, `ListWithStartAfter`.
+//   - Versioning: `ListWithVersions`, `ListWithDeleted`.
 //
 // The operation fails with an `*Error` whose `Code()` is `CodeUnsupported` when an option
 // requires a capability that the operator lacks.
@@ -498,3 +498,121 @@ var ffiStatOptionsSetOverrideContentDisposition = newFFI(
 )
 
 var ffiStatOptionsFree = newDirectFFI[func(opts *opendalStatOptions)]("opendal_stat_options_free")
+
+// WithDeleteFn is a functional option for delete operations.
+//
+// Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither is a
+// condition, so the conditions below cannot be used from Go yet. Selecting a
+// version with `DeleteWithVersion` fails with an `*Error` whose `Code()` is
+// `CodeUnsupported` when `Capability.DeleteWithVersion` is false, even if the path
+// is missing.
+//
+// Each condition checks the file currently stored at the delete path, and
+// every condition must hold for the delete to proceed:
+//
+//   - A false condition fails the delete with
+//     an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//   - A condition the service does not advertise through its capability fails
+//     the delete with an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never
+//     silently drops a condition. A service that cannot preserve a
+//     combination of conditions also returns an `*Error` whose `Code()` is `CodeUnsupported`.
+//   - A service-side conflict unrelated to these conditions surfaces as
+//     an `*Error` whose `Code()` is `CodeConflict`.
+//
+// With valid, supported options, deleting a missing file remains a
+// successful no-op once every condition holds.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithDeleteFn func(*deleteOptions)
+
+// DeleteWithVersion sets the version option.
+//
+// Delete the given version of the file instead of the current one.
+//
+// This selects which stored version the delete removes; it is not a
+// condition on the file.
+//
+// Check `Capability.DeleteWithVersion` before using this
+// option.
+func DeleteWithVersion(version string) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.version = &version
+	}
+}
+
+// DeleteWithRecursive sets the recursive option.
+//
+// Whether to delete the target recursively.
+//
+// The default, `false`, deletes a single object. With `true`, a trailing
+// slash (for example, `"a/"`) scopes deletion to a directory and its
+// descendants across services. Prefix matching for paths without a
+// trailing slash is service-specific. On prefix-based services such as
+// `memory`, `"a"` also matches entries under `"ab/"`.
+//
+// With `true`, the operation returns an `*Error` whose `Code()` is `CodeUnsupported`
+// when the service does not advertise
+// `Capability.DeleteWithRecursive`.
+func DeleteWithRecursive(recursive bool) WithDeleteFn {
+	return func(o *deleteOptions) {
+		o.recursive = recursive
+	}
+}
+
+type deleteOptions struct {
+	version   *string
+	recursive bool
+}
+
+func parseDeleteOptions(opts ...WithDeleteFn) *deleteOptions {
+	o := &deleteOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalDeleteOptions builds the C options from o. On error it frees
+// them; otherwise the caller frees them. The C setters copy the strings, and
+// the caller keeps the returned bytes alive until the C call that uses the
+// options returns.
+func newOpendalDeleteOptions(ctx context.Context, o *deleteOptions) (*opendalDeleteOptions, [][]byte, error) {
+	cOpts := ffiDeleteOptionsNew.symbol(ctx)()
+	var keepAlive [][]byte
+	if o.version != nil {
+		data, err := ffiDeleteOptionsSetVersion.symbol(ctx)(cOpts, *o.version)
+		if err != nil {
+			ffiDeleteOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	ffiDeleteOptionsSetRecursive.symbol(ctx)(cOpts, o.recursive)
+	return cOpts, keepAlive, nil
+}
+
+var ffiDeleteOptionsNew = newDirectFFI[func() *opendalDeleteOptions]("opendal_delete_options_new")
+
+// ffiDeleteOptionsSetVersion returns the nul-terminated bytes that it passes to the C
+// setter, which copies them.
+var ffiDeleteOptionsSetVersion = newFFI(
+	"opendal_delete_options_set_version",
+	func(_ context.Context, cFunc func(opts *opendalDeleteOptions, version *byte)) func(opts *opendalDeleteOptions, version string) ([]byte, error) {
+		return func(opts *opendalDeleteOptions, version string) ([]byte, error) {
+			data, err := byteSliceFromString(version)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+var ffiDeleteOptionsSetRecursive = newDirectFFI[func(opts *opendalDeleteOptions, recursive bool)]("opendal_delete_options_set_recursive")
+
+var ffiDeleteOptionsFree = newDirectFFI[func(opts *opendalDeleteOptions)]("opendal_delete_options_free")

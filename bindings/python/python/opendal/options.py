@@ -52,36 +52,144 @@ ChecksumAlgorithm: TypeAlias = Literal[
 
 
 class ReadKwargs(TypedDict, total=False):
-    """Options for `read` operations."""
+    """Options for read operations.
+
+    Each condition checks the file being read, and every condition must hold
+    for the read to proceed. A missing file fails the read with
+    `opendal.exceptions.NotFound` no matter which conditions are set. An
+    existing file that fails a condition raises
+    `opendal.exceptions.ConditionNotMatch`, and a condition the service does
+    not advertise through its capability raises
+    `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+    condition. A read with a zero limit or an empty range validates the read
+    options and capabilities, then returns an empty buffer without accessing
+    storage or evaluating conditions against the file.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     version: str
-    """The version of the file."""
+    """Read the given version of the file instead of the current one.
+
+    This selects which stored version the read returns; it is not a
+    condition on the file. A version that does not exist raises
+    `opendal.exceptions.NotFound`.
+
+    Check `op.capability().read_with_version` before using this
+    option.
+    """
     concurrent: int
-    """The number of concurrent readers."""
+    """Set `concurrent` for the operation.
+
+    OpenDAL by default to read file without concurrent. This is not efficient for cases when users
+    read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
+    on support storage services.
+
+    By setting `concurrent`, opendal will fetch chunks concurrently with
+    the give chunk size.
+    """
     chunk: int
-    """The size of each chunk."""
+    """Set `chunk` for the operation.
+
+    OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    `0` has the same behavior as `None`.
+    """
     gap: int
-    """The gap between each chunk."""
+    """Each call to `read()` reads a single byte range, and so does each read
+    from a file that `open()` returns, so `gap` has no effect.
+    """
     offset: int
-    """The offset of the file."""
+    """Read from this byte offset instead of from the start of the file.
+
+    An offset at or beyond the end of the file can return empty bytes or
+    raise `opendal.exceptions.RangeNotSatisfied`, depending on the service
+    and on `chunk`.
+    """
     prefetch: int
-    """The number of completed chunks to buffer during concurrent reads."""
+    """The number of completed chunks that a read with `chunk` and a
+    `concurrent` above one can buffer in memory before they are consumed.
+
+    The default, `0`, buffers none, so the read keeps at most `concurrent`
+    chunks in flight or waiting. A higher value allows more aggressive
+    prefetching at the cost of memory.
+
+    A positive `prefetch` cannot be combined with `content_type`,
+    `cache_control`, or `content_disposition` in `read()`. Combining them
+    raises `ValueError`.
+    """
     size: int
-    """The size of the file."""
+    """Read this many bytes from `offset`. Without `size`, the read continues to
+    the end of the file.
+
+    A `size` of `0` validates the other options, then returns empty bytes
+    without accessing storage. A file that ends before `offset` plus `size`
+    fails the read.
+    """
     if_match: str
-    """The ETag of the file."""
+    """Read only when the file has this exact ETag.
+
+    The condition succeeds when the file exists and its ETag equals this
+    value. A file with a different ETag raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`. Only concrete ETag values are
+    portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise `op.capability().read_with_if_match`.
+    """
     if_none_match: str
-    """The ETag of the file."""
+    """Read only when the file does not have this ETag.
+
+    With a concrete ETag value, the condition succeeds when the file
+    exists with a different ETag. A file whose ETag equals this value
+    raises `opendal.exceptions.ConditionNotMatch`; a missing file
+    raises `opendal.exceptions.NotFound`. Only concrete ETag values
+    are portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_none_match`.
+    """
     if_modified_since: datetime
-    """The last modified time of the file."""
+    """Read only when the file was modified after this timestamp.
+
+    The condition succeeds when the file exists and was modified after
+    this time. A file not modified since this time raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_modified_since`.
+    """
     if_unmodified_since: datetime
-    """The last modified time of the file."""
+    """Read only when the file was not modified after this timestamp.
+
+    The condition succeeds when the file exists and was not modified
+    after this time. A file modified after this time raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_unmodified_since`.
+    """
     content_type: str
-    """The Content-Type response header override, where supported."""
+    """Specify the content-type header that should be sent back by the operation.
+
+    This option is only meaningful when used along with presign.
+    """
     cache_control: str
-    """The Cache-Control response header override, where supported."""
+    """Specify the `cache-control` header that should be sent back by the operation.
+
+    This option is only meaningful when used along with presign.
+    """
     content_disposition: str
-    """The Content-Disposition response header override, where supported."""
+    """Specify the `content-disposition` header that should be sent back by the operation.
+
+    This option is only meaningful when used along with presign.
+    """
 
 
 class WriteKwargs(TypedDict, total=False):
@@ -332,6 +440,12 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     apply only when writing, appending, or creating and raise `TypeError` in
     read mode. Use the operator's `read()` method to supply response header
     overrides.
+
+    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an
+    option that the service does not support. Errors while reading, such as
+    a missing file or a failed condition, raise `OSError` from the file's
+    read methods instead of the `opendal.exceptions` classes that the read
+    options name.
     """
 
 

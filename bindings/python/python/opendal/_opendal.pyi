@@ -84,7 +84,23 @@ class ListOptions:
 
 @final
 class ReadOptions:
-    """Options for `read` operations."""
+    """
+    Options for read operations.
+
+    Each condition checks the file being read, and every condition must hold
+    for the read to proceed. A missing file fails the read with
+    `opendal.exceptions.NotFound` no matter which conditions are set. An
+    existing file that fails a condition raises
+    `opendal.exceptions.ConditionNotMatch`, and a condition the service does
+    not advertise through its capability raises
+    `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+    condition. A read with a zero limit or an empty range validates the read
+    options and capabilities, then returns an empty buffer without accessing
+    storage or evaluating conditions against the file.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
 @final
 class StatOptions:

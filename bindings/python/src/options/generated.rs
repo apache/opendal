@@ -300,3 +300,183 @@ impl From<DeleteOptions> for ocore::options::DeleteOptions {
         }
     }
 }
+
+/// Options for read operations.
+///
+/// Each condition checks the file being read, and every condition must hold
+/// for the read to proceed. A missing file fails the read with
+/// `opendal.exceptions.NotFound` no matter which conditions are set. An
+/// existing file that fails a condition raises
+/// `opendal.exceptions.ConditionNotMatch`, and a condition the service does
+/// not advertise through its capability raises
+/// `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+/// condition. A read with a zero limit or an empty range validates the read
+/// options and capabilities, then returns an empty buffer without accessing
+/// storage or evaluating conditions against the file.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct ReadOptions {
+    /// Read the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the read returns; it is not a
+    /// condition on the file. A version that does not exist raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// Check `op.capability().read_with_version` before using this
+    /// option.
+    pub version: Option<String>,
+    /// Set `concurrent` for the operation.
+    ///
+    /// OpenDAL by default to read file without concurrent. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
+    /// on support storage services.
+    ///
+    /// By setting `concurrent`, opendal will fetch chunks concurrently with
+    /// the give chunk size.
+    pub concurrent: Option<usize>,
+    /// Set `chunk` for the operation.
+    ///
+    /// OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    /// `0` has the same behavior as `None`.
+    pub chunk: Option<usize>,
+    /// Each call to `read()` reads a single byte range, and so does each read
+    /// from a file that `open()` returns, so `gap` has no effect.
+    pub gap: Option<usize>,
+    /// Read from this byte offset instead of from the start of the file.
+    ///
+    /// An offset at or beyond the end of the file can return empty bytes or
+    /// raise `opendal.exceptions.RangeNotSatisfied`, depending on the service
+    /// and on `chunk`.
+    pub offset: Option<u64>,
+    /// The number of completed chunks that a read with `chunk` and a
+    /// `concurrent` above one can buffer in memory before they are consumed.
+    ///
+    /// The default, `0`, buffers none, so the read keeps at most `concurrent`
+    /// chunks in flight or waiting. A higher value allows more aggressive
+    /// prefetching at the cost of memory.
+    ///
+    /// A positive `prefetch` cannot be combined with `content_type`,
+    /// `cache_control`, or `content_disposition` in `read()`. Combining them
+    /// raises `ValueError`.
+    pub prefetch: Option<usize>,
+    /// Read this many bytes from `offset`. Without `size`, the read continues to
+    /// the end of the file.
+    ///
+    /// A `size` of `0` validates the other options, then returns empty bytes
+    /// without accessing storage. A file that ends before `offset` plus `size`
+    /// fails the read.
+    pub size: Option<u64>,
+    /// Read only when the file has this exact ETag.
+    ///
+    /// The condition succeeds when the file exists and its ETag equals this
+    /// value. A file with a different ETag raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`. Only concrete ETag values are
+    /// portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise `op.capability().read_with_if_match`.
+    pub if_match: Option<String>,
+    /// Read only when the file does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file
+    /// exists with a different ETag. A file whose ETag equals this value
+    /// raises `opendal.exceptions.ConditionNotMatch`; a missing file
+    /// raises `opendal.exceptions.NotFound`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().read_with_if_none_match`.
+    pub if_none_match: Option<String>,
+    /// Read only when the file was modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was modified after
+    /// this time. A file not modified since this time raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().read_with_if_modified_since`.
+    pub if_modified_since: Option<jiff::Timestamp>,
+    /// Read only when the file was not modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was not modified
+    /// after this time. A file modified after this time raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().read_with_if_unmodified_since`.
+    pub if_unmodified_since: Option<jiff::Timestamp>,
+    /// Specify the content-type header that should be sent back by the operation.
+    ///
+    /// This option is only meaningful when used along with presign.
+    pub content_type: Option<String>,
+    /// Specify the `cache-control` header that should be sent back by the operation.
+    ///
+    /// This option is only meaningful when used along with presign.
+    pub cache_control: Option<String>,
+    /// Specify the `content-disposition` header that should be sent back by the operation.
+    ///
+    /// This option is only meaningful when used along with presign.
+    pub content_disposition: Option<String>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            version: extract_optional(&dict, "version")?,
+            concurrent: extract_optional(&dict, "concurrent")?,
+            chunk: extract_optional(&dict, "chunk")?,
+            gap: extract_optional(&dict, "gap")?,
+            offset: extract_optional(&dict, "offset")?,
+            prefetch: extract_optional(&dict, "prefetch")?,
+            size: extract_optional(&dict, "size")?,
+            if_match: extract_optional(&dict, "if_match")?,
+            if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_modified_since: extract_optional(&dict, "if_modified_since")?,
+            if_unmodified_since: extract_optional(&dict, "if_unmodified_since")?,
+            content_type: extract_optional(&dict, "content_type")?,
+            cache_control: extract_optional(&dict, "cache_control")?,
+            content_disposition: extract_optional(&dict, "content_disposition")?,
+        })
+    }
+}
+
+impl From<ReadOptions> for ocore::options::ReadOptions {
+    fn from(opts: ReadOptions) -> Self {
+        Self {
+            range: opts.make_range(),
+            limit: None,
+            version: opts.version,
+            if_match: opts.if_match,
+            if_none_match: opts.if_none_match,
+            if_version_match: None,
+            if_version_not_match: None,
+            if_modified_since: opts
+                .if_modified_since
+                .map(crate::utils::timestamp_from_jiff),
+            if_unmodified_since: opts
+                .if_unmodified_since
+                .map(crate::utils::timestamp_from_jiff),
+            content_length_hint: None,
+            concurrent: opts.concurrent.unwrap_or_default(),
+            chunk: opts.chunk,
+            gap: opts.gap,
+            override_content_type: opts.content_type,
+            override_cache_control: opts.cache_control,
+            override_content_disposition: opts.content_disposition,
+            checksum: false,
+        }
+    }
+}

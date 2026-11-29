@@ -952,8 +952,9 @@ pub struct WriteOptions {
     ///   - Memory usage increases with concurrency level
     /// - If not supported, falls back to sequential writes
     ///
-    /// A write of a single buffer without `chunk` reaches the service as one
-    /// write, so `concurrent` has no effect on it.
+    /// [`crate::Operator::write_with`] and [`crate::Operator::write_options`]
+    /// without `chunk` pass the whole buffer to the service as one write, so
+    /// `concurrent` has no effect on them.
     ///
     /// This feature significantly improves performance when:
     /// - Writing large files

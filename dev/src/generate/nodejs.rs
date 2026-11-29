@@ -468,8 +468,9 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         ),
         (
             concat!(
-                "A write of a single buffer without `chunk` reaches the service as one\n",
-                "write, so `concurrent` has no effect on it.",
+                "`crate::Operator::write_with` and `crate::Operator::write_options`\n",
+                "without `chunk` pass the whole buffer to the service as one write, so\n",
+                "`concurrent` has no effect on them.",
             ),
             concat!(
                 "`write()` and `writeSync()` without `chunk` pass their content to the\n",
@@ -477,8 +478,8 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
             ),
         ),
         (
-            "`0` has the same behavior as omitting it",
-            "`0n` has the same behavior as omitting it",
+            "`0` has the same behavior as omitting it\n- When chunk size is set:",
+            "`0n` has the same behavior as omitting it\n- When chunk size is set:",
         ),
     ],
 };
@@ -1267,6 +1268,28 @@ mod tests {
             "{err}"
         );
 
+        // The write `chunk` is a `bigint`, but `concurrent` is a `number`, so
+        // only `chunk` reads `0n`.
+        let mut other = core_options("WriteOptions");
+        let concurrent = other
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "concurrent")
+            .unwrap();
+        concurrent
+            .doc
+            .push("- `Some(0)` has the same behavior as `None`".to_string());
+        let rendered = render(other, &WRITE_OPTIONS).unwrap();
+        let concurrent = field_doc(&rendered, "concurrent");
+        assert!(
+            concurrent.contains(&"- `0` has the same behavior as omitting it"),
+            "{concurrent:?}"
+        );
+        assert!(
+            field_doc(&rendered, "chunk").contains(&"- `0n` has the same behavior as omitting it"),
+            "{rendered}"
+        );
+
         // A rewrite only changes the text it was written for, so the same
         // words in another member's doc stay as core wrote them.
         let mut other = core_options("ReaderOptions");
@@ -1399,7 +1422,7 @@ mod tests {
         for rust in [
             "Creating a writer",
             "when reading the object",
-            "A write of a single buffer",
+            "crate::Operator",
             "`0` has",
             "WriteOptions::",
             "if_not_exists",
@@ -2033,9 +2056,11 @@ mod tests {
     #[test]
     fn test_options_docs_use_js_capability_names() {
         let specification_link = "[conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)";
-        // Core's plain web links, such as the MDN references of `cacheControl`,
-        // stay as written.
-        let web_link = Regex::new(r"\[[^\]]*\]\(https://[^)]*\)").unwrap();
+        // The web references that core gives `cacheControl` stay as written.
+        let web_links = [
+            "[MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)",
+            "[RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)",
+        ];
         // Core links each version or condition option to the capability that
         // it requires.
         for (options, expected) in [
@@ -2119,7 +2144,12 @@ mod tests {
                 .filter(|l| l.trim_start().starts_with("///"))
             {
                 assert!(!line.contains("Capability::"), "{line}");
-                assert!(!web_link.replace_all(line, "").contains('['), "{line}");
+                let line = web_links
+                    .iter()
+                    .fold(line.replace(specification_link, ""), |line, link| {
+                        line.replace(link, "")
+                    });
+                assert!(!line.contains('['), "{line}");
             }
         }
     }
@@ -2272,14 +2302,15 @@ mod tests {
                     "A later `stat()` or `statSync()` returns this metadata as `userMetadata`.",
                 ),
                 (
-                    "A write of a single buffer without `chunk` reaches the service as one \
-                     write, so `concurrent` has no effect on it.",
+                    "`crate::Operator::write_with` and `crate::Operator::write_options` without \
+                     `chunk` pass the whole buffer to the service as one write, so `concurrent` \
+                     has no effect on them.",
                     "`write()` and `writeSync()` without `chunk` pass their content to the \
                      service as one write, so `concurrent` has no effect on them.",
                 ),
                 (
-                    "`0` has the same behavior as omitting it",
-                    "`0n` has the same behavior as omitting it",
+                    "`0` has the same behavior as omitting it - When chunk size is set:",
+                    "`0n` has the same behavior as omitting it - When chunk size is set:",
                 ),
             ],
             _ => &[],

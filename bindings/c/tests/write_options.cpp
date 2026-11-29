@@ -299,12 +299,17 @@ protected:
         return content;
     }
 
-    // The user metadata that a stat of path returns, or "none".
+    // The user metadata that a stat of path returns, "none" without user
+    // metadata, or the stat error.
     std::map<std::string, std::string> user_metadata(const char* path)
     {
         opendal_metadata* meta = nullptr;
-        EXPECT_EQ(opendal_operator_stat(this->p, path, &meta), nullptr);
         std::map<std::string, std::string> map;
+        opendal_error* err = opendal_operator_stat(this->p, path, &meta);
+        if (err != nullptr) {
+            map["stat"] = result(err);
+            return map;
+        }
         opendal_metadata_user_metadata* user = opendal_metadata_get_user_metadata(meta);
         if (user == nullptr) {
             map["none"] = "";
@@ -322,7 +327,7 @@ protected:
 
 // Memory supports chunk, concurrent, and user metadata. A pair with a NULL key
 // or value is skipped, a later pair replaces an earlier one with the same key,
-// and NULL pairs or a length of 0 leave user metadata unset.
+// and a length of 0 leaves user metadata unset.
 TEST_F(OpendalWriteOptionsMemoryTest, SupportedOptionsWrite)
 {
     const opendal_write_user_metadata_pair pairs[] = {

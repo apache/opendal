@@ -1490,11 +1490,11 @@ type WithWriteFn func(*writeOptions)
 //
 // Sets append mode for this operation.
 //
-// ### Capability
+// # Capability
 //
 // Check `Capability.WriteCanAppend` before using this option.
 //
-// ### Behavior
+// # Behavior
 //
 //   - By default, write operations overwrite existing files
 //   - When append is set to true:
@@ -1513,11 +1513,11 @@ func WriteWithAppend(append bool) WithWriteFn {
 //
 // Sets Cache-Control header for this write operation.
 //
-// ### Capability
+// # Capability
 //
 // Check `Capability.WriteWithCacheControl` before using this feature.
 //
-// ### Behavior
+// # Behavior
 //
 //   - If supported, sets Cache-Control as system metadata on the target file
 //   - The value should follow HTTP Cache-Control header format
@@ -1525,14 +1525,14 @@ func WriteWithAppend(append bool) WithWriteFn {
 //
 // This operation allows controlling caching behavior for the written content.
 //
-// ### Use Cases
+// # Use Cases
 //
 //   - Setting browser cache duration
 //   - Configuring CDN behavior
 //   - Optimizing content delivery
 //   - Managing cache invalidation
 //
-// ### References
+// # References
 //
 //   - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
 //   - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
@@ -1548,11 +1548,11 @@ func WriteWithCacheControl(cacheControl string) WithWriteFn {
 //
 // Sets `Content-Type` header for this write operation.
 //
-// ## Capability
+// # Capability
 //
 // Check `Capability.WriteWithContentType` before using this feature.
 //
-// ### Behavior
+// # Behavior
 //
 //   - If supported, sets Content-Type as system metadata on the target file
 //   - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
@@ -1571,11 +1571,11 @@ func WriteWithContentType(contentType string) WithWriteFn {
 //
 // Sets Content-Disposition header for this write request.
 //
-// ### Capability
+// # Capability
 //
 // Check `Capability.WriteWithContentDisposition` before using this feature.
 //
-// ### Behavior
+// # Behavior
 //
 //   - If supported, sets Content-Disposition as system metadata on the target file
 //   - The value should follow HTTP Content-Disposition header format
@@ -1598,11 +1598,11 @@ func WriteWithContentDisposition(contentDisposition string) WithWriteFn {
 //
 // Sets Content-Encoding header for this write request.
 //
-// ### Capability
+// # Capability
 //
 // Check `Capability.WriteWithContentEncoding` before using this feature.
 //
-// ### Behavior
+// # Behavior
 //
 //   - If supported, sets Content-Encoding as system metadata on the target file
 //   - The value should follow HTTP Content-Encoding header format
@@ -1688,7 +1688,7 @@ func WriteWithIfNotExists(ifNotExists bool) WithWriteFn {
 //
 // Sets concurrent write operations for this writer.
 //
-// ## Behavior
+// # Behavior
 //
 //   - By default, OpenDAL writes files sequentially
 //   - When concurrent is set:
@@ -1707,7 +1707,7 @@ func WriteWithIfNotExists(ifNotExists bool) WithWriteFn {
 //   - Network latency is high
 //   - Storage service supports concurrent uploads like multipart uploads
 //
-// ## Performance Impact
+// # Performance Impact
 //
 // Setting appropriate concurrency can:
 //   - Increase write throughput
@@ -1726,11 +1726,11 @@ func WriteWithConcurrent(concurrent uint) WithWriteFn {
 //
 // Sets chunk size for buffered writes.
 //
-// ### Capability
+// # Capability
 //
 // Check `Capability.WriteMultiMinSize` and `Capability.WriteMultiMaxSize` for size limits.
 //
-// ### Behavior
+// # Behavior
 //
 //   - By default, OpenDAL buffers data until it reaches the service's
 //     `Capability.WriteMultiMinSize` and then writes everything
@@ -1751,7 +1751,7 @@ func WriteWithConcurrent(concurrent uint) WithWriteFn {
 //   - Smaller chunks increase API calls and costs
 //   - Larger chunks increase memory usage, but improve performance and reduce costs
 //
-// ### Performance Impact
+// # Performance Impact
 //
 // Setting appropriate chunk size can:
 //   - Reduce number of API calls
@@ -1770,11 +1770,11 @@ func WriteWithChunk(chunk uint) WithWriteFn {
 //
 // Sets user metadata for this write request.
 //
-// ### Capability
+// # Capability
 //
 // Check `Capability.WriteWithUserMetadata` before using this feature.
 //
-// ### Behavior
+// # Behavior
 //
 //   - If supported, the user metadata will be attached to the object during write
 //   - Accepts key-value pairs where both key and value are strings

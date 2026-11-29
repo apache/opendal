@@ -132,7 +132,7 @@ func newOpendal{{ o.go_prefix }}Options(ctx context.Context, o *{{ o.go_private 
 	if o.{{ f.go_field }} != nil {
 		if err := {{ f.go_ffi }}.symbol(ctx)(cOpts, *o.{{ f.go_field }}); err != nil {
 			ffi{{ o.go_prefix }}OptionsFree.symbol(ctx)(cOpts)
-			return nil, {{ "nil, " if o.go_keep_alive else "" }}err
+			return nil, {{ keep_alive_zero ~ ", " if o.go_keep_alive else "" }}err
 		}
 	}
 {%- elif f.repr in ["owned_string_keep_alive", "borrowed_string"] %}

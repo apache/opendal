@@ -1255,6 +1255,8 @@ fn struct_doc(core: &OptionsStruct, spec: &OptionsSpec, names: &Names, lang: Lan
 /// "`Some(0)` has the same behavior as `None`" reads "`0` has the same
 /// behavior as leaving it unset". Only the exact paragraph and phrases
 /// change, so a reworded one shows up in review instead of disappearing.
+/// Go doc comments know only `# Heading`, so Go writes core's `##` and `###`
+/// headings with one `#`.
 fn binding_doc(lines: &[String], spec: &OptionsSpec, names: &Names, lang: Lang) -> Vec<String> {
     if lines.is_empty() {
         return Vec::new();
@@ -1281,6 +1283,9 @@ fn binding_doc(lines: &[String], spec: &OptionsSpec, names: &Names, lang: Lang) 
         .map(|line| {
             let mut line = rewrite_code_spans(line, |code| code_span(code, spec, names, lang));
             if let Lang::Go = lang {
+                if let Some(heading) = line.strip_prefix("##") {
+                    line = format!("# {}", heading.trim_start_matches('#').trim_start());
+                }
                 for (kind, code) in &names.go_codes {
                     let error = format!("an `*Error` whose `Code()` is `{code}`");
                     for span in [
@@ -1699,7 +1704,7 @@ mod tests {
     /// describe the C and Go readers, which read the whole file and stat it on
     /// creation when `chunk` is positive, and the `WriteOptions` docs name the
     /// C and Go write, writer, and stat functions instead of Rust APIs and
-    /// options that C and Go lack.
+    /// options that C and Go lack. Go writes each heading with one `#`.
     fn expected_paragraphs(core_doc: &[String], spec: &OptionsSpec, lang: Lang) -> Vec<String> {
         use regex::{Captures, Regex};
 
@@ -1847,6 +1852,10 @@ mod tests {
                     None => c[0].to_owned(),
                 }
             });
+        let text = match lang {
+            Lang::C => text,
+            Lang::Go => Regex::new(r"(?m)^#{2,} ").unwrap().replace_all(&text, "# "),
+        };
         let prefix = spec.core.strip_suffix("Options").unwrap();
         let text = Regex::new(&format!(r"`(?:{}::)?(\w+)`", spec.core))
             .unwrap()
@@ -2915,6 +2924,67 @@ mod tests {
         assert_eq!(
             model(&[("offset", &["Offset."])]),
             "core ReadOptions `range` needs docs for `offset` and `length`"
+        );
+    }
+
+    /// Go doc comments know only `# Heading`, so `go doc` and pkg.go.dev show
+    /// a `###` heading as paragraph text unless Go writes it with one `#`.
+    #[test]
+    fn test_binding_doc_writes_go_headings_with_one_hash() {
+        let lines = [
+            "# Groups",
+            "",
+            "## Behavior",
+            "",
+            "### Capability",
+            "",
+            "Text ### stays.",
+        ]
+        .map(String::from);
+        let spec = spec("WriteOptions");
+        assert_eq!(binding_doc(&lines, spec, &names(), Lang::C), lines);
+        assert_eq!(
+            binding_doc(&lines, spec, &names(), Lang::Go),
+            [
+                "# Groups",
+                "",
+                "# Behavior",
+                "",
+                "# Capability",
+                "",
+                "Text ### stays."
+            ]
+        );
+    }
+
+    /// The Go error paths of options whose keep-alive is a struct return its
+    /// zero value, also for a copied string next to borrowed pairs.
+    #[test]
+    fn test_go_keep_alive_struct_error_paths() {
+        let parsed = core_options();
+        let core = parsed.iter().find(|o| o.name == "WriteOptions").unwrap();
+        let spec = OptionsSpec {
+            core: "WriteOptions",
+            fields: &[
+                ("content_language", Repr::OwnedString, "contentLanguage"),
+                ("user_metadata", Repr::BorrowedPairs, "userMetadata"),
+            ],
+            binding_note: None,
+            docs: &[],
+            rewrites: &[],
+        };
+        let model = options_model(core, &spec, &names()).unwrap();
+        let go = Environment::new()
+            .render_str(include_str!("options_go.j2"), render_context(&[model]))
+            .unwrap();
+        let returns: Vec<&str> = go
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("return nil, "))
+            .collect();
+        assert_eq!(
+            returns, ["return nil, writeOptionsKeepAlive{}, err"; 3],
+            "{go}"
         );
     }
 

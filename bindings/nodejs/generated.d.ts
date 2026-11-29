@@ -1390,13 +1390,13 @@ export interface ReaderOptions {
  * Options for read operations.
  *
  * Each condition checks the file being read, and every condition must hold
- * for the read to proceed. With valid, supported options, a missing file
- * fails the read with an error whose message includes `NotFound` no matter which
- * conditions are set. An existing file that fails a condition produces
- * an error whose message includes `ConditionNotMatch`, and a condition the service does
- * not advertise through its capability returns
+ * for the read to proceed. Once the option and capability checks pass, a
+ * read that reaches storage fails with an error whose message includes `NotFound` for a
+ * missing file, no matter which conditions are set. An existing file that
+ * fails a condition produces an error whose message includes `ConditionNotMatch`, and a
+ * condition the service does not advertise through its capability returns
  * an error whose message includes `Unsupported`; OpenDAL never silently drops a
- * condition. A read with a zero limit or an empty range validates the read
+ * condition. A read with a zero limit or an empty range, such as `{ size: 0n }`, validates the read
  * options and capabilities, then returns an empty buffer without accessing
  * storage or evaluating conditions against the file.
  *
@@ -1434,6 +1434,14 @@ export interface ReadOptions {
    * By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
    * based on their own needs.
    * `0` has the same behavior as omitting it.
+   *
+   * A read with a positive `chunk` and no `size` first
+   * stats the file to learn its length.
+   * That stat carries the read's version and conditions, so each of them
+   * also needs its stat capability, such as
+   * `Capability.statWithIfModifiedSince` for
+   * `ifModifiedSince`; otherwise the read returns
+   * an error whose message includes `Unsupported`.
    */
   chunk?: number
   /** Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect. */
@@ -1519,17 +1527,17 @@ export interface ReadOptions {
   ifUnmodifiedSince?: string
   /**
    * Request a `content-type` response header override from services that
-   * support it, including for presigned read requests.
+   * support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
    */
   contentType?: string
   /**
    * Request a `cache-control` response header override from services that
-   * support it, including for presigned read requests.
+   * support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
    */
   cacheControl?: string
   /**
    * Request a `content-disposition` response header override from services
-   * that support it, including for presigned read requests.
+   * that support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
    */
   contentDisposition?: string
 }

@@ -55,6 +55,9 @@ const FROZEN_MEMBERS = [
 const FROZEN_SIGNATURES = [
   'read(path: string, options?: ReadOptions | undefined | null): Promise<Buffer>',
   'readSync(path: string, options?: ReadOptions | undefined | null): Buffer',
+  // The `ReadOptions` docs say that `presignRead` takes no options, so the
+  // response header overrides cannot reach a presigned read.
+  'presignRead(path: string, expires: number): Promise<PresignedRequest>',
 ]
 
 const READS = [

@@ -200,11 +200,11 @@ pub struct ListOptions {
 /// Options for read operations.
 ///
 /// Each condition checks the file being read, and every condition must hold
-/// for the read to proceed. With valid, supported options, a missing file
-/// fails the read with [`crate::ErrorKind::NotFound`] no matter which
-/// conditions are set. An existing file that fails a condition returns
-/// [`crate::ErrorKind::ConditionNotMatch`], and a condition the service does
-/// not advertise through its capability returns
+/// for the read to proceed. Once the option and capability checks pass, a
+/// read that reaches storage fails with [`crate::ErrorKind::NotFound`] for a
+/// missing file, no matter which conditions are set. An existing file that
+/// fails a condition returns [`crate::ErrorKind::ConditionNotMatch`], and a
+/// condition the service does not advertise through its capability returns
 /// [`crate::ErrorKind::Unsupported`]; OpenDAL never silently drops a
 /// condition. A read with a zero limit or an empty range validates the read
 /// options and capabilities, then returns an empty buffer without accessing
@@ -342,6 +342,14 @@ pub struct ReadOptions {
     /// By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
     /// based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
+    ///
+    /// A read with a positive `chunk` and an open-ended or suffix range first
+    /// stats the file to learn its length, unless `content_length_hint` is set.
+    /// That stat carries the read's version and conditions, so each of them
+    /// also needs its stat capability, such as
+    /// [`crate::Capability::stat_with_if_modified_since`] for
+    /// `if_modified_since`; otherwise the read returns
+    /// [`crate::ErrorKind::Unsupported`].
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.

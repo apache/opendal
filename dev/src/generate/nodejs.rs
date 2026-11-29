@@ -192,6 +192,10 @@ struct JsOptions {
     /// lines)`, where the core doc does not hold for the JS methods. The
     /// `offset` and `size` members of a `range` need one.
     docs: &'static [(&'static str, &'static [&'static str])],
+    /// Node.js wording for rendered core doc text that does not hold for the
+    /// JS methods, as `(rendered text, JS text)`. Generation fails when one
+    /// matches nothing, so a reworded core doc gets reviewed again.
+    rewrites: &'static [(&'static str, &'static str)],
 }
 
 /// The JS form of an exposed core option field. Each form keeps the type and
@@ -244,6 +248,7 @@ const LIST_OPTIONS: JsOptions = JsOptions {
     ],
     renamed: &[],
     docs: &[],
+    rewrites: &[],
 };
 
 const STAT_OPTIONS: JsOptions = JsOptions {
@@ -261,6 +266,7 @@ const STAT_OPTIONS: JsOptions = JsOptions {
     ],
     renamed: &[],
     docs: &[],
+    rewrites: &[],
 };
 
 const DELETE_OPTIONS: JsOptions = JsOptions {
@@ -273,6 +279,7 @@ const DELETE_OPTIONS: JsOptions = JsOptions {
     ],
     renamed: &[],
     docs: &[],
+    rewrites: &[],
 };
 
 const READ_OPTIONS: JsOptions = JsOptions {
@@ -329,6 +336,24 @@ const READ_OPTIONS: JsOptions = JsOptions {
             ],
         ),
     ],
+    // JS reads take an `offset` and a `size`, but no suffix range or
+    // `content_length_hint`, and `presignRead(path, expires)` takes no
+    // options.
+    rewrites: &[
+        (
+            "an empty range validates",
+            "an empty range, such as `{ size: 0n }`, validates",
+        ),
+        (
+            "and an open-ended or suffix range first",
+            "and no `size` first",
+        ),
+        (", unless `content_length_hint` is set.", "."),
+        (
+            ", including for presigned read requests.",
+            ". `presignRead(path, expires)` takes no options, so presigned reads cannot request one.",
+        ),
+    ],
 };
 
 /// Render model for one field of a napi options object.
@@ -381,6 +406,13 @@ fn render_options(
         bail!("core has no options struct `{struct_name}`");
     };
 
+    let mut rewritten = vec![false; options.rewrites.len()];
+    let doc = rewrite_doc(
+        js_doc(&core.doc, options, capabilities),
+        options.rewrites,
+        &mut rewritten,
+    );
+
     let mut fields = Vec::with_capacity(options.fields.len());
     let mut fallible = false;
     for &(name, form) in options.fields {
@@ -407,7 +439,11 @@ fn render_options(
                     "{struct_name}::{member} needs a JS doc, because core documents \
                      `{name}` in Rust range syntax"
                 ),
-                None => js_doc(&field.doc, options, capabilities),
+                None => rewrite_doc(
+                    js_doc(&field.doc, options, capabilities),
+                    options.rewrites,
+                    &mut rewritten,
+                ),
             };
             if !js.note.is_empty() {
                 doc.push(String::new());
@@ -419,6 +455,13 @@ fn render_options(
                 doc,
             });
         }
+    }
+
+    if let Some(i) = rewritten.iter().position(|&matched| !matched) {
+        bail!(
+            "core {struct_name} docs no longer contain `{}`; review its Node.js rewrite",
+            options.rewrites[i].0
+        );
     }
 
     // List every core field instead of ending with `..Default::default()`, so
@@ -445,12 +488,28 @@ fn render_options(
     env.add_template("options_rs", include_str!("nodejs/options_rs.j2"))?;
     Ok(env.get_template("options_rs")?.render(context! {
         name => struct_name,
-        doc => js_doc(&core.doc, options, capabilities),
+        doc => doc,
         fields => Serde(&fields),
         conversions => Serde(&conversions),
         fallible => fallible,
         has_unmirrored_fields => core.has_unmirrored_fields,
     })?)
+}
+
+/// Apply Node.js `rewrites` to rendered doc lines, and mark each rewrite that
+/// matched in `matched`.
+fn rewrite_doc(doc: Vec<String>, rewrites: &[(&str, &str)], matched: &mut [bool]) -> Vec<String> {
+    if rewrites.is_empty() || doc.is_empty() {
+        return doc;
+    }
+    let mut text = doc.join("\n");
+    for (&(from, to), matched) in rewrites.iter().zip(matched) {
+        if text.contains(from) {
+            *matched = true;
+            text = text.replace(from, to);
+        }
+    }
+    text.split('\n').map(str::to_owned).collect()
 }
 
 /// The napi field name of an exposed core field.
@@ -919,6 +978,66 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("ReadOptions::size needs a JS doc"), "{err}");
+
+        // A Node.js rewrite that no longer matches core's doc fails, so the
+        // new core wording gets reviewed for JS.
+        let mut reworded = core_options("ReadOptions");
+        for line in &mut reworded.doc {
+            *line = line.replace("an empty range validates", "an empty range checks");
+        }
+        let err = render(reworded, &READ_OPTIONS).unwrap_err().to_string();
+        assert!(
+            err.contains("ReadOptions docs no longer contain `an empty range validates`"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn test_read_options_docs_use_node_wording() {
+        let rendered = render(core_options("ReadOptions"), &READ_OPTIONS).unwrap();
+        let struct_doc = &rendered[..rendered.find("#[napi(object)]").unwrap()];
+        // An empty read in JS, and the stat that a chunked read without a
+        // `size` makes, which needs the stat capability of each condition.
+        let struct_text = struct_doc
+            .lines()
+            .filter_map(|line| line.strip_prefix("///"))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        for expected in [
+            "Once the option and capability checks pass, a read that reaches storage fails with \
+             an error whose message includes `NotFound` for a missing file",
+            "an empty range, such as `{ size: 0n }`, validates",
+        ] {
+            assert!(struct_text.contains(expected), "{struct_text}");
+        }
+        let chunk = field_doc(&rendered, "chunk").join(" ");
+        for expected in [
+            "A read with a positive `chunk` and no `size` first stats the file to learn its length.",
+            "such as `Capability.statWithIfModifiedSince` for `ifModifiedSince`; otherwise the read \
+             returns an error whose message includes `Unsupported`.",
+        ] {
+            assert!(chunk.contains(expected), "{chunk}");
+        }
+        // `presignRead(path, expires)` takes no options, so the overrides
+        // apply to `read()` and `readSync()` only.
+        for member in ["content_type", "cache_control", "content_disposition"] {
+            let doc = field_doc(&rendered, member).join(" ");
+            assert!(
+                doc.ends_with(
+                    "support it. `presignRead(path, expires)` takes no options, so presigned reads \
+                     cannot request one."
+                ),
+                "{member}: {doc}"
+            );
+        }
+        let docs: String = rendered
+            .lines()
+            .filter(|line| line.trim_start().starts_with("///"))
+            .collect();
+        for rust in ["presigned read requests", "suffix", "content_length_hint"] {
+            assert!(!docs.contains(rust), "ReadOptions docs contain `{rust}`");
+        }
     }
 
     #[test]
@@ -1472,6 +1591,38 @@ mod tests {
             .collect()
     }
 
+    /// Core paragraphs with the Node.js wording that replaces text which does
+    /// not hold for the JS methods of `options`.
+    fn node_wording(options: &str, paragraphs: Vec<String>) -> Vec<String> {
+        let wording: &[(&str, &str)] = match options {
+            "ReadOptions" => &[
+                (
+                    "an empty range validates",
+                    "an empty range, such as `{ size: 0n }`, validates",
+                ),
+                (
+                    "and an open-ended or suffix range first",
+                    "and no `size` first",
+                ),
+                (", unless `content_length_hint` is set.", "."),
+                (
+                    ", including for presigned read requests.",
+                    ". `presignRead(path, expires)` takes no options, so presigned reads \
+                     cannot request one.",
+                ),
+            ],
+            _ => &[],
+        };
+        paragraphs
+            .into_iter()
+            .map(|paragraph| {
+                wording
+                    .iter()
+                    .fold(paragraph, |text, (from, to)| text.replace(from, to))
+            })
+            .collect()
+    }
+
     #[test]
     fn test_options_docs_render_core_docs_in_full() {
         // The JS notes that follow the core doc, as main documented them.
@@ -1527,7 +1678,7 @@ mod tests {
             let struct_doc = rendered[..rendered.find("#[napi(object)]").unwrap()]
                 .lines()
                 .filter_map(|line| line.strip_prefix("///"));
-            let expected = expected_js_paragraphs(&core.doc, &names);
+            let expected = node_wording(name, expected_js_paragraphs(&core.doc, &names));
             assert!(!expected.is_empty(), "core `{name}` has no doc");
             assert_eq!(paragraphs(struct_doc), expected, "doc of `{name}`");
 
@@ -1550,7 +1701,7 @@ mod tests {
                             .find(|&&(field, ..)| js_name(options, field) == member)
                             .unwrap_or_else(|| panic!("`{name}::{member}` has no core field"));
                         let doc = &core.fields.iter().find(|f| f.name == field).unwrap().doc;
-                        let mut expected = expected_js_paragraphs(doc, &names);
+                        let mut expected = node_wording(name, expected_js_paragraphs(doc, &names));
                         match form {
                             Js::Timestamp => expected.push(timestamp_note.to_string()),
                             Js::Count => expected.push(count_note.to_string()),

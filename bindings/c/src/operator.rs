@@ -1638,7 +1638,10 @@ pub unsafe extern "C" fn opendal_operator_copy_with_cancel(
     let copy_opts = if opts.is_null() {
         core::options::CopyOptions::default()
     } else {
-        core::options::CopyOptions::from(&*opts)
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string in it readable and nul-terminated until this
+        // call returns, as the `opendal_copy_options_set_*` setters document.
+        (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
     match block_on_cancellable(
@@ -1756,7 +1759,10 @@ pub unsafe extern "C" fn opendal_operator_copier_with_cancel(
     let copy_opts = if opts.is_null() {
         core::options::CopyOptions::default()
     } else {
-        core::options::CopyOptions::from(&*opts)
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string in it readable and nul-terminated until this
+        // call returns, as the `opendal_copy_options_set_*` setters document.
+        (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
     match block_on_cancellable(

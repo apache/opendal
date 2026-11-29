@@ -2034,3 +2034,234 @@ var ffiWriteOptionsSetUserMetadata = newFFI(
 )
 
 var ffiWriteOptionsFree = newDirectFFI[func(opts *opendalWriteOptions)]("opendal_write_options_free")
+
+// WithCopyFn is a functional option for copy operations.
+//
+// Each condition checks the destination file, never the source, and every
+// condition must hold for the copy to proceed:
+//
+//   - A false condition fails the copy with
+//     an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//   - A condition the service does not advertise through its capability fails
+//     the copy with an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never silently
+//     drops a condition.
+//   - A missing source fails the copy with an `*Error` whose `Code()` is `CodeNotFound`;
+//     when a condition error applies at the same time, which error the copy
+//     returns is unspecified.
+//   - A service-side conflict unrelated to these conditions surfaces as
+//     an `*Error` whose `Code()` is `CodeConflict`.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithCopyFn func(*copyOptions)
+
+// CopyWithIfNotExists sets the if_not_exists option.
+//
+// Copy only when no file exists at the destination path.
+//
+// The condition succeeds when the destination path is empty, so the
+// copy creates the destination file. An existing destination file fails
+// the copy with an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.CopyWithIfNotExists`.
+func CopyWithIfNotExists(ifNotExists bool) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifNotExists = ifNotExists
+	}
+}
+
+// CopyWithIfMatch sets the if_match option.
+//
+// Copy only when the destination file has this exact ETag.
+//
+// The condition succeeds when the destination file exists and its ETag
+// equals this value. A destination file with a different ETag, or a
+// missing destination file, fails the copy with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag values
+// are portable; a wildcard such as `"*"` has no portable meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise `Capability.CopyWithIfMatch`.
+//
+// An empty string leaves it unset.
+func CopyWithIfMatch(ifMatch string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.ifMatch = ifMatch
+	}
+}
+
+// CopyWithSourceVersion sets the source_version option.
+//
+// Copy from a specific source file version.
+//
+// This selects which stored version of the source the copy reads; it is
+// not a condition on the destination file. Destination behavior follows
+// normal copy semantics.
+//
+// Check `Capability.CopyWithSourceVersion` before using
+// this option.
+//
+// An empty string leaves it unset.
+func CopyWithSourceVersion(sourceVersion string) WithCopyFn {
+	return func(o *copyOptions) {
+		o.sourceVersion = sourceVersion
+	}
+}
+
+// CopyWithSourceContentLengthHint sets the source_content_length_hint option.
+//
+// Asserted complete content length of the source object.
+//
+// OpenDAL may trust this value without reading source metadata. It can use
+// the value to plan copied ranges. An incorrect value can therefore cause
+// incomplete copy planning or failed requests.
+//
+// This option does not pin the source object or protect the copy from a
+// concurrent source change. Set it only when the caller can guarantee that
+// the value describes the object that the service will copy, for example by
+// selecting an immutable `CopyWithSourceVersion`. Otherwise omit it if the
+// source can change.
+func CopyWithSourceContentLengthHint(length uint64) WithCopyFn {
+	return func(o *copyOptions) {
+		o.sourceContentLengthHint = &length
+	}
+}
+
+// CopyWithConcurrent sets the concurrent option.
+//
+// Sets concurrent copy operations for `Operator.Copy` and for the `Copier`
+// from `Operator.Copier`.
+//
+// This is a best-effort execution option. Services that cannot split copy
+// into concurrent server-side tasks can ignore it.
+//
+// A value of 0 leaves it unset.
+func CopyWithConcurrent(concurrent uint) WithCopyFn {
+	return func(o *copyOptions) {
+		o.concurrent = concurrent
+	}
+}
+
+// CopyWithChunk sets the chunk option.
+//
+// Sets chunk size for segmented copy operations.
+//
+// # Capability
+//
+// Check `Capability.CopyCanMulti`,
+// `Capability.CopyMultiMinSize` and
+// `Capability.CopyMultiMaxSize` before using this feature.
+//
+// This is a best-effort execution option. Services that support
+// server-side segmented copy can use it as the target size for each copy
+// step. Services that cannot split copy operations can ignore it.
+// `0` has the same behavior as leaving it unset.
+//
+// A value of 0 leaves it unset.
+func CopyWithChunk(chunk uint) WithCopyFn {
+	return func(o *copyOptions) {
+		o.chunk = chunk
+	}
+}
+
+type copyOptions struct {
+	ifNotExists             bool
+	ifMatch                 string
+	sourceVersion           string
+	sourceContentLengthHint *uint64
+	concurrent              uint
+	chunk                   uint
+}
+
+func parseCopyOptions(opts ...WithCopyFn) *copyOptions {
+	o := &copyOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalCopyOptions builds the C options from o. On error it frees
+// them; otherwise the caller frees them. The C options borrow the returned
+// bytes, so the caller keeps them alive until the C call that uses the
+// options returns.
+func newOpendalCopyOptions(ctx context.Context, o *copyOptions) (*opendalCopyOptions, [][]byte, error) {
+	cOpts := ffiCopyOptionsNew.symbol(ctx)()
+	var keepAlive [][]byte
+	ffiCopyOptionsSetIfNotExists.symbol(ctx)(cOpts, o.ifNotExists)
+	if o.ifMatch != "" {
+		data, err := ffiCopyOptionsSetIfMatch.symbol(ctx)(cOpts, o.ifMatch)
+		if err != nil {
+			ffiCopyOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.sourceVersion != "" {
+		data, err := ffiCopyOptionsSetSourceVersion.symbol(ctx)(cOpts, o.sourceVersion)
+		if err != nil {
+			ffiCopyOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.sourceContentLengthHint != nil {
+		ffiCopyOptionsSetSourceContentLengthHint.symbol(ctx)(cOpts, *o.sourceContentLengthHint)
+	}
+	if o.concurrent != 0 {
+		ffiCopyOptionsSetConcurrent.symbol(ctx)(cOpts, o.concurrent)
+	}
+	if o.chunk != 0 {
+		ffiCopyOptionsSetChunk.symbol(ctx)(cOpts, o.chunk)
+	}
+	return cOpts, keepAlive, nil
+}
+
+var ffiCopyOptionsNew = newDirectFFI[func() *opendalCopyOptions]("opendal_copy_options_new")
+
+var ffiCopyOptionsSetIfNotExists = newDirectFFI[func(opts *opendalCopyOptions, ifNotExists bool)]("opendal_copy_options_set_if_not_exists")
+
+// ffiCopyOptionsSetIfMatch returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiCopyOptionsSetIfMatch = newFFI(
+	"opendal_copy_options_set_if_match",
+	func(_ context.Context, cFunc func(opts *opendalCopyOptions, ifMatch *byte)) func(opts *opendalCopyOptions, ifMatch string) ([]byte, error) {
+		return func(opts *opendalCopyOptions, ifMatch string) ([]byte, error) {
+			data, err := byteSliceFromString(ifMatch)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiCopyOptionsSetSourceVersion returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiCopyOptionsSetSourceVersion = newFFI(
+	"opendal_copy_options_set_source_version",
+	func(_ context.Context, cFunc func(opts *opendalCopyOptions, sourceVersion *byte)) func(opts *opendalCopyOptions, sourceVersion string) ([]byte, error) {
+		return func(opts *opendalCopyOptions, sourceVersion string) ([]byte, error) {
+			data, err := byteSliceFromString(sourceVersion)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+var ffiCopyOptionsSetSourceContentLengthHint = newDirectFFI[func(opts *opendalCopyOptions, sourceContentLengthHint uint64)]("opendal_copy_options_set_source_content_length_hint")
+
+var ffiCopyOptionsSetConcurrent = newDirectFFI[func(opts *opendalCopyOptions, concurrent uint)]("opendal_copy_options_set_concurrent")
+
+var ffiCopyOptionsSetChunk = newDirectFFI[func(opts *opendalCopyOptions, chunk uint)]("opendal_copy_options_set_chunk")
+
+var ffiCopyOptionsFree = newDirectFFI[func(opts *opendalCopyOptions)]("opendal_copy_options_free")

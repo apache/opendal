@@ -1454,22 +1454,82 @@ typedef struct opendal_list_options {
 } opendal_list_options;
 
 /**
- * \brief The options for copy operations.
+ * \brief Options for copy operations.
  *
- * Use `opendal_copy_options_new()` to construct and
- * `opendal_copy_options_free()` to free.
+ * Each condition checks the destination file, never the source, and every
+ * condition must hold for the copy to proceed:
+ *
+ * - A false condition fails the copy with
+ *   `OPENDAL_CONDITION_NOT_MATCH`.
+ * - A condition the service does not advertise through its capability fails
+ *   the copy with `OPENDAL_UNSUPPORTED`; OpenDAL never silently
+ *   drops a condition.
+ * - A missing source fails the copy with `OPENDAL_NOT_FOUND`;
+ *   when a condition error applies at the same time, which error the copy
+ *   returns is unspecified.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ *   `OPENDAL_CONFLICT`.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
+ * Use `opendal_copy_options_new()` to construct and `opendal_copy_options_free()` to free.
+ *
+ * @see opendal_operator_copy_with
+ * @see opendal_copy_options_new
+ * @see opendal_copy_options_free
+ * @see opendal_copy_options_set_if_not_exists
+ * @see opendal_copy_options_set_if_match
+ * @see opendal_copy_options_set_source_version
+ * @see opendal_copy_options_set_source_content_length_hint
+ * @see opendal_copy_options_set_concurrent
+ * @see opendal_copy_options_set_chunk
  */
 typedef struct opendal_copy_options {
   /**
-   * Only copy if target does not exist; default false.
+   * Copy only when no file exists at the destination path.
+   *
+   * The condition succeeds when the destination path is empty, so the
+   * copy creates the destination file. An existing destination file fails
+   * the copy with `OPENDAL_CONDITION_NOT_MATCH`.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.copy_with_if_not_exists`.
    */
   bool if_not_exists;
   /**
-   * If-Match condition; NULL means unset.
+   * Copy only when the destination file has this exact ETag.
+   *
+   * The condition succeeds when the destination file exists and its ETag
+   * equals this value. A destination file with a different ETag, or a
+   * missing destination file, fails the copy with
+   * `OPENDAL_CONDITION_NOT_MATCH`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise `opendal_capability.copy_with_if_match`.
+   *
+   * NULL means unset. `opendal_copy_options_set_if_match()` stores this pointer
+   * without copying the string, and `opendal_copy_options_free()` does not free it,
+   * so the string must stay valid until the operation that uses these options
+   * returns.
    */
   const char *if_match;
   /**
-   * Source version; NULL means unset.
+   * Copy from a specific source file version.
+   *
+   * This selects which stored version of the source the copy reads; it is
+   * not a condition on the destination file. Destination behavior follows
+   * normal copy semantics.
+   *
+   * Check `opendal_capability.copy_with_source_version` before using
+   * this option.
+   *
+   * NULL means unset. `opendal_copy_options_set_source_version()` stores this
+   * pointer without copying the string, and `opendal_copy_options_free()` does not
+   * free it, so the string must stay valid until the operation that uses these
+   * options returns.
    */
   const char *source_version;
   /**
@@ -1477,11 +1537,29 @@ typedef struct opendal_copy_options {
    */
   bool has_source_content_length_hint;
   /**
-   * Known content length of the source object.
+   * Asserted complete content length of the source object.
+   *
+   * OpenDAL may trust this value without reading source metadata. It can use
+   * the value to plan copied ranges. An incorrect value can therefore cause
+   * incomplete copy planning or failed requests.
+   *
+   * This option does not pin the source object or protect the copy from a
+   * concurrent source change. Set it only when the caller can guarantee that
+   * the value describes the object that the service will copy, for example by
+   * selecting an immutable `source_version`. Otherwise omit it if the
+   * source can change.
+   *
+   * Read only when `has_source_content_length_hint` is true.
    */
   uint64_t source_content_length_hint;
   /**
-   * Concurrent copy operations. `0` means sequential copy.
+   * Sets concurrent copy operations for `opendal_operator_copy_with()` and for
+   * the copier from `opendal_operator_copier_with()`.
+   *
+   * This is a best-effort execution option. Services that cannot split copy
+   * into concurrent server-side tasks can ignore it.
+   *
+   * `0` is the default.
    */
   uintptr_t concurrent;
   /**
@@ -1489,7 +1567,20 @@ typedef struct opendal_copy_options {
    */
   bool has_chunk;
   /**
-   * Chunk size for segmented copy operations.
+   * Sets chunk size for segmented copy operations.
+   *
+   * ### Capability
+   *
+   * Check `opendal_capability.copy_can_multi`,
+   * `opendal_capability.copy_multi_min_size` and
+   * `opendal_capability.copy_multi_max_size` before using this feature.
+   *
+   * This is a best-effort execution option. Services that support
+   * server-side segmented copy can use it as the target size for each copy
+   * step. Services that cannot split copy operations can ignore it.
+   * `0` has the same behavior as leaving it unset.
+   *
+   * Read only when `has_chunk` is true.
    */
   uintptr_t chunk;
 } opendal_copy_options;
@@ -4907,45 +4998,140 @@ void opendal_write_options_free(struct opendal_write_options *opts);
 
 /**
  * \brief Construct a heap-allocated opendal_copy_options with default values.
+ *
+ * @return A new opendal_copy_options with all options set to their defaults.
+ *
+ * @see opendal_copy_options_free
  */
 struct opendal_copy_options *opendal_copy_options_new(void);
 
 /**
- * \brief Free the heap memory used by opendal_copy_options.
- */
-void opendal_copy_options_free(struct opendal_copy_options *opts);
-
-/**
- * \brief Set if_not_exists.
+ * \brief Set `if_not_exists`.
+ *
+ * Copy only when no file exists at the destination path.
+ *
+ * The condition succeeds when the destination path is empty, so the
+ * copy creates the destination file. An existing destination file fails
+ * the copy with `OPENDAL_CONDITION_NOT_MATCH`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.copy_with_if_not_exists`.
+ *
+ * @param opts The opendal_copy_options to modify.
+ * @param if_not_exists The value to set.
  */
 void opendal_copy_options_set_if_not_exists(struct opendal_copy_options *opts, bool if_not_exists);
 
 /**
- * \brief Set If-Match.
+ * \brief Set `if_match`.
+ *
+ * Copy only when the destination file has this exact ETag.
+ *
+ * The condition succeeds when the destination file exists and its ETag
+ * equals this value. A destination file with a different ETag, or a
+ * missing destination file, fails the copy with
+ * `OPENDAL_CONDITION_NOT_MATCH`. Only concrete ETag values
+ * are portable; a wildcard such as `"*"` has no portable meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise `opendal_capability.copy_with_if_match`.
+ *
+ * The setter stores `if_match` without copying it, so the string must stay valid
+ * until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_copy_options to modify.
+ * @param if_match The string to borrow; NULL unsets it.
  */
 void opendal_copy_options_set_if_match(struct opendal_copy_options *opts, const char *if_match);
 
 /**
- * \brief Set source version.
+ * \brief Set `source_version`.
+ *
+ * Copy from a specific source file version.
+ *
+ * This selects which stored version of the source the copy reads; it is
+ * not a condition on the destination file. Destination behavior follows
+ * normal copy semantics.
+ *
+ * Check `opendal_capability.copy_with_source_version` before using
+ * this option.
+ *
+ * The setter stores `source_version` without copying it, so the string must stay
+ * valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_copy_options to modify.
+ * @param source_version The string to borrow; NULL unsets it.
  */
 void opendal_copy_options_set_source_version(struct opendal_copy_options *opts,
                                              const char *source_version);
 
 /**
- * \brief Set source_content_length_hint.
+ * \brief Set `source_content_length_hint`.
+ *
+ * Asserted complete content length of the source object.
+ *
+ * OpenDAL may trust this value without reading source metadata. It can use
+ * the value to plan copied ranges. An incorrect value can therefore cause
+ * incomplete copy planning or failed requests.
+ *
+ * This option does not pin the source object or protect the copy from a
+ * concurrent source change. Set it only when the caller can guarantee that
+ * the value describes the object that the service will copy, for example by
+ * selecting an immutable `source_version`. Otherwise omit it if the
+ * source can change.
+ *
+ * The setter also sets `has_source_content_length_hint`.
+ *
+ * @param opts The opendal_copy_options to modify.
+ * @param source_content_length_hint The value to set.
  */
 void opendal_copy_options_set_source_content_length_hint(struct opendal_copy_options *opts,
                                                          uint64_t source_content_length_hint);
 
 /**
- * \brief Set concurrent.
+ * \brief Set `concurrent`.
+ *
+ * Sets concurrent copy operations for `opendal_operator_copy_with()` and for
+ * the copier from `opendal_operator_copier_with()`.
+ *
+ * This is a best-effort execution option. Services that cannot split copy
+ * into concurrent server-side tasks can ignore it.
+ *
+ * @param opts The opendal_copy_options to modify.
+ * @param concurrent The value to set; `0` is the default.
  */
 void opendal_copy_options_set_concurrent(struct opendal_copy_options *opts, uintptr_t concurrent);
 
 /**
- * \brief Set chunk.
+ * \brief Set `chunk`.
+ *
+ * Sets chunk size for segmented copy operations.
+ *
+ * ### Capability
+ *
+ * Check `opendal_capability.copy_can_multi`,
+ * `opendal_capability.copy_multi_min_size` and
+ * `opendal_capability.copy_multi_max_size` before using this feature.
+ *
+ * This is a best-effort execution option. Services that support
+ * server-side segmented copy can use it as the target size for each copy
+ * step. Services that cannot split copy operations can ignore it.
+ * `0` has the same behavior as leaving it unset.
+ *
+ * The setter also sets `has_chunk`.
+ *
+ * @param opts The opendal_copy_options to modify.
+ * @param chunk The value to set.
  */
 void opendal_copy_options_set_chunk(struct opendal_copy_options *opts, uintptr_t chunk);
+
+/**
+ * \brief Free the heap memory used by opendal_copy_options.
+ *
+ * @param opts The opendal_copy_options to free.
+ */
+void opendal_copy_options_free(struct opendal_copy_options *opts);
 
 /**
  * \brief Construct a heap-allocated opendal_operator_options

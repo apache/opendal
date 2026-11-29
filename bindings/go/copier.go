@@ -89,7 +89,7 @@ func (op *Operator) Copier(ctx context.Context, src, dest string, opts ...WithCo
 	}
 
 	var cOpts *opendalCopyOptions
-	var keepAlive copyOptionsKeepAlive
+	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseCopyOptions(opts...)
 		cOpts, keepAlive, err = newOpendalCopyOptions(op.ctx, o)

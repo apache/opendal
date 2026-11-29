@@ -120,6 +120,18 @@ var (
 	_ func(chunk uint) WithWriteFn                     = WriteWithChunk
 )
 
+// The copy options released before options.go was generated from core.
+// The generator must keep each of them with this exact signature.
+var (
+	_ func(*copyOptions)                    = WithCopyFn(nil)
+	_ func(ifNotExists bool) WithCopyFn     = CopyWithIfNotExists
+	_ func(ifMatch string) WithCopyFn       = CopyWithIfMatch
+	_ func(sourceVersion string) WithCopyFn = CopyWithSourceVersion
+	_ func(length uint64) WithCopyFn        = CopyWithSourceContentLengthHint
+	_ func(concurrent uint) WithCopyFn      = CopyWithConcurrent
+	_ func(chunk uint) WithCopyFn           = CopyWithChunk
+)
+
 // exportedFuncs returns the sorted package-level functions whose names start
 // with prefix.
 func exportedFuncs(t *testing.T, prefix string) []string {
@@ -221,6 +233,19 @@ func TestWriteOptionsExportedSet(t *testing.T) {
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported write options = %v, want %v", options, want)
+	}
+}
+
+// TestCopyOptionsExportedSet fails when the generator adds or drops a copy
+// option, such as exposing `if_none_match` as CopyWithIfNoneMatch.
+func TestCopyOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "CopyWith")
+	want := []string{
+		"CopyWithChunk", "CopyWithConcurrent", "CopyWithIfMatch", "CopyWithIfNotExists",
+		"CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
+	}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported copy options = %v, want %v", options, want)
 	}
 }
 
@@ -1390,6 +1415,243 @@ func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 				}
 				if freed != 1 {
 					t.Fatalf("write options freed %d times, want 1", freed)
+				}
+			})
+		}
+	}
+}
+
+// TestCopyOptionsOnFs copies on fs through the live C library, because
+// memory has no copy. fs advertises copy without conditions, source
+// versions, or segmented copy.
+func TestCopyOptionsOnFs(t *testing.T) {
+	ctx := context.Background()
+	op, err := NewOperator(localTestScheme{name: "fs", path: findLocalCLibrary(t)}, OperatorOptions{"root": t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	if _, err := op.Write(ctx, "file", []byte("0123456789")); err != nil {
+		t.Fatal(err)
+	}
+	code := func(err error) ErrorCode {
+		var opendalErr *Error
+		if !errors.As(err, &opendalErr) {
+			t.Fatalf("error %v is not an *Error", err)
+		}
+		return opendalErr.Code()
+	}
+	// The errors of Operator.Copier and of driving the Copier to the end.
+	copier := func(src, dest string, opts ...WithCopyFn) [2]error {
+		c, err := op.Copier(ctx, src, dest, opts...)
+		if err != nil {
+			return [2]error{err}
+		}
+		defer func() {
+			if err := c.Close(); err != nil {
+				t.Errorf("Copier.Close() = %v", err)
+			}
+		}()
+		for {
+			_, ok, err := c.Next(ctx)
+			if err != nil || !ok {
+				return [2]error{nil, err}
+			}
+		}
+	}
+
+	// fs cannot split a copy, so it ignores chunk and concurrent, and a hint
+	// that matches the source changes nothing. Zero values leave options
+	// unset.
+	for _, tc := range []struct {
+		name string
+		opts []WithCopyFn
+	}{
+		{"execution", []WithCopyFn{CopyWithChunk(3), CopyWithConcurrent(4), CopyWithSourceContentLengthHint(10)}},
+		{"zero_values", []WithCopyFn{
+			CopyWithIfNotExists(false), CopyWithIfMatch(""), CopyWithSourceVersion(""),
+			CopyWithConcurrent(0), CopyWithChunk(0),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := op.Copy(ctx, "file", tc.name, tc.opts...); err != nil {
+				t.Fatalf("Copy(%s) = %v, want nil", tc.name, err)
+			}
+			if errs := copier("file", tc.name+"_copier", tc.opts...); errs != [2]error{} {
+				t.Fatalf("Copier(%s) errors %v, want none", tc.name, errs)
+			}
+			for _, path := range []string{tc.name, tc.name + "_copier"} {
+				data, err := op.Read(ctx, path)
+				if err != nil || string(data) != "0123456789" {
+					t.Fatalf("Read(%s) = %q, %v", path, data, err)
+				}
+			}
+		})
+	}
+
+	// fs advertises none of if_not_exists, if_match, and source_version, so
+	// each fails Operator.Copy and Operator.Copier before storage is
+	// accessed, even for a missing source.
+	for _, tc := range []struct {
+		name string
+		opt  WithCopyFn
+	}{
+		{"if_not_exists", CopyWithIfNotExists(true)},
+		{"if_match", CopyWithIfMatch(`"x"`)},
+		{"source_version", CopyWithSourceVersion("v1")},
+	} {
+		for _, src := range []string{"file", "missing"} {
+			t.Run(tc.name+"_"+src, func(t *testing.T) {
+				if err := op.Copy(ctx, src, "dest", tc.opt); err == nil || code(err) != CodeUnsupported {
+					t.Fatalf("Copy(%s) = %v, want CodeUnsupported", src, err)
+				}
+				if errs := copier(src, "dest", tc.opt); errs[0] == nil || code(errs[0]) != CodeUnsupported {
+					t.Fatalf("Copier(%s) errors %v, want CodeUnsupported from Operator.Copier", src, errs)
+				}
+			})
+		}
+	}
+	if _, err := op.Stat(ctx, "dest"); err == nil || code(err) != CodeNotFound {
+		t.Fatalf("Stat(dest) = %v, want CodeNotFound", err)
+	}
+
+	// Without a condition, a missing source fails the copy with
+	// CodeNotFound. Operator.Copier does not access storage, so the Copier
+	// fails on its first step.
+	if err := op.Copy(ctx, "missing", "dest", CopyWithConcurrent(2)); err == nil || code(err) != CodeNotFound {
+		t.Fatalf("Copy(missing) = %v, want CodeNotFound", err)
+	}
+	if errs := copier("missing", "dest", CopyWithConcurrent(2)); errs[0] != nil || errs[1] == nil || code(errs[1]) != CodeNotFound {
+		t.Fatalf("Copier(missing) errors %v, want CodeNotFound from Next", errs)
+	}
+}
+
+// TestCopyOptionsReachC covers what fs cannot show: each set option reaches
+// its C setter with its value, if_not_exists always reaches C, empty
+// strings and zero counts reach no setter, a zero hint reaches C, and the
+// strings that C borrows are returned to keep alive.
+func TestCopyOptionsReachC(t *testing.T) {
+	got := map[string]any{}
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, ffiCopyOptionsNew.sym, func() *opendalCopyOptions { return &opendalCopyOptions{} })
+	for name, ffi := range map[string]*FFI[func(*opendalCopyOptions, string) ([]byte, error), func(*opendalCopyOptions, *byte)]{
+		"if_match":       ffiCopyOptionsSetIfMatch,
+		"source_version": ffiCopyOptionsSetSourceVersion,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalCopyOptions, value string) ([]byte, error) {
+			got[name] = value
+			return append([]byte(value), 0), nil
+		})
+	}
+	ctx = context.WithValue(ctx, ffiCopyOptionsSetIfNotExists.sym, func(_ *opendalCopyOptions, value bool) {
+		got["if_not_exists"] = value
+	})
+	ctx = context.WithValue(ctx, ffiCopyOptionsSetSourceContentLengthHint.sym, func(_ *opendalCopyOptions, value uint64) {
+		got["source_content_length_hint"] = value
+	})
+	for name, ffi := range map[string]*FFI[func(*opendalCopyOptions, uint), func(*opendalCopyOptions, uint)]{
+		"concurrent": ffiCopyOptionsSetConcurrent,
+		"chunk":      ffiCopyOptionsSetChunk,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalCopyOptions, value uint) {
+			got[name] = value
+		})
+	}
+
+	_, keepAlive, err := newOpendalCopyOptions(ctx, parseCopyOptions(
+		CopyWithIfNotExists(true),
+		CopyWithIfMatch(`"m"`),
+		CopyWithSourceVersion("v1"),
+		CopyWithSourceContentLengthHint(4096),
+		CopyWithConcurrent(4),
+		CopyWithChunk(1024),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"if_not_exists":              true,
+		"if_match":                   `"m"`,
+		"source_version":             "v1",
+		"source_content_length_hint": uint64(4096),
+		"concurrent":                 uint(4),
+		"chunk":                      uint(1024),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("C setters got %v, want %v", got, want)
+	}
+	if len(keepAlive) != 2 {
+		t.Fatalf("kept %d strings alive, want 2", len(keepAlive))
+	}
+
+	clear(got)
+	_, keepAlive, err = newOpendalCopyOptions(ctx, parseCopyOptions(
+		CopyWithIfMatch(""),
+		CopyWithSourceVersion(""),
+		CopyWithSourceContentLengthHint(0),
+		CopyWithConcurrent(0),
+		CopyWithChunk(0),
+	))
+	want = map[string]any{"if_not_exists": false, "source_content_length_hint": uint64(0)}
+	if err != nil || !reflect.DeepEqual(got, want) || keepAlive != nil {
+		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+	}
+}
+
+// TestCopyOptionsRejectInvalidStrings covers the error path of each copy
+// string option: a string that C cannot take fails Operator.Copy and
+// Operator.Copier before any later C setter or the C copy runs, and frees
+// the C options once.
+func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
+	options := map[string]func(string) WithCopyFn{
+		"if_match":       CopyWithIfMatch,
+		"source_version": CopyWithSourceVersion,
+	}
+	for name, opt := range options {
+		for _, value := range []string{"a\x00b", "\xff"} {
+			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
+				cOpts := &opendalCopyOptions{}
+				freed, setterCalled, copyCalled := 0, false, false
+				ctx := context.Background()
+				ctx = context.WithValue(ctx, ffiCopyOptionsNew.sym, func() *opendalCopyOptions { return cOpts })
+				ctx = context.WithValue(ctx, ffiCopyOptionsFree.sym, func(opts *opendalCopyOptions) {
+					if opts != cOpts {
+						t.Fatalf("freed copy options = %p, want %p", opts, cOpts)
+					}
+					freed++
+				})
+				ctx = context.WithValue(ctx, ffiCopyOptionsSetIfNotExists.sym, func(*opendalCopyOptions, bool) {})
+				for _, ffi := range []*FFI[func(*opendalCopyOptions, string) ([]byte, error), func(*opendalCopyOptions, *byte)]{
+					ffiCopyOptionsSetIfMatch, ffiCopyOptionsSetSourceVersion,
+				} {
+					ctx = context.WithValue(ctx, ffi.sym, ffi.withFunc(ctx, func(*opendalCopyOptions, *byte) {
+						setterCalled = true
+					}))
+				}
+				ctx = context.WithValue(ctx, ffiCopyOptionsSetConcurrent.sym, func(*opendalCopyOptions, uint) {
+					setterCalled = true
+				})
+				ctx = context.WithValue(ctx, ffiOperatorCopy.sym, func(*opendalOperator, string, string, *opendalCopyOptions, *opendalCancelToken) error {
+					copyCalled = true
+					return nil
+				})
+				ctx = context.WithValue(ctx, ffiOperatorCopier.sym, func(*opendalOperator, string, string, *opendalCopyOptions, *opendalCancelToken) (*opendalCopier, error) {
+					copyCalled = true
+					return nil, nil
+				})
+
+				op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+				if err := op.Copy(context.Background(), "a", "b", opt(value), CopyWithConcurrent(2)); err == nil {
+					t.Fatalf("Copy with %s %q = nil, want error", name, value)
+				}
+				if copier, err := op.Copier(context.Background(), "a", "b", opt(value), CopyWithConcurrent(2)); err == nil || copier != nil {
+					t.Fatalf("Copier with %s %q = (%v, %v), want nil and error", name, value, copier, err)
+				}
+				if setterCalled || copyCalled {
+					t.Fatalf("C setter called: %v, copy called: %v; want neither", setterCalled, copyCalled)
+				}
+				if freed != 2 {
+					t.Fatalf("copy options freed %d times, want once per call", freed)
 				}
 			})
 		}

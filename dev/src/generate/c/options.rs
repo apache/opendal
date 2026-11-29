@@ -24,10 +24,9 @@
 //! Core fields it does not list keep their core default in the conversion and
 //! stay out of C and Go.
 //!
-//! Only `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadOptions`,
-//! `ReaderOptions`, and `WriteOptions` are generated so far. The other option
-//! structs are still written by hand in `bindings/c/src/types.rs` and the Go
-//! operation files.
+//! C and Go release `ListOptions`, `StatOptions`, `DeleteOptions`,
+//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions`, and no
+//! other core option struct.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -150,8 +149,7 @@ struct Rewrite {
 }
 
 /// The released C option structs. cbindgen writes their functions in this
-/// order, before those of the option structs that `types.rs` still writes by
-/// hand.
+/// order, before those of `opendal_operator_options` in `types.rs`.
 const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "ListOptions",
@@ -418,6 +416,42 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 go: "`Operator.Write` without `chunk` passes the whole buffer to the service\n\
                      writer as one write. A service that splits the buffer internally, such as\n\
                      `fs` with `direct_io` on Linux, can write the parts concurrently.",
+            },
+        ],
+    },
+    OptionsSpec {
+        core: "CopyOptions",
+        fields: &[
+            ("if_not_exists", Repr::Bool, "ifNotExists"),
+            ("if_match", Repr::BorrowedString, "ifMatch"),
+            ("source_version", Repr::BorrowedString, "sourceVersion"),
+            ("source_content_length_hint", Repr::FlaggedU64, "length"),
+            ("concurrent", Repr::Usize, "concurrent"),
+            ("chunk", Repr::FlaggedUsize, "chunk"),
+        ],
+        binding_note: None,
+        docs: &[],
+        // C and Go copy and copier calls return no metadata, and a service
+        // that reports the copied size skips the hint only for that metadata.
+        rewrites: &[
+            Rewrite {
+                core: "the value to plan copied ranges and to construct the returned metadata.\n\
+                       An incorrect value can therefore cause incomplete copy planning, failed\n\
+                       requests, or incorrect result metadata.\n\
+                       \n\
+                       A service can ignore this value when its copy operation already reports\n\
+                       an authoritative copied size.",
+                c: "the value to plan copied ranges. An incorrect value can therefore cause\n\
+                    incomplete copy planning or failed requests.",
+                go: "the value to plan copied ranges. An incorrect value can therefore cause\n\
+                     incomplete copy planning or failed requests.",
+            },
+            Rewrite {
+                core: "Sets concurrent copy operations for this copier.",
+                c: "Sets concurrent copy operations for `opendal_operator_copy_with()` and for\n\
+                    the copier from `opendal_operator_copier_with()`.",
+                go: "Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n\
+                     from `Operator.Copier`.",
             },
         ],
     },
@@ -1363,7 +1397,7 @@ fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
 /// core capability, or, in C, a core error kind, or `None` to keep the code
 /// span as written.
 ///
-/// - C: a released field, such as `start_after` or
+/// - C: a released field, such as `start_after`, `Self::start_after`, or
 ///   `ListOptions::start_after`, is the struct member of the same name,
 ///   `Capability::list_with_start_after` is the
 ///   `opendal_capability.list_with_start_after` member, and
@@ -1375,7 +1409,10 @@ fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
 ///   more than one code span.
 fn code_span(code: &str, spec: &OptionsSpec, names: &Names, lang: Lang) -> Option<String> {
     let own = format!("{}::", spec.core);
-    let field = code.strip_prefix(&own).unwrap_or(code);
+    let field = code
+        .strip_prefix(&own)
+        .or_else(|| code.strip_prefix("Self::"))
+        .unwrap_or(code);
     if spec.fields.iter().any(|&(name, _, _)| name == field) {
         return Some(match lang {
             Lang::C => field.to_owned(),
@@ -1697,14 +1734,16 @@ mod tests {
     /// `opendal_capability` member and an error kind as its `opendal_code`;
     /// Go names a capability as its `Capability` method, an error kind as the
     /// `*Error` whose `Code()` is the `ErrorCode`, and a released field as
-    /// its option function, also when core names it as a field of its struct.
-    /// The paragraph that points to the Rust performance guide is gone,
-    /// `Some(0)` and `None` read as `0` and unset, C and Go word the
+    /// its option function, also when core names it as a field of its struct
+    /// or of `Self`. The paragraph that points to the Rust performance guide is
+    /// gone, `Some(0)` and `None` read as `0` and unset, C and Go word the
     /// `ReadOptions` empty read without `limit`, the `ReaderOptions` docs
     /// describe the C and Go readers, which read the whole file and stat it on
-    /// creation when `chunk` is positive, and the `WriteOptions` docs name the
-    /// C and Go write, writer, and stat functions instead of Rust APIs and
-    /// options that C and Go lack. Go writes each heading with one `#`.
+    /// creation when `chunk` is positive, the `WriteOptions` docs name the C
+    /// and Go write, writer, and stat functions instead of Rust APIs and
+    /// options that C and Go lack, and the `CopyOptions` docs name the C and
+    /// Go copy and copier functions and omit the metadata that they do not
+    /// return. Go writes each heading with one `#`.
     fn expected_paragraphs(core_doc: &[String], spec: &OptionsSpec, lang: Lang) -> Vec<String> {
         use regex::{Captures, Regex};
 
@@ -1816,6 +1855,26 @@ mod tests {
                     "`Operator.Write` without `chunk` passes the whole buffer to the service writer as one write. A service that splits the buffer internally, such as `fs` with `direct_io` on Linux, can write the parts concurrently.",
                 ),
             ],
+            ("CopyOptions", Lang::C) => &[
+                (
+                    "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
+                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests.",
+                ),
+                (
+                    "Sets concurrent copy operations for this copier.",
+                    "Sets concurrent copy operations for `opendal_operator_copy_with()` and for the copier from `opendal_operator_copier_with()`.",
+                ),
+            ],
+            ("CopyOptions", Lang::Go) => &[
+                (
+                    "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
+                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests.",
+                ),
+                (
+                    "Sets concurrent copy operations for this copier.",
+                    "Sets concurrent copy operations for `Operator.Copy` and for the `Copier` from `Operator.Copier`.",
+                ),
+            ],
             _ => &[],
         };
         let mut text = core_doc
@@ -1857,7 +1916,7 @@ mod tests {
             Lang::Go => Regex::new(r"(?m)^#{2,} ").unwrap().replace_all(&text, "# "),
         };
         let prefix = spec.core.strip_suffix("Options").unwrap();
-        let text = Regex::new(&format!(r"`(?:{}::)?(\w+)`", spec.core))
+        let text = Regex::new(&format!(r"`(?:(?:{}|Self)::)?(\w+)`", spec.core))
             .unwrap()
             .replace_all(&text, |c: &Captures| {
                 let released = spec.fields.iter().any(|&(name, _, _)| name == &c[1]);
@@ -2216,15 +2275,35 @@ mod tests {
             "See the [conditional operation specification][crate::docs::specs::conditional_operations].",
         ]
         .map(String::from);
-        let expected = [
-            "Rely on `crate::layers::SimulateLayer` and `Self::recursive`.",
-            "A [plain](https://opendal.apache.org) link and `code` stay.",
-            "See the conditional operation specification.",
-        ];
-        for lang in [Lang::C, Lang::Go] {
+        for (lang, recursive) in [(Lang::C, "recursive"), (Lang::Go, "ListWithRecursive")] {
             let doc = binding_doc(&lines, spec("ListOptions"), &names(), lang);
-            assert_eq!(doc, expected);
+            assert_eq!(
+                doc,
+                [
+                    format!("Rely on `crate::layers::SimulateLayer` and `{recursive}`."),
+                    "A [plain](https://opendal.apache.org) link and `code` stay.".to_owned(),
+                    "See the conditional operation specification.".to_owned(),
+                ]
+            );
         }
+    }
+
+    /// A `Self::x` code span names the binding item of a released field `x`,
+    /// and a `Self::x` of a field that the binding does not release stays as
+    /// written, so `test_docs_name_the_generated_surface` rejects it.
+    #[test]
+    fn test_binding_doc_names_self_fields() {
+        let lines = ["Select an immutable [`Self::source_version`], not `Self::if_none_match`."]
+            .map(String::from);
+        let spec = spec("CopyOptions");
+        assert_eq!(
+            binding_doc(&lines, spec, &names(), Lang::C),
+            ["Select an immutable `source_version`, not `Self::if_none_match`."]
+        );
+        assert_eq!(
+            binding_doc(&lines, spec, &names(), Lang::Go),
+            ["Select an immutable `CopyWithSourceVersion`, not `Self::if_none_match`."]
+        );
     }
 
     #[test]
@@ -2309,6 +2388,9 @@ mod tests {
             "    /// When the service exposes user metadata, `opendal_metadata_get_user_metadata()`\n",
             "    /// `opendal_operator_write_with()` without `chunk` passes the whole buffer to the\n",
             "    /// `if_not_exists` when you only need to guard against\n",
+            "    /// Sets concurrent copy operations for `opendal_operator_copy_with()` and for\n",
+            "    /// the value to plan copied ranges. An incorrect value can therefore cause\n",
+            "    /// selecting an immutable `source_version`. Otherwise omit it if the\n",
         ] {
             assert!(c.contains(expected), "C docs must contain {expected:?}");
         }
@@ -2328,6 +2410,9 @@ mod tests {
             "// When the service exposes user metadata, `Metadata.UserMetadata` on the\n",
             "// `Operator.Write` without `WriteWithChunk` passes the whole buffer to the service\n",
             "// `WriteWithIfNotExists` when you only need to guard against\n",
+            "// Sets concurrent copy operations for `Operator.Copy` and for the `Copier`\n",
+            "// the value to plan copied ranges. An incorrect value can therefore cause\n",
+            "// selecting an immutable `CopyWithSourceVersion`. Otherwise omit it if the\n",
         ] {
             assert!(go.contains(expected), "Go docs must contain {expected:?}");
         }
@@ -2389,6 +2474,8 @@ mod tests {
         let stat_go = std::fs::read_to_string(workspace.join("bindings/go/stat.go")).unwrap();
         let metadata_go =
             std::fs::read_to_string(workspace.join("bindings/go/metadata.go")).unwrap();
+        let copy_go = std::fs::read_to_string(workspace.join("bindings/go/copy.go")).unwrap();
+        let copier_go = std::fs::read_to_string(workspace.join("bindings/go/copier.go")).unwrap();
         for code in doc_code_spans(&go, "//") {
             assert!(!code.contains("::"), "{code}");
             assert!(!released.contains(&code), "{code} must use its Go name");
@@ -2442,6 +2529,14 @@ mod tests {
                 "Metadata.UserMetadata" => {
                     Some((&metadata_go, "func (m *Metadata) UserMetadata() "))
                 }
+                "Operator.Copy" => {
+                    Some((&copy_go, "func (op *Operator) Copy(ctx context.Context, "))
+                }
+                "Operator.Copier" => Some((
+                    &copier_go,
+                    "func (op *Operator) Copier(ctx context.Context, ",
+                )),
+                "Copier" => Some((&copier_go, "type Copier struct {")),
                 _ => None,
             } {
                 assert!(go_source.contains(&format!("\n{decl}")), "{code}");
@@ -2452,6 +2547,7 @@ mod tests {
                 "ReadWith",
                 "ReaderWith",
                 "WriteWith",
+                "CopyWith",
             ]
             .iter()
             .any(|prefix| code.starts_with(prefix))
@@ -2769,6 +2865,74 @@ mod tests {
             );
         }
 
+        // Copy strings are borrowed as write strings are.
+        let copy = format!("\n{}", c_struct(&c, "opendal_copy_options"));
+        for name in ["if_match", "source_version"] {
+            let member = doc(&copy, "    ///", &format!("    pub {name}: "));
+            assert!(
+                member.ends_with(&format!(
+                    "NULL means unset. `opendal_copy_options_set_{name}()` stores this pointer \
+                     without copying the string, and `opendal_copy_options_free()` does not free \
+                     it, so the string must stay valid until the operation that uses these \
+                     options returns."
+                )),
+                "{member}"
+            );
+            let setter = doc(
+                &c,
+                "    ///",
+                &format!("    pub unsafe extern \"C\" fn opendal_copy_options_set_{name}("),
+            );
+            assert!(
+                setter.contains(&format!("stores `{name}` without copying it"))
+                    && setter.ends_with(&format!(
+                        "@param {name} The string to borrow; NULL unsets it."
+                    )),
+                "{setter}"
+            );
+            let option = doc(
+                &go,
+                "//",
+                &format!("func CopyWith{}(", super::super::to_pascal(name)),
+            );
+            assert!(
+                option.ends_with("An empty string leaves it unset."),
+                "{option}"
+            );
+        }
+        for name in ["source_content_length_hint", "chunk"] {
+            let member = doc(&copy, "    ///", &format!("    pub {name}: "));
+            assert!(
+                member.ends_with(&format!("Read only when `has_{name}` is true.")),
+                "{member}"
+            );
+            let setter = doc(
+                &c,
+                "    ///",
+                &format!("    pub unsafe extern \"C\" fn opendal_copy_options_set_{name}("),
+            );
+            assert!(
+                setter.contains(&format!("The setter also sets `has_{name}`.")),
+                "{setter}"
+            );
+        }
+        let member = doc(&copy, "    ///", "    pub concurrent: ");
+        assert!(member.ends_with("`0` is the default."), "{member}");
+        // Go skips a zero count, but passes a zero content length hint.
+        for (option, skips_zero) in [
+            ("CopyWithIfNotExists", false),
+            ("CopyWithSourceContentLengthHint", false),
+            ("CopyWithConcurrent", true),
+            ("CopyWithChunk", true),
+        ] {
+            let option = doc(&go, "//", &format!("func {option}("));
+            assert_eq!(
+                option.ends_with("A value of 0 leaves it unset."),
+                skips_zero,
+                "{option}"
+            );
+        }
+
         let setter = doc(
             &c,
             "    ///",
@@ -2845,6 +3009,23 @@ mod tests {
         assert!(
             err.starts_with("core WriteOptions docs no longer contain `A later stat returns"),
             "{err}"
+        );
+
+        let mut parsed = core_options();
+        let copy = parsed.iter_mut().find(|o| o.name == "CopyOptions").unwrap();
+        let concurrent = copy
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "concurrent")
+            .unwrap();
+        for line in &mut concurrent.doc {
+            *line = line.replace("for this copier", "for this copy");
+        }
+        let err = build(&parsed, &names()).err().unwrap().to_string();
+        assert_eq!(
+            err,
+            "core CopyOptions docs no longer contain `Sets concurrent copy operations for this \
+             copier.`; review its C and Go rewrite"
         );
     }
 
@@ -3106,6 +3287,7 @@ mod tests {
         assert!(
             rendered.contains("pub(crate) unsafe fn to_core(&self) -> options::WriteOptions {")
         );
+        assert!(rendered.contains("pub(crate) unsafe fn to_core(&self) -> options::CopyOptions {"));
         // rustfmt output of main's hand-written conversion, which keeps
         // `chunk`, `gap`, and `content_length_hint` unset unless their
         // `has_*` member is true.
@@ -3117,6 +3299,7 @@ mod tests {
             "            gap: self.has_gap.then_some(self.gap),\n",
             "            prefetch: self.prefetch,\n",
             "            user_metadata: unsafe { self.user_metadata_map() },\n",
+            "            source_content_length_hint: self\n                .has_source_content_length_hint\n                .then_some(self.source_content_length_hint),\n",
         ] {
             assert!(rendered.contains(expected), "{expected}");
         }
@@ -3160,6 +3343,18 @@ mod tests {
                 "if_not_changed"
             ]
         );
+        assert_eq!(
+            defaulted_fields(&rendered, "CopyOptions"),
+            [
+                "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_changed",
+                "user_metadata",
+                "content_type",
+                "content_language"
+            ]
+        );
         // The core options parser skips write `checksum`, which keeps its
         // default through the struct update, and only there.
         assert_eq!(rendered.matches("..Default::default()").count(), 1);
@@ -3180,6 +3375,8 @@ mod tests {
             ("ReaderOptions", "prefetch"),
             ("WriteOptions", "if_not_exists"),
             ("WriteOptions", "user_metadata"),
+            ("CopyOptions", "source_version"),
+            ("CopyOptions", "source_content_length_hint"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();
@@ -3331,6 +3528,42 @@ mod tests {
                 "user_metadata",
                 OptionKind::OptionString,
                 "`user_metadata` has kind OptionString",
+            ),
+            (
+                "CopyOptions",
+                "if_not_exists",
+                OptionKind::OptionString,
+                "`if_not_exists` has kind OptionString",
+            ),
+            (
+                "CopyOptions",
+                "if_match",
+                OptionKind::Bool,
+                "`if_match` has kind Bool",
+            ),
+            (
+                "CopyOptions",
+                "source_version",
+                OptionKind::OptionStringMap,
+                "`source_version` has kind OptionStringMap",
+            ),
+            (
+                "CopyOptions",
+                "source_content_length_hint",
+                OptionKind::OptionUsize,
+                "`source_content_length_hint` has kind OptionUsize",
+            ),
+            (
+                "CopyOptions",
+                "concurrent",
+                OptionKind::OptionUsize,
+                "`concurrent` has kind OptionUsize",
+            ),
+            (
+                "CopyOptions",
+                "chunk",
+                OptionKind::Usize,
+                "`chunk` has kind Usize",
             ),
         ] {
             let mut parsed = core_options();

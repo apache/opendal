@@ -896,6 +896,34 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 		})
 	}
 
+	// With a hint of 0, no read reaches storage, so a missing file reads as
+	// empty.
+	if data, createErr, readErr := read("missing", ReaderWithChunk(4), ReaderWithContentLengthHint(0)); createErr != nil || readErr != nil || data != "" {
+		t.Fatalf("Reader(missing) with a hint of 0 read %q, errors %v, %v; want an empty read", data, createErr, readErr)
+	}
+
+	// A successful end-relative seek also gives the Reader the length, so a
+	// later one does not stat the file again.
+	if _, err := op.Write(ctx, "seek", []byte("0123456789abcdef")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := op.Reader(ctx, "seek")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pos, err := r.Seek(0, io.SeekEnd); err != nil || pos != 16 {
+		t.Fatalf("Seek(0, io.SeekEnd) = %d, %v; want 16", pos, err)
+	}
+	if err := op.Delete(ctx, "seek"); err != nil {
+		t.Fatal(err)
+	}
+	if pos, err := r.Seek(-2, io.SeekEnd); err != nil || pos != 14 {
+		t.Fatalf("Seek(-2, io.SeekEnd) after delete = %d, %v; want 14", pos, err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
 	// Memory advertises none of the read version and condition capabilities,
 	// so each fails reader creation before the file is found.
 	now := time.Now()

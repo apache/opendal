@@ -298,6 +298,11 @@ TEST_F(OpendalReaderOptionsMemoryTest, ChunkStatsOnCreate)
     opendal_reader_options_set_content_length_hint(opts, 8);
     EXPECT_EQ(read("file", opts), "01234567");
     EXPECT_EQ(read("missing", opts), "read " + error(OPENDAL_NOT_FOUND));
+
+    // With a hint of 0, no read reaches storage, so a missing file reads as
+    // empty.
+    opendal_reader_options_set_content_length_hint(opts, 0);
+    EXPECT_EQ(read("missing", opts), "");
     opendal_reader_options_free(opts);
 
     // Stack options work as heap options do.
@@ -373,4 +378,17 @@ TEST_F(OpendalReaderOptionsMemoryTest, SeekEndStatsUnlessLengthKnown)
     opendal_reader_options_set_chunk(opts, 4);
     EXPECT_EQ(seek_end("file", opts), "12");
     opendal_reader_options_free(opts);
+
+    // A successful end-relative seek also gives the reader the length, so a
+    // later one does not stat the file again.
+    opendal_reader* reader = nullptr;
+    ASSERT_EQ(opendal_operator_reader_with(this->p, "file", nullptr, &reader), nullptr);
+    uint64_t pos = 0;
+    ASSERT_EQ(opendal_reader_seek(reader, 0, OPENDAL_SEEK_END, &pos), nullptr);
+    EXPECT_EQ(pos, 16u);
+    ASSERT_EQ(opendal_operator_delete(this->p, "file"), nullptr);
+    ASSERT_EQ(opendal_reader_seek(reader, -2, OPENDAL_SEEK_END, &pos), nullptr);
+    EXPECT_EQ(pos, 14u);
+    opendal_reader_free(reader);
+    EXPECT_EQ(seek_end("file", nullptr), "seek " + error(OPENDAL_NOT_FOUND));
 }

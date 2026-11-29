@@ -305,24 +305,26 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                        surfaces when reading from it.",
                 c: "Without a positive `chunk`, or with `content_length_hint` set,\n\
                     `opendal_operator_reader_with()` checks the options and capabilities without\n\
-                    accessing storage, so a missing file or a failed condition surfaces when\n\
-                    reading from the returned reader. With a positive `chunk` and no\n\
+                    accessing storage, so a missing file or a failed condition surfaces when a\n\
+                    read from the returned reader reaches storage. With a positive `chunk` and no\n\
                     `content_length_hint`, it first stats the file, so either can fail\n\
                     `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with\n\
                     `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's\n\
-                    length, from `content_length_hint`, the stat for `chunk`, or an earlier read\n\
-                    on a service that reports it. Each such stat carries the reader's version\n\
-                    and conditions, as `chunk` describes.",
+                    length, from `content_length_hint`, the stat for `chunk`, an earlier\n\
+                    successful `OPENDAL_SEEK_END` seek, or an earlier read on a service that\n\
+                    reports it. Each such stat carries the reader's version and conditions, as\n\
+                    `chunk` describes.",
                 go: "Without a positive `chunk`, or with `content_length_hint` set,\n\
                      `Operator.Reader` checks the options and capabilities without accessing\n\
-                     storage, so a missing file or a failed condition surfaces when reading from\n\
-                     the returned `Reader`. With a positive `chunk` and no\n\
+                     storage, so a missing file or a failed condition surfaces when a read from\n\
+                     the returned `Reader` reaches storage. With a positive `chunk` and no\n\
                      `content_length_hint`, it first stats the file, so either can fail\n\
                      `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the\n\
                      file unless the `Reader` knows the file's length, from\n\
-                     `content_length_hint`, the stat for `chunk`, or an earlier read on a\n\
-                     service that reports it. Each such stat carries the reader's version and\n\
-                     conditions, as `chunk` describes.",
+                     `content_length_hint`, the stat for `chunk`, an earlier successful\n\
+                     `io.SeekEnd` seek, or an earlier read on a service that reports it. Each\n\
+                     such stat carries the reader's version and conditions, as `chunk`\n\
+                     describes.",
             },
             Rewrite {
                 core: "Without `chunk`, only [`crate::Reader::fetch`]\n\
@@ -1559,7 +1561,7 @@ mod tests {
             ("ReaderOptions", Lang::C) => &[
                 (
                     "Creating the reader checks the options and capabilities\nwithout accessing storage, so a missing file or a failed condition\nsurfaces when reading from it.",
-                    "Without a positive `chunk`, or with `content_length_hint` set, `opendal_operator_reader_with()` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the returned reader. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's length, from `content_length_hint`, the stat for `chunk`, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
+                    "Without a positive `chunk`, or with `content_length_hint` set, `opendal_operator_reader_with()` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when a read from the returned reader reaches storage. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's length, from `content_length_hint`, the stat for `chunk`, an earlier successful `OPENDAL_SEEK_END` seek, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
                 ),
                 (
                     "Without `chunk`, only [`crate::Reader::fetch`]\nreads concurrently, with one request per merged range.",
@@ -1577,7 +1579,7 @@ mod tests {
             ("ReaderOptions", Lang::Go) => &[
                 (
                     "Creating the reader checks the options and capabilities\nwithout accessing storage, so a missing file or a failed condition\nsurfaces when reading from it.",
-                    "Without a positive `chunk`, or with `content_length_hint` set, `Operator.Reader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the returned `Reader`. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the file unless the `Reader` knows the file's length, from `content_length_hint`, the stat for `chunk`, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
+                    "Without a positive `chunk`, or with `content_length_hint` set, `Operator.Reader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when a read from the returned `Reader` reaches storage. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the file unless the `Reader` knows the file's length, from `content_length_hint`, the stat for `chunk`, an earlier successful `io.SeekEnd` seek, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
                 ),
                 (
                     "Without `chunk`, only [`crate::Reader::fetch`]\nreads concurrently, with one request per merged range.",

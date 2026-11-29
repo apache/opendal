@@ -1523,14 +1523,15 @@ impl opendal_read_options {
 /// `OPENDAL_UNSUPPORTED`; OpenDAL never silently drops a
 /// condition. Without a positive `chunk`, or with `content_length_hint` set,
 /// `opendal_operator_reader_with()` checks the options and capabilities without
-/// accessing storage, so a missing file or a failed condition surfaces when
-/// reading from the returned reader. With a positive `chunk` and no
+/// accessing storage, so a missing file or a failed condition surfaces when a
+/// read from the returned reader reaches storage. With a positive `chunk` and no
 /// `content_length_hint`, it first stats the file, so either can fail
 /// `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with
 /// `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's
-/// length, from `content_length_hint`, the stat for `chunk`, or an earlier read
-/// on a service that reports it. Each such stat carries the reader's version
-/// and conditions, as `chunk` describes.
+/// length, from `content_length_hint`, the stat for `chunk`, an earlier
+/// successful `OPENDAL_SEEK_END` seek, or an earlier read on a service that
+/// reports it. Each such stat carries the reader's version and conditions, as
+/// `chunk` describes.
 ///
 /// See the conditional operation specification
 /// for the complete cross-operation contract.

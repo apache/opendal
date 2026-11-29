@@ -50,6 +50,14 @@ ffi::options::OptionalUsize ToFfiOptionalUsize(
   return ffi::options::OptionalUsize{false, 0};
 }
 
+ffi::options::OptionalU64 ToFfiOptionalU64(
+    const std::optional<std::uint64_t> &value) {
+  if (value.has_value()) {
+    return ffi::options::OptionalU64{true, *value};
+  }
+  return ffi::options::OptionalU64{false, 0};
+}
+
 ffi::options::OptionalTimestamp ToFfiOptionalTimestamp(
     const std::optional<std::chrono::system_clock::time_point> &value) {
   if (!value.has_value()) {
@@ -71,6 +79,11 @@ ffi::options::OptionalTimestamp ToFfiOptionalTimestamp(
   return ffi::options::OptionalTimestamp{
       true, static_cast<std::int64_t>(seconds),
       static_cast<std::uint32_t>(nanoseconds)};
+}
+
+ffi::options::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {
+  return ffi::options::FfiBytesRange{static_cast<std::uint8_t>(range.type),
+                                     range.start, range.end};
 }
 
 }  // namespace
@@ -102,6 +115,24 @@ ffi::options::FfiDeleteOptions ToFfiOptions(const DeleteOptions &options) {
   return ffi::options::FfiDeleteOptions{
       ToFfiOptionalString(options.version),
       options.recursive,
+  };
+}
+
+ffi::options::FfiReadOptions ToFfiOptions(const ReadOptions &options) {
+  return ffi::options::FfiReadOptions{
+      ToFfiBytesRange(options.range),
+      ToFfiOptionalString(options.version),
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalTimestamp(options.if_modified_since),
+      ToFfiOptionalTimestamp(options.if_unmodified_since),
+      ToFfiOptionalU64(options.content_length_hint),
+      options.concurrent,
+      ToFfiOptionalUsize(options.chunk),
+      ToFfiOptionalUsize(options.gap),
+      ToFfiOptionalString(options.override_content_type),
+      ToFfiOptionalString(options.override_cache_control),
+      ToFfiOptionalString(options.override_content_disposition),
   };
 }
 

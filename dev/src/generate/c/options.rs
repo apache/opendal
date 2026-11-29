@@ -24,8 +24,8 @@
 //! Core fields it does not list keep their core default in the conversion and
 //! stay out of C and Go.
 //!
-//! Only `ListOptions`, `StatOptions`, and `DeleteOptions` are generated so
-//! far. The other option structs are still written by hand in
+//! Only `ListOptions`, `StatOptions`, `DeleteOptions`, and `ReadOptions` are
+//! generated so far. The other option structs are still written by hand in
 //! `bindings/c/src/types.rs` and the Go operation files.
 
 use std::collections::BTreeMap;
@@ -65,6 +65,21 @@ enum Repr {
     /// the conversion fails with `ConfigInvalid` when the value is out of
     /// range. Go skips a nil time and passes `UnixMilli()`.
     FlaggedMillis,
+    /// `usize` as `usize`, whose default is `0`. Go skips `0`.
+    Usize,
+    /// `Option<usize>` as a `has_<name>` `bool` followed by `<name>`, a
+    /// `usize`. The setter sets both. Go skips `0`, so it cannot set `0`.
+    FlaggedUsize,
+    /// `Option<u64>` as a `has_<name>` `bool` followed by `<name>`, a `u64`.
+    /// The setter sets both. Go passes any value that the caller set,
+    /// including `0`.
+    FlaggedU64,
+    /// `BytesRange` as an `offset` `u64`, a `has_length` `bool`, and a
+    /// `length` `u64`. `_set_range` sets all three, and `_set_range_from`
+    /// sets `offset` and clears the length. Go has an option for each setter
+    /// and calls the setter of the last one the caller passed. Only a field
+    /// named `range` takes it.
+    Range,
 }
 
 impl Repr {
@@ -72,12 +87,23 @@ impl Repr {
     fn kind(self) -> OptionKind {
         match self {
             Repr::Bool => OptionKind::Bool,
-            Repr::UsizeZeroUnset => OptionKind::OptionUsize,
+            Repr::UsizeZeroUnset | Repr::FlaggedUsize => OptionKind::OptionUsize,
             Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString => {
                 OptionKind::OptionString
             }
             Repr::FlaggedMillis => OptionKind::OptionTimestamp,
+            Repr::Usize => OptionKind::Usize,
+            Repr::FlaggedU64 => OptionKind::OptionU64,
+            Repr::Range => OptionKind::BytesRange,
         }
+    }
+
+    /// Whether C stores the field as a `has_<name>` flag and a value.
+    fn flagged(self) -> bool {
+        matches!(
+            self,
+            Repr::FlaggedMillis | Repr::FlaggedUsize | Repr::FlaggedU64
+        )
     }
 }
 
@@ -94,6 +120,21 @@ struct OptionsSpec {
     /// doc describes options that the bindings do not expose, and it names
     /// every field in `fields`.
     binding_note: Option<&'static str>,
+    /// Docs, in core's doc syntax, that replace core's doc of a field whose
+    /// core doc does not hold for C and Go. A `Repr::Range` field takes one
+    /// for its `offset` and one for its `length` instead.
+    docs: &'static [(&'static str, &'static [&'static str])],
+    /// Text of core's docs that C and Go word differently. Each one must
+    /// match a doc that the bindings render from core.
+    rewrites: &'static [Rewrite],
+}
+
+/// A phrase of core's docs and what C and Go show in its place, all in
+/// core's doc syntax. A `\n` in `c` or `go` starts a new doc line.
+struct Rewrite {
+    core: &'static str,
+    c: &'static str,
+    go: &'static str,
 }
 
 /// The released C option structs. cbindgen writes their functions in this
@@ -110,6 +151,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("deleted", Repr::Bool, "deleted"),
         ],
         binding_note: None,
+        docs: &[],
+        rewrites: &[],
     },
     OptionsSpec {
         core: "StatOptions",
@@ -132,6 +175,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ),
         ],
         binding_note: None,
+        docs: &[],
+        rewrites: &[],
     },
     OptionsSpec {
         core: "DeleteOptions",
@@ -147,6 +192,82 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
              with `version` fails with [`crate::ErrorKind::Unsupported`] when \
              [`crate::Capability::delete_with_version`] is false, even if the path is missing.",
         ),
+        docs: &[],
+        rewrites: &[],
+    },
+    OptionsSpec {
+        core: "ReadOptions",
+        fields: &[
+            ("range", Repr::Range, "offset"),
+            ("version", Repr::BorrowedString, "version"),
+            ("if_match", Repr::BorrowedString, "ifMatch"),
+            ("if_none_match", Repr::BorrowedString, "ifNoneMatch"),
+            ("if_modified_since", Repr::FlaggedMillis, "t"),
+            ("if_unmodified_since", Repr::FlaggedMillis, "t"),
+            ("concurrent", Repr::Usize, "concurrent"),
+            ("chunk", Repr::FlaggedUsize, "chunk"),
+            ("gap", Repr::FlaggedUsize, "gap"),
+            ("content_length_hint", Repr::FlaggedU64, "length"),
+            ("override_content_type", Repr::BorrowedString, "contentType"),
+            (
+                "override_cache_control",
+                Repr::BorrowedString,
+                "cacheControl",
+            ),
+            (
+                "override_content_disposition",
+                Repr::BorrowedString,
+                "contentDisposition",
+            ),
+        ],
+        binding_note: None,
+        // Core documents `range` in Rust range syntax, and `gap` as how
+        // `Reader::fetch` merges ranges, which C and Go do not expose.
+        docs: &[
+            (
+                "offset",
+                &[
+                    "Read from this byte offset instead of from the start of the file.",
+                    "",
+                    "An offset at or beyond the end of the file can return an empty buffer or",
+                    "fail the read, depending on the service and on `chunk`.",
+                ],
+            ),
+            (
+                "length",
+                &[
+                    "Read this many bytes from `offset`.",
+                    "",
+                    "A `length` of `0` validates the other options, then returns an empty",
+                    "buffer without accessing storage. When `length` is positive, a file that",
+                    "ends before `offset` plus `length` fails the read.",
+                ],
+            ),
+            (
+                "gap",
+                &[
+                    "A read selects one byte range, so `gap`, which merges nearby ranges, has",
+                    "no effect.",
+                ],
+            ),
+        ],
+        // C and Go do not expose `limit` yet, and have no suffix range.
+        rewrites: &[
+            Rewrite {
+                core: "A read with a zero limit or an empty range validates",
+                c: "A read with an empty range, such as one that\n\
+                    `opendal_read_options_set_range(opts, offset, 0)` sets, validates",
+                go: "A read with an empty range, such as one that\n`ReadWithRange(offset, 0)` sets, \
+                     validates",
+            },
+            Rewrite {
+                core: "and an open-ended or nonempty suffix range first",
+                c: "and an open-ended range, such as no range or one that\n\
+                    `opendal_read_options_set_range_from()` sets, first",
+                go: "and an open-ended range, such as no range or one that\n\
+                     `ReadWithRangeFrom` sets, first",
+            },
+        ],
     },
 ];
 
@@ -174,6 +295,8 @@ struct OptionsModel {
     go_keep_alive: bool,
     /// Whether the C options borrow those bytes.
     go_borrows: bool,
+    /// Lines of the Go private options struct, padded as gofmt aligns them.
+    go_struct: Vec<String>,
     fields: Vec<FieldModel>,
     /// Conversion struct literal lines in core order, defaults included,
     /// indented relative to the struct literal fields.
@@ -190,6 +313,8 @@ struct FieldModel {
     /// Type of the C setter parameter.
     c_param_type: &'static str,
     setter_doc: Vec<String>,
+    /// Doc of `_set_range_from`, the second setter of a `Repr::Range` field.
+    range_from_setter_doc: Vec<String>,
     /// Go option function, e.g. `ListWithLimit`.
     go_option: String,
     /// Parameter of `go_option`, e.g. `startAfter`.
@@ -198,15 +323,14 @@ struct FieldModel {
     go_param_type: &'static str,
     /// Field of the Go private options struct, e.g. `startAfter`.
     go_field: String,
-    /// `go_field` padded so that gofmt column alignment is already satisfied.
-    go_field_padded: String,
-    /// Type of `go_field`.
-    go_type: &'static str,
     /// FFI variable of the C setter, e.g. `ffiListOptionsSetLimit`.
     go_ffi: String,
     /// Go type of the value that a direct FFI setter takes.
     go_ffi_type: &'static str,
     go_doc: Vec<String>,
+    /// Doc of `<go_option>From`, the second Go option of a `Repr::Range`
+    /// field.
+    range_from_go_doc: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -350,6 +474,7 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
     context! {
         options => Serde(models),
         uses_optional_timestamp => has(Repr::FlaggedMillis),
+        uses_bytes_range => has(Repr::Range),
         go_imports => go_imports,
     }
 }
@@ -387,12 +512,59 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             spec.core
         );
     }
+    check_rewrites(core, spec)?;
+    // The docs of `spec` that replace core's, by field or `range` member.
+    let own_doc = |name: &str| -> Option<Vec<String>> {
+        let (_, lines) = spec.docs.iter().find(|&&(key, _)| key == name)?;
+        Some(lines.iter().map(|line| line.to_string()).collect())
+    };
+    for &(key, _) in spec.docs {
+        let field = spec.fields.iter().find(|&&(name, _, _)| name == key);
+        let range_member = ["offset", "length"].contains(&key)
+            && spec.fields.iter().any(|&(_, repr, _)| repr == Repr::Range);
+        if field.is_none() && !range_member {
+            bail!(
+                "`{}` has a doc for `{key}`, which it does not release",
+                spec.core
+            );
+        }
+    }
 
     let mut fields = Vec::new();
+    let mut go_struct: Vec<(String, &str)> = Vec::new();
     for &(name, repr, go_param) in spec.fields {
         let core_field = core_field(core, name, repr)?;
-        let c_doc = binding_doc(&core_field.doc, spec, names, Lang::C);
-        let go_doc = binding_doc(&core_field.doc, spec, names, Lang::Go);
+        let pascal = super::to_pascal(name);
+        let go_option = format!("{go_prefix}With{pascal}");
+        let go_field = super::lower_first(&pascal);
+        let go_ffi = format!("ffi{go_prefix}OptionsSet{pascal}");
+        if repr == Repr::Range {
+            if name != "range" {
+                bail!("core {} field `{name}` cannot be a C range", spec.core);
+            }
+            let (Some(offset), Some(length)) = (own_doc("offset"), own_doc("length")) else {
+                bail!(
+                    "core {} `range` needs docs for `offset` and `length`",
+                    spec.core
+                );
+            };
+            fields.push(range_model(
+                spec, names, &c_name, go_option, go_ffi, &offset, &length,
+            ));
+            go_struct.extend(
+                [
+                    ("hasRange", "bool"),
+                    ("hasRangeLength", "bool"),
+                    ("rangeOffset", "uint64"),
+                    ("rangeLength", "uint64"),
+                ]
+                .map(|(name, ty)| (name.to_owned(), ty)),
+            );
+            continue;
+        }
+        let doc = own_doc(name).unwrap_or_else(|| core_field.doc.clone());
+        let c_doc = binding_doc(&doc, spec, names, Lang::C);
+        let go_doc = binding_doc(&doc, spec, names, Lang::Go);
         // Core options have no C or Go encoding of "unset" or of string
         // ownership, so the binding states its own.
         let setter = format!("{c_name}_set_{name}()");
@@ -443,18 +615,34 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 )),
                 "Milliseconds since the Unix epoch.",
             ),
+            Repr::Usize => ("usize", "0", None, None, "The value to set."),
+            Repr::FlaggedUsize | Repr::FlaggedU64 => (
+                if repr == Repr::FlaggedUsize {
+                    "usize"
+                } else {
+                    "u64"
+                },
+                "0",
+                Some(format!("Read only when `has_{name}` is true.")),
+                Some(format!("The setter also sets `has_{name}`.")),
+                "The value to set.",
+            ),
+            Repr::Range => unreachable!("handled above"),
         };
         let go_note = match repr {
-            Repr::Bool | Repr::OwnedString | Repr::OwnedStringKeepAlive => None,
-            Repr::UsizeZeroUnset => Some("A value of 0 leaves it unset.".to_owned()),
+            Repr::Bool | Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::FlaggedU64 => None,
+            Repr::UsizeZeroUnset | Repr::Usize | Repr::FlaggedUsize => {
+                Some("A value of 0 leaves it unset.".to_owned())
+            }
             Repr::BorrowedString => Some("An empty string leaves it unset.".to_owned()),
             Repr::FlaggedMillis => Some(format!(
                 "Go passes `{go_param}.UnixMilli()`. A time out of range fails the operation \
                  with an `*Error` whose `Code()` is `CodeConfigInvalid`."
             )),
+            Repr::Range => unreachable!("handled above"),
         };
         let mut members = Vec::new();
-        if repr == Repr::FlaggedMillis {
+        if repr.flagged() {
             members.push(MemberModel {
                 name: format!("has_{name}"),
                 c_type: "bool",
@@ -469,17 +657,20 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             doc: with_note(&c_doc, c_note.as_deref()),
         });
 
-        let pascal = super::to_pascal(name);
-        let go_option = format!("{go_prefix}With{pascal}");
         let (c_param_type, go_param_type, go_type, go_ffi_type) = match repr {
             Repr::Bool => ("bool", "bool", "bool", "bool"),
-            Repr::UsizeZeroUnset => ("usize", "uint", "uint", "uint"),
+            Repr::UsizeZeroUnset | Repr::Usize | Repr::FlaggedUsize => {
+                ("usize", "uint", "uint", "uint")
+            }
             Repr::OwnedString | Repr::OwnedStringKeepAlive => {
                 ("*const c_char", "string", "*string", "")
             }
             Repr::BorrowedString => ("*const c_char", "string", "string", ""),
             Repr::FlaggedMillis => ("i64", "time.Time", "*time.Time", "int64"),
+            Repr::FlaggedU64 => ("u64", "uint64", "*uint64", "uint64"),
+            Repr::Range => unreachable!("handled above"),
         };
+        go_struct.push((go_field.clone(), go_type));
         fields.push(FieldModel {
             name,
             repr,
@@ -499,6 +690,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 format!("@param {name} {c_param}"),
             ])
             .collect(),
+            range_from_setter_doc: Vec::new(),
             go_doc: with_note(
                 &[
                     format!("{go_option} sets the {name} option."),
@@ -509,21 +701,25 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 .collect::<Vec<_>>(),
                 go_note.as_deref(),
             ),
+            range_from_go_doc: Vec::new(),
             go_option,
             go_param,
             go_param_type,
-            go_field: super::lower_first(&pascal),
-            go_field_padded: String::new(),
-            go_type,
-            go_ffi: format!("ffi{go_prefix}OptionsSet{pascal}"),
+            go_field,
+            go_ffi,
             go_ffi_type,
         });
     }
     // Pad the Go struct fields as gofmt aligns them.
-    let width = fields.iter().map(|f| f.go_field.len()).max().unwrap_or(0);
-    for field in &mut fields {
-        field.go_field_padded = format!("{:<width$} ", field.go_field);
-    }
+    let width = go_struct
+        .iter()
+        .map(|(name, _)| name.len())
+        .max()
+        .unwrap_or(0);
+    let go_struct = go_struct
+        .iter()
+        .map(|(name, ty)| format!("{name:<width$} {ty}"))
+        .collect();
 
     let mut c_doc = struct_doc(core, spec, names, Lang::C);
     if let Some(first) = c_doc.first_mut() {
@@ -537,11 +733,12 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         format!("@see {c_name}_new"),
         format!("@see {c_name}_free"),
     ]);
-    c_doc.extend(
-        fields
-            .iter()
-            .map(|f| format!("@see {c_name}_set_{}", f.name)),
-    );
+    for field in &fields {
+        c_doc.push(format!("@see {c_name}_set_{}", field.name));
+        if field.repr == Repr::Range {
+            c_doc.push(format!("@see {c_name}_set_{}_from", field.name));
+        }
+    }
 
     let mut go_fn_doc = struct_doc(core, spec, names, Lang::Go);
     if let Some(first) = go_fn_doc.first_mut() {
@@ -577,10 +774,147 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             .iter()
             .any(|f| matches!(f.repr, Repr::OwnedStringKeepAlive | Repr::BorrowedString)),
         go_borrows: fields.iter().any(|f| f.repr == Repr::BorrowedString),
+        go_struct,
         fields,
     };
     check_c_comments(&model)?;
     Ok(model)
+}
+
+/// The model of core's `range`, which C stores as the `offset`, `has_length`,
+/// and `length` members that `_set_range` and `_set_range_from` set, and Go
+/// as the `ReadWithRange` and `ReadWithRangeFrom` options. `offset` and
+/// `length` are the docs of those members, in core's doc syntax.
+fn range_model(
+    spec: &OptionsSpec,
+    names: &Names,
+    c_name: &str,
+    go_option: String,
+    go_ffi: String,
+    offset: &[String],
+    length: &[String],
+) -> FieldModel {
+    let doc = |lines: &[String], lang| binding_doc(lines, spec, names, lang);
+    let paragraphs = |parts: &[Vec<String>]| -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for part in parts {
+            if !lines.is_empty() {
+                lines.push(String::new());
+            }
+            lines.extend(part.iter().cloned());
+        }
+        lines
+    };
+    let line = |text: &str| vec![text.to_owned()];
+    let (c_offset, c_length) = (doc(offset, Lang::C), doc(length, Lang::C));
+    let (go_offset, go_length) = (doc(offset, Lang::Go), doc(length, Lang::Go));
+    let params = |names: &[(&str, &str)]| -> Vec<String> {
+        [format!("@param opts The {c_name} to modify.")]
+            .into_iter()
+            .chain(
+                names
+                    .iter()
+                    .map(|(name, doc)| format!("@param {name} {doc}")),
+            )
+            .collect()
+    };
+    let offset_param = ("offset", "The byte offset to read from.");
+    let length_param = ("length", "The number of bytes to read.");
+    let go_option_from = format!("{go_option}From");
+    FieldModel {
+        name: "range",
+        repr: Repr::Range,
+        members: vec![
+            MemberModel {
+                name: "offset".to_owned(),
+                c_type: "u64",
+                c_default: "0",
+                doc: c_offset.clone(),
+            },
+            MemberModel {
+                name: "has_length".to_owned(),
+                c_type: "bool",
+                c_default: "false",
+                doc: vec![
+                    "Whether `length` has been set. Without it, the read continues to the end"
+                        .to_owned(),
+                    "of the file.".to_owned(),
+                ],
+            },
+            MemberModel {
+                name: "length".to_owned(),
+                c_type: "u64",
+                c_default: "0",
+                doc: with_note(&c_length, Some("Read only when `has_length` is true.")),
+            },
+        ],
+        c_param_type: "",
+        setter_doc: paragraphs(&[
+            line("\\brief Set the range to `length` bytes from `offset`."),
+            c_offset.clone(),
+            c_length,
+            line("The setter also sets `has_length`."),
+            params(&[offset_param, length_param]),
+        ]),
+        range_from_setter_doc: paragraphs(&[
+            line("\\brief Set the range to start at `offset` and continue to the end of the file."),
+            c_offset,
+            line("The setter also clears `has_length` and sets `length` to `0`."),
+            params(&[offset_param]),
+        ]),
+        go_doc: paragraphs(&[
+            line(&format!(
+                "{go_option} sets the range option to length bytes from offset."
+            )),
+            go_offset.clone(),
+            go_length,
+        ]),
+        range_from_go_doc: paragraphs(&[
+            vec![
+                format!("{go_option_from} sets the range option to start at offset and"),
+                "continue to the end of the file.".to_owned(),
+            ],
+            go_offset,
+        ]),
+        go_option,
+        // The range branches of the templates name their own parameters and
+        // private fields.
+        go_param: "",
+        go_param_type: "",
+        go_field: String::new(),
+        go_ffi,
+        go_ffi_type: "",
+    }
+}
+
+/// Fail when a rewrite of `spec` matches none of the core docs that C and Go
+/// render, so a rewrite never goes stale when core rewords its text. A range
+/// renders the docs of `spec` instead of core's.
+fn check_rewrites(core: &OptionsStruct, spec: &OptionsSpec) -> Result<()> {
+    let rendered: Vec<String> = std::iter::once(&core.doc)
+        .chain(
+            core.fields
+                .iter()
+                .filter(|f| {
+                    spec.fields
+                        .iter()
+                        .any(|&(name, repr, _)| name == f.name && repr != Repr::Range)
+                        && !spec.docs.iter().any(|&(key, _)| key == f.name)
+                })
+                .map(|f| &f.doc),
+        )
+        .map(|doc| doc.join("\n"))
+        .collect();
+    for rewrite in spec.rewrites {
+        if !rendered.iter().any(|doc| doc.contains(rewrite.core)) {
+            bail!(
+                "core {} docs no longer contain `{}`; review its C and Go rewrite",
+                spec.core,
+                rewrite.core
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The core field of a released C member. Fail when it is gone from core or
@@ -639,9 +973,9 @@ fn struct_doc(core: &OptionsStruct, spec: &OptionsSpec, names: &Names, lang: Lan
         Lang::C => "C",
         Lang::Go => "Go",
     };
-    let note = binding_doc(&[note.replace("{binding}", binding)], spec, names, lang);
+    let note = binding_doc(&[note.replace("{binding}", binding)], spec, names, lang).join(" ");
     let summary_end = doc.iter().position(String::is_empty).unwrap_or(doc.len());
-    let note = with_note(&[], Some(&note[0]));
+    let note = with_note(&[], Some(&note));
     doc.splice(summary_end..summary_end, note);
     doc
 }
@@ -659,9 +993,36 @@ fn struct_doc(core: &OptionsStruct, spec: &OptionsSpec, names: &Names, lang: Lan
 /// error kind through `(*Error).Code()`, so Go names it as "an `*Error`
 /// whose `Code()` is `CodeNotFound`". Core names an error kind as
 /// `ErrorKind::NotFound`, or as `NotFound` once the sentence has named it.
+///
+/// Before that, the doc drops core's paragraph that points to the
+/// performance guide, because that guide covers the Rust API only, and
+/// applies the rewrites of `spec`. C and Go have no `Option`, so
+/// "`Some(0)` has the same behavior as `None`" reads "`0` has the same
+/// behavior as leaving it unset". Only the exact paragraph and phrases
+/// change, so a reworded one shows up in review instead of disappearing.
 fn binding_doc(lines: &[String], spec: &OptionsSpec, names: &Names, lang: Lang) -> Vec<String> {
-    let lines = lines
-        .iter()
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let mut text = lines
+        .split(|line| line.is_empty())
+        .filter(|paragraph| paragraph.join(" ") != PERFORMANCE_GUIDE)
+        .map(|paragraph| paragraph.join("\n"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    for rewrite in spec.rewrites {
+        let to = match lang {
+            Lang::C => rewrite.c,
+            Lang::Go => rewrite.go,
+        };
+        text = text.replace(rewrite.core, to);
+    }
+    let text = text.replace(
+        "`Some(0)` has the same behavior as `None`",
+        "`0` has the same behavior as leaving it unset",
+    );
+    let lines = text
+        .split('\n')
         .map(|line| {
             let mut line = rewrite_code_spans(line, |code| code_span(code, spec, names, lang));
             if let Lang::Go = lang {
@@ -678,9 +1039,25 @@ fn binding_doc(lines: &[String], spec: &OptionsSpec, names: &Names, lang: Lang) 
             }
             line
         })
+        .flat_map(|line| match lang {
+            Lang::C if line.len() > C_DOC_WIDTH => wrap(&line),
+            _ => vec![line],
+        })
         .collect();
     indent_lists(lines, lang)
 }
+
+/// The widest C doc line that `opendal.h` shows within cbindgen's 100-column
+/// line length, after the ` * ` that starts it. cbindgen lays out a prototype
+/// one parameter per line when a line of its doc comment is wider, so C wraps
+/// a wider line at 80 columns.
+const C_DOC_WIDTH: usize = 97;
+
+/// The paragraph that core options docs use to point to the Rust performance
+/// guide.
+const PERFORMANCE_GUIDE: &str = "Refer to the \
+    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    for more details.";
 
 /// Core indents the wrapped lines of a list item under the item, and the core
 /// options parser trims that indent away. Put it back so that each item stays
@@ -759,18 +1136,35 @@ fn with_note(doc: &[String], note: Option<&str>) -> Vec<String> {
     let mut lines = doc.to_vec();
     if let Some(note) = note {
         lines.push(String::new());
-        let mut line = String::new();
-        for word in note.split(' ') {
-            if !line.is_empty() && line.len() + 1 + word.len() > 80 {
-                lines.push(std::mem::take(&mut line));
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-        lines.push(line);
+        lines.extend(wrap(note));
     }
+    lines
+}
+
+/// `text` wrapped at 80 columns, never inside a code span.
+fn wrap(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match words.last_mut() {
+            Some(last) if last.matches('`').count() % 2 == 1 => {
+                last.push(' ');
+                last.push_str(word);
+            }
+            _ => words.push(word.to_owned()),
+        }
+    }
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in &words {
+        if !line.is_empty() && line.len() + 1 + word.len() > 80 {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    lines.push(line);
     lines
 }
 
@@ -791,7 +1185,24 @@ fn conversion(core: &OptionsStruct, fields: &[FieldModel]) -> Result<Vec<String>
     for core_field in &core.fields {
         let name = &core_field.name;
         let entry = match fields.iter().find(|f| f.name == name).map(|f| f.repr) {
-            Some(Repr::Bool) => vec![format!("{name}: self.{name},")],
+            Some(Repr::Bool | Repr::Usize) => vec![format!("{name}: self.{name},")],
+            Some(Repr::FlaggedUsize | Repr::FlaggedU64) => {
+                // rustfmt breaks a chain wider than `CHAIN_WIDTH` before each
+                // `.`, keeping `self` on the first line.
+                let chain = format!("self.has_{name}.then_some(self.{name})");
+                if chain.len() <= CHAIN_WIDTH {
+                    vec![format!("{name}: {chain},")]
+                } else {
+                    vec![
+                        format!("{name}: self"),
+                        format!("    .has_{name}"),
+                        format!("    .then_some(self.{name}),"),
+                    ]
+                }
+            }
+            Some(Repr::Range) => vec![format!(
+                "{name}: BytesRange::new(self.offset, self.has_length.then_some(self.length)),"
+            )],
             Some(Repr::UsizeZeroUnset) => {
                 let chain = format!("(self.{name} != 0).then_some(self.{name})");
                 if chain.len() > CHAIN_WIDTH {
@@ -1006,7 +1417,9 @@ mod tests {
     /// `opendal_capability` member and an error kind as its `opendal_code`;
     /// Go names a capability as its `Capability` method, an error kind as the
     /// `*Error` whose `Code()` is the `ErrorCode`, and a released field as
-    /// its option function.
+    /// its option function. The paragraph that points to the Rust performance
+    /// guide is gone, `Some(0)` and `None` read as `0` and unset, and C and Go
+    /// word the `ReadOptions` empty read without `limit`.
     fn expected_paragraphs(core_doc: &[String], spec: &OptionsSpec, lang: Lang) -> Vec<String> {
         use regex::{Captures, Regex};
 
@@ -1032,7 +1445,43 @@ mod tests {
             ),
             ("Conflict", "OPENDAL_CONFLICT", "CodeConflict"),
         ];
-        let text = core_doc.join("\n");
+        const PERFORMANCE_GUIDE: &str = "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) for more details.";
+        let rewrites: &[(&str, &str)] = match (spec.core, lang) {
+            ("ReadOptions", Lang::C) => &[
+                (
+                    "A read with a zero limit or an empty range validates",
+                    "A read with an empty range, such as one that `opendal_read_options_set_range(opts, offset, 0)` sets, validates",
+                ),
+                (
+                    "and an open-ended or nonempty suffix range first",
+                    "and an open-ended range, such as no range or one that `opendal_read_options_set_range_from()` sets, first",
+                ),
+            ],
+            ("ReadOptions", Lang::Go) => &[
+                (
+                    "A read with a zero limit or an empty range validates",
+                    "A read with an empty range, such as one that `ReadWithRange(offset, 0)` sets, validates",
+                ),
+                (
+                    "and an open-ended or nonempty suffix range first",
+                    "and an open-ended range, such as no range or one that `ReadWithRangeFrom` sets, first",
+                ),
+            ],
+            _ => &[],
+        };
+        let mut text = core_doc
+            .split(|line| line.is_empty())
+            .filter(|paragraph| paragraph.join(" ") != PERFORMANCE_GUIDE)
+            .map(|paragraph| paragraph.join("\n"))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+            .replace(
+                "`Some(0)` has the same behavior as `None`",
+                "`0` has the same behavior as leaving it unset",
+            );
+        for (from, to) in rewrites {
+            text = text.replace(from, to);
+        }
         let text = Regex::new(r"\[(`[^`]*`)\](\([^)]*\))?")
             .unwrap()
             .replace_all(&text, "$1");
@@ -1080,11 +1529,16 @@ mod tests {
             let core = parsed.iter().find(|o| o.name == spec.core).unwrap();
             let go_prefix = spec.core.strip_suffix("Options").unwrap();
             let c_name = format!("opendal_{}_options", heck::AsSnakeCase(go_prefix));
-            for &(name, _, _) in spec.fields {
+            for &(name, repr, _) in spec.fields {
                 let core_field = core.fields.iter().find(|f| f.name == name).unwrap();
                 let at = format!("{}.{name}", spec.core);
+                if repr == Repr::Range {
+                    check_range_docs(&c, &go, &c_name, go_prefix);
+                    continue;
+                }
 
-                let expected = expected_paragraphs(&core_field.doc, spec, Lang::C);
+                let expected = own_paragraphs(spec.core, name, Lang::C)
+                    .unwrap_or_else(|| expected_paragraphs(&core_field.doc, spec, Lang::C));
                 let members = format!("\n{}", c_struct(&c, &c_name));
                 let member =
                     paragraphs(doc_above(&members, "    ///", &format!("    pub {name}: ")));
@@ -1103,7 +1557,8 @@ mod tests {
                 );
                 assert_eq!(setter[1..=expected.len()], expected, "C setter `{at}`");
 
-                let expected = expected_paragraphs(&core_field.doc, spec, Lang::Go);
+                let expected = own_paragraphs(spec.core, name, Lang::Go)
+                    .unwrap_or_else(|| expected_paragraphs(&core_field.doc, spec, Lang::Go));
                 let option = format!("{go_prefix}With{}", super::super::to_pascal(name));
                 let option_doc = paragraphs(doc_above(&go, "//", &format!("func {option}(")));
                 assert_eq!(option_doc[0], format!("{option} sets the {name} option."));
@@ -1147,6 +1602,122 @@ mod tests {
         }
     }
 
+    /// The docs that replace core's doc of a field, one entry per paragraph,
+    /// as written for review: C and Go read a single range, so `gap` does
+    /// nothing.
+    fn own_paragraphs(core: &str, name: &str, lang: Lang) -> Option<Vec<String>> {
+        let doc = match (core, name, lang) {
+            ("ReadOptions", "gap", Lang::C) => {
+                "A read selects one byte range, so `gap`, which merges nearby ranges, has no effect."
+            }
+            ("ReadOptions", "gap", Lang::Go) => {
+                "A read selects one byte range, so `ReadWithGap`, which merges nearby ranges, has no effect."
+            }
+            _ => return None,
+        };
+        Some(vec![doc.to_owned()])
+    }
+
+    /// The C members and setters and the Go options of core `range` carry the
+    /// docs written for them, since core's describes Rust range syntax.
+    fn check_range_docs(c: &str, go: &str, c_name: &str, go_prefix: &str) {
+        let offset = |chunk: &str| {
+            [
+                "Read from this byte offset instead of from the start of the file.".to_owned(),
+                format!(
+                    "An offset at or beyond the end of the file can return an empty buffer or \
+                     fail the read, depending on the service and on `{chunk}`."
+                ),
+            ]
+        };
+        let length = [
+            "Read this many bytes from `offset`.",
+            "A `length` of `0` validates the other options, then returns an empty buffer \
+             without accessing storage. When `length` is positive, a file that ends before \
+             `offset` plus `length` fails the read.",
+        ]
+        .map(str::to_owned);
+        let doc = |items: &[&[String]]| -> Vec<String> { items.concat() };
+        let line = |text: &str| vec![text.to_owned()];
+
+        let members = format!("\n{}", c_struct(c, c_name));
+        let member =
+            |name: &str| paragraphs(doc_above(&members, "    ///", &format!("    pub {name}: ")));
+        assert_eq!(member("offset"), offset("chunk"), "C member `offset`");
+        assert_eq!(
+            member("has_length"),
+            [
+                "Whether `length` has been set. Without it, the read continues to the end of the file."
+            ]
+        );
+        assert_eq!(
+            member("length"),
+            doc(&[&length, &line("Read only when `has_length` is true.")]),
+            "C member `length`"
+        );
+
+        let setter = |name: &str| {
+            paragraphs(doc_above(
+                c,
+                "    ///",
+                &format!("    pub unsafe extern \"C\" fn {c_name}_set_{name}("),
+            ))
+        };
+        let params = format!(
+            "@param opts The {c_name} to modify. @param offset The byte offset to read from."
+        );
+        assert_eq!(
+            setter("range"),
+            doc(&[
+                &line("\\brief Set the range to `length` bytes from `offset`."),
+                &offset("chunk"),
+                &length,
+                &line("The setter also sets `has_length`."),
+                &line(&format!(
+                    "{params} @param length The number of bytes to read."
+                )),
+            ]),
+            "C setter `range`"
+        );
+        assert_eq!(
+            setter("range_from"),
+            doc(&[
+                &line(
+                    "\\brief Set the range to start at `offset` and continue to the end of the file."
+                ),
+                &offset("chunk"),
+                &line("The setter also clears `has_length` and sets `length` to `0`."),
+                &line(&params),
+            ]),
+            "C setter `range_from`"
+        );
+
+        let option = |name: &str| paragraphs(doc_above(go, "//", &format!("func {name}(")));
+        let chunk = format!("{go_prefix}WithChunk");
+        assert_eq!(
+            option(&format!("{go_prefix}WithRange")),
+            doc(&[
+                &line(&format!(
+                    "{go_prefix}WithRange sets the range option to length bytes from offset."
+                )),
+                &offset(&chunk),
+                &length,
+            ]),
+            "Go option `range`"
+        );
+        assert_eq!(
+            option(&format!("{go_prefix}WithRangeFrom")),
+            doc(&[
+                &line(&format!(
+                    "{go_prefix}WithRangeFrom sets the range option to start at offset and continue \
+                     to the end of the file."
+                )),
+                &offset(&chunk),
+            ]),
+            "Go option `range_from`"
+        );
+    }
+
     /// The binding notes that C and Go callers must read, one paragraph per
     /// binding, as written for review.
     fn binding_notes(core: &str) -> Option<(&'static str, &'static str)> {
@@ -1176,6 +1747,8 @@ mod tests {
             core: "DeleteOptions",
             fields: spec("DeleteOptions").fields,
             binding_note: Some("{binding} exposes only `version`."),
+            docs: &[],
+            rewrites: &[],
         };
         let core = parsed.iter().find(|o| o.name == "DeleteOptions").unwrap();
         let err = options_model(core, &spec, &names()).err().unwrap();
@@ -1290,7 +1863,10 @@ mod tests {
                 "Requires `opendal_capability.list_with_versions` and `opendal_capability.list_with_deleted`.",
                 "Fails with `OPENDAL_NOT_FOUND` or `OPENDAL_PERMISSION_DENIED`.",
                 "Also returns `OPENDAL_UNSUPPORTED`, not `Unsupported_` or `ErrorKind`.",
-                "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `glob`, and prose start_after stay.",
+                // C wraps a line that `opendal.h` would show wider than 100
+                // columns.
+                "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`,",
+                "`glob`, and prose start_after stay.",
             ]
         );
         // Go keeps the released spelling of CodePermissioDenied.
@@ -1376,14 +1952,27 @@ mod tests {
         for spec in RELEASED_OPTIONS {
             let base = heck::AsSnakeCase(spec.core.strip_suffix("Options").unwrap());
             let members = header_names(&header, "struct", &format!("opendal_{base}_options"));
-            for &(name, _, _) in spec.fields {
-                assert!(members.iter().any(|m| m == name), "{name}");
+            for &(name, repr, _) in spec.fields {
+                let stored: &[&str] = match repr {
+                    Repr::Range => &["offset", "has_length", "length"],
+                    _ => &[name],
+                };
+                for member in stored {
+                    assert!(members.iter().any(|m| m == member), "{name}: {member}");
+                }
                 released.push(name);
             }
         }
         for code in doc_code_spans(&c, "///") {
             assert!(!code.contains("::"), "{code}");
-            if let Some(member) = code.strip_prefix("opendal_capability.") {
+            if let Some((function, _)) = code.split_once('(') {
+                assert!(
+                    [" ", "*"]
+                        .iter()
+                        .any(|before| header.contains(&format!("{before}{function}("))),
+                    "{code} must name a function of opendal.h"
+                );
+            } else if let Some(member) = code.strip_prefix("opendal_capability.") {
                 assert!(capability_members.iter().any(|m| m == member), "{code}");
             } else if code.starts_with("OPENDAL_") {
                 assert!(codes.iter().any(|c| c == code), "{code}");
@@ -1414,11 +2003,12 @@ mod tests {
                         || error_go.contains(&format!("\n\t{code} ErrorCode")),
                     "{code}"
                 );
-            } else if ["ListWith", "StatWith", "DeleteWith"]
+            } else if ["ListWith", "StatWith", "DeleteWith", "ReadWith"]
                 .iter()
                 .any(|prefix| code.starts_with(prefix))
             {
-                assert!(go.contains(&format!("\nfunc {code}(")), "{code}");
+                let name = code.split_once('(').map_or(code, |(name, _)| name);
+                assert!(go.contains(&format!("\nfunc {name}(")), "{code}");
             }
         }
     }
@@ -1497,6 +2087,69 @@ mod tests {
             "{setter}"
         );
 
+        // Read strings are borrowed as stat strings are.
+        let read = format!("\n{}", c_struct(&c, "opendal_read_options"));
+        for name in ["version", "if_none_match", "override_cache_control"] {
+            let member = doc(&read, "    ///", &format!("    pub {name}: "));
+            assert!(
+                member.contains(&format!(
+                    "`opendal_read_options_set_{name}()` stores this pointer without copying"
+                )) && member.contains("`opendal_read_options_free()` does not free it"),
+                "{member}"
+            );
+            let setter = doc(
+                &c,
+                "    ///",
+                &format!("    pub unsafe extern \"C\" fn opendal_read_options_set_{name}("),
+            );
+            assert!(
+                setter.contains(&format!("stores `{name}` without copying it"))
+                    && setter.contains(&format!(
+                        "@param {name} The string to borrow; NULL unsets it."
+                    )),
+                "{setter}"
+            );
+            let option = doc(
+                &go,
+                "//",
+                &format!("func ReadWith{}(", super::super::to_pascal(name)),
+            );
+            assert!(
+                option.contains("An empty string leaves it unset."),
+                "{option}"
+            );
+        }
+        for name in ["chunk", "gap", "content_length_hint"] {
+            let member = doc(&read, "    ///", &format!("    pub {name}: "));
+            assert!(
+                member.ends_with(&format!("Read only when `has_{name}` is true.")),
+                "{member}"
+            );
+            let setter = doc(
+                &c,
+                "    ///",
+                &format!("    pub unsafe extern \"C\" fn opendal_read_options_set_{name}("),
+            );
+            assert!(
+                setter.contains(&format!("The setter also sets `has_{name}`.")),
+                "{setter}"
+            );
+        }
+        // Go skips a zero count, but passes a zero content length hint.
+        for (option, skips_zero) in [
+            ("ReadWithConcurrent", true),
+            ("ReadWithChunk", true),
+            ("ReadWithGap", true),
+            ("ReadWithContentLengthHint", false),
+        ] {
+            let option = doc(&go, "//", &format!("func {option}("));
+            assert_eq!(
+                option.ends_with("A value of 0 leaves it unset."),
+                skips_zero,
+                "{option}"
+            );
+        }
+
         let setter = doc(
             &c,
             "    ///",
@@ -1518,6 +2171,170 @@ mod tests {
             option.contains("`t.UnixMilli()`") && option.contains("`CodeConfigInvalid`"),
             "{option}"
         );
+    }
+
+    /// A rewrite that no longer matches core's docs fails generation, so it
+    /// never goes stale silently.
+    #[test]
+    fn test_rewrites_must_match_core() {
+        let mut parsed = core_options();
+        let read = parsed.iter_mut().find(|o| o.name == "ReadOptions").unwrap();
+        for line in &mut read.doc {
+            *line = line.replace("a zero limit or an empty range", "an empty range");
+        }
+        let err = build(&parsed, &names()).err().unwrap().to_string();
+        assert_eq!(
+            err,
+            "core ReadOptions docs no longer contain `A read with a zero limit or an empty \
+             range validates`; review its C and Go rewrite"
+        );
+    }
+
+    /// C and Go render the docs of `spec` for a range, so a rewrite that
+    /// matches only core's `range` doc changes nothing and fails.
+    #[test]
+    fn test_rewrites_skip_the_range_doc() {
+        let parsed = core_options();
+        let core = parsed.iter().find(|o| o.name == "ReadOptions").unwrap();
+        assert!(
+            core.fields.iter().any(
+                |f| f.name == "range" && f.doc.join(" ").contains("`BytesRange::suffix(1024)`")
+            )
+        );
+        let read = spec("ReadOptions");
+        let spec = OptionsSpec {
+            core: "ReadOptions",
+            fields: read.fields,
+            binding_note: None,
+            docs: read.docs,
+            rewrites: &[Rewrite {
+                core: "`BytesRange::suffix(1024)`",
+                c: "a suffix",
+                go: "a suffix",
+            }],
+        };
+        let err = options_model(core, &spec, &names()).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "core ReadOptions docs no longer contain ``BytesRange::suffix(1024)``; review its C \
+             and Go rewrite"
+        );
+    }
+
+    /// A wrapped line never ends inside a code span, so each span stays on one
+    /// doc line.
+    #[test]
+    fn test_wrap_keeps_code_spans_whole() {
+        let text = format!("{}`a b c d e f g h i j` end", "word ".repeat(14));
+        let lines = wrap(&text);
+        assert_eq!(
+            lines,
+            [
+                "word ".repeat(14).trim_end().to_owned(),
+                "`a b c d e f g h i j` end".to_owned()
+            ]
+        );
+        for line in &lines {
+            assert!(line.len() <= 80, "{line}");
+        }
+    }
+
+    /// The docs that replace core's must belong to a released field, and a
+    /// range needs its `offset` and `length` docs.
+    #[test]
+    fn test_own_docs_must_fit_the_fields() {
+        let parsed = core_options();
+        let core = parsed.iter().find(|o| o.name == "ReadOptions").unwrap();
+        let read = spec("ReadOptions");
+        let model = |docs| {
+            let spec = OptionsSpec {
+                core: "ReadOptions",
+                fields: read.fields,
+                binding_note: None,
+                docs,
+                rewrites: read.rewrites,
+            };
+            options_model(core, &spec, &names())
+                .err()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            model(&[("limit", &["Unused."])]),
+            "`ReadOptions` has a doc for `limit`, which it does not release"
+        );
+        assert_eq!(
+            model(&[("offset", &["Offset."])]),
+            "core ReadOptions `range` needs docs for `offset` and `length`"
+        );
+    }
+
+    #[test]
+    fn test_binding_doc_drops_rust_only_text() {
+        let lines = [
+            "Set `chunk`.",
+            "`Some(0)` has the same behavior as `None`.",
+            "",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "for more details.",
+            "",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "for even more details.",
+            "",
+            "A read with a zero limit or an empty range validates the options.",
+        ]
+        .map(String::from);
+        let spec = spec("ReadOptions");
+        assert_eq!(
+            binding_doc(&lines, spec, &names(), Lang::C),
+            [
+                "Set `chunk`.",
+                "`0` has the same behavior as leaving it unset.",
+                "",
+                // C wraps the line that `opendal.h` would show too wide.
+                "Refer to the [performance",
+                "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "for even more details.",
+                "",
+                "A read with an empty range, such as one that",
+                "`opendal_read_options_set_range(opts, offset, 0)` sets, validates the options.",
+            ]
+        );
+        assert_eq!(
+            binding_doc(&lines, spec, &names(), Lang::Go),
+            [
+                "Set `ReadWithChunk`.",
+                "`0` has the same behavior as leaving it unset.",
+                "",
+                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "for even more details.",
+                "",
+                "A read with an empty range, such as one that",
+                "`ReadWithRange(offset, 0)` sets, validates the options.",
+            ]
+        );
+    }
+
+    /// cbindgen lays a prototype out one parameter per line when a line of
+    /// its doc comment is wider than 100 columns, so every C doc that
+    /// `opendal.h` shows fits after its ` * `.
+    #[test]
+    fn test_c_docs_fit_the_header_line() {
+        let (c, _) = render(&core_options());
+        let mut in_conversion = false;
+        for line in c.lines() {
+            let line = line.trim_start();
+            if line.starts_with("/// Copy these options into core") {
+                in_conversion = true;
+            } else if line.starts_with("pub(crate) unsafe fn to_core") {
+                in_conversion = false;
+            }
+            let Some(doc) = line.strip_prefix("///") else {
+                continue;
+            };
+            let doc = doc.strip_prefix(' ').unwrap_or(doc);
+            assert!(in_conversion || doc.len() + 3 <= 100, "{doc}");
+        }
     }
 
     #[test]
@@ -1561,6 +2378,21 @@ mod tests {
         assert!(
             rendered.contains("pub(crate) unsafe fn to_core(&self) -> options::DeleteOptions {")
         );
+        assert!(rendered.contains(
+            "pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::ReadOptions> {"
+        ));
+        // rustfmt output of main's hand-written conversion, which keeps
+        // `chunk`, `gap`, and `content_length_hint` unset unless their
+        // `has_*` member is true.
+        for expected in [
+            "            range: BytesRange::new(self.offset, self.has_length.then_some(self.length)),\n",
+            "            content_length_hint: self\n                .has_content_length_hint\n                .then_some(self.content_length_hint),\n",
+            "            concurrent: self.concurrent,\n",
+            "            chunk: self.has_chunk.then_some(self.chunk),\n",
+            "            gap: self.has_gap.then_some(self.gap),\n",
+        ] {
+            assert!(rendered.contains(expected), "{expected}");
+        }
         // `glob`, the conditions, and `checksum` are the core options that C
         // and Go do not expose (#9323).
         assert_eq!(defaulted_fields(&rendered, "ListOptions"), ["glob"]);
@@ -1578,6 +2410,15 @@ mod tests {
                 "if_not_changed"
             ]
         );
+        assert_eq!(
+            defaulted_fields(&rendered, "ReadOptions"),
+            [
+                "limit",
+                "if_version_match",
+                "if_version_not_match",
+                "checksum"
+            ]
+        );
     }
 
     #[test]
@@ -1586,6 +2427,8 @@ mod tests {
             ("ListOptions", "start_after"),
             ("StatOptions", "if_modified_since"),
             ("DeleteOptions", "recursive"),
+            ("ReadOptions", "range"),
+            ("ReadOptions", "content_length_hint"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();
@@ -1635,6 +2478,36 @@ mod tests {
                 "recursive",
                 OptionKind::OptionString,
                 "`recursive` has kind OptionString",
+            ),
+            (
+                "ReadOptions",
+                "range",
+                OptionKind::OptionU64,
+                "`range` has kind OptionU64",
+            ),
+            (
+                "ReadOptions",
+                "concurrent",
+                OptionKind::OptionUsize,
+                "`concurrent` has kind OptionUsize",
+            ),
+            (
+                "ReadOptions",
+                "chunk",
+                OptionKind::Usize,
+                "`chunk` has kind Usize",
+            ),
+            (
+                "ReadOptions",
+                "gap",
+                OptionKind::OptionU64,
+                "`gap` has kind OptionU64",
+            ),
+            (
+                "ReadOptions",
+                "content_length_hint",
+                OptionKind::OptionUsize,
+                "`content_length_hint` has kind OptionUsize",
             ),
         ] {
             let mut parsed = core_options();

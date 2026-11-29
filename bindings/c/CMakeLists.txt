@@ -100,6 +100,7 @@ set(GTEST_SRCS
     tests/logging.cpp
     tests/metadata.cpp
     tests/opinfo.cpp
+    tests/read.cpp
     tests/reader.cpp
     tests/stat.cpp
 )

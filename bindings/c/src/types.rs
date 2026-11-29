@@ -21,7 +21,6 @@ use std::os::raw::c_char;
 
 use opendal::options;
 use opendal::raw::Timestamp;
-use opendal::BytesRange;
 use opendal::{Error, ErrorKind};
 
 /// \brief A key-value pair for write user metadata.
@@ -299,312 +298,6 @@ pub(crate) fn optional_timestamp(
             )
             .set_source(err)
         })
-}
-
-/// \brief The options for read operations.
-///
-/// Use `opendal_read_options_new()` to construct and
-/// `opendal_read_options_free()` to free.
-#[repr(C)]
-pub struct opendal_read_options {
-    /// The start offset of the range to read; default 0.
-    pub offset: u64,
-    /// Whether `length` has been set.
-    pub has_length: bool,
-    /// The number of bytes to read starting from `offset`.
-    pub length: u64,
-    /// The version of the object to read; NULL means unset.
-    pub version: *const c_char,
-    /// If-Match header value; NULL means unset.
-    pub if_match: *const c_char,
-    /// If-None-Match header value; NULL means unset.
-    pub if_none_match: *const c_char,
-    /// Whether `if_modified_since` has been set.
-    pub has_if_modified_since: bool,
-    /// If-Modified-Since condition, in Unix milliseconds.
-    pub if_modified_since: i64,
-    /// Whether `if_unmodified_since` has been set.
-    pub has_if_unmodified_since: bool,
-    /// If-Unmodified-Since condition, in Unix milliseconds.
-    pub if_unmodified_since: i64,
-    /// Concurrent read operations. `0` means sequential reads.
-    pub concurrent: usize,
-    /// Whether `chunk` has been set.
-    pub has_chunk: bool,
-    /// Chunk size for each read request.
-    pub chunk: usize,
-    /// Whether `gap` has been set.
-    pub has_gap: bool,
-    /// Gap size for merging nearby range reads.
-    pub gap: usize,
-    /// Whether `content_length_hint` has been set.
-    pub has_content_length_hint: bool,
-    /// Known content length of the object, used as an execution hint to avoid
-    /// extra metadata requests while planning reads.
-    pub content_length_hint: u64,
-    /// Override the response Content-Type header (presign only); NULL means unset.
-    pub override_content_type: *const c_char,
-    /// Override the response Cache-Control header (presign only); NULL means unset.
-    pub override_cache_control: *const c_char,
-    /// Override the response Content-Disposition header (presign only); NULL means unset.
-    pub override_content_disposition: *const c_char,
-}
-
-impl Default for opendal_read_options {
-    fn default() -> Self {
-        Self {
-            offset: 0,
-            has_length: false,
-            length: 0,
-            version: std::ptr::null(),
-            if_match: std::ptr::null(),
-            if_none_match: std::ptr::null(),
-            has_if_modified_since: false,
-            if_modified_since: 0,
-            has_if_unmodified_since: false,
-            if_unmodified_since: 0,
-            concurrent: 0,
-            has_chunk: false,
-            chunk: 0,
-            has_gap: false,
-            gap: 0,
-            has_content_length_hint: false,
-            content_length_hint: 0,
-            override_content_type: std::ptr::null(),
-            override_cache_control: std::ptr::null(),
-            override_content_disposition: std::ptr::null(),
-        }
-    }
-}
-
-impl opendal_read_options {
-    /// \brief Construct a heap-allocated opendal_read_options with default values.
-    #[no_mangle]
-    pub extern "C" fn opendal_read_options_new() -> *mut Self {
-        Box::into_raw(Box::new(Self::default()))
-    }
-
-    /// \brief Free the heap memory used by opendal_read_options.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_free(opts: *mut opendal_read_options) {
-        if !opts.is_null() {
-            drop(Box::from_raw(opts));
-        }
-    }
-
-    /// \brief Set the read range offset and length.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_range(
-        opts: *mut opendal_read_options,
-        offset: u64,
-        length: u64,
-    ) {
-        if !opts.is_null() {
-            (*opts).offset = offset;
-            (*opts).has_length = true;
-            (*opts).length = length;
-        }
-    }
-
-    /// \brief Set the read range to start at `offset` and extend to the end of the file.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_range_from(
-        opts: *mut opendal_read_options,
-        offset: u64,
-    ) {
-        if !opts.is_null() {
-            (*opts).offset = offset;
-            (*opts).has_length = false;
-            (*opts).length = 0;
-        }
-    }
-
-    /// \brief Set the version of the object to read.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_version(
-        opts: *mut opendal_read_options,
-        version: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).version = version;
-        }
-    }
-
-    /// \brief Set If-Match.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_if_match(
-        opts: *mut opendal_read_options,
-        if_match: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).if_match = if_match;
-        }
-    }
-
-    /// \brief Set If-None-Match.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_if_none_match(
-        opts: *mut opendal_read_options,
-        if_none_match: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).if_none_match = if_none_match;
-        }
-    }
-
-    /// \brief Set If-Modified-Since, in Unix milliseconds.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_if_modified_since(
-        opts: *mut opendal_read_options,
-        if_modified_since: i64,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_if_modified_since = true;
-            (*opts).if_modified_since = if_modified_since;
-        }
-    }
-
-    /// \brief Set If-Unmodified-Since, in Unix milliseconds.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_if_unmodified_since(
-        opts: *mut opendal_read_options,
-        if_unmodified_since: i64,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_if_unmodified_since = true;
-            (*opts).if_unmodified_since = if_unmodified_since;
-        }
-    }
-
-    /// \brief Set concurrent read operations.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_concurrent(
-        opts: *mut opendal_read_options,
-        concurrent: usize,
-    ) {
-        if !opts.is_null() {
-            (*opts).concurrent = concurrent;
-        }
-    }
-
-    /// \brief Set chunk size.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_chunk(
-        opts: *mut opendal_read_options,
-        chunk: usize,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_chunk = true;
-            (*opts).chunk = chunk;
-        }
-    }
-
-    /// \brief Set gap size.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_gap(
-        opts: *mut opendal_read_options,
-        gap: usize,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_gap = true;
-            (*opts).gap = gap;
-        }
-    }
-
-    /// \brief Set the known content length of the object.
-    ///
-    /// This is an execution hint that allows OpenDAL to avoid extra metadata
-    /// requests while planning reads. It must not be used as an object identity
-    /// or consistency condition.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_content_length_hint(
-        opts: *mut opendal_read_options,
-        content_length_hint: u64,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_content_length_hint = true;
-            (*opts).content_length_hint = content_length_hint;
-        }
-    }
-
-    /// \brief Set the override Content-Type (presign only).
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_override_content_type(
-        opts: *mut opendal_read_options,
-        override_content_type: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).override_content_type = override_content_type;
-        }
-    }
-
-    /// \brief Set the override Cache-Control (presign only).
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_override_cache_control(
-        opts: *mut opendal_read_options,
-        override_cache_control: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).override_cache_control = override_cache_control;
-        }
-    }
-
-    /// \brief Set the override Content-Disposition (presign only).
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_read_options_set_override_content_disposition(
-        opts: *mut opendal_read_options,
-        override_content_disposition: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).override_content_disposition = override_content_disposition;
-        }
-    }
-}
-
-impl TryFrom<&opendal_read_options> for options::ReadOptions {
-    type Error = Error;
-
-    fn try_from(value: &opendal_read_options) -> Result<Self, Self::Error> {
-        let range = if value.offset > 0 || value.has_length {
-            let size = if value.has_length {
-                Some(value.length)
-            } else {
-                None
-            };
-            BytesRange::new(value.offset, size)
-        } else {
-            BytesRange::default()
-        };
-
-        Ok(Self {
-            range,
-            version: unsafe { optional_cstr(value.version) },
-            if_match: unsafe { optional_cstr(value.if_match) },
-            if_none_match: unsafe { optional_cstr(value.if_none_match) },
-            if_modified_since: optional_timestamp(
-                value.has_if_modified_since,
-                value.if_modified_since,
-                "if_modified_since",
-            )?,
-            if_unmodified_since: optional_timestamp(
-                value.has_if_unmodified_since,
-                value.if_unmodified_since,
-                "if_unmodified_since",
-            )?,
-            content_length_hint: value
-                .has_content_length_hint
-                .then_some(value.content_length_hint),
-            concurrent: value.concurrent,
-            chunk: value.has_chunk.then_some(value.chunk),
-            gap: value.has_gap.then_some(value.gap),
-            override_content_type: unsafe { optional_cstr(value.override_content_type) },
-            override_cache_control: unsafe { optional_cstr(value.override_cache_control) },
-            override_content_disposition: unsafe {
-                optional_cstr(value.override_content_disposition)
-            },
-            ..Default::default()
-        })
-    }
 }
 
 /// \brief The options for creating a reader via `opendal_operator_reader_with`.
@@ -1077,7 +770,8 @@ mod option_tests {
         opendal_operator_stat_with,
     };
     use crate::{
-        opendal_bytes, opendal_delete_options, opendal_list_options, opendal_stat_options,
+        opendal_bytes, opendal_delete_options, opendal_list_options, opendal_read_options,
+        opendal_stat_options,
     };
 
     #[test]
@@ -1254,6 +948,103 @@ mod option_tests {
     }
 
     #[test]
+    fn test_read_options_to_core() {
+        use opendal::BytesRange;
+
+        unsafe {
+            let opts = opendal_read_options::opendal_read_options_new();
+            assert_eq!((*opts).to_core().unwrap(), options::ReadOptions::default());
+
+            let version = CString::new("v1").unwrap();
+            let if_match = CString::new("\"m\"").unwrap();
+            let if_none_match = CString::new("\"n\"").unwrap();
+            let content_type = CString::new("text/plain").unwrap();
+            let cache_control = CString::new("no-cache").unwrap();
+            let content_disposition = CString::new("attachment").unwrap();
+            opendal_read_options::opendal_read_options_set_range(opts, 2, 3);
+            opendal_read_options::opendal_read_options_set_version(opts, version.as_ptr());
+            opendal_read_options::opendal_read_options_set_if_match(opts, if_match.as_ptr());
+            opendal_read_options::opendal_read_options_set_if_none_match(
+                opts,
+                if_none_match.as_ptr(),
+            );
+            opendal_read_options::opendal_read_options_set_if_modified_since(
+                opts,
+                1_700_000_000_123,
+            );
+            opendal_read_options::opendal_read_options_set_if_unmodified_since(opts, -1);
+            opendal_read_options::opendal_read_options_set_concurrent(opts, 4);
+            opendal_read_options::opendal_read_options_set_chunk(opts, 1024);
+            opendal_read_options::opendal_read_options_set_gap(opts, 512);
+            opendal_read_options::opendal_read_options_set_content_length_hint(opts, 4096);
+            opendal_read_options::opendal_read_options_set_override_content_type(
+                opts,
+                content_type.as_ptr(),
+            );
+            opendal_read_options::opendal_read_options_set_override_cache_control(
+                opts,
+                cache_control.as_ptr(),
+            );
+            opendal_read_options::opendal_read_options_set_override_content_disposition(
+                opts,
+                content_disposition.as_ptr(),
+            );
+            // The string setters borrow the caller's strings.
+            assert_eq!((*opts).version, version.as_ptr());
+            assert_eq!(
+                (*opts).override_content_disposition,
+                content_disposition.as_ptr()
+            );
+            assert_eq!(
+                (*opts).to_core().unwrap(),
+                options::ReadOptions {
+                    range: BytesRange::new(2, Some(3)),
+                    limit: None,
+                    version: Some("v1".to_string()),
+                    if_match: Some("\"m\"".to_string()),
+                    if_none_match: Some("\"n\"".to_string()),
+                    if_version_match: None,
+                    if_version_not_match: None,
+                    if_modified_since: Some(
+                        Timestamp::from_millisecond(1_700_000_000_123).unwrap()
+                    ),
+                    if_unmodified_since: Some(Timestamp::from_millisecond(-1).unwrap()),
+                    content_length_hint: Some(4096),
+                    concurrent: 4,
+                    chunk: Some(1024),
+                    gap: Some(512),
+                    override_content_type: Some("text/plain".to_string()),
+                    override_cache_control: Some("no-cache".to_string()),
+                    override_content_disposition: Some("attachment".to_string()),
+                    checksum: false,
+                }
+            );
+
+            // A range from an offset has no length, and a zero chunk, gap, or
+            // content length hint is still set.
+            opendal_read_options::opendal_read_options_set_range_from(opts, 7);
+            opendal_read_options::opendal_read_options_set_chunk(opts, 0);
+            opendal_read_options::opendal_read_options_set_gap(opts, 0);
+            opendal_read_options::opendal_read_options_set_content_length_hint(opts, 0);
+            let core = (*opts).to_core().unwrap();
+            assert_eq!(core.range, BytesRange::new(7, None));
+            assert_eq!(
+                (core.chunk, core.gap, core.content_length_hint),
+                (Some(0), Some(0), Some(0))
+            );
+            opendal_read_options::opendal_read_options_set_range_from(opts, 0);
+            assert_eq!((*opts).to_core().unwrap().range, BytesRange::default());
+            opendal_read_options::opendal_read_options_set_range(opts, 0, 0);
+            assert_eq!(
+                (*opts).to_core().unwrap().range,
+                BytesRange::new(0, Some(0))
+            );
+
+            opendal_read_options::opendal_read_options_free(opts);
+        }
+    }
+
+    #[test]
     fn test_delete_options_set_version_self_alias_and_substring() {
         unsafe {
             let initial = CString::new("v1/rev42").unwrap();
@@ -1387,14 +1178,14 @@ mod option_tests {
             ..Default::default()
         };
         assert_eq!(
-            options::ReadOptions::try_from(&read).unwrap_err().kind(),
+            unsafe { read.to_core() }.unwrap_err().kind(),
             ErrorKind::ConfigInvalid
         );
         read.has_if_modified_since = false;
         read.has_if_unmodified_since = true;
         read.if_unmodified_since = i64::MIN;
         assert_eq!(
-            options::ReadOptions::try_from(&read).unwrap_err().kind(),
+            unsafe { read.to_core() }.unwrap_err().kind(),
             ErrorKind::ConfigInvalid
         );
 

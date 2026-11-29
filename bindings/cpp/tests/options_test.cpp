@@ -320,3 +320,247 @@ TEST(OptionsTest, DeleteOptionsErrorsStartWithErrorKind) {
   }
   EXPECT_TRUE(op.Exists("delete_errors"));
 }
+
+TEST(OptionsTest, ReadOptionsPositionalInitializerReachesBridge) {
+  const std::chrono::system_clock::time_point modified{
+      std::chrono::seconds{1700000000} + std::chrono::microseconds{250}};
+  const std::chrono::system_clock::time_point unmodified{
+      std::chrono::microseconds{-1}};
+  // Every member in the order `data_structure.hpp` declared them before
+  // `ReadOptions` was generated.
+  const opendal::ReadOptions options{
+      /*range=*/opendal::ReadRange::Range(3, 10),
+      /*version=*/"version",
+      /*if_match=*/"if_match",
+      /*if_none_match=*/"if_none_match",
+      /*if_modified_since=*/modified,
+      /*if_unmodified_since=*/unmodified,
+      /*content_length_hint=*/std::uint64_t{42},
+      /*concurrent=*/4,
+      /*chunk=*/16,
+      /*gap=*/32,
+      /*override_content_type=*/"override_content_type",
+      /*override_cache_control=*/"override_cache_control",
+      /*override_content_disposition=*/"override_content_disposition",
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_EQ(ffi.range.kind, std::uint8_t{2});
+  EXPECT_EQ(ffi.range.start, std::uint64_t{3});
+  EXPECT_EQ(ffi.range.end, std::uint64_t{10});
+  EXPECT_TRUE(ffi.version.has_value);
+  EXPECT_EQ(std::string(ffi.version.value), "version");
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "if_match");
+  EXPECT_TRUE(ffi.if_none_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_none_match.value), "if_none_match");
+  EXPECT_TRUE(ffi.if_modified_since.has_value);
+  EXPECT_EQ(ffi.if_modified_since.seconds, std::int64_t{1700000000});
+  EXPECT_EQ(ffi.if_modified_since.nanoseconds, std::uint32_t{250000});
+  // A time before the epoch keeps a non-negative nanosecond part.
+  EXPECT_TRUE(ffi.if_unmodified_since.has_value);
+  EXPECT_EQ(ffi.if_unmodified_since.seconds, std::int64_t{-1});
+  EXPECT_EQ(ffi.if_unmodified_since.nanoseconds, std::uint32_t{999999000});
+  EXPECT_TRUE(ffi.content_length_hint.has_value);
+  EXPECT_EQ(ffi.content_length_hint.value, std::uint64_t{42});
+  EXPECT_EQ(ffi.concurrent, std::size_t{4});
+  EXPECT_TRUE(ffi.chunk.has_value);
+  EXPECT_EQ(ffi.chunk.value, std::size_t{16});
+  EXPECT_TRUE(ffi.gap.has_value);
+  EXPECT_EQ(ffi.gap.value, std::size_t{32});
+  EXPECT_TRUE(ffi.override_content_type.has_value);
+  EXPECT_EQ(std::string(ffi.override_content_type.value),
+            "override_content_type");
+  EXPECT_TRUE(ffi.override_cache_control.has_value);
+  EXPECT_EQ(std::string(ffi.override_cache_control.value),
+            "override_cache_control");
+  EXPECT_TRUE(ffi.override_content_disposition.has_value);
+  EXPECT_EQ(std::string(ffi.override_content_disposition.value),
+            "override_content_disposition");
+}
+
+TEST(OptionsTest, ReadOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::ReadOptions options;
+  auto &[range, version, if_match, if_none_match, if_modified_since,
+         if_unmodified_since, content_length_hint, concurrent, chunk, gap,
+         override_content_type, override_cache_control,
+         override_content_disposition] = options;
+
+  EXPECT_EQ(&range, &options.range);
+  EXPECT_EQ(&version, &options.version);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&if_none_match, &options.if_none_match);
+  EXPECT_EQ(&if_modified_since, &options.if_modified_since);
+  EXPECT_EQ(&if_unmodified_since, &options.if_unmodified_since);
+  EXPECT_EQ(&content_length_hint, &options.content_length_hint);
+  EXPECT_EQ(&concurrent, &options.concurrent);
+  EXPECT_EQ(&chunk, &options.chunk);
+  EXPECT_EQ(&gap, &options.gap);
+  EXPECT_EQ(&override_content_type, &options.override_content_type);
+  EXPECT_EQ(&override_cache_control, &options.override_cache_control);
+  EXPECT_EQ(&override_content_disposition,
+            &options.override_content_disposition);
+}
+
+TEST(OptionsTest, DefaultReadOptionsReachBridgeAbsent) {
+  const opendal::ReadOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_EQ(ffi.range.kind, std::uint8_t{0});
+  EXPECT_EQ(ffi.range.start, std::uint64_t{0});
+  EXPECT_EQ(ffi.range.end, std::uint64_t{0});
+  EXPECT_FALSE(ffi.version.has_value);
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_modified_since.has_value);
+  EXPECT_FALSE(ffi.if_unmodified_since.has_value);
+  EXPECT_FALSE(ffi.content_length_hint.has_value);
+  EXPECT_EQ(ffi.concurrent, std::size_t{0});
+  EXPECT_FALSE(ffi.chunk.has_value);
+  EXPECT_FALSE(ffi.gap.has_value);
+  EXPECT_FALSE(ffi.override_content_type.has_value);
+  EXPECT_FALSE(ffi.override_cache_control.has_value);
+  EXPECT_FALSE(ffi.override_content_disposition.has_value);
+}
+
+TEST(OptionsTest, ReadOptionsRangesReadOnMemory) {
+  opendal::Operator op("memory");
+  op.Write("read_ranges", "0123456789");
+
+  const std::pair<opendal::ReadRange, std::string> cases[] = {
+      {opendal::ReadRange::Full(), "0123456789"},
+      {opendal::ReadRange::Offset(7), "789"},
+      {opendal::ReadRange::Range(2, 5), "234"},
+      {opendal::ReadRange::Suffix(2), "89"},
+      // A suffix reads at most the whole file.
+      {opendal::ReadRange::Suffix(1024), "0123456789"},
+      // An `end` that is not after `start` reads nothing, as on `main`, even
+      // past the end of the file.
+      {opendal::ReadRange::Range(5, 5), ""},
+      {opendal::ReadRange::Range(5, 3), ""},
+      {opendal::ReadRange::Range(11, 11), ""},
+      {opendal::ReadRange::Range(12, 11), ""},
+  };
+  for (const auto &item : cases) {
+    opendal::ReadOptions options;
+    options.range = item.first;
+    EXPECT_EQ(op.Read("read_ranges", options), item.second)
+        << static_cast<int>(item.first.type) << " " << item.first.start << " "
+        << item.first.end;
+  }
+
+  // Otherwise, a range that ends past the end of the file fails.
+  opendal::ReadOptions past_end;
+  past_end.range = opendal::ReadRange::Range(0, 10);
+  EXPECT_EQ(op.Read("read_ranges", past_end), "0123456789");
+  for (const auto &range :
+       {opendal::ReadRange::Range(0, 11), opendal::ReadRange::Range(2, 11),
+        opendal::ReadRange::Range(10, 11)}) {
+    past_end.range = range;
+    EXPECT_THROW(op.Read("read_ranges", past_end), std::exception)
+        << range.start << " " << range.end;
+  }
+}
+
+TEST(OptionsTest, ReadOptionsSucceedOnMemory) {
+  opendal::Operator op("memory");
+  op.Write("read_succeed", "0123456789");
+
+  opendal::ReadOptions content_length_hint;
+  content_length_hint.content_length_hint = 10;
+  opendal::ReadOptions concurrent;
+  concurrent.chunk = 3;
+  concurrent.concurrent = 2;
+  opendal::ReadOptions gap;
+  gap.gap = 0;
+  opendal::ReadOptions overrides;
+  overrides.override_content_type = "text/plain";
+  overrides.override_cache_control = "no-cache";
+  overrides.override_content_disposition = "attachment";
+  for (const auto &options :
+       {content_length_hint, concurrent, gap, overrides}) {
+    EXPECT_EQ(op.Read("read_succeed", options), "0123456789");
+  }
+
+  // `chunk` reaches core: on `memory`, only a chunked read rejects an offset
+  // past the end, and `0` reads as `std::nullopt` does.
+  opendal::ReadOptions past_end;
+  past_end.range = opendal::ReadRange::Offset(100);
+  EXPECT_EQ(op.Read("read_succeed", past_end), "");
+  past_end.chunk = 0;
+  EXPECT_EQ(op.Read("read_succeed", past_end), "");
+  past_end.chunk = 4;
+  EXPECT_THAT([&] { op.Read("read_succeed", past_end); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("RangeNotSatisfied")));
+}
+
+TEST(OptionsTest, ReadOptionsErrorsStartWithErrorKind) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("read_errors", "hello");
+
+  // With valid, supported options, a missing file fails with `NotFound`. The
+  // memory service ignores the `override_*` members.
+  opendal::ReadOptions overrides;
+  overrides.override_content_type = "text/plain";
+  overrides.override_cache_control = "no-cache";
+  overrides.override_content_disposition = "attachment";
+  for (const auto &options : {opendal::ReadOptions{}, overrides}) {
+    EXPECT_THAT([&] { op.Read("read_errors_missing", options); },
+                ThrowsMessage<std::exception>(StartsWith("NotFound")));
+  }
+
+  // An empty range returns an empty buffer without looking for the file.
+  opendal::ReadOptions empty;
+  empty.range = opendal::ReadRange::Range(0, 0);
+  EXPECT_EQ(op.Read("read_errors_missing", empty), "");
+
+  // The memory service advertises none of these conditions, so core rejects
+  // each one once it arrives, before looking for the file, even for an empty
+  // range.
+  const auto info = op.Info();
+  ASSERT_FALSE(info.read_with_version);
+  ASSERT_FALSE(info.read_with_if_match);
+  ASSERT_FALSE(info.read_with_if_none_match);
+  ASSERT_FALSE(info.read_with_if_modified_since);
+  ASSERT_FALSE(info.read_with_if_unmodified_since);
+  opendal::ReadOptions version;
+  version.version = "version";
+  opendal::ReadOptions if_match;
+  if_match.if_match = "etag";
+  opendal::ReadOptions if_none_match;
+  if_none_match.if_none_match = "etag";
+  opendal::ReadOptions if_modified_since;
+  if_modified_since.if_modified_since = std::chrono::system_clock::now();
+  opendal::ReadOptions if_unmodified_since;
+  if_unmodified_since.if_unmodified_since = std::chrono::system_clock::now();
+  const std::pair<std::string, opendal::ReadOptions> cases[] = {
+      {"version", version},
+      {"if_match", if_match},
+      {"if_none_match", if_none_match},
+      {"if_modified_since", if_modified_since},
+      {"if_unmodified_since", if_unmodified_since},
+  };
+  for (const auto &item : cases) {
+    for (const auto &range :
+         {opendal::ReadRange::Full(), opendal::ReadRange::Range(0, 0)}) {
+      for (const char *path : {"read_errors", "read_errors_missing"}) {
+        auto options = item.second;
+        options.range = range;
+        EXPECT_THAT([&] { op.Read(path, options); },
+                    ThrowsMessage<std::exception>(AllOf(
+                        StartsWith("Unsupported"),
+                        HasSubstr("with the arguments " + item.first + "."))))
+            << item.first << " on " << path << " with range type "
+            << static_cast<int>(range.type);
+      }
+    }
+  }
+}

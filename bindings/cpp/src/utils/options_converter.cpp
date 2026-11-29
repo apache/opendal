@@ -192,4 +192,10 @@ ffi::options::FfiCopyOptions ToFfiOptions(const CopyOptions &options) {
   };
 }
 
+ffi::options::FfiRenameOptions ToFfiOptions(const RenameOptions &options) {
+  return ffi::options::FfiRenameOptions{
+      options.if_not_exists,
+  };
+}
+
 }  // namespace opendal::utils

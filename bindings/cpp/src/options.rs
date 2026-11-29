@@ -137,6 +137,10 @@ pub mod ffi {
         concurrent: usize,
         chunk: OptionalUsize,
     }
+
+    struct FfiRenameOptions {
+        if_not_exists: bool,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -333,6 +337,14 @@ impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
             // - `content_type`
             // - `content_language`
             ..Default::default()
+        }
+    }
+}
+
+impl From<ffi::FfiRenameOptions> for opendal::options::RenameOptions {
+    fn from(opts: ffi::FfiRenameOptions) -> Self {
+        Self {
+            if_not_exists: opts.if_not_exists,
         }
     }
 }

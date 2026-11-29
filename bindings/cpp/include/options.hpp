@@ -817,4 +817,29 @@ struct CopyOptions {
   std::optional<std::size_t> chunk;
 };
 
+/**
+ * @struct RenameOptions
+ * @brief Options for rename operations.
+ */
+/// The condition checks the destination file, never the source. A missing
+/// source fails the rename with `NotFound`; when a condition error applies at
+/// the same time, which error the rename returns is unspecified.
+///
+/// See the conditional operation specification for the complete cross-operation
+/// contract.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `NotFound`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct RenameOptions {
+  /// Rename only when no file exists at the destination path.
+  ///
+  /// The condition succeeds when the destination path is empty. An existing
+  /// destination file fails the rename with `ConditionNotMatch`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::rename_with_if_not_exists`.
+  bool if_not_exists{false};
+};
+
 }  // namespace opendal

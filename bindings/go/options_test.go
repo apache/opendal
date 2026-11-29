@@ -401,7 +401,12 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 	// slash deletes only the directory; and on memory "a" also matches
 	// entries under "ab/".
 	write("a/x", "a/sub/y", "ab/z")
-	_ = op.Delete(ctx, "a/", DeleteWithRecursive(true), DeleteWithRecursive(false))
+	// Memory fails to delete a directory that has children.
+	err = op.Delete(ctx, "a/", DeleteWithRecursive(true), DeleteWithRecursive(false))
+	var opendalErr *Error
+	if !errors.As(err, &opendalErr) || opendalErr.Code() != CodeUnexpected {
+		t.Fatalf("Delete(a/) without recursive = %v, want Unexpected error", err)
+	}
 	if !exists("a/x") || !exists("a/sub/y") {
 		t.Fatal("Delete(a/) without recursive removed its children")
 	}

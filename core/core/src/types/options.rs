@@ -954,8 +954,8 @@ pub struct WriteOptions {
     ///
     /// [`crate::Operator::write_with`] and [`crate::Operator::write_options`]
     /// without `chunk` pass the whole buffer to the service writer as one
-    /// write. Only a service that splits that write internally, such as `fs`
-    /// with `direct_io` on Linux, can then use `concurrent`.
+    /// write. A service that splits the buffer internally, such as `fs` with
+    /// `direct_io` on Linux, can write the parts concurrently.
     ///
     /// This feature significantly improves performance when:
     /// - Writing large files

@@ -478,14 +478,14 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
             concat!(
                 "`crate::Operator::write_with` and `crate::Operator::write_options`\n",
                 "without `chunk` pass the whole buffer to the service writer as one\n",
-                "write. Only a service that splits that write internally, such as `fs`\n",
-                "with `direct_io` on Linux, can then use `concurrent`.",
+                "write. A service that splits the buffer internally, such as `fs` with\n",
+                "`direct_io` on Linux, can write the parts concurrently.",
             ),
             concat!(
                 "`write()` and `writeSync()` without `chunk` pass their content to the\n",
-                "service writer as one write. Only a service that splits that write\n",
-                "internally, such as `fs` with `direct_io` on Linux, can then use\n",
-                "`concurrent`.",
+                "service writer as one write. A service that splits the buffer\n",
+                "internally, such as `fs` with `direct_io` on Linux, can write the\n",
+                "parts concurrently.",
             ),
         ),
         (
@@ -1405,13 +1405,13 @@ mod tests {
             "{user_metadata}"
         );
         // A one-shot JS write without `chunk` reaches the service writer as
-        // one write, which only the service can split.
+        // one write. The service can split it internally for concurrent writes.
         let concurrent = field_doc(&rendered, "concurrent").join(" ");
         assert!(
             concurrent.contains(
                 "`write()` and `writeSync()` without `chunk` pass their content to the service \
-                 writer as one write. Only a service that splits that write internally, such as \
-                 `fs` with `direct_io` on Linux, can then use `concurrent`."
+                 writer as one write. A service that splits the buffer internally, such as \
+                 `fs` with `direct_io` on Linux, can write the parts concurrently."
             ),
             "{concurrent}"
         );
@@ -2324,13 +2324,13 @@ mod tests {
                 ),
                 (
                     "`crate::Operator::write_with` and `crate::Operator::write_options` without \
-                     `chunk` pass the whole buffer to the service writer as one write. Only a \
-                     service that splits that write internally, such as `fs` with `direct_io` \
-                     on Linux, can then use `concurrent`.",
+                     `chunk` pass the whole buffer to the service writer as one write. A \
+                     service that splits the buffer internally, such as `fs` with `direct_io` \
+                     on Linux, can write the parts concurrently.",
                     "`write()` and `writeSync()` without `chunk` pass their content to the \
-                     service writer as one write. Only a service that splits that write \
-                     internally, such as `fs` with `direct_io` on Linux, can then use \
-                     `concurrent`.",
+                     service writer as one write. A service that splits the buffer \
+                     internally, such as `fs` with `direct_io` on Linux, can write the \
+                     parts concurrently.",
                 ),
                 (
                     "`0` has the same behavior as omitting it - When chunk size is set:",

@@ -1970,9 +1970,9 @@ export interface WriteOptions {
    * - If not supported, falls back to sequential writes
    *
    * `write()` and `writeSync()` without `chunk` pass their content to the
-   * service writer as one write. Only a service that splits that write
-   * internally, such as `fs` with `direct_io` on Linux, can then use
-   * `concurrent`.
+   * service writer as one write. A service that splits the buffer
+   * internally, such as `fs` with `direct_io` on Linux, can write the
+   * parts concurrently.
    *
    * This feature significantly improves performance when:
    * - Writing large files

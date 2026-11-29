@@ -126,6 +126,35 @@ impl RemoteStorageCore {
         ctx.http_transport().send(req).await
     }
 
+    pub async fn put(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: &OpWrite,
+        body: Buffer,
+    ) -> Result<Response<Buffer>> {
+        let content_type = args.content_type().unwrap_or("application/octet-stream");
+        let req = self
+            .with_credentials(Request::put(self.url(path)))
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_LENGTH, body.len())
+            .extension(Operation::Write)
+            .extension(ServiceOperation("Put"))
+            .body(body)
+            .map_err(new_request_build_error)?;
+        ctx.http_transport().send(req).await
+    }
+
+    pub async fn delete(&self, ctx: &OperationContext, path: &str) -> Result<Response<Buffer>> {
+        let req = self
+            .with_credentials(Request::delete(self.url(path)))
+            .extension(Operation::Delete)
+            .extension(ServiceOperation("Delete"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        ctx.http_transport().send(req).await
+    }
+
     /// Fetch the folder description of a folder path ending in `/`.
     ///
     /// Servers answer an empty or missing folder with an empty listing, so
@@ -193,6 +222,8 @@ pub fn parse_error(service_operation: ServiceOperation, resp: Response<Buffer>) 
             (ErrorKind::ConditionNotMatch, false)
         }
         StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
+        // A document and a folder cannot share a name (draft section 5).
+        StatusCode::CONFLICT => (ErrorKind::Conflict, false),
         StatusCode::TOO_MANY_REQUESTS
         | StatusCode::INTERNAL_SERVER_ERROR
         | StatusCode::BAD_GATEWAY

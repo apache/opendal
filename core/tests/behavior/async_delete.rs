@@ -274,6 +274,13 @@ pub async fn test_remove_all_with_prefix_exists(op: Operator) -> Result<()> {
         }
     }
 
+    // remoteStorage answers 409 when a document and a folder share a name
+    // (draft-dejong-remotestorage section 5), so `parent` and `parent/a`
+    // cannot coexist.
+    if op.info().scheme() == "remotestorage" {
+        return Ok(());
+    }
+
     let parent = uuid::Uuid::new_v4().to_string();
     let (content, _) = gen_bytes(op.info().capability());
     op.write(&parent, content)

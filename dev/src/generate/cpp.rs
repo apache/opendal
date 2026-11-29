@@ -671,6 +671,81 @@ const OPTIONS: &[OptionsSpec] = {
                 (", including for presigned read requests.", "."),
             ],
         },
+        OptionsSpec {
+            name: "ReaderOptions",
+            brief: "Options for creating readers.",
+            fields: &[
+                ("version", OptionString),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_modified_since", OptionTimestamp),
+                ("if_unmodified_since", OptionTimestamp),
+                ("content_length_hint", OptionU64),
+                ("concurrent", Usize),
+                ("chunk", OptionUsize),
+                ("gap", OptionUsize),
+                ("prefetch", Usize),
+            ],
+            cpp_doc: &[],
+            // Core documents `gap` for `Reader::fetch`, which C++ does not
+            // expose.
+            cpp_member_docs: &[(
+                "gap",
+                &[
+                    "Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a",
+                    "single byte range, so `gap` has no effect.",
+                ],
+            )],
+            // `Operator::GetReader` stats the file before it creates the
+            // reader, unless `content_length_hint` is set, and its reader
+            // takes the length from that stat or the hint. `Reader::Read`
+            // and `Reader::ReadAt` read ranges with an end, so `chunk` adds
+            // no stat, and C++ has no `Reader::fetch`.
+            cpp_rewrites: &[
+                (
+                    "Creating the reader checks the options and capabilities without \
+                     accessing storage, so a missing file or a failed condition surfaces \
+                     when reading from it.",
+                    "Unless `content_length_hint` is set, `opendal::Operator::GetReader` \
+                     first stats the file to learn its length. That stat carries `version` \
+                     and the conditions, so a missing file or a failed condition fails \
+                     `GetReader`, and each of them also needs its stat capability, such as \
+                     [`crate::Capability::stat_with_if_modified_since`] for \
+                     `if_modified_since`; otherwise `GetReader` fails with \
+                     [`crate::ErrorKind::Unsupported`]. With `content_length_hint` set, \
+                     `GetReader` checks the options and capabilities without accessing \
+                     storage, so a missing file or a failed condition surfaces when \
+                     reading from the reader.",
+                ),
+                (
+                    "It must not be used as an object identity or consistency condition.",
+                    "It must not be used as an object identity or consistency condition. \
+                     When it is set, `opendal::Operator::GetReader` does not stat the file, \
+                     and the reader takes this value as the file length: \
+                     `opendal::Reader::Read` stops there, and seeking relative to the end \
+                     starts there. With a value larger than the file, a `Read` that reaches \
+                     past the end of the file fails.",
+                ),
+                (
+                    "Without `chunk`, only [`crate::Reader::fetch`] reads concurrently, with \
+                     one request per merged range.",
+                    "Without `chunk`, OpenDAL does not read concurrently.",
+                ),
+                (
+                    "A read with a positive `chunk` and an open-ended or suffix range first \
+                     stats the file to learn its length, unless `content_length_hint` is set \
+                     or an earlier read from this reader observed the length. Unlike with \
+                     [`ReadOptions::chunk`], an empty suffix range also stats the file. \
+                     That stat carries the reader's version and conditions, so each of them \
+                     also needs its stat capability, such as \
+                     [`crate::Capability::stat_with_if_modified_since`] for \
+                     `if_modified_since`; otherwise the read returns \
+                     [`crate::ErrorKind::Unsupported`].",
+                    "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with \
+                     an end, so a positive `chunk` does not make them stat the file.",
+                ),
+            ],
+        },
     ]
 };
 
@@ -1356,9 +1431,10 @@ mod tests {
         assert!(err.contains("`cache_control` is missing from core"));
     }
 
-    /// `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadRange`, and
-    /// `ReadOptions` as `bindings/cpp/include/data_structure.hpp` declared
-    /// them on `main` before they were generated, copied verbatim.
+    /// `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadRange`,
+    /// `ReadOptions`, and `ReaderOptions` as
+    /// `bindings/cpp/include/data_structure.hpp` declared them on `main`
+    /// before they were generated, copied verbatim.
     /// Callers depend on each member's name, type, default member initializer,
     /// and position. The generated header adds doc comments, which these texts
     /// omit.
@@ -1449,6 +1525,23 @@ struct ReadOptions {
   std::optional<std::string> override_content_disposition;
 };"#;
 
+    const MAIN_READER_OPTIONS: &str = r#"/**
+ * @struct ReaderOptions
+ * @brief Options for creating readers.
+ */
+struct ReaderOptions {
+  std::optional<std::string> version;
+  std::optional<std::string> if_match;
+  std::optional<std::string> if_none_match;
+  std::optional<std::chrono::system_clock::time_point> if_modified_since;
+  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
+  std::optional<std::uint64_t> content_length_hint;
+  std::size_t concurrent{0};
+  std::optional<std::size_t> chunk;
+  std::optional<std::size_t> gap;
+  std::size_t prefetch{0};
+};"#;
+
     fn core_names() -> CppNames {
         CppNames::parse(&workspace_dir()).expect("parse core names")
     }
@@ -1490,6 +1583,7 @@ struct ReadOptions {
             MAIN_DELETE_OPTIONS,
             MAIN_READ_RANGE,
             MAIN_READ_OPTIONS,
+            MAIN_READER_OPTIONS,
         ] {
             assert!(
                 code.contains(&code_lines(main)),
@@ -1499,7 +1593,7 @@ struct ReadOptions {
             let head: String = main.lines().take(3).map(|l| format!("{l}\n")).collect();
             assert!(header.contains(&head), "header lacks:\n{head}");
         }
-        assert_eq!(header.matches("\nstruct ").count(), 5);
+        assert_eq!(header.matches("\nstruct ").count(), 6);
         // `ReadOptions` needs `ReadRange` declared before it.
         let position = |name: &str| header.find(&format!("\nstruct {name} {{\n")).unwrap();
         assert!(position("ReadRange") < position("ReadOptions"));
@@ -1651,6 +1745,12 @@ A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, 
             "Each call to `opendal::Operator::Read` reads a single byte range, so `gap`
 has no effect.",
         ),
+        (
+            "ReaderOptions",
+            "gap",
+            "Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a
+single byte range, so `gap` has no effect.",
+        ),
     ];
 
     /// C++ wording, as `(struct, core text, C++ text)`, that must replace core
@@ -1665,6 +1765,26 @@ has no effect.",
             "ReadOptions",
             ", including for presigned read requests.",
             ".",
+        ),
+        (
+            "ReaderOptions",
+            "Creating the reader checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from it.",
+            "Unless `content_length_hint` is set, `opendal::Operator::GetReader` first stats the file to learn its length. That stat carries `version` and the conditions, so a missing file or a failed condition fails `GetReader`, and each of them also needs its stat capability, such as [`crate::Capability::stat_with_if_modified_since`] for `if_modified_since`; otherwise `GetReader` fails with [`crate::ErrorKind::Unsupported`]. With `content_length_hint` set, `GetReader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the reader.",
+        ),
+        (
+            "ReaderOptions",
+            "It must not be used as an object identity or consistency condition.",
+            "It must not be used as an object identity or consistency condition. When it is set, `opendal::Operator::GetReader` does not stat the file, and the reader takes this value as the file length: `opendal::Reader::Read` stops there, and seeking relative to the end starts there. With a value larger than the file, a `Read` that reaches past the end of the file fails.",
+        ),
+        (
+            "ReaderOptions",
+            "Without `chunk`, only [`crate::Reader::fetch`] reads concurrently, with one request per merged range.",
+            "Without `chunk`, OpenDAL does not read concurrently.",
+        ),
+        (
+            "ReaderOptions",
+            "A read with a positive `chunk` and an open-ended or suffix range first stats the file to learn its length, unless `content_length_hint` is set or an earlier read from this reader observed the length. Unlike with [`ReadOptions::chunk`], an empty suffix range also stats the file. That stat carries the reader's version and conditions, so each of them also needs its stat capability, such as [`crate::Capability::stat_with_if_modified_since`] for `if_modified_since`; otherwise the read returns [`crate::ErrorKind::Unsupported`].",
+            "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
         ),
     ];
 
@@ -1768,6 +1888,11 @@ has no effect.",
         let read = &header[header.find(" * @struct ReadOptions\n").unwrap()..];
         let read = &read[..read.find("\n};\n").unwrap()];
         assert!(!read.to_lowercase().contains("presign"), "{read}");
+        // C++ has no `Reader::fetch`, so the `ReaderOptions` docs do not
+        // mention it.
+        let reader = &header[header.find(" * @struct ReaderOptions\n").unwrap()..];
+        let reader = &reader[..reader.find("\n};\n").unwrap()];
+        assert!(!reader.contains("::fetch"), "{reader}");
         // The rules for `Some(0)` and the performance guide match exact core
         // text, so a reworded one must not slip through.
         for rust in [
@@ -1806,11 +1931,32 @@ has no effect.",
         }
         let operator = fs::read_to_string(workspace_dir().join("bindings/cpp/include/opendal.hpp"))
             .expect("read opendal.hpp");
-        assert!(
-            operator.contains(
-                "  std::string Read(std::string_view path, const ReadOptions &options);\n"
-            )
-        );
+        for declaration in [
+            "  std::string Read(std::string_view path, const ReadOptions &options);\n",
+            "  Reader GetReader(std::string_view path, const ReaderOptions &options);\n",
+        ] {
+            assert!(
+                operator.contains(declaration),
+                "opendal.hpp lacks {declaration}"
+            );
+        }
+        // Each `Operator` and `Reader` method that the docs name is declared
+        // in its class.
+        let class = |name: &str| {
+            let body = &operator[operator.find(&format!("\nclass {name} {{\n")).unwrap()..];
+            body[..body.find("\n};\n").unwrap()].to_string()
+        };
+        let methods = Regex::new(r"`opendal::(Operator|Reader)::(\w+)`").unwrap();
+        let named: Vec<_> = methods.captures_iter(&header).collect();
+        assert!(!named.is_empty());
+        for method in named {
+            assert!(
+                class(&method[1]).contains(&format!(" {}(", &method[2])),
+                "`opendal::{}` lacks `{}`",
+                &method[1],
+                &method[2]
+            );
+        }
     }
 
     #[test]
@@ -2100,6 +2246,7 @@ has no effect.",
                 ("StatOptions", true),
                 ("DeleteOptions", false),
                 ("ReadOptions", true),
+                ("ReaderOptions", true),
             ]
         );
 
@@ -2118,6 +2265,9 @@ has no effect.",
         ));
         assert!(rust.contains(
             "impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {\n    type Error = opendal::Error;\n"
+        ));
+        assert!(rust.contains(
+            "impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {\n    type Error = opendal::Error;\n"
         ));
     }
 
@@ -2210,6 +2360,30 @@ has no effect.",
                 OptionU64,
                 "core `ReadOptions::chunk` has kind OptionU64, but OPTIONS lists OptionUsize",
             ),
+            (
+                "ReaderOptions",
+                "content_length_hint",
+                OptionUsize,
+                "core `ReaderOptions::content_length_hint` has kind OptionUsize, but OPTIONS lists OptionU64",
+            ),
+            (
+                "ReaderOptions",
+                "concurrent",
+                OptionUsize,
+                "core `ReaderOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
+            (
+                "ReaderOptions",
+                "gap",
+                OptionU64,
+                "core `ReaderOptions::gap` has kind OptionU64, but OPTIONS lists OptionUsize",
+            ),
+            (
+                "ReaderOptions",
+                "prefetch",
+                OptionUsize,
+                "core `ReaderOptions::prefetch` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2253,6 +2427,19 @@ has no effect.",
                 .unwrap_err()
                 .to_string(),
             "OPTIONS member `ReadOptions::range` is missing from core"
+        );
+        let mut without_prefetch = parsed.clone();
+        without_prefetch
+            .iter_mut()
+            .find(|s| s.name == "ReaderOptions")
+            .unwrap()
+            .fields
+            .retain(|f| f.name != "prefetch");
+        assert_eq!(
+            options_models(&without_prefetch, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "OPTIONS member `ReaderOptions::prefetch` is missing from core"
         );
         assert_eq!(
             error("WriteOptions", &[("expires", OptionDuration)]),
@@ -2314,6 +2501,59 @@ has no effect.",
                 .to_string(),
             format!("core `ReadOptions` docs no longer contain `{from}`; review its C++ rewrite")
         );
+
+        // Each `ReaderOptions` rewrite is checked where it applies: the
+        // struct doc (`None`) or a member doc.
+        let reader = OPTIONS.iter().find(|s| s.name == "ReaderOptions").unwrap();
+        let rewordings = [
+            (None, "surfaces when reading from it.", "surfaces later."),
+            (
+                Some("content_length_hint"),
+                "or consistency condition.",
+                "or consistency check.",
+            ),
+            (
+                Some("concurrent"),
+                "with one request per merged range.",
+                "with a request per merged range.",
+            ),
+            (Some("chunk"), "observed the length", "saw the length"),
+        ];
+        assert_eq!(rewordings.len(), reader.cpp_rewrites.len());
+        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
+            let (from, _) = reader.cpp_rewrites[i];
+            let mut reworded = parsed_options();
+            let core = reworded
+                .iter_mut()
+                .find(|s| s.name == "ReaderOptions")
+                .unwrap();
+            let doc = match field {
+                None => &mut core.doc,
+                Some(field) => {
+                    &mut core
+                        .fields
+                        .iter_mut()
+                        .find(|f| f.name == field)
+                        .unwrap()
+                        .doc
+                }
+            };
+            assert!(
+                doc.iter().any(|line| line.contains(core_text)),
+                "{core_text}"
+            );
+            for line in doc.iter_mut() {
+                *line = line.replace(core_text, reworded_text);
+            }
+            assert_eq!(
+                options_models(&reworded, OPTIONS, &core_names())
+                    .unwrap_err()
+                    .to_string(),
+                format!(
+                    "core `ReaderOptions` docs no longer contain `{from}`; review its C++ rewrite"
+                )
+            );
+        }
 
         // A rewrite also applies to member docs, and a match there counts.
         let spec = OptionsSpec {

@@ -15,14 +15,16 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! The generated `ListOptions`, `StatOptions`, `DeleteOptions`, and
-//! `ReadOptions` conversions in `options.rs` carry every bridge field to the
-//! core field of the same name, and absent values stay absent.
+//! The generated `ListOptions`, `StatOptions`, `DeleteOptions`,
+//! `ReadOptions`, and `ReaderOptions` conversions in `options.rs` carry every
+//! bridge field to the core field of the same name, and absent values stay
+//! absent.
 
 use opendal::BytesRange;
 use opendal::options::DeleteOptions;
 use opendal::options::ListOptions;
 use opendal::options::ReadOptions;
+use opendal::options::ReaderOptions;
 use opendal::options::StatOptions;
 use opendal::raw::Timestamp;
 
@@ -335,6 +337,101 @@ fn test_read_options_reject_out_of_range_timestamps() {
         },
     ] {
         let err = ReadOptions::try_from(opts).unwrap_err();
+        assert_eq!(err.kind(), opendal::ErrorKind::Unexpected);
+        assert!(
+            err.to_string()
+                .contains("create timestamp from '9223372036854775807' seconds"),
+            "{err}"
+        );
+    }
+}
+
+fn absent_reader_options() -> ffi::FfiReaderOptions {
+    ffi::FfiReaderOptions {
+        version: bridge_string(None),
+        if_match: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_modified_since: bridge_timestamp(None),
+        if_unmodified_since: bridge_timestamp(None),
+        content_length_hint: bridge_u64(None),
+        concurrent: 0,
+        chunk: bridge_usize(None),
+        gap: bridge_usize(None),
+        prefetch: 0,
+    }
+}
+
+#[test]
+fn test_reader_options_carry_every_field() {
+    let opts = ffi::FfiReaderOptions {
+        version: bridge_string(Some("version")),
+        if_match: bridge_string(Some("if_match")),
+        if_none_match: bridge_string(Some("if_none_match")),
+        if_modified_since: bridge_timestamp(Some((1_700_000_000, 250_000))),
+        if_unmodified_since: bridge_timestamp(Some((-1, 999_999_000))),
+        content_length_hint: bridge_u64(Some(u64::MAX)),
+        concurrent: 4,
+        chunk: bridge_usize(Some(16)),
+        gap: bridge_usize(Some(32)),
+        prefetch: 8,
+    };
+
+    // The options that C++ does not expose keep their core defaults, as on
+    // `main`.
+    let expected = ReaderOptions {
+        version: Some("version".to_string()),
+        if_match: Some("if_match".to_string()),
+        if_none_match: Some("if_none_match".to_string()),
+        if_modified_since: Some(Timestamp::new(1_700_000_000, 250_000).unwrap()),
+        if_unmodified_since: Some(Timestamp::new(-1, 999_999_000).unwrap()),
+        content_length_hint: Some(u64::MAX),
+        concurrent: 4,
+        chunk: Some(16),
+        gap: Some(32),
+        prefetch: 8,
+        ..Default::default()
+    };
+    assert_eq!(ReaderOptions::try_from(opts).unwrap(), expected);
+}
+
+#[test]
+fn test_reader_options_keep_explicit_zeros() {
+    let opts = ffi::FfiReaderOptions {
+        content_length_hint: bridge_u64(Some(0)),
+        chunk: bridge_usize(Some(0)),
+        gap: bridge_usize(Some(0)),
+        ..absent_reader_options()
+    };
+
+    let options = ReaderOptions::try_from(opts).unwrap();
+    assert_eq!(options.content_length_hint, Some(0));
+    assert_eq!(options.chunk, Some(0));
+    assert_eq!(options.gap, Some(0));
+}
+
+#[test]
+fn test_reader_options_keep_absent_values_absent() {
+    // C++ sends a value behind `has_value == false`; it must not reach core.
+    assert_eq!(
+        ReaderOptions::try_from(absent_reader_options()).unwrap(),
+        ReaderOptions::default()
+    );
+}
+
+#[test]
+fn test_reader_options_reject_out_of_range_timestamps() {
+    // Creating the reader fails before the stat, as it did on `main`.
+    for opts in [
+        ffi::FfiReaderOptions {
+            if_modified_since: bridge_timestamp(Some((i64::MAX, 0))),
+            ..absent_reader_options()
+        },
+        ffi::FfiReaderOptions {
+            if_unmodified_since: bridge_timestamp(Some((i64::MAX, 0))),
+            ..absent_reader_options()
+        },
+    ] {
+        let err = ReaderOptions::try_from(opts).unwrap_err();
         assert_eq!(err.kind(), opendal::ErrorKind::Unexpected);
         assert!(
             err.to_string()

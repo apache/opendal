@@ -345,4 +345,126 @@ struct ReadOptions {
   std::optional<std::string> override_content_disposition;
 };
 
+/**
+ * @struct ReaderOptions
+ * @brief Options for creating readers.
+ */
+/// Each condition checks the file being read, and every condition must hold for
+/// the reader to produce data. Once the option and capability checks pass, a
+/// read that reaches storage fails with `NotFound` for a missing file, no
+/// matter which conditions are set. An existing file that fails a condition
+/// returns `ConditionNotMatch`, and a condition the service does not advertise
+/// through its capability returns `Unsupported`; OpenDAL never silently drops a
+/// condition. Unless `content_length_hint` is set,
+/// `opendal::Operator::GetReader` first stats the file to learn its length.
+/// That stat carries `version` and the conditions, so a missing file or a
+/// failed condition fails `GetReader`, and each of them also needs its stat
+/// capability, such as `opendal::Capability::stat_with_if_modified_since` for
+/// `if_modified_since`; otherwise `GetReader` fails with `Unsupported`. With
+/// `content_length_hint` set, `GetReader` checks the options and capabilities
+/// without accessing storage, so a missing file or a failed condition surfaces
+/// when reading from the reader.
+///
+/// See the conditional operation specification for the complete cross-operation
+/// contract.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `NotFound`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct ReaderOptions {
+  /// Read the given version of the file instead of the current one.
+  ///
+  /// This selects which stored version the reader returns; it is not a
+  /// condition on the file. A version that does not exist returns `NotFound`.
+  ///
+  /// Check `opendal::Capability::read_with_version` before using this option.
+  std::optional<std::string> version;
+  /// Read only when the file has this exact ETag.
+  ///
+  /// The condition succeeds when the file exists and its ETag equals this
+  /// value. A file with a different ETag returns `ConditionNotMatch`; a missing
+  /// file returns `NotFound`. Only concrete ETag values are portable; a
+  /// wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_match`.
+  std::optional<std::string> if_match;
+  /// Read only when the file does not have this ETag.
+  ///
+  /// With a concrete ETag value, the condition succeeds when the file exists
+  /// with a different ETag. A file whose ETag equals this value returns
+  /// `ConditionNotMatch`; a missing file returns `NotFound`. Only concrete ETag
+  /// values are portable; a wildcard such as `"*"` has no portable meaning
+  /// here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_none_match`.
+  std::optional<std::string> if_none_match;
+  /// Read only when the file was modified after this timestamp.
+  ///
+  /// The condition succeeds when the file exists and was modified after this
+  /// time. A file not modified since this time returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_modified_since`.
+  std::optional<std::chrono::system_clock::time_point> if_modified_since;
+  /// Read only when the file was not modified after this timestamp.
+  ///
+  /// The condition succeeds when the file exists and was not modified after
+  /// this time. A file modified after this time returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::read_with_if_unmodified_since`.
+  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
+  /// Known content length of the object.
+  ///
+  /// This is an execution hint that allows OpenDAL to avoid extra metadata
+  /// requests while planning reads. It must not be used as an object identity
+  /// or consistency condition. When it is set, `opendal::Operator::GetReader`
+  /// does not stat the file, and the reader takes this value as the file
+  /// length: `opendal::Reader::Read` stops there, and seeking relative to the
+  /// end starts there. With a value larger than the file, a `Read` that reaches
+  /// past the end of the file fails.
+  std::optional<std::uint64_t> content_length_hint;
+  /// Set `concurrent` for the operation.
+  ///
+  /// OpenDAL reads a file without concurrency by default. This is not efficient
+  /// for cases when users read large chunks of data. By setting `concurrent`
+  /// together with `chunk`, opendal will read files concurrently on supported
+  /// storage services.
+  ///
+  /// By setting `concurrent`, opendal will fetch chunks concurrently with the
+  /// given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+  std::size_t concurrent{0};
+  /// Set `chunk` for the operation.
+  ///
+  /// By default, OpenDAL reads each range with a single request instead of in
+  /// chunks. Users can set chunk based on their own needs. `0` has the same
+  /// behavior as `std::nullopt`.
+  ///
+  /// `opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an
+  /// end, so a positive `chunk` does not make them stat the file.
+  std::optional<std::size_t> chunk;
+  /// Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a
+  /// single byte range, so `gap` has no effect.
+  std::optional<std::size_t> gap;
+  /// Controls the number of prefetched bytes ranges that can be buffered in
+  /// memory during concurrent reading.
+  ///
+  /// When performing concurrent reads with `Reader`, this option limits how
+  /// many completed-but-not-yet-read chunks can be buffered. Once the number of
+  /// buffered chunks reaches this limit, no new read tasks will be spawned
+  /// until some of the buffered chunks are consumed.
+  ///
+  /// - Default value: 0 (no prefetching, strict back-pressure control)
+  /// - Set to a higher value to allow more aggressive prefetching at the cost
+  /// of memory
+  ///
+  /// This option helps prevent memory exhaustion when reading large files with
+  /// high concurrency settings.
+  std::size_t prefetch{0};
+};
+
 }  // namespace opendal

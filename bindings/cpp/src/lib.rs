@@ -39,7 +39,6 @@ use std::sync::LazyLock;
 
 use anyhow::Result;
 use lister::Lister;
-use od::raw::Timestamp;
 use opendal as od;
 use reader::Reader;
 use writer::Writer;
@@ -66,25 +65,6 @@ mod ffi {
     struct OptionalUsize {
         has_value: bool,
         value: usize,
-    }
-
-    struct OptionalTimestamp {
-        has_value: bool,
-        seconds: i64,
-        nanoseconds: u32,
-    }
-
-    struct FfiReaderOptions {
-        version: OptionalString,
-        if_match: OptionalString,
-        if_none_match: OptionalString,
-        if_modified_since: OptionalTimestamp,
-        if_unmodified_since: OptionalTimestamp,
-        content_length_hint: OptionalU64,
-        concurrent: usize,
-        chunk: OptionalUsize,
-        gap: OptionalUsize,
-        prefetch: usize,
     }
 
     struct FfiWriteOptions {
@@ -160,6 +140,8 @@ mod ffi {
         type FfiDeleteOptions = crate::options::ffi::FfiDeleteOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiReadOptions = crate::options::ffi::FfiReadOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiReaderOptions = crate::options::ffi::FfiReaderOptions;
     }
 
     extern "Rust" {
@@ -357,14 +339,6 @@ fn optional_usize(v: ffi::OptionalUsize) -> Option<usize> {
     v.has_value.then_some(v.value)
 }
 
-fn optional_timestamp(v: ffi::OptionalTimestamp) -> Result<Option<Timestamp>> {
-    if v.has_value {
-        Ok(Some(Timestamp::new(v.seconds, v.nanoseconds as i32)?))
-    } else {
-        Ok(None)
-    }
-}
-
 fn user_metadata(
     has_value: bool,
     values: Vec<ffi::HashMapValue>,
@@ -374,22 +348,6 @@ fn user_metadata(
             .into_iter()
             .map(|value| (value.key, value.value))
             .collect()
-    })
-}
-
-fn reader_options(opts: ffi::FfiReaderOptions) -> Result<od::options::ReaderOptions> {
-    Ok(od::options::ReaderOptions {
-        version: optional_string(opts.version),
-        if_match: optional_string(opts.if_match),
-        if_none_match: optional_string(opts.if_none_match),
-        if_modified_since: optional_timestamp(opts.if_modified_since)?,
-        if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
-        content_length_hint: optional_u64(opts.content_length_hint),
-        concurrent: opts.concurrent,
-        chunk: optional_usize(opts.chunk),
-        gap: optional_usize(opts.gap),
-        prefetch: opts.prefetch,
-        ..Default::default()
     })
 }
 
@@ -518,7 +476,7 @@ impl Operator {
     }
 
     fn reader_options(&self, path: &str, opts: ffi::FfiReaderOptions) -> Result<*mut Reader> {
-        let opts = reader_options(opts)?;
+        let opts: od::options::ReaderOptions = opts.try_into()?;
         let content_length = match opts.content_length_hint {
             Some(v) => v,
             None => {

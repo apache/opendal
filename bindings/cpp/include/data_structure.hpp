@@ -42,23 +42,6 @@ class Entry {
 };
 
 /**
- * @struct ReaderOptions
- * @brief Options for creating readers.
- */
-struct ReaderOptions {
-  std::optional<std::string> version;
-  std::optional<std::string> if_match;
-  std::optional<std::string> if_none_match;
-  std::optional<std::chrono::system_clock::time_point> if_modified_since;
-  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
-  std::optional<std::uint64_t> content_length_hint;
-  std::size_t concurrent{0};
-  std::optional<std::size_t> chunk;
-  std::optional<std::size_t> gap;
-  std::size_t prefetch{0};
-};
-
-/**
  * @struct WriteOptions
  * @brief Options for write and writer operations.
  */

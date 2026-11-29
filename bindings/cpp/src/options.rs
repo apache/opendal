@@ -91,6 +91,19 @@ pub mod ffi {
         override_cache_control: OptionalString,
         override_content_disposition: OptionalString,
     }
+
+    struct FfiReaderOptions {
+        version: OptionalString,
+        if_match: OptionalString,
+        if_none_match: OptionalString,
+        if_modified_since: OptionalTimestamp,
+        if_unmodified_since: OptionalTimestamp,
+        content_length_hint: OptionalU64,
+        concurrent: usize,
+        chunk: OptionalUsize,
+        gap: OptionalUsize,
+        prefetch: usize,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -200,6 +213,30 @@ impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {
             override_content_disposition: optional_string(opts.override_content_disposition),
             // Not exposed in C++ yet:
             // - `limit`
+            // - `if_version_match`
+            // - `if_version_not_match`
+            // - `checksum`
+            ..Default::default()
+        })
+    }
+}
+
+impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {
+    type Error = opendal::Error;
+
+    fn try_from(opts: ffi::FfiReaderOptions) -> Result<Self, Self::Error> {
+        Ok(Self {
+            version: optional_string(opts.version),
+            if_match: optional_string(opts.if_match),
+            if_none_match: optional_string(opts.if_none_match),
+            if_modified_since: optional_timestamp(opts.if_modified_since)?,
+            if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
+            content_length_hint: optional_u64(opts.content_length_hint),
+            concurrent: opts.concurrent,
+            chunk: optional_usize(opts.chunk),
+            gap: optional_usize(opts.gap),
+            prefetch: opts.prefetch,
+            // Not exposed in C++ yet:
             // - `if_version_match`
             // - `if_version_not_match`
             // - `checksum`

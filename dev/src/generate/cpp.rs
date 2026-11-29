@@ -552,6 +552,17 @@ struct OptionsSpec {
     /// doc describes options that C++ does not expose, and name every member
     /// in `fields`.
     cpp_doc: &'static [&'static str],
+    /// C++ docs, in core's doc syntax, that replace core's doc of a member
+    /// where core's doc does not hold for C++, as `(member, doc lines)`. A
+    /// `BytesRange` member needs one, because core documents it in Rust range
+    /// syntax.
+    cpp_member_docs: &'static [(&'static str, &'static [&'static str])],
+    /// C++ wording for core doc text that does not hold for C++, as `(core
+    /// text, C++ text)` in core's doc syntax. Each applies within the
+    /// paragraphs of the struct doc and the member docs that come from core.
+    /// Generation fails when one matches nothing, so a reworded core doc gets
+    /// reviewed again.
+    cpp_rewrites: &'static [(&'static str, &'static str)],
 }
 
 /// Options structs generated into `include/options.hpp`. The other options
@@ -571,6 +582,8 @@ const OPTIONS: &[OptionsSpec] = {
                 ("deleted", Bool),
             ],
             cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
         },
         OptionsSpec {
             name: "StatOptions",
@@ -586,6 +599,8 @@ const OPTIONS: &[OptionsSpec] = {
                 ("override_content_disposition", OptionString),
             ],
             cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
         },
         OptionsSpec {
             name: "DeleteOptions",
@@ -599,6 +614,61 @@ const OPTIONS: &[OptionsSpec] = {
                 "conditions below cannot be set from C++ yet. Setting `version` fails with",
                 "[`ErrorKind::Unsupported`] when the operator's",
                 "[`Capability::delete_with_version`] is false, even if the path is missing.",
+            ],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
+        },
+        OptionsSpec {
+            name: "ReadOptions",
+            brief: "Options for read operations.",
+            fields: &[
+                ("range", BytesRange),
+                ("version", OptionString),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_modified_since", OptionTimestamp),
+                ("if_unmodified_since", OptionTimestamp),
+                ("content_length_hint", OptionU64),
+                ("concurrent", Usize),
+                ("chunk", OptionUsize),
+                ("gap", OptionUsize),
+                ("override_content_type", OptionString),
+                ("override_cache_control", OptionString),
+                ("override_content_disposition", OptionString),
+            ],
+            cpp_doc: &[],
+            // Core documents `range` in Rust range syntax, and `gap` for
+            // `Reader::fetch`, which C++ does not expose.
+            cpp_member_docs: &[
+                (
+                    "range",
+                    &[
+                        "Read only this byte range of the file. For a file of `n` bytes:",
+                        "",
+                        "- `ReadRange::Full()`, the default, reads bytes `[0, n)`.",
+                        "- `ReadRange::Offset(1024)` reads bytes `[1024, n)`.",
+                        "- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.",
+                        "- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.",
+                        "",
+                        "A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, a",
+                        "`ReadRange::Range` whose `end` is past the end of the file fails the read.",
+                    ],
+                ),
+                (
+                    "gap",
+                    &[
+                        "Each call to `opendal::Operator::Read` reads a single byte range, so `gap`",
+                        "has no effect.",
+                    ],
+                ),
+            ],
+            // C++ does not expose `limit` yet, and has no presign API.
+            cpp_rewrites: &[
+                (
+                    "A read with a zero limit or an empty range validates",
+                    "A read with an empty range, such as `ReadRange::Range(0, 0)`, validates",
+                ),
+                (", including for presigned read requests.", "."),
             ],
         },
     ]
@@ -686,23 +756,40 @@ impl CppNames {
 }
 
 /// Map one core option field to its public C++ member, bridge field, and
-/// conversions.
+/// conversions, documented by `doc` in core's doc syntax.
 ///
 /// Fails for a kind the bridge cannot carry yet, so such a field cannot be
 /// listed in `OPTIONS` by mistake.
 fn option_member(
     options: &str,
-    field: &core_options::OptionField,
+    name: &str,
     kind: OptionKind,
+    doc: &[String],
     names: &CppNames,
 ) -> Result<OptionMember> {
-    let name = field.name.as_str();
     let member = format!("options.{name}");
     let bridge_field = format!("opts.{name}");
     // (public type, member initializer, bridge type, C++ conversion, Rust
     // conversion)
     let (cpp_type, cpp_init, bridge_type, cpp_value, rust_value) = match kind {
         OptionKind::Bool => ("bool", "{false}", "bool", member, bridge_field),
+        OptionKind::Usize => ("std::size_t", "{0}", "usize", member, bridge_field),
+        OptionKind::OptionU64 => (
+            "std::optional<std::uint64_t>",
+            "",
+            "OptionalU64",
+            format!("ToFfiOptionalU64({member})"),
+            format!("optional_u64({bridge_field})"),
+        ),
+        // `ReadRange`, declared in the options header, is the C++ form of a
+        // core `BytesRange`.
+        OptionKind::BytesRange => (
+            "ReadRange",
+            "",
+            "FfiBytesRange",
+            format!("ToFfiBytesRange({member})"),
+            format!("bytes_range({bridge_field})"),
+        ),
         OptionKind::OptionUsize => (
             "std::optional<std::size_t>",
             "",
@@ -729,7 +816,7 @@ fn option_member(
     };
     Ok(OptionMember {
         name: name.to_string(),
-        hpp_doc_lines: option_doc_lines(&field.doc, HPP_DOC_PREFIX, names),
+        hpp_doc_lines: option_doc_lines(doc, HPP_DOC_PREFIX, names),
         hpp_member: format!("{cpp_type} {name}{cpp_init};"),
         bridge_type,
         fallible: rust_value.ends_with('?'),
@@ -756,8 +843,46 @@ fn option_member(
 /// - A paragraph that ends with a backslash gets an empty HTML comment,
 ///   which Doxygen drops, so the comment line does not end with a backslash
 ///   and continue onto the next source line.
+/// - C++ has no `Option`, so "`Some(0)` has the same behavior as `None`"
+///   reads "`0` has the same behavior as `std::nullopt`".
+/// - Core's paragraph that points to the performance guide is dropped,
+///   because that guide covers the Rust API only. Only the exact paragraph
+///   is dropped, so a reworded one shows up in review instead of
+///   disappearing.
 fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<String> {
-    // Markdown blocks, each with whether a blank line precedes it in core.
+    let mut lines = Vec::new();
+    for (after_blank, text) in doc_blocks(doc) {
+        if text == PERFORMANCE_GUIDE {
+            continue;
+        }
+        if after_blank && !lines.is_empty() {
+            lines.push(String::new());
+        }
+        let text = text.replace(
+            "`Some(0)` has the same behavior as `None`",
+            "`0` has the same behavior as `std::nullopt`",
+        );
+        let text = rewrite_code_spans(&strip_crate_reference_links(&text), |code| {
+            cpp_code_span(code, names)
+        });
+        let mut text = doxygen_text(&text);
+        if text.ends_with('\\') {
+            text.push_str("<!---->");
+        }
+        lines.extend(wrap_doc(&text, prefix, HPP_COLUMN_LIMIT));
+    }
+    lines
+}
+
+/// Core's paragraph that points to the Rust performance guide.
+const PERFORMANCE_GUIDE: &str = "Refer to the \
+    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    for more details.";
+
+/// The Markdown blocks of a core doc comment: each paragraph, heading, and
+/// list item with its lines joined, and whether a blank line precedes it in
+/// core.
+fn doc_blocks(doc: &[String]) -> Vec<(bool, String)> {
     let mut blocks: Vec<(bool, String)> = Vec::new();
     let mut after_blank = false;
     let mut continues = false;
@@ -779,19 +904,30 @@ fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<Strin
         after_blank = false;
         continues = !heading;
     }
+    blocks
+}
+
+/// `doc` with `rewrites` applied within each of its Markdown blocks, marking
+/// in `matched` each rewrite that matched.
+///
+/// With rewrites, the result has one line per block, which
+/// `option_doc_lines` groups into the same blocks.
+fn rewrite_doc(doc: &[String], rewrites: &[(&str, &str)], matched: &mut [bool]) -> Vec<String> {
+    if rewrites.is_empty() {
+        return doc.to_vec();
+    }
     let mut lines = Vec::new();
-    for (after_blank, text) in blocks {
+    for (after_blank, mut text) in doc_blocks(doc) {
+        for (&(from, to), matched) in rewrites.iter().zip(matched.iter_mut()) {
+            if text.contains(from) {
+                *matched = true;
+                text = text.replace(from, to);
+            }
+        }
         if after_blank {
             lines.push(String::new());
         }
-        let text = rewrite_code_spans(&strip_crate_reference_links(&text), |code| {
-            cpp_code_span(code, names)
-        });
-        let mut text = doxygen_text(&text);
-        if text.ends_with('\\') {
-            text.push_str("<!---->");
-        }
-        lines.extend(wrap_doc(&text, prefix, HPP_COLUMN_LIMIT));
+        lines.push(text);
     }
     lines
 }
@@ -799,10 +935,11 @@ fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<Strin
 /// The doc of a public options struct after its `@brief` block.
 ///
 /// The released `@brief` replaces core's summary paragraph, so the doc is
-/// `cpp_doc` followed by the rest of core's struct doc, both rendered by
-/// `option_doc_lines`. When that doc or a member doc names an error kind, a
-/// last paragraph tells C++ callers how such an error reaches them, with the
-/// first kind named as its example.
+/// `cpp_doc` followed by the rest of core's struct doc `core_doc`, both
+/// rendered by `option_doc_lines`. `core_doc` and `member_docs` come with
+/// their C++ rewrites and C++ member docs applied. When that doc or a member
+/// doc names an error kind, a last paragraph tells C++ callers how such an
+/// error reaches them, with the first kind named as its example.
 fn struct_doc_lines(
     cpp_doc: &[&str],
     core_doc: &[String],
@@ -934,7 +1071,9 @@ fn doxygen_text(text: &str) -> String {
 /// would silently break source compatibility, if a field is listed twice, if
 /// a field's kind in core differs from its listed kind, because that would
 /// change the public C++ member type, or if a spec's `cpp_doc` does not name
-/// one of its fields, because the doc would then list stale members.
+/// one of its fields, because the doc would then list stale members. It also
+/// fails if a C++ member doc documents no listed field, if a `BytesRange`
+/// field has no C++ doc, or if a C++ rewrite matches no core doc text.
 fn options_models(
     parsed: &[core_options::OptionsStruct],
     specs: &[OptionsSpec],
@@ -946,6 +1085,17 @@ fn options_models(
             .iter()
             .find(|s| s.name == spec.name)
             .with_context(|| format!("OPTIONS struct `{}` is missing from core", spec.name))?;
+        if let Some((name, _)) = spec
+            .cpp_member_docs
+            .iter()
+            .find(|(name, _)| !spec.fields.iter().any(|(listed, _)| listed == name))
+        {
+            bail!(
+                "the C++ doc of `{}::{name}` documents no listed member",
+                spec.name
+            );
+        }
+        let mut rewritten = vec![false; spec.cpp_rewrites.len()];
         let mut members = Vec::with_capacity(spec.fields.len());
         let mut member_docs = Vec::with_capacity(spec.fields.len());
         for (i, &(name, kind)) in spec.fields.iter().enumerate() {
@@ -969,9 +1119,30 @@ fn options_models(
                     field.kind
                 );
             }
-            members.push(option_member(spec.name, field, kind, names)?);
-            member_docs.push(field.doc.as_slice());
+            let doc = match spec
+                .cpp_member_docs
+                .iter()
+                .find(|(member, _)| *member == name)
+            {
+                Some((_, doc)) => doc.iter().map(|line| line.to_string()).collect(),
+                None if kind == OptionKind::BytesRange => bail!(
+                    "`{}::{name}` needs a C++ doc, because core documents it in Rust range syntax",
+                    spec.name
+                ),
+                None => rewrite_doc(&field.doc, spec.cpp_rewrites, &mut rewritten),
+            };
+            members.push(option_member(spec.name, name, kind, &doc, names)?);
+            member_docs.push(doc);
         }
+        let core_doc = rewrite_doc(&core.doc, spec.cpp_rewrites, &mut rewritten);
+        if let Some(i) = rewritten.iter().position(|matched| !matched) {
+            bail!(
+                "core `{}` docs no longer contain `{}`; review its C++ rewrite",
+                spec.name,
+                spec.cpp_rewrites[i].0
+            );
+        }
+        let member_docs: Vec<&[String]> = member_docs.iter().map(Vec::as_slice).collect();
         if !spec.cpp_doc.is_empty() {
             let cpp_doc = spec.cpp_doc.join(" ");
             if let Some((name, _)) = spec
@@ -997,7 +1168,7 @@ fn options_models(
             brief: spec.brief,
             fills_defaults: !unexposed.is_empty() || core.has_unmirrored_fields,
             fallible: members.iter().any(|m| m.fallible),
-            hpp_doc_lines: struct_doc_lines(spec.cpp_doc, &core.doc, &member_docs, names),
+            hpp_doc_lines: struct_doc_lines(spec.cpp_doc, &core_doc, &member_docs, names),
             members,
             unexposed,
         });
@@ -1185,9 +1356,9 @@ mod tests {
         assert!(err.contains("`cache_control` is missing from core"));
     }
 
-    /// `ListOptions`, `StatOptions`, and `DeleteOptions` as
-    /// `bindings/cpp/include/data_structure.hpp` declared them on `main` before
-    /// they were generated, copied verbatim.
+    /// `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadRange`, and
+    /// `ReadOptions` as `bindings/cpp/include/data_structure.hpp` declared
+    /// them on `main` before they were generated, copied verbatim.
     /// Callers depend on each member's name, type, default member initializer,
     /// and position. The generated header adds doc comments, which these texts
     /// omit.
@@ -1227,6 +1398,57 @@ struct DeleteOptions {
   bool recursive{false};
 };"#;
 
+    const MAIN_READ_RANGE: &str = r#"/**
+ * @struct ReadRange
+ * @brief Byte range used by read operations.
+ */
+struct ReadRange {
+  enum class Type : std::uint8_t {
+    FULL = 0,
+    OFFSET = 1,
+    RANGE = 2,
+    SUFFIX = 3,
+  };
+
+  Type type{Type::FULL};
+  std::uint64_t start{0};
+  std::uint64_t end{0};
+
+  static ReadRange Full() { return {}; }
+
+  static ReadRange Offset(std::uint64_t offset) {
+    return {Type::OFFSET, offset, 0};
+  }
+
+  static ReadRange Range(std::uint64_t start, std::uint64_t end) {
+    return {Type::RANGE, start, end};
+  }
+
+  static ReadRange Suffix(std::uint64_t size) {
+    return {Type::SUFFIX, 0, size};
+  }
+};"#;
+
+    const MAIN_READ_OPTIONS: &str = r#"/**
+ * @struct ReadOptions
+ * @brief Options for read operations.
+ */
+struct ReadOptions {
+  ReadRange range;
+  std::optional<std::string> version;
+  std::optional<std::string> if_match;
+  std::optional<std::string> if_none_match;
+  std::optional<std::chrono::system_clock::time_point> if_modified_since;
+  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
+  std::optional<std::uint64_t> content_length_hint;
+  std::size_t concurrent{0};
+  std::optional<std::size_t> chunk;
+  std::optional<std::size_t> gap;
+  std::optional<std::string> override_content_type;
+  std::optional<std::string> override_cache_control;
+  std::optional<std::string> override_content_disposition;
+};"#;
+
     fn core_names() -> CppNames {
         CppNames::parse(&workspace_dir()).expect("parse core names")
     }
@@ -1262,7 +1484,13 @@ struct DeleteOptions {
     fn test_rendered_options_header_keeps_main_declarations() {
         let header = rendered_options("bindings/cpp/include/options.hpp");
         let code = code_lines(&header);
-        for main in [MAIN_LIST_OPTIONS, MAIN_STAT_OPTIONS, MAIN_DELETE_OPTIONS] {
+        for main in [
+            MAIN_LIST_OPTIONS,
+            MAIN_STAT_OPTIONS,
+            MAIN_DELETE_OPTIONS,
+            MAIN_READ_RANGE,
+            MAIN_READ_OPTIONS,
+        ] {
             assert!(
                 code.contains(&code_lines(main)),
                 "header no longer declares:\n{main}\n\nheader:\n{header}"
@@ -1271,8 +1499,13 @@ struct DeleteOptions {
             let head: String = main.lines().take(3).map(|l| format!("{l}\n")).collect();
             assert!(header.contains(&head), "header lacks:\n{head}");
         }
-        assert_eq!(header.matches("\nstruct ").count(), 3);
-        assert!(header.contains("\n#include <chrono>\n"));
+        assert_eq!(header.matches("\nstruct ").count(), 5);
+        // `ReadOptions` needs `ReadRange` declared before it.
+        let position = |name: &str| header.find(&format!("\nstruct {name} {{\n")).unwrap();
+        assert!(position("ReadRange") < position("ReadOptions"));
+        for include in ["<chrono>", "<cstdint>"] {
+            assert!(header.contains(&format!("\n#include {include}\n")));
+        }
     }
 
     /// Split doc text into paragraphs, each joined into one line of words.
@@ -1291,14 +1524,20 @@ struct DeleteOptions {
             .collect()
     }
 
-    /// Core doc text as the C++ header must read it, one entry per paragraph.
+    /// Core doc text as the C++ header must read it, one entry per paragraph,
+    /// after applying `rewrites` within each paragraph.
     ///
     /// Rustdoc links to code keep their code span, and reference-style links
     /// to crate items keep their text. C++ callers read capabilities from the
     /// `opendal::Capability` that `Operator::Info()` returns, and see an error
-    /// kind as the name that starts `what()`.
-    fn expected_paragraphs(core_doc: &[String]) -> Vec<String> {
-        let text = core_doc.join("\n");
+    /// kind as the name that starts `what()`. C++ has no `Option`, and the
+    /// performance guide covers the Rust API only, so its paragraph is gone.
+    fn expected_paragraphs(core_doc: &[String], rewrites: &[(&str, &str)]) -> Vec<String> {
+        let text = paragraphs(core_doc.iter().map(String::as_str))
+            .into_iter()
+            .map(|p| rewrites.iter().fold(p, |p, (from, to)| p.replace(from, to)))
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let text = Regex::new(r"\[(`[^`]*`)\](\([^)]*\))?")
             .unwrap()
             .replace_all(&text, "$1");
@@ -1309,8 +1548,17 @@ struct DeleteOptions {
             .replace("`crate::Capability::", "`Capability::")
             .replace("`Capability::", "`opendal::Capability::")
             .replace("`crate::ErrorKind::", "`")
-            .replace("`ErrorKind::", "`");
+            .replace("`ErrorKind::", "`")
+            .replace(
+                "`Some(0)` has the same behavior as `None`",
+                "`0` has the same behavior as `std::nullopt`",
+            );
         paragraphs(text.lines())
+            .into_iter()
+            .filter(|p| {
+                p != "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) for more details."
+            })
+            .collect()
     }
 
     /// A rendered comment line as core wrote it: outside code spans, Doxygen
@@ -1342,9 +1590,9 @@ struct DeleteOptions {
         let decl = lines
             .iter()
             .position(|line| {
-                !line.starts_with("  ///")
-                    && (line.ends_with(&format!(" {name};"))
-                        || line.ends_with(&format!(" {name}{{false}};")))
+                let decl = line.strip_suffix(';').unwrap_or(line);
+                let decl = decl.split_once('{').map_or(decl, |(decl, _)| decl);
+                !line.starts_with("  ///") && decl.ends_with(&format!(" {name}"))
             })
             .unwrap_or_else(|| panic!("`{struct_name}` lacks `{name}`"));
         let mut comment: Vec<String> = lines[..decl]
@@ -1381,6 +1629,45 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
 [`Capability::delete_with_version`] is false, even if the path is missing.",
     )];
 
+    /// C++ docs, in core's doc syntax, that must replace core's doc of each
+    /// listed `(struct, member)`.
+    const CPP_MEMBER_DOCS: &[(&str, &str, &str)] = &[
+        (
+            "ReadOptions",
+            "range",
+            "Read only this byte range of the file. For a file of `n` bytes:
+
+- `ReadRange::Full()`, the default, reads bytes `[0, n)`.
+- `ReadRange::Offset(1024)` reads bytes `[1024, n)`.
+- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.
+- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.
+
+A `ReadRange::Range` whose `end` is not after `start` reads nothing. Otherwise, a
+`ReadRange::Range` whose `end` is past the end of the file fails the read.",
+        ),
+        (
+            "ReadOptions",
+            "gap",
+            "Each call to `opendal::Operator::Read` reads a single byte range, so `gap`
+has no effect.",
+        ),
+    ];
+
+    /// C++ wording, as `(struct, core text, C++ text)`, that must replace core
+    /// doc text in the docs of each listed struct.
+    const CPP_REWRITES: &[(&str, &str, &str)] = &[
+        (
+            "ReadOptions",
+            "A read with a zero limit or an empty range validates",
+            "A read with an empty range, such as `ReadRange::Range(0, 0)`, validates",
+        ),
+        (
+            "ReadOptions",
+            ", including for presigned read requests.",
+            ".",
+        ),
+    ];
+
     #[test]
     fn test_rendered_options_header_documents_members_with_core_docs() {
         let header = rendered_options("bindings/cpp/include/options.hpp");
@@ -1388,15 +1675,33 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
         let kind = Regex::new(r"ErrorKind::(\w+)").unwrap();
         for spec in OPTIONS {
             let core = parsed.iter().find(|s| s.name == spec.name).unwrap();
+            let rewrites: Vec<(&str, &str)> = CPP_REWRITES
+                .iter()
+                .filter(|(name, ..)| *name == spec.name)
+                .map(|&(_, from, to)| (from, to))
+                .collect();
             let mut docs = Vec::new();
             for (name, _) in spec.fields {
-                let core_doc = &core.fields.iter().find(|f| f.name == *name).unwrap().doc;
-                let expected = expected_paragraphs(core_doc);
-                assert!(
-                    !expected.is_empty(),
-                    "core `{}::{name}` has no doc",
-                    spec.name
-                );
+                let cpp_doc = CPP_MEMBER_DOCS
+                    .iter()
+                    .find(|(options, member, _)| *options == spec.name && member == name);
+                let doc: Vec<String> = match cpp_doc {
+                    Some((_, _, doc)) => doc.lines().map(String::from).collect(),
+                    None => core
+                        .fields
+                        .iter()
+                        .find(|f| f.name == *name)
+                        .unwrap()
+                        .doc
+                        .clone(),
+                };
+                let applied = if cpp_doc.is_some() {
+                    &[][..]
+                } else {
+                    &rewrites[..]
+                };
+                let expected = expected_paragraphs(&doc, applied);
+                assert!(!expected.is_empty(), "`{}::{name}` has no doc", spec.name);
                 let comment = member_comment(&header, spec.name, name);
                 assert_eq!(
                     paragraphs(comment.iter().map(String::as_str)),
@@ -1404,7 +1709,7 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
                     "doc of `{}::{name}`",
                     spec.name
                 );
-                docs.push(core_doc.join(" "));
+                docs.push(doc.join(" "));
             }
 
             // The C++ note, then core's struct doc after its summary, which
@@ -1421,8 +1726,8 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
                 .skip_while(|line| !line.trim().is_empty())
                 .cloned()
                 .collect();
-            let mut expected = expected_paragraphs(&note);
-            expected.extend(expected_paragraphs(&details));
+            let mut expected = expected_paragraphs(&note, &[]);
+            expected.extend(expected_paragraphs(&details, &rewrites));
             docs.insert(0, details.join(" "));
             docs.insert(0, note.join(" "));
             if let Some(first) = kind.captures(&docs.join(" ")) {
@@ -1459,7 +1764,22 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
                  `Unsupported`, it throws a `std::exception` whose `what()` starts with that kind."
             )
         );
-        for rust in ["[`", "](", "crate::", "ErrorKind::", "`Capability::"] {
+        // C++ has no presign API, so the `ReadOptions` docs do not mention it.
+        let read = &header[header.find(" * @struct ReadOptions\n").unwrap()..];
+        let read = &read[..read.find("\n};\n").unwrap()];
+        assert!(!read.to_lowercase().contains("presign"), "{read}");
+        // The rules for `Some(0)` and the performance guide match exact core
+        // text, so a reworded one must not slip through.
+        for rust in [
+            "[`",
+            "](",
+            "crate::",
+            "ErrorKind::",
+            "`Capability::",
+            "Some(",
+            "`None`",
+            "performance guide",
+        ] {
             assert!(!header.contains(rust), "header contains `{rust}`");
         }
 
@@ -1472,6 +1792,25 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
                 "capability.hpp lacks `{member}`"
             );
         }
+        // Each referenced `ReadRange` factory is declared, and
+        // `Operator::Read` takes the `ReadOptions`.
+        for reference in header.split("`ReadRange::").skip(1) {
+            let end = reference
+                .find(|c: char| !c.is_alphanumeric() && c != '_')
+                .unwrap();
+            let factory = &reference[..end];
+            assert!(
+                header.contains(&format!("  static ReadRange {factory}(")),
+                "`ReadRange` lacks `{factory}`"
+            );
+        }
+        let operator = fs::read_to_string(workspace_dir().join("bindings/cpp/include/opendal.hpp"))
+            .expect("read opendal.hpp");
+        assert!(
+            operator.contains(
+                "  std::string Read(std::string_view path, const ReadOptions &options);\n"
+            )
+        );
     }
 
     #[test]
@@ -1557,6 +1896,86 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
         // A comment line that ends with a backslash would continue onto the
         // next source line.
         assert!(lines.iter().all(|line| !line.ends_with('\\')));
+    }
+
+    #[test]
+    fn test_option_doc_lines_replace_rust_only_text() {
+        let doc = [
+            "Set `chunk`. `Some(0)` has the same behavior as `None`.",
+            "",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "for more details.",
+            "",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "for tuning details.",
+        ]
+        .map(String::from);
+        // Only the exact performance guide paragraph is dropped.
+        assert_eq!(
+            option_doc_lines(&doc, HPP_DOC_PREFIX, &core_names()),
+            [
+                "Set `chunk`. `0` has the same behavior as `std::nullopt`.",
+                "",
+                "Refer to the [performance",
+                "guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "for tuning details.",
+            ]
+        );
+        // Dropping a leading paragraph leaves no leading blank line.
+        assert_eq!(
+            option_doc_lines(&doc[2..5], HPP_DOC_PREFIX, &core_names()),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            option_doc_lines(&doc[2..], HPP_DOC_PREFIX, &core_names())[0],
+            "Refer to the [performance"
+        );
+    }
+
+    #[test]
+    fn test_rewrite_doc_applies_within_blocks() {
+        let doc = [
+            "Summary.",
+            "",
+            "A read with a zero",
+            "limit returns.",
+            "- an item with a zero",
+            "  limit",
+            "# Heading",
+            "Text.",
+        ]
+        .map(String::from);
+        let mut matched = [false, false];
+        let rewritten = rewrite_doc(
+            &doc,
+            &[("a zero limit", "an empty range"), ("no such text", "")],
+            &mut matched,
+        );
+        assert_eq!(
+            rewritten,
+            [
+                "Summary.",
+                "",
+                "A read with an empty range returns.",
+                "- an item with an empty range",
+                "# Heading",
+                "Text.",
+            ]
+        );
+        assert_eq!(matched, [true, false]);
+        // The rewritten doc renders into the same blocks.
+        let names = core_names();
+        let mut unchanged = [false];
+        assert_eq!(
+            option_doc_lines(
+                &rewrite_doc(&doc, &[("x", "x")], &mut unchanged),
+                HPP_DOC_PREFIX,
+                &names
+            ),
+            option_doc_lines(&doc, HPP_DOC_PREFIX, &names)
+        );
+        // Without rewrites, the doc stays as written.
+        assert_eq!(rewrite_doc(&doc, &[], &mut []), doc);
     }
 
     #[test]
@@ -1671,7 +2090,7 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
     }
 
     #[test]
-    fn test_only_stat_options_convert_with_try_from() {
+    fn test_only_options_with_timestamps_convert_with_try_from() {
         let models = options_models(&parsed_options(), OPTIONS, &core_names()).unwrap();
         let fallible: Vec<(&str, bool)> = models.iter().map(|m| (m.name, m.fallible)).collect();
         assert_eq!(
@@ -1679,7 +2098,8 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
             [
                 ("ListOptions", false),
                 ("StatOptions", true),
-                ("DeleteOptions", false)
+                ("DeleteOptions", false),
+                ("ReadOptions", true),
             ]
         );
 
@@ -1696,6 +2116,9 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
         assert!(rust.contains(
             "            if_modified_since: optional_timestamp(opts.if_modified_since)?,\n"
         ));
+        assert!(rust.contains(
+            "impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {\n    type Error = opendal::Error;\n"
+        ));
     }
 
     #[test]
@@ -1709,6 +2132,8 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
                 brief: "",
                 fields,
                 cpp_doc: &[],
+                cpp_member_docs: &[],
+                cpp_rewrites: &[],
             };
             options_models(&parsed, &[spec], &core_names())
                 .unwrap_err()
@@ -1761,6 +2186,30 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
                 Bool,
                 "core `DeleteOptions::version` has kind Bool, but OPTIONS lists OptionString",
             ),
+            (
+                "ReadOptions",
+                "range",
+                OptionU64,
+                "core `ReadOptions::range` has kind OptionU64, but OPTIONS lists BytesRange",
+            ),
+            (
+                "ReadOptions",
+                "content_length_hint",
+                OptionUsize,
+                "core `ReadOptions::content_length_hint` has kind OptionUsize, but OPTIONS lists OptionU64",
+            ),
+            (
+                "ReadOptions",
+                "concurrent",
+                OptionUsize,
+                "core `ReadOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
+            (
+                "ReadOptions",
+                "chunk",
+                OptionU64,
+                "core `ReadOptions::chunk` has kind OptionU64, but OPTIONS lists OptionUsize",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -1792,9 +2241,22 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
                 .to_string(),
             "OPTIONS member `DeleteOptions::recursive` is missing from core"
         );
+        let mut without_range = parsed.clone();
+        without_range
+            .iter_mut()
+            .find(|s| s.name == "ReadOptions")
+            .unwrap()
+            .fields
+            .retain(|f| f.name != "range");
         assert_eq!(
-            error("ReadOptions", &[("range", BytesRange)]),
-            "the C++ bridge cannot carry `ReadOptions::range` of kind BytesRange yet"
+            options_models(&without_range, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "OPTIONS member `ReadOptions::range` is missing from core"
+        );
+        assert_eq!(
+            error("WriteOptions", &[("expires", OptionDuration)]),
+            "the C++ bridge cannot carry `WriteOptions::expires` of kind OptionDuration yet"
         );
         // A C++ note that no longer names every exposed member is stale.
         let stale = OptionsSpec {
@@ -1802,12 +2264,72 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
             brief: "",
             fields: &[("version", OptionString), ("recursive", Bool)],
             cpp_doc: &["C++ exposes only `version`; `recursively` is not a member."],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
         };
         assert_eq!(
             options_models(&parsed, &[stale], &core_names())
                 .unwrap_err()
                 .to_string(),
             "the C++ doc of `DeleteOptions` does not name its member `recursive`"
+        );
+        // Core documents a `BytesRange` in Rust range syntax.
+        assert_eq!(
+            error("ReadOptions", &[("range", BytesRange)]),
+            "`ReadOptions::range` needs a C++ doc, because core documents it in Rust range syntax"
+        );
+        // A C++ member doc for a member that is not listed is stale.
+        let stale = OptionsSpec {
+            name: "ReadOptions",
+            brief: "",
+            fields: &[("version", OptionString)],
+            cpp_doc: &[],
+            cpp_member_docs: &[("gap", &["Has no effect."])],
+            cpp_rewrites: &[],
+        };
+        assert_eq!(
+            options_models(&parsed, &[stale], &core_names())
+                .unwrap_err()
+                .to_string(),
+            "the C++ doc of `ReadOptions::gap` documents no listed member"
+        );
+    }
+
+    #[test]
+    fn test_options_models_reject_stale_rewrites() {
+        let read = OPTIONS.iter().find(|s| s.name == "ReadOptions").unwrap();
+        let (from, _) = read.cpp_rewrites[0];
+        let mut reworded = parsed_options();
+        for line in &mut reworded
+            .iter_mut()
+            .find(|s| s.name == "ReadOptions")
+            .unwrap()
+            .doc
+        {
+            *line = line.replace("zero limit", "limit of zero");
+        }
+        assert_eq!(
+            options_models(&reworded, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            format!("core `ReadOptions` docs no longer contain `{from}`; review its C++ rewrite")
+        );
+
+        // A rewrite also applies to member docs, and a match there counts.
+        let spec = OptionsSpec {
+            name: "ReadOptions",
+            brief: "",
+            fields: &[("version", OptionKind::OptionString)],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[("stored version", "stored C++ version")],
+        };
+        let models = options_models(&parsed_options(), &[spec], &core_names()).unwrap();
+        assert!(
+            models[0].members[0]
+                .hpp_doc_lines
+                .join(" ")
+                .contains("which stored C++ version the read returns")
         );
     }
 

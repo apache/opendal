@@ -75,12 +75,12 @@ mod options;
 pub use options::opendal_delete_options;
 pub use options::opendal_list_options;
 pub use options::opendal_read_options;
+pub use options::opendal_reader_options;
 pub use options::opendal_stat_options;
 
 mod types;
 pub use types::opendal_copy_options;
 pub use types::opendal_operator_options;
-pub use types::opendal_reader_options;
 pub use types::opendal_write_options;
 pub use types::opendal_write_user_metadata_pair;
 

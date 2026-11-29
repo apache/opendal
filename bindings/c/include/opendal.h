@@ -734,7 +734,15 @@ typedef struct opendal_reader_options {
    */
   uintptr_t gap;
   /**
-   * Number of prefetched byte ranges buffered during concurrent reads.
+   * Read-ahead allowance for concurrent chunked reads.
+   *
+   * Up to `prefetch` finished reads can each free a slot for another range
+   * read before OpenDAL collects their results. Zero (the default) disables
+   * these extra slots. Reads already submitted under `concurrent` can still
+   * finish and wait to be collected.
+   *
+   * Serial reads collect each result before starting the next read. Higher
+   * values can increase memory use.
    */
   uintptr_t prefetch;
 } opendal_reader_options;
@@ -4034,7 +4042,9 @@ void opendal_reader_options_set_chunk(struct opendal_reader_options *opts, uintp
 void opendal_reader_options_set_gap(struct opendal_reader_options *opts, uintptr_t gap);
 
 /**
- * \brief Set the number of prefetched byte ranges buffered during concurrent reads.
+ * \brief Set the read-ahead allowance for concurrent chunked reads.
+ *
+ * @see opendal_reader_options::prefetch
  */
 void opendal_reader_options_set_prefetch(struct opendal_reader_options *opts, uintptr_t prefetch);
 

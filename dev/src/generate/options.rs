@@ -200,8 +200,7 @@ mod tests {
                 "ReadOptions",
                 "WriteOptions",
                 "CopyOptions",
-                "RenameOptions",
-                "DeleteOptions"
+                "RenameOptions"
             ]
         );
 
@@ -237,18 +236,5 @@ mod tests {
                 option.name
             );
         }
-
-        let delete = &options[4];
-        assert_eq!(delete.fields.len(), 3);
-        assert_eq!(
-            delete.fields[1].doc,
-            "If True, delete the path recursively.\n\nOnly supported on backends that support recursive delete."
-        );
-        assert_eq!(delete.fields[2].name, "if_match");
-        assert_eq!(delete.fields[2].ty, OptionType::Str);
-        assert_eq!(
-            delete.fields[2].doc,
-            "The ETag that the object must match before deletion."
-        );
     }
 }

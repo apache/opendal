@@ -740,6 +740,24 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ("checksum", "checksum", OptionKind::Bool, "bool"),
         ],
     },
+    PyOptions {
+        name: "DeleteOptions",
+        options: &[
+            (
+                "version",
+                "version",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            ("recursive", "recursive", OptionKind::Bool, "Option<bool>"),
+            (
+                "if_match",
+                "if_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+        ],
+    },
 ];
 
 /// The class order of `options.py`, which hand-written and generated classes
@@ -877,9 +895,10 @@ impl PyNames {
 ///   A link with plain text to a Rust path, such as
 ///   ``[checksum specification][crate::docs::specs::checksum]``, keeps only
 ///   its text. Links to URLs stay.
-/// - Code spans that name a core capability, error kind, or renamed field
-///   use the Python check, exception, or keyword argument instead (see
-///   [`py_code_span`]); other code spans stay as written.
+/// - Code spans that name a core capability, error kind (with or without
+///   `ErrorKind::`), or renamed field use the Python check, exception, or
+///   keyword argument instead (see [`py_code_span`]); other code spans stay
+///   as written.
 /// - Core returns an error kind where Python raises the exception, so a
 ///   `returns` right before an exception reads `raises`.
 /// - A sentence that names a Rust layer (a `crate::layers::` code span) is
@@ -998,6 +1017,8 @@ fn raises(text: &str) -> String {
 ///   every core capability, so callers can check it before setting an option.
 /// - `ErrorKind::Unsupported` becomes `opendal.exceptions.Unsupported`, the
 ///   exception that `bindings/python/src/errors.rs` raises for that kind.
+///   So does a bare `Unsupported`, which core writes when an earlier
+///   sentence already named the kind.
 /// - A core field listed in `renames`, like `override_content_type`, becomes
 ///   the keyword argument that sets it, like `content_type`. Other keyword
 ///   arguments keep their core names, like `start_after`.
@@ -1013,7 +1034,7 @@ fn py_code_span(code: &str, names: &PyNames, renames: &[(&str, &str)]) -> Option
             .any(|f| f.name == name)
             .then(|| format!("op.capability().{name}"));
     }
-    let kind = path.strip_prefix("ErrorKind::")?;
+    let kind = path.strip_prefix("ErrorKind::").unwrap_or(code);
     let class = names.exceptions.get(kind)?;
     Some(format!("opendal.exceptions.{class}"))
 }
@@ -1353,7 +1374,7 @@ mod tests {
     fn generated_class(parsed: &[OptionsStruct], name: &str) -> PyClass {
         let classes = generated_classes(parsed, &py_names()).unwrap();
         let names: Vec<&str> = classes.iter().map(|class| class.name).collect();
-        assert_eq!(names, ["ListOptions", "StatOptions"]);
+        assert_eq!(names, ["ListOptions", "StatOptions", "DeleteOptions"]);
         classes
             .into_iter()
             .find(|class| class.name == name)
@@ -1555,6 +1576,79 @@ print(json.dumps(docs))
                 "`override_",
             ] {
                 assert!(!text.contains(rust), "{rust} in {text}");
+            }
+        }
+    }
+
+    /// The `DeleteOptions` surface on main (501c5d96f), copied from
+    /// `bindings/python/src/options.rs`, and the Python checks and exceptions
+    /// its docs name, copied from the capability and error kinds of each
+    /// field in `core/core/src/types/options.rs`. The doc wording itself is
+    /// core's, so a core reword passes.
+    fn assert_delete_surface(class: &PyClass) {
+        let fields: Vec<String> = class
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.rust_type))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                "version: Option<String>",
+                "recursive: Option<bool>",
+                "if_match: Option<String>",
+            ]
+        );
+
+        // Core names `Unsupported` twice, the second time without
+        // `ErrorKind::`.
+        assert_eq!(
+            spans(&class.doc, "opendal.exceptions."),
+            [
+                "ConditionNotMatch",
+                "Unsupported",
+                "Unsupported",
+                "Conflict"
+            ],
+            "{:?}",
+            class.doc
+        );
+        let references: Vec<String> = class
+            .fields
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}: {} / {}",
+                    f.name,
+                    spans(&f.doc, "op.capability().").join(" "),
+                    spans(&f.doc, "opendal.exceptions.").join(" ")
+                )
+            })
+            .collect();
+        assert_eq!(
+            references,
+            [
+                "version: delete_with_version / ",
+                "recursive:  / ",
+                "if_match: delete_with_if_match / ConditionNotMatch Unsupported",
+            ]
+        );
+
+        // No Rust-only names reach Python callers, no error kind keeps its
+        // core name, and Python raises the exceptions that core returns.
+        let exceptions = py_names().exceptions;
+        for doc in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
+            let text = doc.join(" ");
+            for rust in [
+                "crate::",
+                "Capability::",
+                "ErrorKind::",
+                "returns `opendal.exceptions.",
+            ] {
+                assert!(!text.contains(rust), "{rust} in {text}");
+            }
+            for kind in exceptions.keys() {
+                assert!(!text.contains(&format!("`{kind}`")), "{kind} in {text}");
             }
         }
     }
@@ -1848,9 +1942,139 @@ print(json.dumps(docs))
         assert!(body.starts_with("    /// "), "{body}");
     }
 
+    /// The `DeleteOptions` API on main (501c5d96f), copied from
+    /// `bindings/python/src/options.rs`, with docstrings taken from core.
+    #[test]
+    fn test_delete_options_match_main() {
+        let parsed = core_options();
+        let class = generated_class(&parsed, "DeleteOptions");
+        assert_delete_surface(&class);
+
+        // Each docstring is the core doc comment of the field it sets.
+        let core = parsed.iter().find(|o| o.name == "DeleteOptions").unwrap();
+        let names = py_names();
+        assert_eq!(
+            class.doc,
+            py_doc(&core.doc, "DeleteOptions", &names, &[]).unwrap()
+        );
+        for field in &class.fields {
+            let core = core.fields.iter().find(|f| f.name == field.name).unwrap();
+            assert_eq!(
+                field.doc,
+                py_doc(&core.doc, field.name, &names, &[]).unwrap()
+            );
+        }
+
+        // Each keyword sets the core field main's `From` impl set it to, an
+        // omitted `recursive` is `false`, and every other core field, such
+        // as `if_none_match`, keeps the default that main's
+        // `..Default::default()` gave it.
+        let (set, defaulted): (Vec<_>, Vec<_>) = class
+            .conversion
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.expr))
+            .partition(|f| f.contains("opts."));
+        assert_eq!(
+            set,
+            [
+                "version: opts.version",
+                "recursive: opts.recursive.unwrap_or(false)",
+                "if_match: opts.if_match",
+            ]
+        );
+        for field in [
+            "if_none_match: None",
+            "if_version_match: None",
+            "if_version_not_match: None",
+            "if_not_changed: None",
+        ] {
+            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
+        }
+        for field in &defaulted {
+            let value = field.split_once(": ").unwrap().1;
+            assert!(
+                ["None", "false", "0", "Default::default()"].contains(&value),
+                "{field}"
+            );
+        }
+
+        // `FromPyObject` reads each key as main did, and any other key is
+        // ignored.
+        let rs = render_options_rs(&generated_classes(&parsed, &names).unwrap()).unwrap();
+        let extract = rs
+            .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {")
+            .unwrap()
+            .1
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        let reads: Vec<&str> = extract
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.contains("extract_optional"))
+            .collect();
+        assert_eq!(
+            reads,
+            [
+                "version: extract_optional(&dict, \"version\")?,",
+                "recursive: extract_optional(&dict, \"recursive\")?,",
+                "if_match: extract_optional(&dict, \"if_match\")?,",
+            ]
+        );
+        assert!(!extract.contains("reject_unknown_kwargs"));
+
+        // The pyclass and its fields, in order, each after its docs.
+        let body = rs
+            .split_once("#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct DeleteOptions {\n")
+            .unwrap()
+            .1
+            .split_once("\n}\n")
+            .unwrap()
+            .0;
+        let members: Vec<&str> = body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with("///"))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "pub version: Option<String>,",
+                "pub recursive: Option<bool>,",
+                "pub if_match: Option<String>,",
+            ]
+        );
+
+        // The doc comments, which become `__doc__` and the `_opendal.pyi`
+        // docstrings, hold every line of the docs.
+        let comment = |doc: &[String], indent: &str| -> String {
+            doc.iter()
+                .map(|line| match line.as_str() {
+                    "" => format!("{indent}///"),
+                    line => format!("{indent}/// {line}"),
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut expected = format!(
+            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct DeleteOptions {{\n",
+            comment(&class.doc, "")
+        );
+        for f in &class.fields {
+            expected += &format!(
+                "{}\n    pub {}: {},\n",
+                comment(&f.doc, "    "),
+                f.name,
+                f.rust_type
+            );
+        }
+        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
+    }
+
     /// The `options.py` TypedDicts on main (4ae8e6122 for `ListKwargs`,
-    /// 809b76472 for `StatKwargs`): the class order and the keys and types
-    /// of the generated classes, with docstrings taken from core.
+    /// 809b76472 for `StatKwargs`, 501c5d96f for `DeleteKwargs`): the class
+    /// order and the keys and types of the generated classes, with
+    /// docstrings taken from core.
     #[test]
     fn test_options_py_matches_main() {
         let generated = generated_classes(&core_options(), &py_names()).unwrap();
@@ -1917,6 +2141,10 @@ print(json.dumps(docs))
                 "checksum: bool",
             ]
         );
+        assert_eq!(
+            keys("DeleteKwargs", "OpenKwargs"),
+            ["version: str", "recursive: bool", "if_match: str"]
+        );
 
         // The docstrings parse back, as Python reads them, to the docs.
         let docs = python_docstrings(&py);
@@ -1970,6 +2198,23 @@ print(json.dumps(docs))
         assert!(!methods.contains_key(&("Operator".to_string(), "presign_stat".to_string())));
     }
 
+    /// The `delete` and `presign_delete` keyword arguments and defaults on
+    /// main (501c5d96f), copied from `python/opendal/operator.pyi`.
+    #[test]
+    fn test_delete_signatures_match_main() {
+        let methods = operator_kwargs();
+        let delete = "version=None recursive=None if_match=None";
+        for (ty, method, kwargs) in [
+            ("Operator", "delete", delete),
+            ("AsyncOperator", "delete", delete),
+            ("AsyncOperator", "presign_delete", "version=None"),
+        ] {
+            let key = (ty.to_string(), method.to_string());
+            assert_eq!(methods[&key].join(" "), kwargs, "{ty}.{method}");
+        }
+        assert!(!methods.contains_key(&("Operator".to_string(), "presign_delete".to_string())));
+    }
+
     /// Each method takes the keyword arguments of its options class, and a
     /// keyword whose Rust field is `bool` defaults to `false` while the
     /// others default to `None`.
@@ -1977,27 +2222,35 @@ print(json.dumps(docs))
     fn test_signatures_match_options_table() {
         let parsed = core_options();
         let methods = operator_kwargs();
-        // `scan` is `list` with `recursive=True`, and `presign_stat` cannot
-        // request a checksum.
+        // `scan` is `list` with `recursive=True`, `presign_stat` cannot
+        // request a checksum, and `presign_delete` takes only a version.
         for (ty, method, class, omitted) in [
-            ("Operator", "list", "ListOptions", None),
-            ("Operator", "scan", "ListOptions", Some("recursive")),
-            ("AsyncOperator", "list", "ListOptions", None),
-            ("AsyncOperator", "scan", "ListOptions", Some("recursive")),
-            ("Operator", "stat", "StatOptions", None),
-            ("AsyncOperator", "stat", "StatOptions", None),
+            ("Operator", "list", "ListOptions", &[][..]),
+            ("Operator", "scan", "ListOptions", &["recursive"][..]),
+            ("AsyncOperator", "list", "ListOptions", &[][..]),
+            ("AsyncOperator", "scan", "ListOptions", &["recursive"][..]),
+            ("Operator", "stat", "StatOptions", &[][..]),
+            ("AsyncOperator", "stat", "StatOptions", &[][..]),
             (
                 "AsyncOperator",
                 "presign_stat",
                 "StatOptions",
-                Some("checksum"),
+                &["checksum"][..],
+            ),
+            ("Operator", "delete", "DeleteOptions", &[][..]),
+            ("AsyncOperator", "delete", "DeleteOptions", &[][..]),
+            (
+                "AsyncOperator",
+                "presign_delete",
+                "DeleteOptions",
+                &["recursive", "if_match"][..],
             ),
         ] {
             let class = generated_class(&parsed, class);
             let mut expected: Vec<String> = class
                 .fields
                 .iter()
-                .filter(|f| Some(f.name) != omitted)
+                .filter(|f| !omitted.contains(&f.name))
                 .map(|f| {
                     let default = if f.rust_type == "bool" {
                         "false"
@@ -2031,7 +2284,7 @@ print(json.dumps(docs))
         let mut mutated = parsed.clone();
         for options in mutated
             .iter_mut()
-            .filter(|o| ["ListOptions", "StatOptions"].contains(&o.name.as_str()))
+            .filter(|o| ["ListOptions", "StatOptions", "DeleteOptions"].contains(&o.name.as_str()))
         {
             for (name, kind) in [
                 ("fake_option", OptionKind::OptionString),
@@ -2057,6 +2310,8 @@ print(json.dumps(docs))
                 "            fake_flag: false,",
                 "            fake_option: None,",
                 "            fake_flag: false,",
+                "            fake_option: None,",
+                "            fake_flag: false,",
             ]
         );
         let kept: Vec<&str> = rs.lines().filter(|l| !l.contains("fake_")).collect();
@@ -2069,7 +2324,7 @@ print(json.dumps(docs))
             options.fields.iter().position(|f| f.name == name).unwrap()
         }
         type Mutation = fn(&mut OptionsStruct);
-        let cases: [(&str, Mutation, &str); 13] = [
+        let cases: [(&str, Mutation, &str); 18] = [
             (
                 "ListOptions",
                 |list| {
@@ -2174,6 +2429,44 @@ print(json.dumps(docs))
                 "StatOptions",
                 |stat| stat.has_unmirrored_fields = true,
                 "core StatOptions has fields the core options parser skips; Python cannot set them",
+            ),
+            (
+                "DeleteOptions",
+                |delete| {
+                    delete.fields.remove(position(delete, "recursive"));
+                },
+                "core DeleteOptions has no field `recursive` for Python DeleteOptions.recursive",
+            ),
+            (
+                "DeleteOptions",
+                |delete| {
+                    let i = position(delete, "recursive");
+                    delete.fields[i].kind = OptionKind::Usize;
+                },
+                "core DeleteOptions::recursive has kind Usize; \
+                 Python DeleteOptions.recursive requires Bool",
+            ),
+            (
+                "DeleteOptions",
+                |delete| {
+                    let i = position(delete, "if_match");
+                    delete.fields[i].kind = OptionKind::OptionMetadata;
+                },
+                "core DeleteOptions::if_match has kind OptionMetadata; \
+                 Python DeleteOptions.if_match requires OptionString",
+            ),
+            (
+                "DeleteOptions",
+                |delete| {
+                    let i = position(delete, "version");
+                    delete.fields[i].doc.clear();
+                },
+                "core DeleteOptions::version has no doc comment",
+            ),
+            (
+                "DeleteOptions",
+                |delete| delete.has_unmirrored_fields = true,
+                "core DeleteOptions has fields the core options parser skips; Python cannot set them",
             ),
         ];
 
@@ -2287,7 +2580,9 @@ print(json.dumps(docs))
             "Requires [`Capability::list_with_limit`](crate::Capability::list_with_limit).",
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
             "Fails with [`crate::ErrorKind::Unsupported`] or `ErrorKind::ConditionNotMatch`.",
+            "Bare `Unsupported` and [`NotFound`] name kinds too.",
             "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, and prose Capability::list stay.",
+            "So do `NoSuchKind`, `crate::NotFound`, `ErrorKind`, `notfound`, and prose Unsupported.",
         ]
         .map(String::from);
         assert_eq!(
@@ -2297,7 +2592,9 @@ print(json.dumps(docs))
                 "Requires `op.capability().list_with_limit`.",
                 "Requires `op.capability().list_with_versions` and `op.capability().list_with_deleted`.",
                 "Fails with `opendal.exceptions.Unsupported` or `opendal.exceptions.ConditionNotMatch`.",
+                "Bare `opendal.exceptions.Unsupported` and `opendal.exceptions.NotFound` name kinds too.",
                 "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, and prose Capability::list stay.",
+                "So do `NoSuchKind`, `crate::NotFound`, `ErrorKind`, `notfound`, and prose Unsupported.",
             ]
         );
 
@@ -2327,6 +2624,7 @@ print(json.dumps(docs))
             "Returns `ErrorKind::Unsupported` and may return  `ErrorKind::NotFound`.",
             "It returns `Capability::stat_with_version`, fails with `ErrorKind::Unsupported`,",
             "returns `NoSuchKind`, and noreturns `ErrorKind::NotFound`.",
+            "A combination also returns `Unsupported`.",
         ]
         .map(String::from);
         assert_eq!(
@@ -2338,6 +2636,7 @@ print(json.dumps(docs))
                 "Raises `opendal.exceptions.Unsupported` and may raise  `opendal.exceptions.NotFound`.",
                 "It returns `op.capability().stat_with_version`, fails with `opendal.exceptions.Unsupported`,",
                 "returns `NoSuchKind`, and noreturns `opendal.exceptions.NotFound`.",
+                "A combination also raises `opendal.exceptions.Unsupported`.",
             ]
         );
     }
@@ -2551,6 +2850,83 @@ print(json.dumps(docs))
         }
     }
 
+    /// Core may reword the `DeleteOptions` docs and name an error kind with
+    /// or without `ErrorKind::`: the surface checks, which pin no core
+    /// wording, still pass, and Python reads back each docstring.
+    #[test]
+    fn test_delete_options_survive_core_rewording() {
+        let mut parsed = core_options();
+        let base = generated_class(&parsed, "DeleteOptions");
+        let delete = parsed
+            .iter_mut()
+            .find(|o| o.name == "DeleteOptions")
+            .unwrap();
+        delete.doc = [
+            r#""Delete" options, with \d."#,
+            "",
+            "- A failed condition returns `ErrorKind::ConditionNotMatch`.",
+            "- A missing capability returns [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported),",
+            "and a combination also returns `Unsupported`.",
+            "- A conflict surfaces as [`crate::ErrorKind::Conflict`].",
+        ]
+        .map(String::from)
+        .to_vec();
+        for field in &mut delete.fields {
+            let Some(python) = base.fields.iter().find(|f| f.core == field.name) else {
+                continue;
+            };
+            let mut doc = vec![format!(
+                r#"Reworded "{}" doc, see [the spec][crate::docs::specs::x]."#,
+                field.name
+            )];
+            for name in spans(&python.doc, "op.capability().") {
+                doc.push(format!("Check `Capability::{name}`."));
+            }
+            for (i, name) in spans(&python.doc, "opendal.exceptions.")
+                .into_iter()
+                .enumerate()
+            {
+                doc.push(match i % 2 {
+                    0 => format!("It returns `{name}`."),
+                    _ => format!("It returns [`crate::ErrorKind::{name}`]."),
+                });
+            }
+            field.doc = doc;
+        }
+
+        let generated = generated_classes(&parsed, &py_names()).unwrap();
+        let class = generated
+            .iter()
+            .find(|c| c.name == "DeleteOptions")
+            .unwrap();
+        assert_delete_surface(class);
+
+        let py = render_options_py(&crate::workspace_dir(), &generated).unwrap();
+        let docs = python_docstrings(&py);
+        assert_eq!(
+            docs["DeleteKwargs"],
+            "\"Delete\" options, with \\d.\n\
+             \n\
+             - A failed condition raises `opendal.exceptions.ConditionNotMatch`.\n\
+             - A missing capability raises `opendal.exceptions.Unsupported`,\n\
+             and a combination also raises `opendal.exceptions.Unsupported`.\n\
+             - A conflict surfaces as `opendal.exceptions.Conflict`."
+        );
+        assert_eq!(
+            docs["DeleteKwargs.if_match"],
+            "Reworded \"if_match\" doc, see the spec.\n\
+             Check `op.capability().delete_with_if_match`.\n\
+             It raises `opendal.exceptions.ConditionNotMatch`.\n\
+             It raises `opendal.exceptions.Unsupported`."
+        );
+        for field in &class.fields {
+            assert_eq!(
+                docs[&format!("DeleteKwargs.{}", field.name)],
+                field.doc.join("\n")
+            );
+        }
+    }
+
     /// Every capability and exception the generated docstrings name exists
     /// in the Python API: `python/opendal/capability.pyi` and
     /// `python/opendal/exceptions.pyi`.
@@ -2601,6 +2977,11 @@ print(json.dumps(docs))
                     "stat_with_if_unmodified_since",
                 ][..],
                 &["ConditionNotMatch", "NotFound", "Unsupported"][..],
+            ),
+            (
+                "DeleteOptions",
+                &["delete_with_version", "delete_with_if_match"][..],
+                &["ConditionNotMatch", "Conflict", "Unsupported"][..],
             ),
         ] {
             let class = generated_class(&parsed, class);

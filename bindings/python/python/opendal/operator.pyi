@@ -382,11 +382,19 @@ class AsyncOperator:
             If create mode (`"x"`) targets an existing file. The failure can
             surface from `write()` or `close()`.
         Unsupported
-            If the service does not support the requested write options, including
-            the selected checksum algorithm. Append writes cannot request a checksum.
+            If the service does not support the requested read or write options,
+            including the selected checksum algorithm. Append writes cannot request
+            a checksum.
         ChecksumMismatch
             If the checksum fails verification. The failure can surface from
             `write()` or `close()`.
+        OSError
+            In read mode, if reading fails, for example because the file is
+            missing or a condition fails. The failure surfaces from the file's
+            read methods, or from `seek()` when seeking from the end needs the
+            file size. With a positive `chunk` and no `size`, `open()` stats the
+            file first and raises such errors as `opendal.exceptions` classes
+            itself.
 
         Returns
         -------
@@ -589,17 +597,22 @@ class AsyncOperator:
         version : str, optional
             The version of the file.
         concurrent : int, optional
-            The number of concurrent readers.
+            The number of chunks to read concurrently. Has no effect without
+            `chunk`.
         chunk : int, optional
             The size of each chunk.
         gap : int, optional
-            The gap between each chunk.
+            Has no effect, because `read()` reads a single byte range.
         offset : int, optional
-            The offset of the file.
+            The byte offset to start reading from. Defaults to the start of
+            the file.
         prefetch : int, optional
-            The number of completed chunks to buffer during concurrent reads.
+            The number of completed chunks that stop counting against
+            `concurrent` while they wait to be consumed, in a read with `chunk`
+            and a `concurrent` above one.
         size : int, optional
-            The size of the file.
+            The number of bytes to read from `offset`. Defaults to the rest of
+            the file.
         if_match : str, optional
             The ETag of the file.
         if_none_match : str, optional
@@ -1152,11 +1165,19 @@ class Operator:
             If create mode (`"x"`) targets an existing file. The failure can
             surface from `write()`, `flush()`, or `close()`.
         Unsupported
-            If the service does not support the requested write options, including
-            the selected checksum algorithm. Append writes cannot request a checksum.
+            If the service does not support the requested read or write options,
+            including the selected checksum algorithm. Append writes cannot request
+            a checksum.
         ChecksumMismatch
             If the checksum fails verification. The failure can surface from
             `write()`, `flush()`, or `close()`.
+        OSError
+            In read mode, if reading fails, for example because the file is
+            missing or a condition fails. The failure surfaces from the file's
+            read methods, or from `seek()` when seeking from the end needs the
+            file size. With a positive `chunk` and no `size`, `open()` stats the
+            file first and raises such errors as `opendal.exceptions` classes
+            itself.
 
         Returns
         -------
@@ -1196,17 +1217,22 @@ class Operator:
         version : str, optional
             The version of the file.
         concurrent : int, optional
-            The number of concurrent readers.
+            The number of chunks to read concurrently. Has no effect without
+            `chunk`.
         chunk : int, optional
             The size of each chunk.
         gap : int, optional
-            The gap between each chunk.
+            Has no effect, because `read()` reads a single byte range.
         offset : int, optional
-            The offset of the file.
+            The byte offset to start reading from. Defaults to the start of
+            the file.
         prefetch : int, optional
-            The number of completed chunks to buffer during concurrent reads.
+            The number of completed chunks that stop counting against
+            `concurrent` while they wait to be consumed, in a read with `chunk`
+            and a `concurrent` above one.
         size : int, optional
-            The size of the file.
+            The number of bytes to read from `offset`. Defaults to the rest of
+            the file.
         if_match : str, optional
             The ETag of the file.
         if_none_match : str, optional

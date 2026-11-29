@@ -55,6 +55,9 @@ pub struct DeleteOptions {
     /// descendants across services. Prefix matching for paths without a
     /// trailing slash is service-specific. On prefix-based services such as
     /// `memory`, `"a"` also matches entries under `"ab/"`.
+    ///
+    /// Check `Capability.deleteWithRecursive` before using this
+    /// option.
     pub recursive: Option<bool>,
 
     /// Delete only when the file at the delete path has this exact ETag.

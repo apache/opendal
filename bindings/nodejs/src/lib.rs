@@ -1053,8 +1053,9 @@ async fn until_env_shutdown<T>(
 /// Polls `fut` to completion, or returns `None` once its environment shuts
 /// down.
 ///
-/// Shutdown is checked before each poll of `fut`, so a call that has not
-/// started when its environment shuts down never starts.
+/// Each poll checks for shutdown before it polls `fut`. If the environment has
+/// already shut down, `fut` is not polled again. A shutdown that arrives after
+/// that check takes effect at the next poll.
 async fn unless_env_shutdown<F: Future>(
     mut env_shutdown: watch::Receiver<()>,
     fut: F,
@@ -1484,7 +1485,7 @@ mod tests {
     // The test uses no napi types: a test binary has no Node.js to provide
     // N-API symbols, and dropping a `napi::Error` calls them.
     #[test]
-    fn unless_env_shutdown_does_not_start_a_call_after_shutdown() {
+    fn unless_env_shutdown_does_not_poll_after_shutdown() {
         let (sender, env_shutdown) = watch::channel(());
         drop(sender);
         let polled = AtomicBool::new(false);

@@ -380,6 +380,13 @@ typedef struct opendal_write_user_metadata_pair {
  *
  * Use `opendal_write_options_new()` to construct and `opendal_write_options_free()` to free.
  *
+ * A caller that declares the struct itself must initialize every member, for
+ * example with `opendal_write_options opts = {0};`, because a function that takes
+ * these options reads every member, also one whose `has_*` member is false. That
+ * function reads the options and the strings they point to only until it returns,
+ * also when it returns a lister, reader, writer, or copier, so the caller can free
+ * them after that.
+ *
  * @see opendal_operator_write_with
  * @see opendal_write_options_new
  * @see opendal_write_options_free
@@ -441,10 +448,11 @@ typedef struct opendal_write_options {
    * - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
    * - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
    *
-   * NULL means unset. `opendal_write_options_set_cache_control()` stores this
-   * pointer without copying the string, and `opendal_write_options_free()` does not
-   * free it, so the string must stay valid until the operation that uses these
-   * options returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_write_options_set_cache_control()` stores this pointer
+   * without copying the string, and `opendal_write_options_free()` does not free it,
+   * so the string must stay valid until the function that takes these options
+   * returns.
    */
   const char *cache_control;
   /**
@@ -462,9 +470,10 @@ typedef struct opendal_write_options {
    *
    * This operation allows specifying the media type of the content being written.
    *
-   * NULL means unset. `opendal_write_options_set_content_type()` stores this pointer
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_write_options_set_content_type()` stores this pointer
    * without copying the string, and `opendal_write_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
+   * so the string must stay valid until the function that takes these options
    * returns.
    */
   const char *content_type;
@@ -487,9 +496,10 @@ typedef struct opendal_write_options {
    *
    * This operation allows controlling how the content should be displayed or downloaded.
    *
-   * NULL means unset. `opendal_write_options_set_content_disposition()` stores this
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_write_options_set_content_disposition()` stores this
    * pointer without copying the string, and `opendal_write_options_free()` does not
-   * free it, so the string must stay valid until the operation that uses these
+   * free it, so the string must stay valid until the function that takes these
    * options returns.
    */
   const char *content_disposition;
@@ -513,10 +523,11 @@ typedef struct opendal_write_options {
    *
    * This operation allows specifying the encoding applied to the content being written.
    *
-   * NULL means unset. `opendal_write_options_set_content_encoding()` stores this
-   * pointer without copying the string, and `opendal_write_options_free()` does not
-   * free it, so the string must stay valid until the operation that uses these
-   * options returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_write_options_set_content_encoding()` stores this pointer
+   * without copying the string, and `opendal_write_options_free()` does not free it,
+   * so the string must stay valid until the function that takes these options
+   * returns.
    */
   const char *content_encoding;
   /**
@@ -531,10 +542,10 @@ typedef struct opendal_write_options {
    * The operation returns `OPENDAL_UNSUPPORTED` when the
    * service does not advertise `opendal_capability.write_with_if_match`.
    *
-   * NULL means unset. `opendal_write_options_set_if_match()` stores this pointer
-   * without copying the string, and `opendal_write_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
-   * returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_write_options_set_if_match()` stores this pointer without
+   * copying the string, and `opendal_write_options_free()` does not free it, so the
+   * string must stay valid until the function that takes these options returns.
    */
   const char *if_match;
   /**
@@ -554,10 +565,11 @@ typedef struct opendal_write_options {
    * `if_not_exists` when you only need to guard against
    * an existing file.
    *
-   * NULL means unset. `opendal_write_options_set_if_none_match()` stores this
-   * pointer without copying the string, and `opendal_write_options_free()` does not
-   * free it, so the string must stay valid until the operation that uses these
-   * options returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_write_options_set_if_none_match()` stores this pointer
+   * without copying the string, and `opendal_write_options_free()` does not free it,
+   * so the string must stay valid until the function that takes these options
+   * returns.
    */
   const char *if_none_match;
   /**
@@ -646,7 +658,7 @@ typedef struct opendal_write_options {
    * - Lower operation costs
    * - Better utilize network bandwidth
    *
-   * Read only when `has_chunk` is true.
+   * `has_chunk` controls whether this value applies.
    */
   uintptr_t chunk;
   /**
@@ -706,6 +718,13 @@ typedef struct opendal_write_options {
  *
  * Use `opendal_read_options_new()` to construct and `opendal_read_options_free()` to free.
  *
+ * A caller that declares the struct itself must initialize every member, for
+ * example with `opendal_read_options opts = {0};`, because a function that takes
+ * these options reads every member, also one whose `has_*` member is false. That
+ * function reads the options and the strings they point to only until it returns,
+ * also when it returns a lister, reader, writer, or copier, so the caller can free
+ * them after that.
+ *
  * @see opendal_operator_read_with
  * @see opendal_read_options_new
  * @see opendal_read_options_free
@@ -744,7 +763,7 @@ typedef struct opendal_read_options {
    * buffer without accessing storage. When `length` is positive, a file that
    * ends before `offset` plus `length` fails the read.
    *
-   * Read only when `has_length` is true.
+   * `has_length` controls whether this value applies.
    */
   uint64_t length;
   /**
@@ -757,10 +776,10 @@ typedef struct opendal_read_options {
    * Check `opendal_capability.read_with_version` before using this
    * option.
    *
-   * NULL means unset. `opendal_read_options_set_version()` stores this pointer
-   * without copying the string, and `opendal_read_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
-   * returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_read_options_set_version()` stores this pointer without
+   * copying the string, and `opendal_read_options_free()` does not free it, so the
+   * string must stay valid until the function that takes these options returns.
    */
   const char *version;
   /**
@@ -775,10 +794,10 @@ typedef struct opendal_read_options {
    * The operation returns `OPENDAL_UNSUPPORTED` when the
    * service does not advertise `opendal_capability.read_with_if_match`.
    *
-   * NULL means unset. `opendal_read_options_set_if_match()` stores this pointer
-   * without copying the string, and `opendal_read_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
-   * returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_read_options_set_if_match()` stores this pointer without
+   * copying the string, and `opendal_read_options_free()` does not free it, so the
+   * string must stay valid until the function that takes these options returns.
    */
   const char *if_match;
   /**
@@ -794,9 +813,10 @@ typedef struct opendal_read_options {
    * service does not advertise
    * `opendal_capability.read_with_if_none_match`.
    *
-   * NULL means unset. `opendal_read_options_set_if_none_match()` stores this pointer
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_read_options_set_if_none_match()` stores this pointer
    * without copying the string, and `opendal_read_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
+   * so the string must stay valid until the function that takes these options
    * returns.
    */
   const char *if_none_match;
@@ -816,8 +836,9 @@ typedef struct opendal_read_options {
    * service does not advertise
    * `opendal_capability.read_with_if_modified_since`.
    *
-   * Milliseconds since the Unix epoch, read only when `has_if_modified_since` is
-   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+   * Milliseconds since the Unix epoch. `has_if_modified_since` controls whether this
+   * value applies. When it applies, a value out of range fails the operation with
+   * `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_modified_since;
   /**
@@ -836,8 +857,9 @@ typedef struct opendal_read_options {
    * service does not advertise
    * `opendal_capability.read_with_if_unmodified_since`.
    *
-   * Milliseconds since the Unix epoch, read only when `has_if_unmodified_since` is
-   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+   * Milliseconds since the Unix epoch. `has_if_unmodified_since` controls whether
+   * this value applies. When it applies, a value out of range fails the operation
+   * with `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_unmodified_since;
   /**
@@ -874,7 +896,7 @@ typedef struct opendal_read_options {
    * `if_modified_since`; otherwise the read returns
    * `OPENDAL_UNSUPPORTED`.
    *
-   * Read only when `has_chunk` is true.
+   * `has_chunk` controls whether this value applies.
    */
   uintptr_t chunk;
   /**
@@ -885,7 +907,7 @@ typedef struct opendal_read_options {
    * A read selects one byte range, so `gap`, which merges nearby ranges, has
    * no effect.
    *
-   * Read only when `has_gap` is true.
+   * `has_gap` controls whether this value applies.
    */
   uintptr_t gap;
   /**
@@ -899,16 +921,17 @@ typedef struct opendal_read_options {
    * requests while planning reads. It must not be used as an object identity
    * or consistency condition.
    *
-   * Read only when `has_content_length_hint` is true.
+   * `has_content_length_hint` controls whether this value applies.
    */
   uint64_t content_length_hint;
   /**
    * Request a `content-type` response header override from services that
    * support it, including for presigned read requests.
    *
-   * NULL means unset. `opendal_read_options_set_override_content_type()` stores this
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_read_options_set_override_content_type()` stores this
    * pointer without copying the string, and `opendal_read_options_free()` does not
-   * free it, so the string must stay valid until the operation that uses these
+   * free it, so the string must stay valid until the function that takes these
    * options returns.
    */
   const char *override_content_type;
@@ -916,9 +939,10 @@ typedef struct opendal_read_options {
    * Request a `cache-control` response header override from services that
    * support it, including for presigned read requests.
    *
-   * NULL means unset. `opendal_read_options_set_override_cache_control()` stores
-   * this pointer without copying the string, and `opendal_read_options_free()` does
-   * not free it, so the string must stay valid until the operation that uses these
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_read_options_set_override_cache_control()` stores this
+   * pointer without copying the string, and `opendal_read_options_free()` does not
+   * free it, so the string must stay valid until the function that takes these
    * options returns.
    */
   const char *override_cache_control;
@@ -926,10 +950,11 @@ typedef struct opendal_read_options {
    * Request a `content-disposition` response header override from services
    * that support it, including for presigned read requests.
    *
-   * NULL means unset. `opendal_read_options_set_override_content_disposition()`
-   * stores this pointer without copying the string, and
-   * `opendal_read_options_free()` does not free it, so the string must stay valid
-   * until the operation that uses these options returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_read_options_set_override_content_disposition()` stores
+   * this pointer without copying the string, and `opendal_read_options_free()` does
+   * not free it, so the string must stay valid until the function that takes these
+   * options returns.
    */
   const char *override_content_disposition;
 } opendal_read_options;
@@ -976,6 +1001,13 @@ typedef struct opendal_reader {
  *
  * Use `opendal_reader_options_new()` to construct and `opendal_reader_options_free()` to free.
  *
+ * A caller that declares the struct itself must initialize every member, for
+ * example with `opendal_reader_options opts = {0};`, because a function that takes
+ * these options reads every member, also one whose `has_*` member is false. That
+ * function reads the options and the strings they point to only until it returns,
+ * also when it returns a lister, reader, writer, or copier, so the caller can free
+ * them after that.
+ *
  * @see opendal_operator_reader_with
  * @see opendal_reader_options_new
  * @see opendal_reader_options_free
@@ -1001,10 +1033,10 @@ typedef struct opendal_reader_options {
    * Check `opendal_capability.read_with_version` before using this
    * option.
    *
-   * NULL means unset. `opendal_reader_options_set_version()` stores this pointer
-   * without copying the string, and `opendal_reader_options_free()` does not free
-   * it, so the string must stay valid until the operation that uses these options
-   * returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_reader_options_set_version()` stores this pointer without
+   * copying the string, and `opendal_reader_options_free()` does not free it, so the
+   * string must stay valid until the function that takes these options returns.
    */
   const char *version;
   /**
@@ -1019,9 +1051,10 @@ typedef struct opendal_reader_options {
    * The operation returns `OPENDAL_UNSUPPORTED` when the
    * service does not advertise `opendal_capability.read_with_if_match`.
    *
-   * NULL means unset. `opendal_reader_options_set_if_match()` stores this pointer
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_reader_options_set_if_match()` stores this pointer
    * without copying the string, and `opendal_reader_options_free()` does not free
-   * it, so the string must stay valid until the operation that uses these options
+   * it, so the string must stay valid until the function that takes these options
    * returns.
    */
   const char *if_match;
@@ -1038,10 +1071,11 @@ typedef struct opendal_reader_options {
    * service does not advertise
    * `opendal_capability.read_with_if_none_match`.
    *
-   * NULL means unset. `opendal_reader_options_set_if_none_match()` stores this
-   * pointer without copying the string, and `opendal_reader_options_free()` does not
-   * free it, so the string must stay valid until the operation that uses these
-   * options returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_reader_options_set_if_none_match()` stores this pointer
+   * without copying the string, and `opendal_reader_options_free()` does not free
+   * it, so the string must stay valid until the function that takes these options
+   * returns.
    */
   const char *if_none_match;
   /**
@@ -1060,8 +1094,9 @@ typedef struct opendal_reader_options {
    * service does not advertise
    * `opendal_capability.read_with_if_modified_since`.
    *
-   * Milliseconds since the Unix epoch, read only when `has_if_modified_since` is
-   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+   * Milliseconds since the Unix epoch. `has_if_modified_since` controls whether this
+   * value applies. When it applies, a value out of range fails the operation with
+   * `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_modified_since;
   /**
@@ -1080,8 +1115,9 @@ typedef struct opendal_reader_options {
    * service does not advertise
    * `opendal_capability.read_with_if_unmodified_since`.
    *
-   * Milliseconds since the Unix epoch, read only when `has_if_unmodified_since` is
-   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+   * Milliseconds since the Unix epoch. `has_if_unmodified_since` controls whether
+   * this value applies. When it applies, a value out of range fails the operation
+   * with `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_unmodified_since;
   /**
@@ -1095,7 +1131,7 @@ typedef struct opendal_reader_options {
    * requests while planning reads. It must not be used as an object identity
    * or consistency condition.
    *
-   * Read only when `has_content_length_hint` is true.
+   * `has_content_length_hint` controls whether this value applies.
    */
   uint64_t content_length_hint;
   /**
@@ -1131,7 +1167,7 @@ typedef struct opendal_reader_options {
    * `if_modified_since`; otherwise `opendal_operator_reader_with()` returns
    * `OPENDAL_UNSUPPORTED`.
    *
-   * Read only when `has_chunk` is true.
+   * `has_chunk` controls whether this value applies.
    */
   uintptr_t chunk;
   /**
@@ -1142,7 +1178,7 @@ typedef struct opendal_reader_options {
    * The reader reads the whole file as one range, so `gap`, which merges nearby
    * ranges, has no effect.
    *
-   * Read only when `has_gap` is true.
+   * `has_gap` controls whether this value applies.
    */
   uintptr_t gap;
   /**
@@ -1203,6 +1239,12 @@ typedef struct opendal_writer {
  *
  * Use `opendal_delete_options_new()` to construct and `opendal_delete_options_free()` to free.
  *
+ * A caller that declares the struct itself must initialize every member, for
+ * example with `opendal_delete_options opts = {0};`, because a function that takes
+ * these options reads every member. That function reads the options and the
+ * strings they point to only until it returns, also when it returns a lister,
+ * reader, writer, or copier, so the caller can free them after that.
+ *
  * @see opendal_operator_delete_with
  * @see opendal_delete_options_new
  * @see opendal_delete_options_free
@@ -1256,6 +1298,13 @@ typedef struct opendal_delete_options {
  *
  * Use `opendal_stat_options_new()` to construct and `opendal_stat_options_free()` to free.
  *
+ * A caller that declares the struct itself must initialize every member, for
+ * example with `opendal_stat_options opts = {0};`, because a function that takes
+ * these options reads every member, also one whose `has_*` member is false. That
+ * function reads the options and the strings they point to only until it returns,
+ * also when it returns a lister, reader, writer, or copier, so the caller can free
+ * them after that.
+ *
  * @see opendal_operator_stat_with
  * @see opendal_stat_options_new
  * @see opendal_stat_options_free
@@ -1279,10 +1328,10 @@ typedef struct opendal_stat_options {
    * Check `opendal_capability.stat_with_version` before using this
    * option.
    *
-   * NULL means unset. `opendal_stat_options_set_version()` stores this pointer
-   * without copying the string, and `opendal_stat_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
-   * returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_stat_options_set_version()` stores this pointer without
+   * copying the string, and `opendal_stat_options_free()` does not free it, so the
+   * string must stay valid until the function that takes these options returns.
    */
   const char *version;
   /**
@@ -1297,10 +1346,10 @@ typedef struct opendal_stat_options {
    * The operation returns `OPENDAL_UNSUPPORTED` when the
    * service does not advertise `opendal_capability.stat_with_if_match`.
    *
-   * NULL means unset. `opendal_stat_options_set_if_match()` stores this pointer
-   * without copying the string, and `opendal_stat_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
-   * returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_stat_options_set_if_match()` stores this pointer without
+   * copying the string, and `opendal_stat_options_free()` does not free it, so the
+   * string must stay valid until the function that takes these options returns.
    */
   const char *if_match;
   /**
@@ -1316,9 +1365,10 @@ typedef struct opendal_stat_options {
    * service does not advertise
    * `opendal_capability.stat_with_if_none_match`.
    *
-   * NULL means unset. `opendal_stat_options_set_if_none_match()` stores this pointer
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_stat_options_set_if_none_match()` stores this pointer
    * without copying the string, and `opendal_stat_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
+   * so the string must stay valid until the function that takes these options
    * returns.
    */
   const char *if_none_match;
@@ -1338,8 +1388,9 @@ typedef struct opendal_stat_options {
    * service does not advertise
    * `opendal_capability.stat_with_if_modified_since`.
    *
-   * Milliseconds since the Unix epoch, read only when `has_if_modified_since` is
-   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+   * Milliseconds since the Unix epoch. `has_if_modified_since` controls whether this
+   * value applies. When it applies, a value out of range fails the operation with
+   * `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_modified_since;
   /**
@@ -1358,17 +1409,19 @@ typedef struct opendal_stat_options {
    * service does not advertise
    * `opendal_capability.stat_with_if_unmodified_since`.
    *
-   * Milliseconds since the Unix epoch, read only when `has_if_unmodified_since` is
-   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+   * Milliseconds since the Unix epoch. `has_if_unmodified_since` controls whether
+   * this value applies. When it applies, a value out of range fails the operation
+   * with `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_unmodified_since;
   /**
    * Request a `content-type` response header override from services that
    * support it, including for presigned stat requests.
    *
-   * NULL means unset. `opendal_stat_options_set_override_content_type()` stores this
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_stat_options_set_override_content_type()` stores this
    * pointer without copying the string, and `opendal_stat_options_free()` does not
-   * free it, so the string must stay valid until the operation that uses these
+   * free it, so the string must stay valid until the function that takes these
    * options returns.
    */
   const char *override_content_type;
@@ -1376,9 +1429,10 @@ typedef struct opendal_stat_options {
    * Request a `cache-control` response header override from services that
    * support it, including for presigned stat requests.
    *
-   * NULL means unset. `opendal_stat_options_set_override_cache_control()` stores
-   * this pointer without copying the string, and `opendal_stat_options_free()` does
-   * not free it, so the string must stay valid until the operation that uses these
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_stat_options_set_override_cache_control()` stores this
+   * pointer without copying the string, and `opendal_stat_options_free()` does not
+   * free it, so the string must stay valid until the function that takes these
    * options returns.
    */
   const char *override_cache_control;
@@ -1386,10 +1440,11 @@ typedef struct opendal_stat_options {
    * Request a `content-disposition` response header override from services
    * that support it, including for presigned stat requests.
    *
-   * NULL means unset. `opendal_stat_options_set_override_content_disposition()`
-   * stores this pointer without copying the string, and
-   * `opendal_stat_options_free()` does not free it, so the string must stay valid
-   * until the operation that uses these options returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_stat_options_set_override_content_disposition()` stores
+   * this pointer without copying the string, and `opendal_stat_options_free()` does
+   * not free it, so the string must stay valid until the function that takes these
+   * options returns.
    */
   const char *override_content_disposition;
 } opendal_stat_options;
@@ -1406,6 +1461,12 @@ typedef struct opendal_stat_options {
  * requires a capability that the operator lacks.
  *
  * Use `opendal_list_options_new()` to construct and `opendal_list_options_free()` to free.
+ *
+ * A caller that declares the struct itself must initialize every member, for
+ * example with `opendal_list_options opts = {0};`, because a function that takes
+ * these options reads every member. That function reads the options and the
+ * strings they point to only until it returns, also when it returns a lister,
+ * reader, writer, or copier, so the caller can free them after that.
  *
  * @see opendal_operator_list_with
  * @see opendal_list_options_new
@@ -1475,6 +1536,13 @@ typedef struct opendal_list_options {
  *
  * Use `opendal_copy_options_new()` to construct and `opendal_copy_options_free()` to free.
  *
+ * A caller that declares the struct itself must initialize every member, for
+ * example with `opendal_copy_options opts = {0};`, because a function that takes
+ * these options reads every member, also one whose `has_*` member is false. That
+ * function reads the options and the strings they point to only until it returns,
+ * also when it returns a lister, reader, writer, or copier, so the caller can free
+ * them after that.
+ *
  * @see opendal_operator_copy_with
  * @see opendal_copy_options_new
  * @see opendal_copy_options_free
@@ -1510,10 +1578,10 @@ typedef struct opendal_copy_options {
    * The operation returns `OPENDAL_UNSUPPORTED` when the
    * service does not advertise `opendal_capability.copy_with_if_match`.
    *
-   * NULL means unset. `opendal_copy_options_set_if_match()` stores this pointer
-   * without copying the string, and `opendal_copy_options_free()` does not free it,
-   * so the string must stay valid until the operation that uses these options
-   * returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_copy_options_set_if_match()` stores this pointer without
+   * copying the string, and `opendal_copy_options_free()` does not free it, so the
+   * string must stay valid until the function that takes these options returns.
    */
   const char *if_match;
   /**
@@ -1526,10 +1594,11 @@ typedef struct opendal_copy_options {
    * Check `opendal_capability.copy_with_source_version` before using
    * this option.
    *
-   * NULL means unset. `opendal_copy_options_set_source_version()` stores this
-   * pointer without copying the string, and `opendal_copy_options_free()` does not
-   * free it, so the string must stay valid until the operation that uses these
-   * options returns.
+   * NULL means unset. A non-NULL value must point to a readable, nul-terminated
+   * UTF-8 string. `opendal_copy_options_set_source_version()` stores this pointer
+   * without copying the string, and `opendal_copy_options_free()` does not free it,
+   * so the string must stay valid until the function that takes these options
+   * returns.
    */
   const char *source_version;
   /**
@@ -1541,7 +1610,10 @@ typedef struct opendal_copy_options {
    *
    * OpenDAL may trust this value without reading source metadata. It can use
    * the value to plan copied ranges. An incorrect value can therefore cause
-   * incomplete copy planning or failed requests.
+   * incomplete copy planning or failed requests. For example, on `s3` with `chunk`
+   * set, a value below the source length makes the copy succeed with only that many
+   * bytes at the destination, and a value above it fails the copy. A service that
+   * does not split copies, such as `fs`, ignores this value.
    *
    * This option does not pin the source object or protect the copy from a
    * concurrent source change. Set it only when the caller can guarantee that
@@ -1549,7 +1621,7 @@ typedef struct opendal_copy_options {
    * selecting an immutable `source_version`. Otherwise omit it if the
    * source can change.
    *
-   * Read only when `has_source_content_length_hint` is true.
+   * `has_source_content_length_hint` controls whether this value applies.
    */
   uint64_t source_content_length_hint;
   /**
@@ -1580,7 +1652,7 @@ typedef struct opendal_copy_options {
    * step. Services that cannot split copy operations can ignore it.
    * `0` has the same behavior as leaving it unset.
    *
-   * Read only when `has_chunk` is true.
+   * `has_chunk` controls whether this value applies.
    */
   uintptr_t chunk;
 } opendal_copy_options;
@@ -3506,7 +3578,8 @@ struct opendal_error *opendal_operator_copier(const struct opendal_operator *op,
  * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
  *   readable, nul-terminated C string until this function returns. A string that is not
  *   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
- *   store the caller's pointer, not a copy.
+ *   store the caller's pointer, not a copy. The returned copier does not read `*opts`,
+ *   so the caller can free the options and their strings when this function returns.
  */
 struct opendal_error *opendal_operator_copier_with(const struct opendal_operator *op,
                                                    const char *src,
@@ -3526,7 +3599,8 @@ struct opendal_error *opendal_operator_copier_with(const struct opendal_operator
  * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
  *   readable, nul-terminated C string until this function returns. A string that is not
  *   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
- *   store the caller's pointer, not a copy.
+ *   store the caller's pointer, not a copy. The returned copier does not read `*opts`,
+ *   so the caller can free the options and their strings when this function returns.
  */
 struct opendal_error *opendal_operator_copier_with_cancel(const struct opendal_operator *op,
                                                           const char *src,
@@ -3957,8 +4031,9 @@ struct opendal_stat_options *opendal_stat_options_new(void);
  * Check `opendal_capability.stat_with_version` before using this
  * option.
  *
- * The setter stores `version` without copying it, so the string must stay valid
- * until the operation that uses `opts` returns.
+ * A non-NULL `version` must point to a readable, nul-terminated UTF-8 string. The
+ * setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_stat_with()`, returns.
  *
  * @param opts The opendal_stat_options to modify.
  * @param version The string to borrow; NULL unsets it.
@@ -3979,8 +4054,9 @@ void opendal_stat_options_set_version(struct opendal_stat_options *opts, const c
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise `opendal_capability.stat_with_if_match`.
  *
- * The setter stores `if_match` without copying it, so the string must stay valid
- * until the operation that uses `opts` returns.
+ * A non-NULL `if_match` must point to a readable, nul-terminated UTF-8 string. The
+ * setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_stat_with()`, returns.
  *
  * @param opts The opendal_stat_options to modify.
  * @param if_match The string to borrow; NULL unsets it.
@@ -4002,8 +4078,10 @@ void opendal_stat_options_set_if_match(struct opendal_stat_options *opts, const 
  * service does not advertise
  * `opendal_capability.stat_with_if_none_match`.
  *
- * The setter stores `if_none_match` without copying it, so the string must stay
- * valid until the operation that uses `opts` returns.
+ * A non-NULL `if_none_match` must point to a readable, nul-terminated UTF-8
+ * string. The setter stores it without copying it, so the string must stay valid
+ * until a function that takes `opts`, such as `opendal_operator_stat_with()`,
+ * returns.
  *
  * @param opts The opendal_stat_options to modify.
  * @param if_none_match The string to borrow; NULL unsets it.
@@ -4063,8 +4141,10 @@ void opendal_stat_options_set_if_unmodified_since(struct opendal_stat_options *o
  * Request a `content-type` response header override from services that
  * support it, including for presigned stat requests.
  *
- * The setter stores `override_content_type` without copying it, so the string must
- * stay valid until the operation that uses `opts` returns.
+ * A non-NULL `override_content_type` must point to a readable, nul-terminated
+ * UTF-8 string. The setter stores it without copying it, so the string must stay
+ * valid until a function that takes `opts`, such as
+ * `opendal_operator_stat_with()`, returns.
  *
  * @param opts The opendal_stat_options to modify.
  * @param override_content_type The string to borrow; NULL unsets it.
@@ -4078,8 +4158,10 @@ void opendal_stat_options_set_override_content_type(struct opendal_stat_options 
  * Request a `cache-control` response header override from services that
  * support it, including for presigned stat requests.
  *
- * The setter stores `override_cache_control` without copying it, so the string
- * must stay valid until the operation that uses `opts` returns.
+ * A non-NULL `override_cache_control` must point to a readable, nul-terminated
+ * UTF-8 string. The setter stores it without copying it, so the string must stay
+ * valid until a function that takes `opts`, such as
+ * `opendal_operator_stat_with()`, returns.
  *
  * @param opts The opendal_stat_options to modify.
  * @param override_cache_control The string to borrow; NULL unsets it.
@@ -4093,8 +4175,10 @@ void opendal_stat_options_set_override_cache_control(struct opendal_stat_options
  * Request a `content-disposition` response header override from services
  * that support it, including for presigned stat requests.
  *
- * The setter stores `override_content_disposition` without copying it, so the
- * string must stay valid until the operation that uses `opts` returns.
+ * A non-NULL `override_content_disposition` must point to a readable,
+ * nul-terminated UTF-8 string. The setter stores it without copying it, so the
+ * string must stay valid until a function that takes `opts`, such as
+ * `opendal_operator_stat_with()`, returns.
  *
  * @param opts The opendal_stat_options to modify.
  * @param override_content_disposition The string to borrow; NULL unsets it.
@@ -4221,8 +4305,9 @@ void opendal_read_options_set_range_from(struct opendal_read_options *opts, uint
  * Check `opendal_capability.read_with_version` before using this
  * option.
  *
- * The setter stores `version` without copying it, so the string must stay valid
- * until the operation that uses `opts` returns.
+ * A non-NULL `version` must point to a readable, nul-terminated UTF-8 string. The
+ * setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_read_with()`, returns.
  *
  * @param opts The opendal_read_options to modify.
  * @param version The string to borrow; NULL unsets it.
@@ -4243,8 +4328,9 @@ void opendal_read_options_set_version(struct opendal_read_options *opts, const c
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise `opendal_capability.read_with_if_match`.
  *
- * The setter stores `if_match` without copying it, so the string must stay valid
- * until the operation that uses `opts` returns.
+ * A non-NULL `if_match` must point to a readable, nul-terminated UTF-8 string. The
+ * setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_read_with()`, returns.
  *
  * @param opts The opendal_read_options to modify.
  * @param if_match The string to borrow; NULL unsets it.
@@ -4266,8 +4352,10 @@ void opendal_read_options_set_if_match(struct opendal_read_options *opts, const 
  * service does not advertise
  * `opendal_capability.read_with_if_none_match`.
  *
- * The setter stores `if_none_match` without copying it, so the string must stay
- * valid until the operation that uses `opts` returns.
+ * A non-NULL `if_none_match` must point to a readable, nul-terminated UTF-8
+ * string. The setter stores it without copying it, so the string must stay valid
+ * until a function that takes `opts`, such as `opendal_operator_read_with()`,
+ * returns.
  *
  * @param opts The opendal_read_options to modify.
  * @param if_none_match The string to borrow; NULL unsets it.
@@ -4400,8 +4488,10 @@ void opendal_read_options_set_content_length_hint(struct opendal_read_options *o
  * Request a `content-type` response header override from services that
  * support it, including for presigned read requests.
  *
- * The setter stores `override_content_type` without copying it, so the string must
- * stay valid until the operation that uses `opts` returns.
+ * A non-NULL `override_content_type` must point to a readable, nul-terminated
+ * UTF-8 string. The setter stores it without copying it, so the string must stay
+ * valid until a function that takes `opts`, such as
+ * `opendal_operator_read_with()`, returns.
  *
  * @param opts The opendal_read_options to modify.
  * @param override_content_type The string to borrow; NULL unsets it.
@@ -4415,8 +4505,10 @@ void opendal_read_options_set_override_content_type(struct opendal_read_options 
  * Request a `cache-control` response header override from services that
  * support it, including for presigned read requests.
  *
- * The setter stores `override_cache_control` without copying it, so the string
- * must stay valid until the operation that uses `opts` returns.
+ * A non-NULL `override_cache_control` must point to a readable, nul-terminated
+ * UTF-8 string. The setter stores it without copying it, so the string must stay
+ * valid until a function that takes `opts`, such as
+ * `opendal_operator_read_with()`, returns.
  *
  * @param opts The opendal_read_options to modify.
  * @param override_cache_control The string to borrow; NULL unsets it.
@@ -4430,8 +4522,10 @@ void opendal_read_options_set_override_cache_control(struct opendal_read_options
  * Request a `content-disposition` response header override from services
  * that support it, including for presigned read requests.
  *
- * The setter stores `override_content_disposition` without copying it, so the
- * string must stay valid until the operation that uses `opts` returns.
+ * A non-NULL `override_content_disposition` must point to a readable,
+ * nul-terminated UTF-8 string. The setter stores it without copying it, so the
+ * string must stay valid until a function that takes `opts`, such as
+ * `opendal_operator_read_with()`, returns.
  *
  * @param opts The opendal_read_options to modify.
  * @param override_content_disposition The string to borrow; NULL unsets it.
@@ -4467,8 +4561,9 @@ struct opendal_reader_options *opendal_reader_options_new(void);
  * Check `opendal_capability.read_with_version` before using this
  * option.
  *
- * The setter stores `version` without copying it, so the string must stay valid
- * until the operation that uses `opts` returns.
+ * A non-NULL `version` must point to a readable, nul-terminated UTF-8 string. The
+ * setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_reader_with()`, returns.
  *
  * @param opts The opendal_reader_options to modify.
  * @param version The string to borrow; NULL unsets it.
@@ -4489,8 +4584,9 @@ void opendal_reader_options_set_version(struct opendal_reader_options *opts, con
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise `opendal_capability.read_with_if_match`.
  *
- * The setter stores `if_match` without copying it, so the string must stay valid
- * until the operation that uses `opts` returns.
+ * A non-NULL `if_match` must point to a readable, nul-terminated UTF-8 string. The
+ * setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_reader_with()`, returns.
  *
  * @param opts The opendal_reader_options to modify.
  * @param if_match The string to borrow; NULL unsets it.
@@ -4512,8 +4608,10 @@ void opendal_reader_options_set_if_match(struct opendal_reader_options *opts, co
  * service does not advertise
  * `opendal_capability.read_with_if_none_match`.
  *
- * The setter stores `if_none_match` without copying it, so the string must stay
- * valid until the operation that uses `opts` returns.
+ * A non-NULL `if_none_match` must point to a readable, nul-terminated UTF-8
+ * string. The setter stores it without copying it, so the string must stay valid
+ * until a function that takes `opts`, such as `opendal_operator_reader_with()`,
+ * returns.
  *
  * @param opts The opendal_reader_options to modify.
  * @param if_none_match The string to borrow; NULL unsets it.
@@ -4728,8 +4826,10 @@ void opendal_write_options_set_append(struct opendal_write_options *opts, bool a
  * - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
  * - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
  *
- * The setter stores `cache_control` without copying it, so the string must stay
- * valid until the operation that uses `opts` returns.
+ * A non-NULL `cache_control` must point to a readable, nul-terminated UTF-8
+ * string. The setter stores it without copying it, so the string must stay valid
+ * until a function that takes `opts`, such as `opendal_operator_write_with()`,
+ * returns.
  *
  * @param opts The opendal_write_options to modify.
  * @param cache_control The string to borrow; NULL unsets it.
@@ -4754,8 +4854,9 @@ void opendal_write_options_set_cache_control(struct opendal_write_options *opts,
  *
  * This operation allows specifying the media type of the content being written.
  *
- * The setter stores `content_type` without copying it, so the string must stay
- * valid until the operation that uses `opts` returns.
+ * A non-NULL `content_type` must point to a readable, nul-terminated UTF-8 string.
+ * The setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_write_with()`, returns.
  *
  * @param opts The opendal_write_options to modify.
  * @param content_type The string to borrow; NULL unsets it.
@@ -4784,8 +4885,10 @@ void opendal_write_options_set_content_type(struct opendal_write_options *opts,
  *
  * This operation allows controlling how the content should be displayed or downloaded.
  *
- * The setter stores `content_disposition` without copying it, so the string must
- * stay valid until the operation that uses `opts` returns.
+ * A non-NULL `content_disposition` must point to a readable, nul-terminated UTF-8
+ * string. The setter stores it without copying it, so the string must stay valid
+ * until a function that takes `opts`, such as `opendal_operator_write_with()`,
+ * returns.
  *
  * @param opts The opendal_write_options to modify.
  * @param content_disposition The string to borrow; NULL unsets it.
@@ -4815,8 +4918,10 @@ void opendal_write_options_set_content_disposition(struct opendal_write_options 
  *
  * This operation allows specifying the encoding applied to the content being written.
  *
- * The setter stores `content_encoding` without copying it, so the string must stay
- * valid until the operation that uses `opts` returns.
+ * A non-NULL `content_encoding` must point to a readable, nul-terminated UTF-8
+ * string. The setter stores it without copying it, so the string must stay valid
+ * until a function that takes `opts`, such as `opendal_operator_write_with()`,
+ * returns.
  *
  * @param opts The opendal_write_options to modify.
  * @param content_encoding The string to borrow; NULL unsets it.
@@ -4838,8 +4943,9 @@ void opendal_write_options_set_content_encoding(struct opendal_write_options *op
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise `opendal_capability.write_with_if_match`.
  *
- * The setter stores `if_match` without copying it, so the string must stay valid
- * until the operation that uses `opts` returns.
+ * A non-NULL `if_match` must point to a readable, nul-terminated UTF-8 string. The
+ * setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_write_with()`, returns.
  *
  * @param opts The opendal_write_options to modify.
  * @param if_match The string to borrow; NULL unsets it.
@@ -4865,8 +4971,10 @@ void opendal_write_options_set_if_match(struct opendal_write_options *opts, cons
  * `if_not_exists` when you only need to guard against
  * an existing file.
  *
- * The setter stores `if_none_match` without copying it, so the string must stay
- * valid until the operation that uses `opts` returns.
+ * A non-NULL `if_none_match` must point to a readable, nul-terminated UTF-8
+ * string. The setter stores it without copying it, so the string must stay valid
+ * until a function that takes `opts`, such as `opendal_operator_write_with()`,
+ * returns.
  *
  * @param opts The opendal_write_options to modify.
  * @param if_none_match The string to borrow; NULL unsets it.
@@ -5062,8 +5170,9 @@ void opendal_copy_options_set_if_not_exists(struct opendal_copy_options *opts, b
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise `opendal_capability.copy_with_if_match`.
  *
- * The setter stores `if_match` without copying it, so the string must stay valid
- * until the operation that uses `opts` returns.
+ * A non-NULL `if_match` must point to a readable, nul-terminated UTF-8 string. The
+ * setter stores it without copying it, so the string must stay valid until a
+ * function that takes `opts`, such as `opendal_operator_copy_with()`, returns.
  *
  * @param opts The opendal_copy_options to modify.
  * @param if_match The string to borrow; NULL unsets it.
@@ -5082,8 +5191,10 @@ void opendal_copy_options_set_if_match(struct opendal_copy_options *opts, const 
  * Check `opendal_capability.copy_with_source_version` before using
  * this option.
  *
- * The setter stores `source_version` without copying it, so the string must stay
- * valid until the operation that uses `opts` returns.
+ * A non-NULL `source_version` must point to a readable, nul-terminated UTF-8
+ * string. The setter stores it without copying it, so the string must stay valid
+ * until a function that takes `opts`, such as `opendal_operator_copy_with()`,
+ * returns.
  *
  * @param opts The opendal_copy_options to modify.
  * @param source_version The string to borrow; NULL unsets it.
@@ -5098,7 +5209,10 @@ void opendal_copy_options_set_source_version(struct opendal_copy_options *opts,
  *
  * OpenDAL may trust this value without reading source metadata. It can use
  * the value to plan copied ranges. An incorrect value can therefore cause
- * incomplete copy planning or failed requests.
+ * incomplete copy planning or failed requests. For example, on `s3` with `chunk`
+ * set, a value below the source length makes the copy succeed with only that many
+ * bytes at the destination, and a value above it fails the copy. A service that
+ * does not split copies, such as `fs`, ignores this value.
  *
  * This option does not pin the source object or protect the copy from a
  * concurrent source change. Set it only when the caller can guarantee that

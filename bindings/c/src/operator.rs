@@ -1738,7 +1738,8 @@ pub unsafe extern "C" fn opendal_operator_copier(
 /// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
 ///   readable, nul-terminated C string until this function returns. A string that is not
 ///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
-///   store the caller's pointer, not a copy.
+///   store the caller's pointer, not a copy. The returned copier does not read `*opts`,
+///   so the caller can free the options and their strings when this function returns.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_copier_with(
     op: &opendal_operator,
@@ -1761,7 +1762,8 @@ pub unsafe extern "C" fn opendal_operator_copier_with(
 /// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
 ///   readable, nul-terminated C string until this function returns. A string that is not
 ///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
-///   store the caller's pointer, not a copy.
+///   store the caller's pointer, not a copy. The returned copier does not read `*opts`,
+///   so the caller can free the options and their strings when this function returns.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_copier_with_cancel(
     op: &opendal_operator,

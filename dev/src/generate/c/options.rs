@@ -442,9 +442,15 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                        A service can ignore this value when its copy operation already reports\n\
                        an authoritative copied size.",
                 c: "the value to plan copied ranges. An incorrect value can therefore cause\n\
-                    incomplete copy planning or failed requests.",
+                    incomplete copy planning or failed requests. For example, on `s3` with `chunk`\n\
+                    set, a value below the source length makes the copy succeed with only that many\n\
+                    bytes at the destination, and a value above it fails the copy. A service that\n\
+                    does not split copies, such as `fs`, ignores this value.",
                 go: "the value to plan copied ranges. An incorrect value can therefore cause\n\
-                     incomplete copy planning or failed requests.",
+                     incomplete copy planning or failed requests. For example, on `s3` with `chunk`\n\
+                     set, a value below the source length makes the copy succeed with only that many\n\
+                     bytes at the destination, and a value above it fails the copy. A service that\n\
+                     does not split copies, such as `fs`, ignores this value.",
             },
             Rewrite {
                 core: "Sets concurrent copy operations for this copier.",
@@ -795,13 +801,17 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 "*const c_char",
                 "std::ptr::null()",
                 Some(format!(
-                    "NULL means unset. `{setter}` stores this pointer without copying the \
-                     string, and `{c_name}_free()` does not free it, so the string must \
-                     stay valid until the operation that uses these options returns."
+                    "NULL means unset. A non-NULL value must point to a readable, \
+                     nul-terminated UTF-8 string. `{setter}` stores this pointer without \
+                     copying the string, and `{c_name}_free()` does not free it, so the \
+                     string must stay valid until the function that takes these options \
+                     returns."
                 )),
                 Some(format!(
-                    "The setter stores `{name}` without copying it, so the string must stay \
-                     valid until the operation that uses `opts` returns."
+                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 \
+                     string. The setter stores it without copying it, so the string must stay \
+                     valid until a function that takes `opts`, such as \
+                     `opendal_operator_{base}_with()`, returns."
                 )),
                 "The string to borrow; NULL unsets it.",
             ),
@@ -809,9 +819,9 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 "i64",
                 "0",
                 Some(format!(
-                    "Milliseconds since the Unix epoch, read only when `has_{name}` is \
-                     true. A value out of range fails the operation with \
-                     `OPENDAL_CONFIG_INVALID`."
+                    "Milliseconds since the Unix epoch. `has_{name}` controls whether this \
+                     value applies. When it applies, a value out of range fails the \
+                     operation with `OPENDAL_CONFIG_INVALID`."
                 )),
                 Some(format!(
                     "The setter also sets `has_{name}`. A value out of range fails the \
@@ -833,7 +843,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                     "u64"
                 },
                 "0",
-                Some(format!("Read only when `has_{name}` is true.")),
+                Some(format!("`has_{name}` controls whether this value applies.")),
                 Some(format!("The setter also sets `has_{name}`.")),
                 "The value to set.",
             ),
@@ -980,6 +990,24 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     c_doc.extend([
         String::new(),
         format!("Use `{c_name}_new()` to construct and `{c_name}_free()` to free."),
+        String::new(),
+    ]);
+    let inactive = if fields
+        .iter()
+        .any(|f| f.repr.flagged() || f.repr == Repr::Range)
+    {
+        ", also one whose `has_*` member is false"
+    } else {
+        ""
+    };
+    c_doc.extend(wrap(&format!(
+        "A caller that declares the struct itself must initialize every member, for \
+         example with `{c_name} opts = {{0}};`, because a function that takes these \
+         options reads every member{inactive}. That function reads the options and the \
+         strings they point to only until it returns, also when it returns a lister, \
+         reader, writer, or copier, so the caller can free them after that."
+    )));
+    c_doc.extend([
         String::new(),
         format!("@see opendal_operator_{base}_with"),
         format!("@see {c_name}_new"),
@@ -1132,7 +1160,10 @@ fn range_model(
                 name: "length".to_owned(),
                 c_type: "u64".to_owned(),
                 c_default: "0",
-                doc: with_note(&c_length, Some("Read only when `has_length` is true.")),
+                doc: with_note(
+                    &c_length,
+                    Some("`has_length` controls whether this value applies."),
+                ),
             },
         ],
         c_param_type: "",
@@ -1858,7 +1889,7 @@ mod tests {
             ("CopyOptions", Lang::C) => &[
                 (
                     "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
-                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests.",
+                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, a value below the source length makes the copy succeed with only that many bytes at the destination, and a value above it fails the copy. A service that does not split copies, such as `fs`, ignores this value.",
                 ),
                 (
                     "Sets concurrent copy operations for this copier.",
@@ -1868,7 +1899,7 @@ mod tests {
             ("CopyOptions", Lang::Go) => &[
                 (
                     "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
-                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests.",
+                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, a value below the source length makes the copy succeed with only that many bytes at the destination, and a value above it fails the copy. A service that does not split copies, such as `fs`, ignores this value.",
                 ),
                 (
                     "Sets concurrent copy operations for this copier.",
@@ -2071,7 +2102,10 @@ mod tests {
         );
         assert_eq!(
             member("length"),
-            doc(&[&length, &line("Read only when `has_length` is true.")]),
+            doc(&[
+                &length,
+                &line("`has_length` controls whether this value applies.")
+            ]),
             "C member `length`"
         );
 
@@ -2603,7 +2637,10 @@ mod tests {
                 &format!("    pub unsafe extern \"C\" fn opendal_stat_options_set_{name}("),
             );
             assert!(
-                setter.contains(&format!("stores `{name}` without copying it")),
+                setter.contains(&format!(
+                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 string. \
+                     The setter stores it without copying it"
+                )),
                 "{setter}"
             );
             assert!(
@@ -2648,10 +2685,12 @@ mod tests {
                 &format!("    pub unsafe extern \"C\" fn opendal_read_options_set_{name}("),
             );
             assert!(
-                setter.contains(&format!("stores `{name}` without copying it"))
-                    && setter.contains(&format!(
-                        "@param {name} The string to borrow; NULL unsets it."
-                    )),
+                setter.contains(&format!(
+                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 string. \
+                     The setter stores it without copying it"
+                )) && setter.contains(&format!(
+                    "@param {name} The string to borrow; NULL unsets it."
+                )),
                 "{setter}"
             );
             let option = doc(
@@ -2667,7 +2706,9 @@ mod tests {
         for name in ["chunk", "gap", "content_length_hint"] {
             let member = doc(&read, "    ///", &format!("    pub {name}: "));
             assert!(
-                member.ends_with(&format!("Read only when `has_{name}` is true.")),
+                member.ends_with(&format!(
+                    "`has_{name}` controls whether this value applies."
+                )),
                 "{member}"
             );
             let setter = doc(
@@ -2711,10 +2752,12 @@ mod tests {
                 &format!("    pub unsafe extern \"C\" fn opendal_reader_options_set_{name}("),
             );
             assert!(
-                setter.contains(&format!("stores `{name}` without copying it"))
-                    && setter.contains(&format!(
-                        "@param {name} The string to borrow; NULL unsets it."
-                    )),
+                setter.contains(&format!(
+                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 string. \
+                     The setter stores it without copying it"
+                )) && setter.contains(&format!(
+                    "@param {name} The string to borrow; NULL unsets it."
+                )),
                 "{setter}"
             );
             let option = doc(
@@ -2730,7 +2773,9 @@ mod tests {
         for name in ["content_length_hint", "chunk", "gap"] {
             let member = doc(&reader, "    ///", &format!("    pub {name}: "));
             assert!(
-                member.ends_with(&format!("Read only when `has_{name}` is true.")),
+                member.ends_with(&format!(
+                    "`has_{name}` controls whether this value applies."
+                )),
                 "{member}"
             );
             let setter = doc(
@@ -2846,7 +2891,7 @@ mod tests {
         );
         let member = doc(&write, "    ///", "    pub chunk: ");
         assert!(
-            member.ends_with("Read only when `has_chunk` is true."),
+            member.ends_with("`has_chunk` controls whether this value applies."),
             "{member}"
         );
         let member = doc(&write, "    ///", "    pub concurrent: ");
@@ -2871,10 +2916,11 @@ mod tests {
             let member = doc(&copy, "    ///", &format!("    pub {name}: "));
             assert!(
                 member.ends_with(&format!(
-                    "NULL means unset. `opendal_copy_options_set_{name}()` stores this pointer \
-                     without copying the string, and `opendal_copy_options_free()` does not free \
-                     it, so the string must stay valid until the operation that uses these \
-                     options returns."
+                    "NULL means unset. A non-NULL value must point to a readable, \
+                     nul-terminated UTF-8 string. `opendal_copy_options_set_{name}()` stores this \
+                     pointer without copying the string, and `opendal_copy_options_free()` does \
+                     not free it, so the string must stay valid until the function that takes \
+                     these options returns."
                 )),
                 "{member}"
             );
@@ -2884,10 +2930,12 @@ mod tests {
                 &format!("    pub unsafe extern \"C\" fn opendal_copy_options_set_{name}("),
             );
             assert!(
-                setter.contains(&format!("stores `{name}` without copying it"))
-                    && setter.ends_with(&format!(
-                        "@param {name} The string to borrow; NULL unsets it."
-                    )),
+                setter.contains(&format!(
+                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 string. \
+                     The setter stores it without copying it"
+                )) && setter.ends_with(&format!(
+                    "@param {name} The string to borrow; NULL unsets it."
+                )),
                 "{setter}"
             );
             let option = doc(
@@ -2903,7 +2951,9 @@ mod tests {
         for name in ["source_content_length_hint", "chunk"] {
             let member = doc(&copy, "    ///", &format!("    pub {name}: "));
             assert!(
-                member.ends_with(&format!("Read only when `has_{name}` is true.")),
+                member.ends_with(&format!(
+                    "`has_{name}` controls whether this value applies."
+                )),
                 "{member}"
             );
             let setter = doc(
@@ -2954,6 +3004,44 @@ mod tests {
             option.contains("`t.UnixMilli()`") && option.contains("`CodeConfigInvalid`"),
             "{option}"
         );
+    }
+
+    /// The conversion reads every member, so each struct doc tells a caller
+    /// that declares the struct to initialize all of them, and that the
+    /// options are read only during the call that takes them.
+    #[test]
+    fn test_c_struct_docs_state_initialization() {
+        let (c, _) = render(&core_options());
+        let struct_doc =
+            |name: &str| paragraphs(doc_above(&c, "///", &format!("pub struct {name} {{")));
+        let rule = |name: &str, inactive: &str| {
+            format!(
+                "A caller that declares the struct itself must initialize every member, for \
+                 example with `{name} opts = {{0}};`, because a function that takes these options \
+                 reads every member{inactive}. That function reads the options and the strings \
+                 they point to only until it returns, also when it returns a lister, reader, \
+                 writer, or copier, so the caller can free them after that."
+            )
+        };
+        for (name, inactive) in [
+            ("opendal_list_options", ""),
+            ("opendal_delete_options", ""),
+            (
+                "opendal_copy_options",
+                ", also one whose `has_*` member is false",
+            ),
+            (
+                "opendal_read_options",
+                ", also one whose `has_*` member is false",
+            ),
+        ] {
+            let doc = struct_doc(name);
+            let at = doc
+                .iter()
+                .position(|p| p.starts_with(&format!("Use `{name}_new()`")))
+                .unwrap_or_else(|| panic!("{name}: {doc:?}"));
+            assert_eq!(doc[at + 1], rule(name, inactive), "{name}");
+        }
     }
 
     /// A rewrite that no longer matches core's docs fails generation, so it

@@ -1210,18 +1210,18 @@ export declare class Writer {
  * every condition must hold for the delete to proceed:
  *
  * - A false condition fails the delete with
- * `crate::ErrorKind::ConditionNotMatch`.
+ * an error whose message includes `ConditionNotMatch`.
  * - A condition the service does not advertise through its capability fails
  * the delete with an error whose message includes `Unsupported`; OpenDAL never
  * silently drops a condition. A service that cannot preserve a
  * combination of conditions also returns `Unsupported`.
  * - A service-side conflict unrelated to these conditions surfaces as
- * `crate::ErrorKind::Conflict`.
+ * an error whose message includes `Conflict`.
  *
  * With valid, supported options, deleting a missing file remains a
  * successful no-op once every condition holds.
  *
- * See the conditional operation specification
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
  * for the complete cross-operation contract.
  */
 export interface DeleteOptions {
@@ -1254,7 +1254,7 @@ export interface DeleteOptions {
    *
    * The condition succeeds when the file exists and its ETag equals this
    * value. A file with a different ETag, or a missing file, fails the
-   * delete with `crate::ErrorKind::ConditionNotMatch`. Only concrete
+   * delete with an error whose message includes `ConditionNotMatch`. Only concrete
    * ETag values are portable; a wildcard such as `"*"` has no portable
    * meaning here.
    *
@@ -1391,16 +1391,16 @@ export interface ReaderOptions {
  *
  * Each condition checks the file being read, and every condition must hold
  * for the read to proceed. With valid, supported options, a missing file
- * fails the read with `crate::ErrorKind::NotFound` no matter which
- * conditions are set. An existing file that fails a condition returns
- * `crate::ErrorKind::ConditionNotMatch`, and a condition the service does
+ * fails the read with an error whose message includes `NotFound` no matter which
+ * conditions are set. An existing file that fails a condition produces
+ * an error whose message includes `ConditionNotMatch`, and a condition the service does
  * not advertise through its capability returns
  * an error whose message includes `Unsupported`; OpenDAL never silently drops a
  * condition. A read with a zero limit or an empty range validates the read
  * options and capabilities, then returns an empty buffer without accessing
  * storage or evaluating conditions against the file.
  *
- * See the conditional operation specification
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
  * for the complete cross-operation contract.
  */
 export interface ReadOptions {
@@ -1408,8 +1408,8 @@ export interface ReadOptions {
    * Read the given version of the file instead of the current one.
    *
    * This selects which stored version the read returns; it is not a
-   * condition on the file. A version that does not exist returns
-   * `crate::ErrorKind::NotFound`.
+   * condition on the file. A version that does not exist produces
+   * an error whose message includes `NotFound`.
    *
    * Check `Capability.readWithVersion` before using this
    * option.
@@ -1460,9 +1460,9 @@ export interface ReadOptions {
    * Read only when the file has this exact ETag.
    *
    * The condition succeeds when the file exists and its ETag equals this
-   * value. A file with a different ETag returns
-   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-   * `crate::ErrorKind::NotFound`. Only concrete ETag values are
+   * value. A file with a different ETag produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`. Only concrete ETag values are
    * portable; a wildcard such as `"*"` has no portable meaning here.
    *
    * The operation returns an error whose message includes `Unsupported` when the
@@ -1474,8 +1474,8 @@ export interface ReadOptions {
    *
    * With a concrete ETag value, the condition succeeds when the file
    * exists with a different ETag. A file whose ETag equals this value
-   * returns `crate::ErrorKind::ConditionNotMatch`; a missing file
-   * returns `crate::ErrorKind::NotFound`. Only concrete ETag values
+   * produces an error whose message includes `ConditionNotMatch`; a missing file
+   * produces an error whose message includes `NotFound`. Only concrete ETag values
    * are portable; a wildcard such as `"*"` has no portable meaning here.
    *
    * The operation returns an error whose message includes `Unsupported` when the
@@ -1487,9 +1487,9 @@ export interface ReadOptions {
    * Read only when the file was modified after this timestamp.
    *
    * The condition succeeds when the file exists and was modified after
-   * this time. A file not modified since this time returns
-   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-   * `crate::ErrorKind::NotFound`.
+   * this time. A file not modified since this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
    *
    * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise
@@ -1504,9 +1504,9 @@ export interface ReadOptions {
    * Read only when the file was not modified after this timestamp.
    *
    * The condition succeeds when the file exists and was not modified
-   * after this time. A file modified after this time returns
-   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-   * `crate::ErrorKind::NotFound`.
+   * after this time. A file modified after this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
    *
    * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise
@@ -1539,14 +1539,14 @@ export interface ReadOptions {
  *
  * Each condition checks the file being observed, and every condition must
  * hold for the stat to return metadata. With valid, supported options, stat
- * returns `crate::ErrorKind::NotFound` for a missing file. An existing
- * file that fails a condition returns
- * `crate::ErrorKind::ConditionNotMatch`, and a condition the service does
+ * produces an error whose message includes `NotFound` for a missing file. An existing
+ * file that fails a condition produces
+ * an error whose message includes `ConditionNotMatch`, and a condition the service does
  * not advertise through its capability returns
  * an error whose message includes `Unsupported`; OpenDAL never silently drops a
  * condition.
  *
- * See the conditional operation specification
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
  * for the complete cross-operation contract.
  */
 export interface StatOptions {
@@ -1554,8 +1554,8 @@ export interface StatOptions {
    * Stat the given version of the file instead of the current one.
    *
    * This selects which stored version the stat describes; it is not a
-   * condition on the file. A version that does not exist returns
-   * `crate::ErrorKind::NotFound`.
+   * condition on the file. A version that does not exist produces
+   * an error whose message includes `NotFound`.
    *
    * Check `Capability.statWithVersion` before using this
    * option.
@@ -1565,9 +1565,9 @@ export interface StatOptions {
    * Stat only when the file has this exact ETag.
    *
    * The condition succeeds when the file exists and its ETag equals this
-   * value. A file with a different ETag returns
-   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-   * `crate::ErrorKind::NotFound`. Only concrete ETag values are
+   * value. A file with a different ETag produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`. Only concrete ETag values are
    * portable; a wildcard such as `"*"` has no portable meaning here.
    *
    * The operation returns an error whose message includes `Unsupported` when the
@@ -1579,8 +1579,8 @@ export interface StatOptions {
    *
    * With a concrete ETag value, the condition succeeds when the file
    * exists with a different ETag. A file whose ETag equals this value
-   * returns `crate::ErrorKind::ConditionNotMatch`; a missing file
-   * returns `crate::ErrorKind::NotFound`. Only concrete ETag values
+   * produces an error whose message includes `ConditionNotMatch`; a missing file
+   * produces an error whose message includes `NotFound`. Only concrete ETag values
    * are portable; a wildcard such as `"*"` has no portable meaning here.
    *
    * The operation returns an error whose message includes `Unsupported` when the
@@ -1592,9 +1592,9 @@ export interface StatOptions {
    * Stat only when the file was modified after this timestamp.
    *
    * The condition succeeds when the file exists and was modified after
-   * this time. A file not modified since this time returns
-   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-   * `crate::ErrorKind::NotFound`.
+   * this time. A file not modified since this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
    *
    * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise
@@ -1609,9 +1609,9 @@ export interface StatOptions {
    * Stat only when the file was not modified after this timestamp.
    *
    * The condition succeeds when the file exists and was not modified
-   * after this time. A file modified after this time returns
-   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-   * `crate::ErrorKind::NotFound`.
+   * after this time. A file modified after this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
    *
    * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise

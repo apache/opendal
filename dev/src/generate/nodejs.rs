@@ -534,15 +534,12 @@ fn js_type(name: &str, form: Js) -> JsType {
 /// The core doc comment as it reads in JS. napi-rs copies it into
 /// `generated.d.ts`.
 ///
-/// Rustdoc links become plain code spans, because JS documentation cannot
-/// resolve Rust paths: ``[`Capability::list_with_limit`](crate::Capability::list_with_limit)``
-/// and ``[`crate::layers::SimulateLayer`]`` keep only their code span, and
-/// `[conditional operation specification][crate::docs::specs::conditional_operations]`
-/// keeps only its text. Code spans that name a JS property then use its JS
-/// name (see [`js_code_span`]); other code spans stay as written.
+/// Rustdoc links to code become plain code spans. Reference links to the
+/// conditional operations specification point to its website page. Other
+/// crate reference links keep their label.
 ///
-/// JS errors carry no `ErrorKind`, so `crate::ErrorKind::Unsupported` reads
-/// "an error whose message includes `Unsupported`". JS has no `Option`, so
+/// Code spans that name a JS property use its JS name (see [`js_code_span`]).
+/// OpenDAL error kinds appear in the JS error message. JS has no `Option`, so
 /// "`Some(0)` has the same behavior as `None`" reads "`0` has the same
 /// behavior as omitting it".
 ///
@@ -550,31 +547,50 @@ fn js_type(name: &str, form: Js) -> JsType {
 /// that guide covers the Rust API only. Only the exact paragraph is dropped,
 /// so a reworded one shows up in review instead of disappearing.
 fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField]) -> Vec<String> {
-    let mut doc = Vec::with_capacity(lines.len());
+    let mut doc = String::new();
     let mut first = true;
     for paragraph in lines.split(|line| line.is_empty()) {
         if paragraph.join(" ") == PERFORMANCE_GUIDE {
             continue;
         }
         if !first {
-            doc.push(String::new());
+            doc.push('\n');
         }
         first = false;
-        doc.extend(paragraph.iter().map(|line| {
-            rewrite_code_spans(&strip_crate_reference_links(line), |code| {
+        for line in paragraph {
+            let line = rewrite_code_spans(&render_crate_reference_links(line), |code| {
                 js_code_span(code, options, capabilities)
-            })
-            .replace(
-                "`crate::ErrorKind::Unsupported`",
-                "an error whose message includes `Unsupported`",
-            )
-            .replace(
-                "`Some(0)` has the same behavior as `None`",
-                "`0` has the same behavior as omitting it",
-            )
-        }));
+            });
+            doc.push_str(
+                &line
+                    .replace(
+                        "`crate::ErrorKind::Unsupported`",
+                        "an error whose message includes `Unsupported`",
+                    )
+                    .replace(
+                        "`Some(0)` has the same behavior as `None`",
+                        "`0` has the same behavior as omitting it",
+                    ),
+            );
+            doc.push('\n');
+        }
     }
-    doc
+
+    for kind in ["NotFound", "ConditionNotMatch", "Conflict"] {
+        let reference = format!("`crate::ErrorKind::{kind}`");
+        let error = format!("an error whose message includes `{kind}`");
+        doc = doc
+            .replace(
+                &format!("returns {reference}"),
+                &format!("produces {error}"),
+            )
+            .replace(
+                &format!("returns\n{reference}"),
+                &format!("produces\n{error}"),
+            )
+            .replace(&reference, &error);
+    }
+    doc.split_terminator('\n').map(str::to_owned).collect()
 }
 
 /// The paragraph that core options docs use to point to the Rust performance
@@ -583,9 +599,9 @@ const PERFORMANCE_GUIDE: &str = "Refer to the \
     [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
     for more details.";
 
-/// Replace each reference-style rustdoc link to a crate item,
-/// `[text][crate::path]`, with its text.
-fn strip_crate_reference_links(line: &str) -> String {
+/// Render the known specification link and keep only the label of other
+/// reference-style links to crate items.
+fn render_crate_reference_links(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
     while let Some(pos) = rest.find("][crate::") {
@@ -594,7 +610,14 @@ fn strip_crate_reference_links(line: &str) -> String {
             break;
         };
         out.push_str(&rest[..open]);
-        out.push_str(&rest[open + 1..pos]);
+        if &target[..close] == "crate::docs::specs::conditional_operations" {
+            out.push_str(&rest[open..=pos]);
+            out.push_str(
+                "(https://opendal.apache.org/docs/specifications/conditional-operations/)",
+            );
+        } else {
+            out.push_str(&rest[open + 1..pos]);
+        }
         rest = &target[close + 1..];
     }
     out.push_str(rest);
@@ -1096,11 +1119,11 @@ mod tests {
     }
 
     #[test]
-    fn test_js_doc_strips_rustdoc_links() {
+    fn test_js_doc_renders_rustdoc_links() {
         let lines = [
             "Rely on [`crate::layers::SimulateLayer`](crate::layers::SimulateLayer) and [`Self::recursive`].",
             "A [plain](https://opendal.apache.org) link and `code` stay.",
-            "See the [conditional operation specification][crate::docs::specs::conditional_operations]",
+            "Read the [operation contract][crate::docs::specs::conditional_operations].",
             "and [`Capability::list_with_limit`][crate::Capability::list_with_limit]; [a][b] stays.",
         ]
         .map(String::from);
@@ -1109,7 +1132,7 @@ mod tests {
             [
                 "Rely on `crate::layers::SimulateLayer` and `Self::recursive`.",
                 "A [plain](https://opendal.apache.org) link and `code` stay.",
-                "See the conditional operation specification",
+                "Read the [operation contract](https://opendal.apache.org/docs/specifications/conditional-operations/).",
                 "and `Capability.listWithLimit`; [a][b] stays.",
             ]
         );
@@ -1193,24 +1216,26 @@ mod tests {
     }
 
     #[test]
-    fn test_js_doc_describes_unsupported_errors_by_message() {
+    fn test_js_doc_describes_errors_by_message() {
         let lines = [
             "Fails with [`crate::ErrorKind::Unsupported`] when unsupported.",
             "The operation returns [`crate::ErrorKind::Unsupported`] when the",
-            "A missing file returns [`crate::ErrorKind::NotFound`], a failed condition",
-            "[`crate::ErrorKind::ConditionNotMatch`], and some calls also return `Unsupported`.",
+            "A missing file returns [`crate::ErrorKind::NotFound`]. A failed condition returns",
+            "[`crate::ErrorKind::ConditionNotMatch`]. Some calls also return `Unsupported`.",
+            "A service conflict surfaces as [`crate::ErrorKind::Conflict`].",
+            "An unrelated `crate::ErrorKind::PermissionDenied` stays.",
         ]
         .map(String::from);
-        // The rewrite applies to every options struct, not only `ListOptions`,
-        // and leaves other error kinds as written.
         for options in ALL_OPTIONS {
             assert_eq!(
                 js_doc(&lines, options, &core_capabilities()),
                 [
                     "Fails with an error whose message includes `Unsupported` when unsupported.",
                     "The operation returns an error whose message includes `Unsupported` when the",
-                    "A missing file returns `crate::ErrorKind::NotFound`, a failed condition",
-                    "`crate::ErrorKind::ConditionNotMatch`, and some calls also return `Unsupported`.",
+                    "A missing file produces an error whose message includes `NotFound`. A failed condition produces",
+                    "an error whose message includes `ConditionNotMatch`. Some calls also return `Unsupported`.",
+                    "A service conflict surfaces as an error whose message includes `Conflict`.",
+                    "An unrelated `crate::ErrorKind::PermissionDenied` stays.",
                 ],
                 "{}",
                 options.name
@@ -1219,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn test_options_docs_describe_unsupported_errors_by_message() {
+    fn test_options_docs_describe_errors_by_message() {
         // Core's struct and field docs, as rendered for JS, for each struct.
         for (options, expected) in [
             (
@@ -1233,6 +1258,12 @@ mod tests {
             (
                 &STAT_OPTIONS,
                 &[
+                    "/// produces an error whose message includes `NotFound` for a missing file.",
+                    "/// an error whose message includes `ConditionNotMatch`, and a condition the service does\n",
+                    concat!(
+                        "    /// an error whose message includes `ConditionNotMatch`; a missing file produces\n",
+                        "    /// an error whose message includes `NotFound`. Only concrete ETag values are\n",
+                    ),
                     concat!(
                         "/// not advertise through its capability returns\n",
                         "/// an error whose message includes `Unsupported`; OpenDAL never silently drops a\n",
@@ -1252,6 +1283,9 @@ mod tests {
             (
                 &DELETE_OPTIONS,
                 &[
+                    "/// an error whose message includes `Conflict`.\n",
+                    "/// combination of conditions also returns `Unsupported`.\n",
+                    "    /// delete with an error whose message includes `ConditionNotMatch`. Only concrete\n",
                     concat!(
                         "/// - A condition the service does not advertise through its capability fails\n",
                         "/// the delete with an error whose message includes `Unsupported`; OpenDAL never\n",
@@ -1270,18 +1304,10 @@ mod tests {
                 assert!(rendered.contains(expected), "{name}: {expected}");
             }
             assert!(
-                !rendered.contains("ErrorKind::Unsupported"),
+                !rendered.contains("crate::ErrorKind::"),
                 "{name}: {rendered}"
             );
         }
-
-        // Other error kinds stay as core writes them.
-        let stat = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
-        assert!(stat.contains(
-            "/// `crate::ErrorKind::ConditionNotMatch`, and a condition the service does\n"
-        ));
-        let delete = render(core_options("DeleteOptions"), &DELETE_OPTIONS).unwrap();
-        assert!(delete.contains("/// `crate::ErrorKind::Conflict`.\n"));
     }
 
     #[test]
@@ -1304,6 +1330,7 @@ mod tests {
 
     #[test]
     fn test_options_docs_use_js_capability_names() {
+        let specification_link = "[conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)";
         // Core links each version or condition option to the capability that
         // it requires.
         for (options, expected) in [
@@ -1346,13 +1373,17 @@ mod tests {
                 let doc = field_doc(&rendered, name).join(" ");
                 assert!(doc.contains(capability), "{name}: {doc}");
             }
-            // No Rust capability paths or rustdoc link syntax reach JS.
+            assert!(rendered.contains(&format!("/// See the {specification_link}\n")));
+            // Rust capability paths and rustdoc link syntax stay out of the generated docs.
             for line in rendered
                 .lines()
                 .filter(|l| l.trim_start().starts_with("///"))
             {
                 assert!(!line.contains("Capability::"), "{line}");
-                assert!(!line.contains('['), "{line}");
+                assert!(
+                    !line.replace(specification_link, "").contains('['),
+                    "{line}"
+                );
             }
         }
     }
@@ -1390,13 +1421,20 @@ mod tests {
     /// Core doc text as the Node.js docs must read it, one entry per
     /// paragraph.
     ///
-    /// Rustdoc links keep their code span or text. Code spans that name an
-    /// exposed field (`names`, as core and JS names) or a capability use the
-    /// JS name, `Unsupported` is described by message, `Some(0)` and `None`
-    /// read as JS, and paragraphs that point to the Rust performance guide
-    /// are dropped.
+    /// Rustdoc links keep their code span or text, and the conditional
+    /// operations specification links to its website page. Code spans that
+    /// name an exposed field (`names`, as core and JS names) or a capability
+    /// use the JS name, error kinds are described by message, `Some(0)` and
+    /// `None` read as JS, and paragraphs that point to the Rust performance
+    /// guide are dropped.
     fn expected_js_paragraphs(core_doc: &[String], names: &[(&str, String)]) -> Vec<String> {
         let text = core_doc.join("\n");
+        let text = Regex::new(r"\[([^\]]*)\]\[crate::docs::specs::conditional_operations\]")
+            .unwrap()
+            .replace_all(
+                &text,
+                "[$1](https://opendal.apache.org/docs/specifications/conditional-operations/)",
+            );
         let text = Regex::new(r"\[([^\]]*)\]\[crate::[^\]]*\]")
             .unwrap()
             .replace_all(&text, "$1");
@@ -1416,15 +1454,18 @@ mod tests {
                     None => c[0].to_string(),
                 }
             });
-        let text = text
-            .replace(
-                "`crate::ErrorKind::Unsupported`",
-                "an error whose message includes `Unsupported`",
-            )
-            .replace(
-                "`Some(0)` has the same behavior as `None`",
-                "`0` has the same behavior as omitting it",
-            );
+        let text =
+            Regex::new(r"returns(\s+)`crate::ErrorKind::(NotFound|ConditionNotMatch|Conflict)`")
+                .unwrap()
+                .replace_all(&text, "produces${1}`crate::ErrorKind::$2`");
+        let text =
+            Regex::new(r"`crate::ErrorKind::(Unsupported|NotFound|ConditionNotMatch|Conflict)`")
+                .unwrap()
+                .replace_all(&text, "an error whose message includes `$1`")
+                .replace(
+                    "`Some(0)` has the same behavior as `None`",
+                    "`0` has the same behavior as omitting it",
+                );
         paragraphs(text.lines())
             .into_iter()
             .filter(|paragraph| !paragraph.contains("core/core/src/docs/performance"))
@@ -1531,7 +1572,7 @@ mod tests {
                 "](crate",
                 "][crate",
                 "Capability::",
-                "ErrorKind::Unsupported",
+                "crate::ErrorKind::",
                 "Some(",
                 "performance guide",
             ] {

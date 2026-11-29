@@ -77,6 +77,9 @@ jobs:
       fail-fast: false
       matrix:
         cases: ${{ fromJson(inputs.cases) }}
+    env:
+      # The runner uses composite inputs when it evaluates continue-on-error.
+      RETRY_ENABLED: ${{ inputs.retry_attempts > 1 }}
     steps:
       - uses: actions/checkout@v7
       - name: Setup Rust toolchain
@@ -114,7 +117,7 @@ jobs:
 
       - name: Test Core
         id: test
-        continue-on-error: ${{ inputs.retry_attempts > 1 }}
+        continue-on-error: ${{ env.RETRY_ENABLED == 'true' }}
         uses: ./.github/actions/test_behavior_binding_nodejs
         with:
           setup: ${{ matrix.cases.setup }}

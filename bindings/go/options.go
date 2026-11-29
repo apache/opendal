@@ -31,7 +31,7 @@ import (
 // - Pagination: `ListWithLimit`, `ListWithStartAfter`.
 // - Versioning: `ListWithVersions`, `ListWithDeleted`.
 //
-// The operation fails with `crate::ErrorKind::Unsupported` when an option
+// The operation fails with an `*Error` whose `Code()` is `CodeUnsupported` when an option
 // requires a capability that the operator lacks.
 type WithListFn func(*listOptions)
 

@@ -530,6 +530,7 @@ func TestReadOptionsOnMemory(t *testing.T) {
 		{"offset_at_end", "file", []WithReadFn{ReadWithRangeFrom(16)}, ""},
 		{"offset_past_end", "file", []WithReadFn{ReadWithRangeFrom(100)}, ""},
 		{"empty_range_on_missing", "missing", []WithReadFn{ReadWithRange(0, 0)}, ""},
+		{"empty_range_past_end", "file", []WithReadFn{ReadWithRange(17, 0), ReadWithChunk(4)}, ""},
 		{"chunk_concurrent_gap", "file", []WithReadFn{ReadWithChunk(3), ReadWithConcurrent(4), ReadWithGap(1)}, "0123456789abcdef"},
 		{"content_length_hint", "file", []WithReadFn{ReadWithChunk(4), ReadWithContentLengthHint(8)}, "01234567"},
 		{"overrides", "file", []WithReadFn{
@@ -570,6 +571,7 @@ func TestReadOptionsOnMemory(t *testing.T) {
 		{"out_of_range_time", "file", []WithReadFn{ReadWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC))}, CodeConfigInvalid},
 		{"length_past_end", "file", []WithReadFn{ReadWithRange(10, 100)}, CodeUnexpected},
 		{"offset_past_end_bounded", "file", []WithReadFn{ReadWithRange(100, 4)}, CodeRangeNotSatisfied},
+		{"one_byte_past_end", "file", []WithReadFn{ReadWithRange(17, 1)}, CodeRangeNotSatisfied},
 		{"offset_past_end_chunk", "file", []WithReadFn{ReadWithRangeFrom(100), ReadWithChunk(4)}, CodeRangeNotSatisfied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -239,8 +239,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                     "Read this many bytes from `offset`.",
                     "",
                     "A `length` of `0` validates the other options, then returns an empty",
-                    "buffer without accessing storage. A file that ends before `offset` plus",
-                    "`length` fails the read.",
+                    "buffer without accessing storage. When `length` is positive, a file that",
+                    "ends before `offset` plus `length` fails the read.",
                 ],
             ),
             (
@@ -1633,8 +1633,8 @@ mod tests {
         let length = [
             "Read this many bytes from `offset`.",
             "A `length` of `0` validates the other options, then returns an empty buffer \
-             without accessing storage. A file that ends before `offset` plus `length` fails \
-             the read.",
+             without accessing storage. When `length` is positive, a file that ends before \
+             `offset` plus `length` fails the read.",
         ]
         .map(str::to_owned);
         let doc = |items: &[&[String]]| -> Vec<String> { items.concat() };

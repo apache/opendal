@@ -645,8 +645,8 @@ type WithReadFn func(*readOptions)
 // Read this many bytes from `offset`.
 //
 // A `length` of `0` validates the other options, then returns an empty
-// buffer without accessing storage. A file that ends before `offset` plus
-// `length` fails the read.
+// buffer without accessing storage. When `length` is positive, a file that
+// ends before `offset` plus `length` fails the read.
 func ReadWithRange(offset, length uint64) WithReadFn {
 	return func(o *readOptions) {
 		o.hasRange = true

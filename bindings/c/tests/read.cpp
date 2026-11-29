@@ -306,8 +306,19 @@ TEST_F(OpendalReadOptionsMemoryTest, ReadRange)
     EXPECT_EQ(read("file", opts), error(OPENDAL_RANGE_NOT_SATISFIED));
     opendal_read_options_free(opts);
 
-    // A file that ends before offset plus length fails the read.
+    // A zero length past the end reads nothing, also with a chunk, which
+    // fails an open-ended read from there.
     opts = opendal_read_options_new();
+    opendal_read_options_set_chunk(opts, 4);
+    opendal_read_options_set_range(opts, 17, 0);
+    EXPECT_EQ(read("file", opts), "");
+    opendal_read_options_free(opts);
+
+    // When length is positive, a file that ends before offset plus length
+    // fails the read.
+    opts = opendal_read_options_new();
+    opendal_read_options_set_range(opts, 17, 1);
+    EXPECT_EQ(read("file", opts), error(OPENDAL_RANGE_NOT_SATISFIED));
     opendal_read_options_set_range(opts, 10, 100);
     EXPECT_EQ(read("file", opts), error(OPENDAL_UNEXPECTED));
     opendal_read_options_set_range(opts, 100, 4);

@@ -886,8 +886,8 @@ pub struct opendal_read_options {
     /// Read this many bytes from `offset`.
     ///
     /// A `length` of `0` validates the other options, then returns an empty
-    /// buffer without accessing storage. A file that ends before `offset` plus
-    /// `length` fails the read.
+    /// buffer without accessing storage. When `length` is positive, a file that
+    /// ends before `offset` plus `length` fails the read.
     ///
     /// Read only when `has_length` is true.
     pub length: u64,
@@ -1063,8 +1063,8 @@ impl opendal_read_options {
     /// Read this many bytes from `offset`.
     ///
     /// A `length` of `0` validates the other options, then returns an empty
-    /// buffer without accessing storage. A file that ends before `offset` plus
-    /// `length` fails the read.
+    /// buffer without accessing storage. When `length` is positive, a file that
+    /// ends before `offset` plus `length` fails the read.
     ///
     /// The setter also sets `has_length`.
     ///

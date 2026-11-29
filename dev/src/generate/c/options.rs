@@ -253,6 +253,12 @@ fn options_model(
         let purpose = first.strip_prefix("Options for ").unwrap_or(first);
         *first = format!("With{go_prefix}Fn is a functional option for {purpose}");
     }
+    for line in &mut go_fn_doc {
+        *line = line.replace(
+            "`crate::ErrorKind::Unsupported`",
+            "an `*Error` whose `Code()` is `CodeUnsupported`",
+        );
+    }
 
     Ok(OptionsModel {
         conversion: conversion(core, &fields)?,
@@ -561,6 +567,13 @@ mod tests {
         ));
         assert!(go.contains("// - Pagination: `ListWithLimit`, `ListWithStartAfter`.\n"));
         assert!(go.contains("// Setting this requires `Capability.ListWithStartAfter`.\n"));
+        let list_doc = doc_above(&go, "//", "type WithListFn ");
+        assert!(
+            list_doc
+                .iter()
+                .any(|line| line.contains("`*Error` whose `Code()` is `CodeUnsupported`")),
+            "Go WithListFn docs: {list_doc:?}"
+        );
 
         // Every option or capability that the docs name exists in the
         // generated C header and Go capability.

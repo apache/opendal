@@ -137,11 +137,6 @@ mod ffi {
         if_not_exists: bool,
     }
 
-    struct FfiDeleteOptions {
-        version: OptionalString,
-        recursive: bool,
-    }
-
     #[cxx_name = "SeekDir"]
     enum SeekFrom {
         Start = 0,
@@ -183,6 +178,8 @@ mod ffi {
         type FfiListOptions = crate::options::ffi::FfiListOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiStatOptions = crate::options::ffi::FfiStatOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiDeleteOptions = crate::options::ffi::FfiDeleteOptions;
     }
 
     extern "Rust" {
@@ -479,15 +476,6 @@ fn rename_options(opts: ffi::FfiRenameOptions) -> od::options::RenameOptions {
     }
 }
 
-fn delete_options(opts: ffi::FfiDeleteOptions) -> od::options::DeleteOptions {
-    od::options::DeleteOptions {
-        version: optional_string(opts.version),
-        recursive: opts.recursive,
-        if_match: None,
-        ..Default::default()
-    }
-}
-
 impl Operator {
     fn read(&self, path: &str) -> Result<Vec<u8>> {
         Ok(self.0.read(path)?.to_vec())
@@ -540,7 +528,7 @@ impl Operator {
     }
 
     fn remove_options(&self, path: &str, opts: ffi::FfiDeleteOptions) -> Result<()> {
-        Ok(self.0.delete_options(path, delete_options(opts))?)
+        Ok(self.0.delete_options(path, opts.into())?)
     }
 
     fn remove_all(&self, paths: Vec<String>) -> Result<()> {

@@ -98,4 +98,11 @@ ffi::options::FfiStatOptions ToFfiOptions(const StatOptions &options) {
   };
 }
 
+ffi::options::FfiDeleteOptions ToFfiOptions(const DeleteOptions &options) {
+  return ffi::options::FfiDeleteOptions{
+      ToFfiOptionalString(options.version),
+      options.recursive,
+  };
+}
+
 }  // namespace opendal::utils

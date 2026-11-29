@@ -223,3 +223,100 @@ TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
     }
   }
 }
+
+TEST(OptionsTest, DeleteOptionsPositionalInitializerReachesBridge) {
+  // Every member in the order `data_structure.hpp` declared them before
+  // `DeleteOptions` was generated.
+  const opendal::DeleteOptions options{
+      /*version=*/"version",
+      /*recursive=*/true,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.version.has_value);
+  EXPECT_EQ(std::string(ffi.version.value), "version");
+  EXPECT_TRUE(ffi.recursive);
+}
+
+TEST(OptionsTest, DeleteOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::DeleteOptions options;
+  auto &[version, recursive] = options;
+
+  EXPECT_EQ(&version, &options.version);
+  EXPECT_EQ(&recursive, &options.recursive);
+}
+
+TEST(OptionsTest, DefaultDeleteOptionsReachBridgeAbsent) {
+  const opendal::DeleteOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.version.has_value);
+  EXPECT_FALSE(ffi.recursive);
+}
+
+TEST(OptionsTest, DeleteOptionsRecursiveScopesOnMemory) {
+  opendal::Operator op("memory");
+  const auto write_tree = [&] {
+    op.Write("a/x", "x");
+    op.Write("a/sub/y", "y");
+    op.Write("ab/z", "z");
+  };
+
+  // The default deletes a single object.
+  write_tree();
+  op.Remove("a/x", opendal::DeleteOptions{});
+  EXPECT_FALSE(op.Exists("a/x"));
+  EXPECT_TRUE(op.Exists("a/sub/y"));
+  EXPECT_TRUE(op.Exists("ab/z"));
+
+  // With a trailing slash, a recursive delete removes the directory and its
+  // descendants only.
+  write_tree();
+  opendal::DeleteOptions recursive;
+  recursive.recursive = true;
+  op.Remove("a/", recursive);
+  EXPECT_FALSE(op.Exists("a/x"));
+  EXPECT_FALSE(op.Exists("a/sub/y"));
+  EXPECT_TRUE(op.Exists("ab/z"));
+
+  // Without it, the memory service also matches entries under `ab/`.
+  write_tree();
+  op.Remove("a", recursive);
+  EXPECT_FALSE(op.Exists("a/x"));
+  EXPECT_FALSE(op.Exists("a/sub/y"));
+  EXPECT_FALSE(op.Exists("ab/z"));
+}
+
+TEST(OptionsTest, DeleteOptionsErrorsStartWithErrorKind) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("delete_errors", "hello");
+
+  // With valid, supported options, deleting a missing file succeeds.
+  opendal::DeleteOptions recursive;
+  recursive.recursive = true;
+  for (const auto &options : {opendal::DeleteOptions{}, recursive}) {
+    EXPECT_NO_THROW(op.Remove("delete_errors_missing", options));
+    EXPECT_NO_THROW(op.Remove("delete_errors_missing/", options));
+  }
+
+  // The memory service does not advertise versioned deletes, so core rejects
+  // `version` before looking for the file, and the file stays.
+  ASSERT_FALSE(op.Info().delete_with_version);
+  opendal::DeleteOptions version;
+  version.version = "version";
+  for (const char *path : {"delete_errors", "delete_errors_missing"}) {
+    EXPECT_THAT([&] { op.Remove(path, version); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("Unsupported"),
+                          HasSubstr("with the arguments version."))))
+        << path;
+  }
+  EXPECT_TRUE(op.Exists("delete_errors"));
+}

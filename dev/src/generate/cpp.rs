@@ -580,6 +580,11 @@ const OPTIONS: &[OptionsSpec] = {
                 ("override_content_disposition", OptionString),
             ],
         },
+        OptionsSpec {
+            name: "DeleteOptions",
+            brief: "Options for delete operations.",
+            fields: &[("version", OptionString), ("recursive", Bool)],
+        },
     ]
 };
 
@@ -1147,8 +1152,9 @@ mod tests {
         assert!(err.contains("`cache_control` is missing from core"));
     }
 
-    /// `ListOptions` and `StatOptions` as `bindings/cpp/include/data_structure.hpp`
-    /// declared them on `main` before they were generated, copied verbatim.
+    /// `ListOptions`, `StatOptions`, and `DeleteOptions` as
+    /// `bindings/cpp/include/data_structure.hpp` declared them on `main` before
+    /// they were generated, copied verbatim.
     /// Callers depend on each member's name, type, default member initializer,
     /// and position. The generated header adds doc comments, which these texts
     /// omit.
@@ -1177,6 +1183,15 @@ struct StatOptions {
   std::optional<std::string> override_content_type;
   std::optional<std::string> override_cache_control;
   std::optional<std::string> override_content_disposition;
+};"#;
+
+    const MAIN_DELETE_OPTIONS: &str = r#"/**
+ * @struct DeleteOptions
+ * @brief Options for delete operations.
+ */
+struct DeleteOptions {
+  std::optional<std::string> version;
+  bool recursive{false};
 };"#;
 
     fn core_names() -> CppNames {
@@ -1214,7 +1229,7 @@ struct StatOptions {
     fn test_rendered_options_header_keeps_main_declarations() {
         let header = rendered_options("bindings/cpp/include/options.hpp");
         let code = code_lines(&header);
-        for main in [MAIN_LIST_OPTIONS, MAIN_STAT_OPTIONS] {
+        for main in [MAIN_LIST_OPTIONS, MAIN_STAT_OPTIONS, MAIN_DELETE_OPTIONS] {
             assert!(
                 code.contains(&code_lines(main)),
                 "header no longer declares:\n{main}\n\nheader:\n{header}"
@@ -1223,7 +1238,7 @@ struct StatOptions {
             let head: String = main.lines().take(3).map(|l| format!("{l}\n")).collect();
             assert!(header.contains(&head), "header lacks:\n{head}");
         }
-        assert_eq!(header.matches("\nstruct ").count(), 2);
+        assert_eq!(header.matches("\nstruct ").count(), 3);
         assert!(header.contains("\n#include <chrono>\n"));
     }
 
@@ -1556,14 +1571,24 @@ struct StatOptions {
     }
 
     #[test]
-    fn test_stat_options_convert_with_try_from() {
+    fn test_only_stat_options_convert_with_try_from() {
         let models = options_models(&parsed_options(), OPTIONS, &core_names()).unwrap();
         let fallible: Vec<(&str, bool)> = models.iter().map(|m| (m.name, m.fallible)).collect();
-        assert_eq!(fallible, [("ListOptions", false), ("StatOptions", true)]);
+        assert_eq!(
+            fallible,
+            [
+                ("ListOptions", false),
+                ("StatOptions", true),
+                ("DeleteOptions", false)
+            ]
+        );
 
         let rust = rendered_options("bindings/cpp/src/options.rs");
         assert!(
             rust.contains("impl From<ffi::FfiListOptions> for opendal::options::ListOptions {")
+        );
+        assert!(
+            rust.contains("impl From<ffi::FfiDeleteOptions> for opendal::options::DeleteOptions {")
         );
         assert!(rust.contains(
             "impl TryFrom<ffi::FfiStatOptions> for opendal::options::StatOptions {\n    type Error = opendal::Error;\n"
@@ -1623,6 +1648,18 @@ struct StatOptions {
                 OptionString,
                 "core `StatOptions::if_modified_since` has kind OptionString, but OPTIONS lists OptionTimestamp",
             ),
+            (
+                "DeleteOptions",
+                "recursive",
+                OptionString,
+                "core `DeleteOptions::recursive` has kind OptionString, but OPTIONS lists Bool",
+            ),
+            (
+                "DeleteOptions",
+                "version",
+                Bool,
+                "core `DeleteOptions::version` has kind Bool, but OPTIONS lists OptionString",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -1641,6 +1678,19 @@ struct StatOptions {
                 expected
             );
         }
+        let mut without_recursive = parsed.clone();
+        without_recursive
+            .iter_mut()
+            .find(|s| s.name == "DeleteOptions")
+            .unwrap()
+            .fields
+            .retain(|f| f.name != "recursive");
+        assert_eq!(
+            options_models(&without_recursive, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "OPTIONS member `DeleteOptions::recursive` is missing from core"
+        );
         assert_eq!(
             error("ReadOptions", &[("range", BytesRange)]),
             "the C++ bridge cannot carry `ReadOptions::range` of kind BytesRange yet"

@@ -501,6 +501,12 @@ var ffiStatOptionsFree = newDirectFFI[func(opts *opendalStatOptions)]("opendal_s
 
 // WithDeleteFn is a functional option for delete operations.
 //
+// Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither is a
+// condition, so the conditions below cannot be used from Go yet. Selecting a
+// version with `DeleteWithVersion` fails with an `*Error` whose `Code()` is
+// `CodeUnsupported` when `Capability.DeleteWithVersion` is false, even if the path
+// is missing.
+//
 // Each condition checks the file currently stored at the delete path, and
 // every condition must hold for the delete to proceed:
 //

@@ -88,6 +88,12 @@ struct OptionsSpec {
     /// Released core fields in C member order, each with its representation
     /// and the parameter name of its released Go option.
     fields: &'static [(&'static str, Repr, &'static str)],
+    /// A binding-specific paragraph, in core's doc syntax, that follows the
+    /// summary paragraph of the C struct doc and the Go function type doc.
+    /// `{binding}` becomes `C` or `Go`. It tells callers when core's struct
+    /// doc describes options that the bindings do not expose, and it names
+    /// every field in `fields`.
+    binding_note: Option<&'static str>,
 }
 
 /// The released C option structs. cbindgen writes their functions in this
@@ -103,6 +109,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("versions", Repr::Bool, "versions"),
             ("deleted", Repr::Bool, "deleted"),
         ],
+        binding_note: None,
     },
     OptionsSpec {
         core: "StatOptions",
@@ -124,6 +131,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 "contentDisposition",
             ),
         ],
+        binding_note: None,
     },
     OptionsSpec {
         core: "DeleteOptions",
@@ -131,6 +139,14 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("version", Repr::OwnedStringKeepAlive, "version"),
             ("recursive", Repr::Bool, "recursive"),
         ],
+        // Core's struct doc is about delete conditions, which C and Go do not
+        // expose yet.
+        binding_note: Some(
+            "{binding} exposes only `version` and `recursive`, and neither is a condition, \
+             so the conditions below cannot be used from {binding} yet. Selecting a version \
+             with `version` fails with [`crate::ErrorKind::Unsupported`] when \
+             [`crate::Capability::delete_with_version`] is false, even if the path is missing.",
+        ),
     },
 ];
 
@@ -360,6 +376,17 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     let go_prefix = spec.core.strip_suffix("Options").unwrap_or(spec.core);
     let base = heck::AsSnakeCase(go_prefix).to_string();
     let c_name = format!("opendal_{base}_options");
+    if let Some(note) = spec.binding_note
+        && let Some(&(name, _, _)) = spec
+            .fields
+            .iter()
+            .find(|&&(name, _, _)| !note.contains(&format!("`{name}`")))
+    {
+        bail!(
+            "the binding note of `{}` does not name its field `{name}`",
+            spec.core
+        );
+    }
 
     let mut fields = Vec::new();
     for &(name, repr, go_param) in spec.fields {
@@ -498,7 +525,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         field.go_field_padded = format!("{:<width$} ", field.go_field);
     }
 
-    let mut c_doc = binding_doc(&core.doc, spec, names, Lang::C);
+    let mut c_doc = struct_doc(core, spec, names, Lang::C);
     if let Some(first) = c_doc.first_mut() {
         *first = format!("\\brief {first}");
     }
@@ -516,7 +543,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             .map(|f| format!("@see {c_name}_set_{}", f.name)),
     );
 
-    let mut go_fn_doc = binding_doc(&core.doc, spec, names, Lang::Go);
+    let mut go_fn_doc = struct_doc(core, spec, names, Lang::Go);
     if let Some(first) = go_fn_doc.first_mut() {
         let purpose = first.strip_prefix("Options for ").unwrap_or(first);
         *first = format!("With{go_prefix}Fn is a functional option for {purpose}");
@@ -599,6 +626,24 @@ fn check_c_comments(model: &OptionsModel) -> Result<()> {
 enum Lang {
     C,
     Go,
+}
+
+/// Core's struct doc as `lang` shows it, with `spec`'s binding note as the
+/// second paragraph, wrapped at 80 columns.
+fn struct_doc(core: &OptionsStruct, spec: &OptionsSpec, names: &Names, lang: Lang) -> Vec<String> {
+    let mut doc = binding_doc(&core.doc, spec, names, lang);
+    let Some(note) = spec.binding_note else {
+        return doc;
+    };
+    let binding = match lang {
+        Lang::C => "C",
+        Lang::Go => "Go",
+    };
+    let note = binding_doc(&[note.replace("{binding}", binding)], spec, names, lang);
+    let summary_end = doc.iter().position(String::is_empty).unwrap_or(doc.len());
+    let note = with_note(&[], Some(&note[0]));
+    doc.splice(summary_end..summary_end, note);
+    doc
 }
 
 /// The core doc comment as `lang` shows it, one entry per line.
@@ -1069,12 +1114,21 @@ mod tests {
                 );
             }
 
+            // The binding note follows the summary paragraph.
+            let (c_note, go_note) = match binding_notes(spec.core) {
+                Some((c, go)) => (vec![c.to_owned()], vec![go.to_owned()]),
+                None => (vec![], vec![]),
+            };
+
             let expected = expected_paragraphs(&core.doc, spec, Lang::C);
             let struct_doc = paragraphs(doc_above(&c, "///", &format!("pub struct {c_name} {{")));
-            assert_eq!(struct_doc[0], format!("\\brief {}", expected[0]));
-            assert_eq!(struct_doc[1..expected.len()], expected[1..], "C `{c_name}`");
+            let (summary, rest) = struct_doc.split_first().unwrap();
+            assert_eq!(*summary, format!("\\brief {}", expected[0]));
+            let (note, rest) = rest.split_at(c_note.len());
+            assert_eq!(note, c_note, "C `{c_name}` note");
+            assert_eq!(rest[..expected.len() - 1], expected[1..], "C `{c_name}`");
             assert_eq!(
-                struct_doc[expected.len()],
+                rest[expected.len() - 1],
                 format!("Use `{c_name}_new()` to construct and `{c_name}_free()` to free.")
             );
 
@@ -1082,12 +1136,53 @@ mod tests {
             let go_fn = format!("With{go_prefix}Fn");
             let fn_doc = paragraphs(doc_above(&go, "//", &format!("type {go_fn} ")));
             let purpose = expected[0].strip_prefix("Options for ").unwrap();
+            let (summary, rest) = fn_doc.split_first().unwrap();
             assert_eq!(
-                fn_doc[0],
+                *summary,
                 format!("{go_fn} is a functional option for {purpose}")
             );
-            assert_eq!(fn_doc[1..], expected[1..], "Go `{go_fn}`");
+            let (note, rest) = rest.split_at(go_note.len());
+            assert_eq!(note, go_note, "Go `{go_fn}` note");
+            assert_eq!(rest, &expected[1..], "Go `{go_fn}`");
         }
+    }
+
+    /// The binding notes that C and Go callers must read, one paragraph per
+    /// binding, as written for review.
+    fn binding_notes(core: &str) -> Option<(&'static str, &'static str)> {
+        match core {
+            "DeleteOptions" => Some((
+                "C exposes only `version` and `recursive`, and neither is a condition, so \
+                 the conditions below cannot be used from C yet. Selecting a version with \
+                 `version` fails with `OPENDAL_UNSUPPORTED` when \
+                 `opendal_capability.delete_with_version` is false, even if the path is \
+                 missing.",
+                "Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither \
+                 is a condition, so the conditions below cannot be used from Go yet. \
+                 Selecting a version with `DeleteWithVersion` fails with an `*Error` whose \
+                 `Code()` is `CodeUnsupported` when `Capability.DeleteWithVersion` is \
+                 false, even if the path is missing.",
+            )),
+            _ => None,
+        }
+    }
+
+    /// A binding note must name every field of its struct, so that adding a
+    /// field forces the note to be revisited.
+    #[test]
+    fn test_binding_note_names_every_field() {
+        let parsed = core_options();
+        let spec = OptionsSpec {
+            core: "DeleteOptions",
+            fields: spec("DeleteOptions").fields,
+            binding_note: Some("{binding} exposes only `version`."),
+        };
+        let core = parsed.iter().find(|o| o.name == "DeleteOptions").unwrap();
+        let err = options_model(core, &spec, &names()).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "the binding note of `DeleteOptions` does not name its field `recursive`"
+        );
     }
 
     /// The rules in [`expected_paragraphs`] at work on examples, so that a

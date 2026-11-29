@@ -599,6 +599,11 @@ typedef struct opendal_writer {
 /**
  * \brief Options for delete operations.
  *
+ * C exposes only `version` and `recursive`, and neither is a condition, so the
+ * conditions below cannot be used from C yet. Selecting a version with `version`
+ * fails with `OPENDAL_UNSUPPORTED` when `opendal_capability.delete_with_version`
+ * is false, even if the path is missing.
+ *
  * Each condition checks the file currently stored at the delete path, and
  * every condition must hold for the delete to proceed:
  *

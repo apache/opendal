@@ -217,3 +217,86 @@ impl From<StatOptions> for ocore::options::StatOptions {
         }
     }
 }
+
+/// Options for delete operations.
+///
+/// Each condition checks the file currently stored at the delete path, and
+/// every condition must hold for the delete to proceed:
+///
+/// - A false condition fails the delete with
+/// `opendal.exceptions.ConditionNotMatch`.
+/// - A condition the service does not advertise through its capability fails
+/// the delete with `opendal.exceptions.Unsupported`; OpenDAL never
+/// silently drops a condition. A service that cannot preserve a
+/// combination of conditions also raises `opendal.exceptions.Unsupported`.
+/// - A service-side conflict unrelated to these conditions surfaces as
+/// `opendal.exceptions.Conflict`.
+///
+/// With valid, supported options, deleting a missing file remains a
+/// successful no-op once every condition holds.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct DeleteOptions {
+    /// Delete the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the delete removes; it is not a
+    /// condition on the file.
+    ///
+    /// Check `op.capability().delete_with_version` before using this
+    /// option.
+    pub version: Option<String>,
+    /// Whether to delete the target recursively.
+    ///
+    /// The default, `false`, deletes a single object. With `true`, a trailing
+    /// slash (for example, `"a/"`) scopes deletion to a directory and its
+    /// descendants across services. Prefix matching for paths without a
+    /// trailing slash is service-specific. On prefix-based services such as
+    /// `memory`, `"a"` also matches entries under `"ab/"`.
+    ///
+    /// With `true`, the operation raises `opendal.exceptions.Unsupported`
+    /// when the service does not advertise
+    /// `op.capability().delete_with_recursive`.
+    pub recursive: Option<bool>,
+    /// Delete only when the file at the delete path has this exact ETag.
+    ///
+    /// The condition succeeds when the file exists and its ETag equals this
+    /// value. A file with a different ETag, or a missing file, fails the
+    /// delete with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    /// ETag values are portable; a wildcard such as `"*"` has no portable
+    /// meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise `op.capability().delete_with_if_match`.
+    pub if_match: Option<String>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            version: extract_optional(&dict, "version")?,
+            recursive: extract_optional(&dict, "recursive")?,
+            if_match: extract_optional(&dict, "if_match")?,
+        })
+    }
+}
+
+impl From<DeleteOptions> for ocore::options::DeleteOptions {
+    fn from(opts: DeleteOptions) -> Self {
+        Self {
+            version: opts.version,
+            recursive: opts.recursive.unwrap_or(false),
+            if_match: opts.if_match,
+            if_none_match: None,
+            if_version_match: None,
+            if_version_not_match: None,
+            if_not_changed: None,
+        }
+    }
+}

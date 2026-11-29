@@ -148,17 +148,13 @@ class AsyncOperator:
 
         Notes
         -----
-        This operation will not return an error if the path does not exist.
+        Deleting a path that does not exist succeeds only when the supplied
+        options are valid and supported and all supplied conditions hold.
 
         Parameters
         ----------
         path : str
             The path to the file.
-
-        Returns
-        -------
-        coroutine
-            An awaitable that completes when the file is deleted.
         version : str, optional
             The version of the file to delete. Only supported on version-aware backends.
         recursive : bool, optional
@@ -166,6 +162,11 @@ class AsyncOperator:
             Only supported on backends that support recursive delete.
         if_match : str, optional
             If set, only delete when the existing object's ETag matches.
+
+        Returns
+        -------
+        coroutine
+            An awaitable that completes when the file is deleted.
         """
     def delete_many(
         self, /, paths: collections.abc.Iterable[str | PathLike[str]]
@@ -929,7 +930,8 @@ class Operator:
 
         Notes
         -----
-        This operation will not return an error if the path does not exist.
+        Deleting a path that does not exist succeeds only when the supplied
+        options are valid and supported and all supplied conditions hold.
 
         Parameters
         ----------

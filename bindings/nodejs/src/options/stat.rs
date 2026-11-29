@@ -21,14 +21,14 @@
 ///
 /// Each condition checks the file being observed, and every condition must
 /// hold for the stat to return metadata. With valid, supported options, stat
-/// returns `crate::ErrorKind::NotFound` for a missing file. An existing
-/// file that fails a condition returns
-/// `crate::ErrorKind::ConditionNotMatch`, and a condition the service does
+/// produces an error whose message includes `NotFound` for a missing file. An existing
+/// file that fails a condition produces
+/// an error whose message includes `ConditionNotMatch`, and a condition the service does
 /// not advertise through its capability returns
 /// an error whose message includes `Unsupported`; OpenDAL never silently drops a
 /// condition.
 ///
-/// See the conditional operation specification
+/// See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
 /// for the complete cross-operation contract.
 #[napi(object)]
 #[derive(Debug, Default)]
@@ -36,8 +36,8 @@ pub struct StatOptions {
     /// Stat the given version of the file instead of the current one.
     ///
     /// This selects which stored version the stat describes; it is not a
-    /// condition on the file. A version that does not exist returns
-    /// `crate::ErrorKind::NotFound`.
+    /// condition on the file. A version that does not exist produces
+    /// an error whose message includes `NotFound`.
     ///
     /// Check `Capability.statWithVersion` before using this
     /// option.
@@ -46,9 +46,9 @@ pub struct StatOptions {
     /// Stat only when the file has this exact ETag.
     ///
     /// The condition succeeds when the file exists and its ETag equals this
-    /// value. A file with a different ETag returns
-    /// `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-    /// `crate::ErrorKind::NotFound`. Only concrete ETag values are
+    /// value. A file with a different ETag produces
+    /// an error whose message includes `ConditionNotMatch`; a missing file produces
+    /// an error whose message includes `NotFound`. Only concrete ETag values are
     /// portable; a wildcard such as `"*"` has no portable meaning here.
     ///
     /// The operation returns an error whose message includes `Unsupported` when the
@@ -59,8 +59,8 @@ pub struct StatOptions {
     ///
     /// With a concrete ETag value, the condition succeeds when the file
     /// exists with a different ETag. A file whose ETag equals this value
-    /// returns `crate::ErrorKind::ConditionNotMatch`; a missing file
-    /// returns `crate::ErrorKind::NotFound`. Only concrete ETag values
+    /// produces an error whose message includes `ConditionNotMatch`; a missing file
+    /// produces an error whose message includes `NotFound`. Only concrete ETag values
     /// are portable; a wildcard such as `"*"` has no portable meaning here.
     ///
     /// The operation returns an error whose message includes `Unsupported` when the
@@ -71,9 +71,9 @@ pub struct StatOptions {
     /// Stat only when the file was modified after this timestamp.
     ///
     /// The condition succeeds when the file exists and was modified after
-    /// this time. A file not modified since this time returns
-    /// `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-    /// `crate::ErrorKind::NotFound`.
+    /// this time. A file not modified since this time produces
+    /// an error whose message includes `ConditionNotMatch`; a missing file produces
+    /// an error whose message includes `NotFound`.
     ///
     /// The operation returns an error whose message includes `Unsupported` when the
     /// service does not advertise
@@ -87,9 +87,9 @@ pub struct StatOptions {
     /// Stat only when the file was not modified after this timestamp.
     ///
     /// The condition succeeds when the file exists and was not modified
-    /// after this time. A file modified after this time returns
-    /// `crate::ErrorKind::ConditionNotMatch`; a missing file returns
-    /// `crate::ErrorKind::NotFound`.
+    /// after this time. A file modified after this time produces
+    /// an error whose message includes `ConditionNotMatch`; a missing file produces
+    /// an error whose message includes `NotFound`.
     ///
     /// The operation returns an error whose message includes `Unsupported` when the
     /// service does not advertise

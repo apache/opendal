@@ -23,18 +23,18 @@
 /// every condition must hold for the delete to proceed:
 ///
 /// - A false condition fails the delete with
-/// `crate::ErrorKind::ConditionNotMatch`.
+/// an error whose message includes `ConditionNotMatch`.
 /// - A condition the service does not advertise through its capability fails
 /// the delete with an error whose message includes `Unsupported`; OpenDAL never
 /// silently drops a condition. A service that cannot preserve a
 /// combination of conditions also returns `Unsupported`.
 /// - A service-side conflict unrelated to these conditions surfaces as
-/// `crate::ErrorKind::Conflict`.
+/// an error whose message includes `Conflict`.
 ///
 /// With valid, supported options, deleting a missing file remains a
 /// successful no-op once every condition holds.
 ///
-/// See the conditional operation specification
+/// See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
 /// for the complete cross-operation contract.
 #[napi(object)]
 #[derive(Debug, Default)]
@@ -55,13 +55,17 @@ pub struct DeleteOptions {
     /// descendants across services. Prefix matching for paths without a
     /// trailing slash is service-specific. On prefix-based services such as
     /// `memory`, `"a"` also matches entries under `"ab/"`.
+    ///
+    /// With `true`, the operation returns an error whose message includes `Unsupported`
+    /// when the service does not advertise
+    /// `Capability.deleteWithRecursive`.
     pub recursive: Option<bool>,
 
     /// Delete only when the file at the delete path has this exact ETag.
     ///
     /// The condition succeeds when the file exists and its ETag equals this
     /// value. A file with a different ETag, or a missing file, fails the
-    /// delete with `crate::ErrorKind::ConditionNotMatch`. Only concrete
+    /// delete with an error whose message includes `ConditionNotMatch`. Only concrete
     /// ETag values are portable; a wildcard such as `"*"` has no portable
     /// meaning here.
     ///

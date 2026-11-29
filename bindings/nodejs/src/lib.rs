@@ -1035,21 +1035,35 @@ fn subscribe_env_shutdown(env: &Env) -> Result<watch::Receiver<()>> {
 /// Cancels `fut` when the Node.js environment that started it shuts down.
 ///
 /// Without this, a call pending when its worker terminates would keep its
-/// native state, and any request that state has open, alive. Shutdown is
-/// checked before each poll of `fut`, so a call that has not started when its
-/// environment shuts down never starts.
+/// native state, and any request that state has open, alive.
 async fn until_env_shutdown<T>(
-    mut env_shutdown: watch::Receiver<()>,
+    env_shutdown: watch::Receiver<()>,
     fut: impl Future<Output = Result<T>>,
 ) -> Result<T> {
+    unless_env_shutdown(env_shutdown, fut)
+        .await
+        .unwrap_or_else(|| {
+            Err(Error::new(
+                Status::Cancelled,
+                "Node.js environment shut down before the call completed",
+            ))
+        })
+}
+
+/// Polls `fut` to completion, or returns `None` once its environment shuts
+/// down.
+///
+/// Shutdown is checked before each poll of `fut`, so a call that has not
+/// started when its environment shuts down never starts.
+async fn unless_env_shutdown<F: Future>(
+    mut env_shutdown: watch::Receiver<()>,
+    fut: F,
+) -> Option<F::Output> {
     let shutdown = pin!(env_shutdown.changed());
     let fut = pin!(fut);
     match future::select(shutdown, fut).await {
-        future::Either::Left(_) => Err(Error::new(
-            Status::Cancelled,
-            "Node.js environment shut down before the call completed",
-        )),
-        future::Either::Right((result, _)) => result,
+        future::Either::Left(_) => None,
+        future::Either::Right((output, _)) => Some(output),
     }
 }
 
@@ -1463,23 +1477,23 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use futures::executor::block_on;
-    use napi::Status;
     use tokio::sync::watch;
 
-    use super::until_env_shutdown;
+    use super::unless_env_shutdown;
 
+    // The test uses no napi types: a test binary has no Node.js to provide
+    // N-API symbols, and dropping a `napi::Error` calls them.
     #[test]
-    fn until_env_shutdown_does_not_start_a_call_after_shutdown() {
+    fn unless_env_shutdown_does_not_start_a_call_after_shutdown() {
         let (sender, env_shutdown) = watch::channel(());
         drop(sender);
         let polled = AtomicBool::new(false);
 
-        let result = block_on(until_env_shutdown(env_shutdown, async {
+        let output = block_on(unless_env_shutdown(env_shutdown, async {
             polled.store(true, Ordering::SeqCst);
-            Ok(())
         }));
 
-        assert_eq!(result.unwrap_err().status, Status::Cancelled);
+        assert_eq!(output, None);
         assert!(!polled.load(Ordering::SeqCst));
     }
 }

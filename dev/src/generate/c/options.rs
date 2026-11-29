@@ -24,9 +24,10 @@
 //! Core fields it does not list keep their core default in the conversion and
 //! stay out of C and Go.
 //!
-//! Only `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadOptions`, and
-//! `ReaderOptions` are generated so far. The other option structs are still
-//! written by hand in `bindings/c/src/types.rs` and the Go operation files.
+//! Only `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadOptions`,
+//! `ReaderOptions`, and `WriteOptions` are generated so far. The other option
+//! structs are still written by hand in `bindings/c/src/types.rs` and the Go
+//! operation files.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -81,6 +82,15 @@ enum Repr {
     /// and calls the setter of the last one the caller passed. Only a field
     /// named `range` takes it.
     Range,
+    /// `Option<HashMap<String, String>>` as `<name>`, a pointer to an array
+    /// of `opendal_<base>_<name>_pair`, followed by `<name>_len`, its length.
+    /// The setter stores both without copying, and `_free` leaves the pairs
+    /// alone. The conversion skips a pair whose key or value is NULL, lets a
+    /// later pair replace an earlier one with the same key, and leaves the
+    /// option unset for NULL or a length of `0`. Go skips an empty map, and
+    /// returns the pairs and bytes it passed so that the caller keeps them
+    /// alive until the operation returns.
+    BorrowedPairs,
 }
 
 impl Repr {
@@ -96,6 +106,7 @@ impl Repr {
             Repr::Usize => OptionKind::Usize,
             Repr::FlaggedU64 => OptionKind::OptionU64,
             Repr::Range => OptionKind::BytesRange,
+            Repr::BorrowedPairs => OptionKind::OptionStringMap,
         }
     }
 
@@ -349,6 +360,67 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             },
         ],
     },
+    OptionsSpec {
+        core: "WriteOptions",
+        fields: &[
+            ("append", Repr::Bool, "append"),
+            ("cache_control", Repr::BorrowedString, "cacheControl"),
+            ("content_type", Repr::BorrowedString, "contentType"),
+            (
+                "content_disposition",
+                Repr::BorrowedString,
+                "contentDisposition",
+            ),
+            ("content_encoding", Repr::BorrowedString, "contentEncoding"),
+            ("if_match", Repr::BorrowedString, "ifMatch"),
+            ("if_none_match", Repr::BorrowedString, "ifNoneMatch"),
+            ("if_not_exists", Repr::Bool, "ifNotExists"),
+            ("concurrent", Repr::Usize, "concurrent"),
+            ("chunk", Repr::FlaggedUsize, "chunk"),
+            ("user_metadata", Repr::BorrowedPairs, "userMetadata"),
+        ],
+        binding_note: None,
+        docs: &[],
+        // C and Go write through `opendal_operator_write_with()` and
+        // `Operator.Write`, or through a writer, and have no
+        // `if_not_changed`, `if_version_match`, or reader metadata. Each
+        // rewrite starts its own line, so it wraps as the lines around it.
+        rewrites: &[
+            Rewrite {
+                core: " Creating a writer does not access storage, so\n\
+                       depending on the service, a check against the stored file fails while\n\
+                       writing or when closing the writer. Combining `if_not_changed` with a\n\
+                       conflicting `if_match` or `if_version_match` fails before the writer\n\
+                       exists, without accessing storage.",
+                c: "\n`opendal_operator_writer_with()` does not access storage, so depending on the\n\
+                    service, a check against the stored file fails `opendal_writer_write()` or\n\
+                    `opendal_writer_close()` on the returned writer.",
+                go: "\n`Operator.Writer` does not access storage, so depending on the service, a\n\
+                     check against the stored file fails `Writer.Write` or `Writer.Close` on the\n\
+                     returned `Writer`.",
+            },
+            Rewrite {
+                core: "A later stat returns this metadata when the service exposes user metadata.\n\
+                       [`crate::Reader::metadata`] may omit it, for example on `fs`.",
+                c: "When the service exposes user metadata, `opendal_metadata_get_user_metadata()`\n\
+                    on the result of a later `opendal_operator_stat()` returns it.",
+                go: "When the service exposes user metadata, `Metadata.UserMetadata` on the\n\
+                     result of a later `Operator.Stat` returns it.",
+            },
+            Rewrite {
+                core: "[`crate::Operator::write_with`] and [`crate::Operator::write_options`]\n\
+                       without `chunk` pass the whole buffer to the service writer as one\n\
+                       write. A service that splits the buffer internally, such as `fs` with\n\
+                       `direct_io` on Linux, can write the parts concurrently.",
+                c: "`opendal_operator_write_with()` without `chunk` passes the whole buffer to the\n\
+                    service writer as one write. A service that splits the buffer internally, such\n\
+                    as `fs` with `direct_io` on Linux, can write the parts concurrently.",
+                go: "`Operator.Write` without `chunk` passes the whole buffer to the service\n\
+                     writer as one write. A service that splits the buffer internally, such as\n\
+                     `fs` with `direct_io` on Linux, can write the parts concurrently.",
+            },
+        ],
+    },
 ];
 
 /// Render model of one C option struct and the Go options that fill them.
@@ -377,6 +449,11 @@ struct OptionsModel {
     go_borrows: bool,
     /// Lines of the Go private options struct, padded as gofmt aligns them.
     go_struct: Vec<String>,
+    /// Go type of the memory that Go keeps alive: `[][]byte`, or the struct
+    /// that `go_keep_alive_struct` defines when the C options borrow pairs.
+    go_keep_alive_type: String,
+    /// Lines of that struct, padded as gofmt aligns them, or empty.
+    go_keep_alive_struct: Vec<String>,
     fields: Vec<FieldModel>,
     /// Conversion struct literal lines in core order, defaults included,
     /// indented relative to the struct literal fields.
@@ -411,12 +488,16 @@ struct FieldModel {
     /// Doc of `<go_option>From`, the second Go option of a `Repr::Range`
     /// field.
     range_from_go_doc: Vec<String>,
+    /// C and Go pair types of a `Repr::BorrowedPairs` field, e.g.
+    /// `opendal_write_user_metadata_pair` and `opendalWriteUserMetadataPair`.
+    pair_c_type: String,
+    pair_go_type: String,
 }
 
 #[derive(Serialize)]
 struct MemberModel {
     name: String,
-    c_type: &'static str,
+    c_type: String,
     c_default: &'static str,
     doc: Vec<String>,
 }
@@ -545,14 +626,21 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
             .any(|model| model.fields.iter().any(|f| f.repr == repr))
     };
     let mut go_imports = vec!["context"];
-    if has(Repr::OwnedString) {
+    if has(Repr::OwnedString) || has(Repr::BorrowedPairs) {
         go_imports.push("runtime");
     }
     if has(Repr::FlaggedMillis) {
         go_imports.push("time");
     }
+    let pair_types: Vec<String> = models
+        .iter()
+        .flat_map(|model| &model.fields)
+        .filter(|f| f.repr == Repr::BorrowedPairs)
+        .map(|f| f.pair_c_type.clone())
+        .collect();
     context! {
         options => Serde(models),
+        pair_types => pair_types,
         uses_optional_timestamp => has(Repr::FlaggedMillis),
         uses_bytes_range => has(Repr::Range),
         go_imports => go_imports,
@@ -566,12 +654,6 @@ fn build(parsed: &[OptionsStruct], names: &Names) -> Result<Vec<OptionsModel>> {
             let Some(core) = parsed.iter().find(|options| options.name == spec.core) else {
                 bail!("core options are missing `{}`, which C releases", spec.core);
             };
-            if core.has_unmirrored_fields {
-                bail!(
-                    "core {} has fields the core options parser skips; the C conversion cannot default them",
-                    spec.core
-                );
-            }
             options_model(core, spec, names)
         })
         .collect()
@@ -644,9 +726,18 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         let doc = own_doc(name).unwrap_or_else(|| core_field.doc.clone());
         let c_doc = binding_doc(&doc, spec, names, Lang::C);
         let go_doc = binding_doc(&doc, spec, names, Lang::Go);
+        let (pair_c_type, pair_go_type) = match repr {
+            Repr::BorrowedPairs => (
+                format!("opendal_{base}_{name}_pair"),
+                format!("opendal{go_prefix}{pascal}Pair"),
+            ),
+            _ => (String::new(), String::new()),
+        };
         // Core options have no C or Go encoding of "unset" or of string
         // ownership, so the binding states its own.
         let setter = format!("{c_name}_set_{name}()");
+        let pairs_rule = "A pair whose `key` or `value` is NULL is skipped, and a later pair \
+                          replaces an earlier pair with the same key.";
         let (c_type, c_default, c_note, setter_note, c_param) = match repr {
             Repr::Bool => ("bool", "false", None, None, "The value to set."),
             Repr::UsizeZeroUnset => (
@@ -712,7 +803,34 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 Some(format!("The setter also sets `has_{name}`.")),
                 "The value to set.",
             ),
+            Repr::BorrowedPairs => (
+                "",
+                "std::ptr::null()",
+                Some(format!(
+                    "NULL or a `{name}_len` of `0` means unset. `{setter}` stores this pointer \
+                     without copying the pairs or their strings, and `{c_name}_free()` does \
+                     not free them, so they must stay valid until the operation that uses \
+                     these options returns. {pairs_rule}"
+                )),
+                Some(format!(
+                    "The setter stores `pairs` without copying the pairs or their strings, so \
+                     they must stay valid until the operation that uses `opts` returns. \
+                     {pairs_rule}"
+                )),
+                "",
+            ),
             Repr::Range => unreachable!("handled above"),
+        };
+        let c_type = match repr {
+            Repr::BorrowedPairs => format!("*const {pair_c_type}"),
+            _ => c_type.to_owned(),
+        };
+        let c_params = match repr {
+            Repr::BorrowedPairs => vec![
+                "@param pairs The pairs to borrow; NULL unsets it.".to_owned(),
+                "@param len The number of pairs at `pairs`; `0` unsets it.".to_owned(),
+            ],
+            _ => vec![format!("@param {name} {c_param}")],
         };
         let go_note = match repr {
             Repr::Bool | Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::FlaggedU64 => None,
@@ -720,6 +838,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 Some("A value of 0 leaves it unset.".to_owned())
             }
             Repr::BorrowedString => Some("An empty string leaves it unset.".to_owned()),
+            Repr::BorrowedPairs => Some("An empty map leaves it unset.".to_owned()),
             Repr::FlaggedMillis => Some(format!(
                 "Go passes `{go_param}.UnixMilli()`. A time out of range fails the operation \
                  with an `*Error` whose `Code()` is `CodeConfigInvalid`."
@@ -730,7 +849,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         if repr.flagged() {
             members.push(MemberModel {
                 name: format!("has_{name}"),
-                c_type: "bool",
+                c_type: "bool".to_owned(),
                 c_default: "false",
                 doc: vec![format!("Whether `{name}` has been set.")],
             });
@@ -741,6 +860,14 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             c_default,
             doc: with_note(&c_doc, c_note.as_deref()),
         });
+        if repr == Repr::BorrowedPairs {
+            members.push(MemberModel {
+                name: format!("{name}_len"),
+                c_type: "usize".to_owned(),
+                c_default: "0",
+                doc: vec![format!("The number of pairs at `{name}`.")],
+            });
+        }
 
         let (c_param_type, go_param_type, go_type, go_ffi_type) = match repr {
             Repr::Bool => ("bool", "bool", "bool", "bool"),
@@ -753,6 +880,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::BorrowedString => ("*const c_char", "string", "string", ""),
             Repr::FlaggedMillis => ("i64", "time.Time", "*time.Time", "int64"),
             Repr::FlaggedU64 => ("u64", "uint64", "*uint64", "uint64"),
+            Repr::BorrowedPairs => ("", "map[string]string", "map[string]string", ""),
             Repr::Range => unreachable!("handled above"),
         };
         go_struct.push((go_field.clone(), go_type));
@@ -772,8 +900,8 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             .chain([
                 String::new(),
                 format!("@param opts The {c_name} to modify."),
-                format!("@param {name} {c_param}"),
             ])
+            .chain(c_params)
             .collect(),
             range_from_setter_doc: Vec::new(),
             go_doc: with_note(
@@ -793,6 +921,8 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             go_field,
             go_ffi,
             go_ffi_type,
+            pair_c_type,
+            pair_go_type,
         });
     }
     // After the field checks, so that a released field gone from core fails
@@ -834,6 +964,34 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         *first = format!("With{go_prefix}Fn is a functional option for {purpose}");
     }
 
+    let go_private = format!("{}Options", super::lower_first(go_prefix));
+    // Go keeps the pairs that C borrows alive with the bytes they point to.
+    let pairs: Vec<(String, String)> = fields
+        .iter()
+        .filter(|f| f.repr == Repr::BorrowedPairs)
+        .map(|f| (f.go_field.clone(), format!("[]{}", f.pair_go_type)))
+        .collect();
+    let (go_keep_alive_type, go_keep_alive_struct) = if pairs.is_empty() {
+        ("[][]byte".to_owned(), Vec::new())
+    } else {
+        let members: Vec<(String, String)> =
+            std::iter::once(("strings".to_owned(), "[][]byte".to_owned()))
+                .chain(pairs)
+                .collect();
+        let width = members
+            .iter()
+            .map(|(name, _)| name.len())
+            .max()
+            .unwrap_or(0);
+        (
+            format!("{go_private}KeepAlive"),
+            members
+                .iter()
+                .map(|(name, ty)| format!("{name:<width$} {ty}"))
+                .collect(),
+        )
+    };
+
     let model = OptionsModel {
         conversion: conversion(core, &fields)?,
         core: spec.core,
@@ -857,12 +1015,19 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         c_doc,
         go_prefix,
         go_fn_doc,
-        go_private: format!("{}Options", super::lower_first(go_prefix)),
-        go_keep_alive: fields
+        go_private,
+        go_keep_alive: fields.iter().any(|f| {
+            matches!(
+                f.repr,
+                Repr::OwnedStringKeepAlive | Repr::BorrowedString | Repr::BorrowedPairs
+            )
+        }),
+        go_borrows: fields
             .iter()
-            .any(|f| matches!(f.repr, Repr::OwnedStringKeepAlive | Repr::BorrowedString)),
-        go_borrows: fields.iter().any(|f| f.repr == Repr::BorrowedString),
+            .any(|f| matches!(f.repr, Repr::BorrowedString | Repr::BorrowedPairs)),
         go_struct,
+        go_keep_alive_type,
+        go_keep_alive_struct,
         fields,
     };
     check_c_comments(&model)?;
@@ -915,13 +1080,13 @@ fn range_model(
         members: vec![
             MemberModel {
                 name: "offset".to_owned(),
-                c_type: "u64",
+                c_type: "u64".to_owned(),
                 c_default: "0",
                 doc: c_offset.clone(),
             },
             MemberModel {
                 name: "has_length".to_owned(),
-                c_type: "bool",
+                c_type: "bool".to_owned(),
                 c_default: "false",
                 doc: vec![
                     "Whether `length` has been set. Without it, the read continues to the end"
@@ -931,7 +1096,7 @@ fn range_model(
             },
             MemberModel {
                 name: "length".to_owned(),
-                c_type: "u64",
+                c_type: "u64".to_owned(),
                 c_default: "0",
                 doc: with_note(&c_length, Some("Read only when `has_length` is true.")),
             },
@@ -972,6 +1137,8 @@ fn range_model(
         go_field: String::new(),
         go_ffi,
         go_ffi_type: "",
+        pair_c_type: String::new(),
+        pair_go_type: String::new(),
     }
 }
 
@@ -1128,7 +1295,12 @@ fn binding_doc(lines: &[String], spec: &OptionsSpec, names: &Names, lang: Lang) 
             line
         })
         .flat_map(|line| match lang {
-            Lang::C if line.len() > C_DOC_WIDTH => wrap(&line),
+            Lang::C if line.len() > C_DOC_WIDTH => {
+                let text = line.trim_start();
+                let mut lines = wrap(text);
+                lines[0].insert_str(0, &line[..line.len() - text.len()]);
+                lines
+            }
             _ => vec![line],
         })
         .collect();
@@ -1148,30 +1320,35 @@ const PERFORMANCE_GUIDE: &str = "Refer to the \
     for more details.";
 
 /// Core indents the wrapped lines of a list item under the item, and the core
-/// options parser trims that indent away. Put it back so that each item stays
-/// one item: C keeps the Markdown list, whose unindented wrapped lines
-/// clippy's `doc_lazy_continuation` lint rejects in the generated Rust, and Go
-/// writes the list as gofmt formats a Go doc list.
+/// options parser trims that indent away, though it keeps the indent of a
+/// nested item. Put the indent back so that each item stays one item: C keeps
+/// the Markdown list, nested items included, whose unindented wrapped lines
+/// clippy's `doc_lazy_continuation` lint rejects in the generated Rust. Go
+/// writes the list as gofmt formats a Go doc list, which cannot nest, so a
+/// nested item becomes an item of the list.
 fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
-    let mut in_item = false;
+    // The column where the text of the current list item starts.
+    let mut item_text = None;
     lines
         .into_iter()
         .map(|line| {
             if line.is_empty() {
-                in_item = false;
+                item_text = None;
                 return line;
             }
-            if let Some(item) = line.strip_prefix("- ") {
-                in_item = true;
+            let text = line.trim_start();
+            let indent = line.len() - text.len();
+            if text.starts_with("- ") || (indent > 0 && text.starts_with("* ")) {
+                item_text = Some(indent + 2);
                 return match lang {
                     Lang::C => line,
-                    Lang::Go => format!("  - {item}"),
+                    Lang::Go => format!("  - {}", &text[2..]),
                 };
             }
-            match (in_item, lang) {
-                (false, _) => line,
-                (true, Lang::C) => format!("  {line}"),
-                (true, Lang::Go) => format!("    {line}"),
+            match (item_text, lang) {
+                (None, _) => line,
+                (Some(column), Lang::C) => format!("{}{line}", " ".repeat(column)),
+                (Some(_), Lang::Go) => format!("    {line}"),
             }
         })
         .collect()
@@ -1181,8 +1358,9 @@ fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
 /// core capability, or, in C, a core error kind, or `None` to keep the code
 /// span as written.
 ///
-/// - C: a released field is the struct member of the same name, such as
-///   `start_after`, `Capability::list_with_start_after` is the
+/// - C: a released field, such as `start_after` or
+///   `ListOptions::start_after`, is the struct member of the same name,
+///   `Capability::list_with_start_after` is the
 ///   `opendal_capability.list_with_start_after` member, and
 ///   `ErrorKind::NotFound` or `NotFound` is the `OPENDAL_NOT_FOUND` code.
 /// - Go: a released field is its option function, such as
@@ -1191,12 +1369,14 @@ fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
 ///   emits. [`binding_doc`] rewrites error kinds, since Go names them with
 ///   more than one code span.
 fn code_span(code: &str, spec: &OptionsSpec, names: &Names, lang: Lang) -> Option<String> {
-    if spec.fields.iter().any(|&(name, _, _)| name == code) {
+    let own = format!("{}::", spec.core);
+    let field = code.strip_prefix(&own).unwrap_or(code);
+    if spec.fields.iter().any(|&(name, _, _)| name == field) {
         return Some(match lang {
-            Lang::C => code.to_owned(),
+            Lang::C => field.to_owned(),
             Lang::Go => {
                 let go_prefix = spec.core.strip_suffix("Options").unwrap_or(spec.core);
-                format!("{go_prefix}With{}", super::to_pascal(code))
+                format!("{go_prefix}With{}", super::to_pascal(field))
             }
         });
     }
@@ -1264,7 +1444,8 @@ const FN_CALL_WIDTH: usize = 60;
 const FIELD_INDENT: usize = 12;
 
 /// The conversion struct literal lines in core order. Fields without a C
-/// member keep their core default.
+/// member, and fields that the core options parser skips, keep their core
+/// default.
 ///
 /// The Go generated-code check does not run `cargo fmt`, so the lines are
 /// laid out as rustfmt formats them.
@@ -1316,6 +1497,7 @@ fn conversion(core: &OptionsStruct, fields: &[FieldModel]) -> Result<Vec<String>
                     ")?,",
                 )?
             }
+            Some(Repr::BorrowedPairs) => vec![format!("{name}: unsafe {{ self.{name}_map() }},")],
             None => vec![format!("{name}: {},", default_value(core_field.kind))],
         };
         if let Some(line) = entry
@@ -1325,6 +1507,11 @@ fn conversion(core: &OptionsStruct, fields: &[FieldModel]) -> Result<Vec<String>
             bail!("conversion of `{name}` would be rewrapped by rustfmt: {line}");
         }
         lines.extend(entry);
+    }
+    // The core options parser skips the fields that no binding mirrors yet,
+    // so they keep their core default.
+    if core.has_unmirrored_fields {
+        lines.push("..Default::default()".to_owned());
     }
     Ok(lines)
 }
@@ -1505,11 +1692,14 @@ mod tests {
     /// `opendal_capability` member and an error kind as its `opendal_code`;
     /// Go names a capability as its `Capability` method, an error kind as the
     /// `*Error` whose `Code()` is the `ErrorCode`, and a released field as
-    /// its option function. The paragraph that points to the Rust performance
-    /// guide is gone, `Some(0)` and `None` read as `0` and unset, C and Go
-    /// word the `ReadOptions` empty read without `limit`, and the
-    /// `ReaderOptions` docs describe the C and Go readers, which read the whole
-    /// file and stat it on creation when `chunk` is positive.
+    /// its option function, also when core names it as a field of its struct.
+    /// The paragraph that points to the Rust performance guide is gone,
+    /// `Some(0)` and `None` read as `0` and unset, C and Go word the
+    /// `ReadOptions` empty read without `limit`, the `ReaderOptions` docs
+    /// describe the C and Go readers, which read the whole file and stat it on
+    /// creation when `chunk` is positive, and the `WriteOptions` docs name the
+    /// C and Go write, writer, and stat functions instead of Rust APIs and
+    /// options that C and Go lack.
     fn expected_paragraphs(core_doc: &[String], spec: &OptionsSpec, lang: Lang) -> Vec<String> {
         use regex::{Captures, Regex};
 
@@ -1593,6 +1783,34 @@ mod tests {
                     "`if_modified_since`; otherwise `Operator.Reader` returns",
                 ),
             ],
+            ("WriteOptions", Lang::C) => &[
+                (
+                    " Creating a writer does not access storage, so\ndepending on the service, a check against the stored file fails while\nwriting or when closing the writer. Combining `if_not_changed` with a\nconflicting `if_match` or `if_version_match` fails before the writer\nexists, without accessing storage.",
+                    " `opendal_operator_writer_with()` does not access storage, so depending on the service, a check against the stored file fails `opendal_writer_write()` or `opendal_writer_close()` on the returned writer.",
+                ),
+                (
+                    "A later stat returns this metadata when the service exposes user metadata.\n[`crate::Reader::metadata`] may omit it, for example on `fs`.",
+                    "When the service exposes user metadata, `opendal_metadata_get_user_metadata()` on the result of a later `opendal_operator_stat()` returns it.",
+                ),
+                (
+                    "[`crate::Operator::write_with`] and [`crate::Operator::write_options`]\nwithout `chunk` pass the whole buffer to the service writer as one\nwrite. A service that splits the buffer internally, such as `fs` with\n`direct_io` on Linux, can write the parts concurrently.",
+                    "`opendal_operator_write_with()` without `chunk` passes the whole buffer to the service writer as one write. A service that splits the buffer internally, such as `fs` with `direct_io` on Linux, can write the parts concurrently.",
+                ),
+            ],
+            ("WriteOptions", Lang::Go) => &[
+                (
+                    " Creating a writer does not access storage, so\ndepending on the service, a check against the stored file fails while\nwriting or when closing the writer. Combining `if_not_changed` with a\nconflicting `if_match` or `if_version_match` fails before the writer\nexists, without accessing storage.",
+                    " `Operator.Writer` does not access storage, so depending on the service, a check against the stored file fails `Writer.Write` or `Writer.Close` on the returned `Writer`.",
+                ),
+                (
+                    "A later stat returns this metadata when the service exposes user metadata.\n[`crate::Reader::metadata`] may omit it, for example on `fs`.",
+                    "When the service exposes user metadata, `Metadata.UserMetadata` on the result of a later `Operator.Stat` returns it.",
+                ),
+                (
+                    "[`crate::Operator::write_with`] and [`crate::Operator::write_options`]\nwithout `chunk` pass the whole buffer to the service writer as one\nwrite. A service that splits the buffer internally, such as `fs` with\n`direct_io` on Linux, can write the parts concurrently.",
+                    "`Operator.Write` without `chunk` passes the whole buffer to the service writer as one write. A service that splits the buffer internally, such as `fs` with `direct_io` on Linux, can write the parts concurrently.",
+                ),
+            ],
             _ => &[],
         };
         let mut text = core_doc
@@ -1630,11 +1848,12 @@ mod tests {
                 }
             });
         let prefix = spec.core.strip_suffix("Options").unwrap();
-        let text = Regex::new(r"`(\w+)`")
+        let text = Regex::new(&format!(r"`(?:{}::)?(\w+)`", spec.core))
             .unwrap()
             .replace_all(&text, |c: &Captures| {
                 let released = spec.fields.iter().any(|&(name, _, _)| name == &c[1]);
                 match lang {
+                    Lang::C if released => format!("`{}`", &c[1]),
                     Lang::Go if released => {
                         format!("`{prefix}With{}`", heck::AsUpperCamelCase(&c[1]))
                     }
@@ -1918,6 +2137,8 @@ mod tests {
         );
     }
 
+    /// The core options parser keeps the indent of a nested item but not of
+    /// a wrapped line, so the binding indents the wrapped line under its item.
     #[test]
     fn test_binding_doc_indents_list_items() {
         let lines = [
@@ -1925,6 +2146,10 @@ mod tests {
             "- Traversal: `recursive`.",
             "- Fails with",
             "[`crate::ErrorKind::Conflict`].",
+            "  - Nested under it,",
+            "wrapped.",
+            "    * Nested deeper.",
+            "- Last.",
             "",
             "A paragraph stays.",
         ]
@@ -1937,10 +2162,16 @@ mod tests {
                 "- Traversal: `recursive`.",
                 "- Fails with",
                 "  `OPENDAL_CONFLICT`.",
+                "  - Nested under it,",
+                "    wrapped.",
+                "    * Nested deeper.",
+                "- Last.",
                 "",
                 "A paragraph stays.",
             ]
         );
+        // Go doc lists cannot nest, so gofmt makes each item an item of the
+        // list.
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::Go),
             [
@@ -1948,8 +2179,22 @@ mod tests {
                 "  - Traversal: `DeleteWithRecursive`.",
                 "  - Fails with",
                 "    an `*Error` whose `Code()` is `CodeConflict`.",
+                "  - Nested under it,",
+                "    wrapped.",
+                "  - Nested deeper.",
+                "  - Last.",
                 "",
                 "A paragraph stays.",
+            ]
+        );
+
+        // C wraps a wide nested item and keeps it nested.
+        let wide = format!("  - {}", "word ".repeat(20).trim_end());
+        assert_eq!(
+            binding_doc(&[wide], spec, &names(), Lang::C),
+            [
+                format!("  - {}", "word ".repeat(15).trim_end()),
+                format!("    {}", "word ".repeat(5).trim_end()),
             ]
         );
     }
@@ -2051,6 +2296,10 @@ mod tests {
             "/// `opendal_operator_reader_with()` checks the options and capabilities without\n",
             "    /// `opendal_operator_reader_with()` with a positive `chunk` first stats the file\n",
             "/// `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's\n",
+            "///   `opendal_operator_writer_with()` does not access storage, so depending on the\n",
+            "    /// When the service exposes user metadata, `opendal_metadata_get_user_metadata()`\n",
+            "    /// `opendal_operator_write_with()` without `chunk` passes the whole buffer to the\n",
+            "    /// `if_not_exists` when you only need to guard against\n",
         ] {
             assert!(c.contains(expected), "C docs must contain {expected:?}");
         }
@@ -2066,6 +2315,10 @@ mod tests {
             "// condition. Without a positive `ReaderWithChunk`, or with `ReaderWithContentLengthHint` set,\n",
             "// `Operator.Reader` with a positive `ReaderWithChunk` first stats the file to learn its\n",
             "// `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the\n",
+            "//     `Operator.Writer` does not access storage, so depending on the service, a\n",
+            "// When the service exposes user metadata, `Metadata.UserMetadata` on the\n",
+            "// `Operator.Write` without `WriteWithChunk` passes the whole buffer to the service\n",
+            "// `WriteWithIfNotExists` when you only need to guard against\n",
         ] {
             assert!(go.contains(expected), "Go docs must contain {expected:?}");
         }
@@ -2123,6 +2376,10 @@ mod tests {
             std::fs::read_to_string(workspace.join("bindings/go/capability.go")).unwrap();
         let error_go = std::fs::read_to_string(workspace.join("bindings/go/error.go")).unwrap();
         let reader_go = std::fs::read_to_string(workspace.join("bindings/go/reader.go")).unwrap();
+        let writer_go = std::fs::read_to_string(workspace.join("bindings/go/writer.go")).unwrap();
+        let stat_go = std::fs::read_to_string(workspace.join("bindings/go/stat.go")).unwrap();
+        let metadata_go =
+            std::fs::read_to_string(workspace.join("bindings/go/metadata.go")).unwrap();
         for code in doc_code_spans(&go, "//") {
             assert!(!code.contains("::"), "{code}");
             assert!(!released.contains(&code), "{code} must use its Go name");
@@ -2156,12 +2413,36 @@ mod tests {
                     reader_go.contains("\nfunc (r *Reader) Seek(offset int64, whence int) "),
                     "{code}"
                 );
+            } else if let Some((go_source, decl)) = match code {
+                "Operator.Write" => Some((
+                    &writer_go,
+                    "func (op *Operator) Write(ctx context.Context, ",
+                )),
+                "Operator.Writer" => Some((
+                    &writer_go,
+                    "func (op *Operator) Writer(ctx context.Context, ",
+                )),
+                "Writer" => Some((&writer_go, "type Writer struct {")),
+                "Writer.Write" => Some((&writer_go, "func (w *Writer) Write(p []byte) ")),
+                "Writer.Close" => {
+                    Some((&writer_go, "func (w *Writer) Close(ctx context.Context) "))
+                }
+                "Operator.Stat" => {
+                    Some((&stat_go, "func (op *Operator) Stat(ctx context.Context, "))
+                }
+                "Metadata.UserMetadata" => {
+                    Some((&metadata_go, "func (m *Metadata) UserMetadata() "))
+                }
+                _ => None,
+            } {
+                assert!(go_source.contains(&format!("\n{decl}")), "{code}");
             } else if [
                 "ListWith",
                 "StatWith",
                 "DeleteWith",
                 "ReadWith",
                 "ReaderWith",
+                "WriteWith",
             ]
             .iter()
             .any(|prefix| code.starts_with(prefix))
@@ -2392,6 +2673,93 @@ mod tests {
             );
         }
 
+        // Write strings are borrowed as read strings are, and so are the user
+        // metadata pairs, which have their own NULL and duplicate rules.
+        let write = format!("\n{}", c_struct(&c, "opendal_write_options"));
+        for name in [
+            "cache_control",
+            "content_type",
+            "content_disposition",
+            "content_encoding",
+            "if_match",
+            "if_none_match",
+        ] {
+            let member = doc(&write, "    ///", &format!("    pub {name}: "));
+            assert!(
+                member.contains(&format!(
+                    "`opendal_write_options_set_{name}()` stores this pointer without copying"
+                )) && member.contains("`opendal_write_options_free()` does not free it"),
+                "{member}"
+            );
+            let option = doc(
+                &go,
+                "//",
+                &format!("func WriteWith{}(", super::super::to_pascal(name)),
+            );
+            assert!(
+                option.ends_with("An empty string leaves it unset."),
+                "{option}"
+            );
+        }
+        let rules = "A pair whose `key` or `value` is NULL is skipped, and a later pair \
+                     replaces an earlier pair with the same key.";
+        let words = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let member = words(doc(&write, "    ///", "    pub user_metadata: "));
+        assert!(
+            member.ends_with(&format!(
+                "NULL or a `user_metadata_len` of `0` means unset. \
+                 `opendal_write_options_set_user_metadata()` stores this pointer without \
+                 copying the pairs or their strings, and `opendal_write_options_free()` does \
+                 not free them, so they must stay valid until the operation that uses these \
+                 options returns. {rules}"
+            )),
+            "{member}"
+        );
+        assert_eq!(
+            doc(&write, "    ///", "    pub user_metadata_len: "),
+            "The number of pairs at `user_metadata`."
+        );
+        let setter = words(doc(
+            &c,
+            "    ///",
+            "    pub unsafe extern \"C\" fn opendal_write_options_set_user_metadata(",
+        ));
+        assert!(
+            setter.ends_with(&format!(
+                "The setter stores `pairs` without copying the pairs or their strings, so \
+                 they must stay valid until the operation that uses `opts` returns. {rules} \
+                 @param opts The opendal_write_options to modify. \
+                 @param pairs The pairs to borrow; NULL unsets it. \
+                 @param len The number of pairs at `pairs`; `0` unsets it."
+            )),
+            "{setter}"
+        );
+        let option = doc(&go, "//", "func WriteWithUserMetadata(");
+        assert!(
+            option.ends_with("An empty map leaves it unset."),
+            "{option}"
+        );
+        let member = doc(&write, "    ///", "    pub chunk: ");
+        assert!(
+            member.ends_with("Read only when `has_chunk` is true."),
+            "{member}"
+        );
+        let member = doc(&write, "    ///", "    pub concurrent: ");
+        assert!(member.ends_with("`0` is the default."), "{member}");
+        for (option, skips_zero) in [
+            ("WriteWithAppend", false),
+            ("WriteWithIfNotExists", false),
+            ("WriteWithConcurrent", true),
+            ("WriteWithChunk", true),
+        ] {
+            let option = doc(&go, "//", &format!("func {option}("));
+            assert_eq!(
+                option.ends_with("A value of 0 leaves it unset."),
+                skips_zero,
+                "{option}"
+            );
+        }
+
         let setter = doc(
             &c,
             "    ///",
@@ -2449,6 +2817,25 @@ mod tests {
             err,
             "core ReaderOptions docs no longer contain ``if_modified_since`; otherwise the read \
              returns`; review its C and Go rewrite"
+        );
+
+        let mut parsed = core_options();
+        let write = parsed
+            .iter_mut()
+            .find(|o| o.name == "WriteOptions")
+            .unwrap();
+        let metadata = write
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "user_metadata")
+            .unwrap();
+        for line in &mut metadata.doc {
+            *line = line.replace("A later stat returns", "A later stat can return");
+        }
+        let err = build(&parsed, &names()).err().unwrap().to_string();
+        assert!(
+            err.starts_with("core WriteOptions docs no longer contain `A later stat returns"),
+            "{err}"
         );
     }
 
@@ -2646,6 +3033,9 @@ mod tests {
         assert!(rendered.contains(
             "pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::ReaderOptions> {"
         ));
+        assert!(
+            rendered.contains("pub(crate) unsafe fn to_core(&self) -> options::WriteOptions {")
+        );
         // rustfmt output of main's hand-written conversion, which keeps
         // `chunk`, `gap`, and `content_length_hint` unset unless their
         // `has_*` member is true.
@@ -2656,6 +3046,7 @@ mod tests {
             "            chunk: self.has_chunk.then_some(self.chunk),\n",
             "            gap: self.has_gap.then_some(self.gap),\n",
             "            prefetch: self.prefetch,\n",
+            "            user_metadata: unsafe { self.user_metadata_map() },\n",
         ] {
             assert!(rendered.contains(expected), "{expected}");
         }
@@ -2689,6 +3080,22 @@ mod tests {
             defaulted_fields(&rendered, "ReaderOptions"),
             ["if_version_match", "if_version_not_match", "checksum"]
         );
+        assert_eq!(
+            defaulted_fields(&rendered, "WriteOptions"),
+            [
+                "content_language",
+                "expires",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_changed"
+            ]
+        );
+        // The core options parser skips write `checksum`, which keeps its
+        // default through the struct update, and only there.
+        assert_eq!(rendered.matches("..Default::default()").count(), 1);
+        assert!(rendered.contains(
+            "            chunk: self.has_chunk.then_some(self.chunk),\n            ..Default::default()\n        }\n"
+        ));
     }
 
     #[test]
@@ -2701,6 +3108,8 @@ mod tests {
             ("ReadOptions", "content_length_hint"),
             ("ReaderOptions", "if_none_match"),
             ("ReaderOptions", "prefetch"),
+            ("WriteOptions", "if_not_exists"),
+            ("WriteOptions", "user_metadata"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();
@@ -2822,6 +3231,36 @@ mod tests {
                 "prefetch",
                 OptionKind::OptionUsize,
                 "`prefetch` has kind OptionUsize",
+            ),
+            (
+                "WriteOptions",
+                "append",
+                OptionKind::OptionString,
+                "`append` has kind OptionString",
+            ),
+            (
+                "WriteOptions",
+                "content_encoding",
+                OptionKind::OptionStringMap,
+                "`content_encoding` has kind OptionStringMap",
+            ),
+            (
+                "WriteOptions",
+                "concurrent",
+                OptionKind::OptionUsize,
+                "`concurrent` has kind OptionUsize",
+            ),
+            (
+                "WriteOptions",
+                "chunk",
+                OptionKind::OptionU64,
+                "`chunk` has kind OptionU64",
+            ),
+            (
+                "WriteOptions",
+                "user_metadata",
+                OptionKind::OptionString,
+                "`user_metadata` has kind OptionString",
             ),
         ] {
             let mut parsed = core_options();

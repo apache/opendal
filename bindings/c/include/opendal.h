@@ -349,46 +349,252 @@ typedef struct opendal_write_user_metadata_pair {
 } opendal_write_user_metadata_pair;
 
 /**
- * \brief The options for write operations.
+ * \brief Options for write operations.
  *
- * Use `opendal_write_options_new()` to construct and
- * `opendal_write_options_free()` to free.
+ * Each condition checks the file currently stored at the write path, and
+ * the service evaluates it atomically with the write's visible commit:
+ *
+ * - A false condition fails the write with
+ *   `OPENDAL_CONDITION_NOT_MATCH` and leaves the previously
+ *   visible file unchanged.
+ *   `opendal_operator_writer_with()` does not access storage, so depending on the
+ *   service, a check against the stored file fails `opendal_writer_write()` or
+ *   `opendal_writer_close()` on the returned writer.
+ * - A condition the service does not advertise through its capability fails
+ *   the write with `OPENDAL_UNSUPPORTED`; OpenDAL never
+ *   silently drops a condition. A service that cannot preserve a
+ *   combination of conditions also returns `OPENDAL_UNSUPPORTED`.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ *   `OPENDAL_CONFLICT`.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
+ * Use `opendal_write_options_new()` to construct and `opendal_write_options_free()` to free.
+ *
+ * @see opendal_operator_write_with
+ * @see opendal_write_options_new
+ * @see opendal_write_options_free
+ * @see opendal_write_options_set_append
+ * @see opendal_write_options_set_cache_control
+ * @see opendal_write_options_set_content_type
+ * @see opendal_write_options_set_content_disposition
+ * @see opendal_write_options_set_content_encoding
+ * @see opendal_write_options_set_if_match
+ * @see opendal_write_options_set_if_none_match
+ * @see opendal_write_options_set_if_not_exists
+ * @see opendal_write_options_set_concurrent
+ * @see opendal_write_options_set_chunk
+ * @see opendal_write_options_set_user_metadata
  */
 typedef struct opendal_write_options {
   /**
-   * Append data to the existing file.
+   * Sets append mode for this operation.
+   *
+   * ### Capability
+   *
+   * Check `opendal_capability.write_can_append` before using this option.
+   *
+   * ### Behavior
+   *
+   * - By default, write operations overwrite existing files
+   * - When append is set to true:
+   *   - New data will be appended to the end of existing file
+   *   - If file doesn't exist, it will be created
+   * - If not supported, will return an error
+   *
+   * This operation allows adding data to existing files instead of overwriting them.
    */
   bool append;
   /**
-   * Cache-Control header value.
+   * Sets Cache-Control header for this write operation.
+   *
+   * ### Capability
+   *
+   * Check `opendal_capability.write_with_cache_control` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Cache-Control as system metadata on the target file
+   * - The value should follow HTTP Cache-Control header format
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows controlling caching behavior for the written content.
+   *
+   * ### Use Cases
+   *
+   * - Setting browser cache duration
+   * - Configuring CDN behavior
+   * - Optimizing content delivery
+   * - Managing cache invalidation
+   *
+   * ### References
+   *
+   * - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
+   * - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
+   *
+   * NULL means unset. `opendal_write_options_set_cache_control()` stores this
+   * pointer without copying the string, and `opendal_write_options_free()` does not
+   * free it, so the string must stay valid until the operation that uses these
+   * options returns.
    */
   const char *cache_control;
   /**
-   * Content-Type header value.
+   * Sets `Content-Type` header for this write operation.
+   *
+   * ## Capability
+   *
+   * Check `opendal_capability.write_with_content_type` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Type as system metadata on the target file
+   * - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows specifying the media type of the content being written.
+   *
+   * NULL means unset. `opendal_write_options_set_content_type()` stores this pointer
+   * without copying the string, and `opendal_write_options_free()` does not free it,
+   * so the string must stay valid until the operation that uses these options
+   * returns.
    */
   const char *content_type;
   /**
-   * Content-Disposition header value.
+   * Sets Content-Disposition header for this write request.
+   *
+   * ### Capability
+   *
+   * Check `opendal_capability.write_with_content_disposition` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Disposition as system metadata on the target file
+   * - The value should follow HTTP Content-Disposition header format
+   * - Common values include:
+   *   - `inline` - Content displayed within browser
+   *   - `attachment` - Content downloaded as file
+   *   - `attachment; filename="example.jpg"` - Downloaded with specified filename
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows controlling how the content should be displayed or downloaded.
+   *
+   * NULL means unset. `opendal_write_options_set_content_disposition()` stores this
+   * pointer without copying the string, and `opendal_write_options_free()` does not
+   * free it, so the string must stay valid until the operation that uses these
+   * options returns.
    */
   const char *content_disposition;
   /**
-   * Content-Encoding header value.
+   * Sets Content-Encoding header for this write request.
+   *
+   * ### Capability
+   *
+   * Check `opendal_capability.write_with_content_encoding` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Encoding as system metadata on the target file
+   * - The value should follow HTTP Content-Encoding header format
+   * - Common values include:
+   *   - `gzip` - Content encoded using gzip compression
+   *   - `deflate` - Content encoded using deflate compression
+   *   - `br` - Content encoded using Brotli compression
+   *   - `identity` - No encoding applied (default value)
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows specifying the encoding applied to the content being written.
+   *
+   * NULL means unset. `opendal_write_options_set_content_encoding()` stores this
+   * pointer without copying the string, and `opendal_write_options_free()` does not
+   * free it, so the string must stay valid until the operation that uses these
+   * options returns.
    */
   const char *content_encoding;
   /**
-   * If-Match header value.
+   * Write only when the file at the write path has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag, or a missing file, fails the
+   * write with `OPENDAL_CONDITION_NOT_MATCH`. Only concrete
+   * ETag values are portable; a wildcard such as `"*"` has no portable
+   * meaning here.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise `opendal_capability.write_with_if_match`.
+   *
+   * NULL means unset. `opendal_write_options_set_if_match()` stores this pointer
+   * without copying the string, and `opendal_write_options_free()` does not free it,
+   * so the string must stay valid until the operation that uses these options
+   * returns.
    */
   const char *if_match;
   /**
-   * If-None-Match header value.
+   * Write only when the file at the write path does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file has
+   * a different ETag or does not exist; the write then replaces or
+   * creates the file. A file whose ETag equals this value fails the write
+   * with `OPENDAL_CONDITION_NOT_MATCH`. Only concrete ETag
+   * values are portable; a wildcard such as `"*"` has no portable meaning
+   * here.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.write_with_if_none_match`. Some services, such
+   * as `s3`, support `if_not_exists` but not `if_none_match`; use
+   * `if_not_exists` when you only need to guard against
+   * an existing file.
+   *
+   * NULL means unset. `opendal_write_options_set_if_none_match()` stores this
+   * pointer without copying the string, and `opendal_write_options_free()` does not
+   * free it, so the string must stay valid until the operation that uses these
+   * options returns.
    */
   const char *if_none_match;
   /**
-   * Only write if target does not exist.
+   * Write only when no file exists at the write path.
+   *
+   * The condition succeeds when the path is empty, so the write creates
+   * the file. An existing file fails the write with
+   * `OPENDAL_CONDITION_NOT_MATCH`.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.write_with_if_not_exists`.
    */
   bool if_not_exists;
   /**
-   * Concurrent write operations. `0` means sequential writes
+   * Sets concurrent write operations for this writer.
+   *
+   * ## Behavior
+   *
+   * - By default, OpenDAL writes files sequentially
+   * - When concurrent is set:
+   *   - Multiple write operations can execute in parallel
+   *   - Write operations return immediately without waiting if tasks space are available
+   *   - Close operation ensures all writes complete in order
+   *   - Memory usage increases with concurrency level
+   * - If not supported, falls back to sequential writes
+   *
+   * `opendal_operator_write_with()` without `chunk` passes the whole buffer to the
+   * service writer as one write. A service that splits the buffer internally, such
+   * as `fs` with `direct_io` on Linux, can write the parts concurrently.
+   *
+   * This feature significantly improves performance when:
+   * - Writing large files
+   * - Network latency is high
+   * - Storage service supports concurrent uploads like multipart uploads
+   *
+   * ## Performance Impact
+   *
+   * Setting appropriate concurrency can:
+   * - Increase write throughput
+   * - Reduce total write time
+   * - Better utilize available bandwidth
+   * - Trade memory for performance
+   *
+   * `0` is the default.
    */
   uintptr_t concurrent;
   /**
@@ -396,15 +602,78 @@ typedef struct opendal_write_options {
    */
   bool has_chunk;
   /**
-   * Chunk size for buffered writes.
+   * Sets chunk size for buffered writes.
+   *
+   * ### Capability
+   *
+   * Check `opendal_capability.write_multi_min_size` and
+   * `opendal_capability.write_multi_max_size` for size limits.
+   *
+   * ### Behavior
+   *
+   * - By default, OpenDAL buffers data until it reaches the service's
+   *   `opendal_capability.write_multi_min_size` and then writes everything
+   *   buffered at once; a service without that minimum receives each write
+   *   as it arrives
+   * - `0` has the same behavior as leaving it unset
+   * - When chunk size is set:
+   *   - Data will be buffered until reaching chunk size
+   *   - Each chunk reaches the service writer as one write; a service may
+   *     add requests, such as the ones that start and complete an S3
+   *     multipart upload
+   *   - Last chunk may be smaller than chunk size
+   * - Important considerations:
+   *   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+   *     size below `opendal_capability.write_multi_min_size` to that minimum
+   *     and lowers one above `opendal_capability.write_multi_max_size` to
+   *     that maximum
+   *   - Smaller chunks increase API calls and costs
+   *   - Larger chunks increase memory usage, but improve performance and reduce costs
+   *
+   * ### Performance Impact
+   *
+   * Setting appropriate chunk size can:
+   * - Reduce number of API calls
+   * - Improve overall throughput
+   * - Lower operation costs
+   * - Better utilize network bandwidth
+   *
+   * Read only when `has_chunk` is true.
    */
   uintptr_t chunk;
   /**
-   * User metadata pairs.
+   * Sets user metadata for this write request.
+   *
+   * ### Capability
+   *
+   * Check `opendal_capability.write_with_user_metadata` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, the user metadata will be attached to the object during write
+   * - Accepts key-value pairs where both key and value are strings
+   * - Some services, such as `s3`, return keys in lowercase
+   * - Services may have limitations for user metadata, for example:
+   *   - Key length is typically limited (e.g., 1024 bytes)
+   *   - Value length is typically limited (e.g., 4096 bytes)
+   *   - Total metadata size might be limited
+   *   - Some characters might be forbidden in keys
+   * - If not supported, the metadata will be ignored
+   *
+   * User metadata provides a way to attach custom metadata to objects during write operations.
+   * When the service exposes user metadata, `opendal_metadata_get_user_metadata()`
+   * on the result of a later `opendal_operator_stat()` returns it.
+   *
+   * NULL or a `user_metadata_len` of `0` means unset.
+   * `opendal_write_options_set_user_metadata()` stores this pointer without copying
+   * the pairs or their strings, and `opendal_write_options_free()` does not free
+   * them, so they must stay valid until the operation that uses these options
+   * returns. A pair whose `key` or `value` is NULL is skipped, and a later pair
+   * replaces an earlier pair with the same key.
    */
   const struct opendal_write_user_metadata_pair *user_metadata;
   /**
-   * User metadata pairs length.
+   * The number of pairs at `user_metadata`.
    */
   uintptr_t user_metadata_len;
 } opendal_write_options;
@@ -4275,76 +4544,358 @@ void opendal_reader_options_free(struct opendal_reader_options *opts);
 
 /**
  * \brief Construct a heap-allocated opendal_write_options with default values.
+ *
+ * @return A new opendal_write_options with all options set to their defaults.
+ *
+ * @see opendal_write_options_free
  */
 struct opendal_write_options *opendal_write_options_new(void);
 
 /**
- * \brief Free the heap memory used by opendal_write_options.
- */
-void opendal_write_options_free(struct opendal_write_options *opts);
-
-/**
- * \brief Set append mode.
+ * \brief Set `append`.
+ *
+ * Sets append mode for this operation.
+ *
+ * ### Capability
+ *
+ * Check `opendal_capability.write_can_append` before using this option.
+ *
+ * ### Behavior
+ *
+ * - By default, write operations overwrite existing files
+ * - When append is set to true:
+ *   - New data will be appended to the end of existing file
+ *   - If file doesn't exist, it will be created
+ * - If not supported, will return an error
+ *
+ * This operation allows adding data to existing files instead of overwriting them.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param append The value to set.
  */
 void opendal_write_options_set_append(struct opendal_write_options *opts, bool append);
 
 /**
- * \brief Set Cache-Control.
+ * \brief Set `cache_control`.
+ *
+ * Sets Cache-Control header for this write operation.
+ *
+ * ### Capability
+ *
+ * Check `opendal_capability.write_with_cache_control` before using this feature.
+ *
+ * ### Behavior
+ *
+ * - If supported, sets Cache-Control as system metadata on the target file
+ * - The value should follow HTTP Cache-Control header format
+ * - If not supported, the value will be ignored
+ *
+ * This operation allows controlling caching behavior for the written content.
+ *
+ * ### Use Cases
+ *
+ * - Setting browser cache duration
+ * - Configuring CDN behavior
+ * - Optimizing content delivery
+ * - Managing cache invalidation
+ *
+ * ### References
+ *
+ * - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
+ * - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
+ *
+ * The setter stores `cache_control` without copying it, so the string must stay
+ * valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param cache_control The string to borrow; NULL unsets it.
  */
 void opendal_write_options_set_cache_control(struct opendal_write_options *opts,
                                              const char *cache_control);
 
 /**
- * \brief Set Content-Type.
+ * \brief Set `content_type`.
+ *
+ * Sets `Content-Type` header for this write operation.
+ *
+ * ## Capability
+ *
+ * Check `opendal_capability.write_with_content_type` before using this feature.
+ *
+ * ### Behavior
+ *
+ * - If supported, sets Content-Type as system metadata on the target file
+ * - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
+ * - If not supported, the value will be ignored
+ *
+ * This operation allows specifying the media type of the content being written.
+ *
+ * The setter stores `content_type` without copying it, so the string must stay
+ * valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param content_type The string to borrow; NULL unsets it.
  */
 void opendal_write_options_set_content_type(struct opendal_write_options *opts,
                                             const char *content_type);
 
 /**
- * \brief Set Content-Disposition.
+ * \brief Set `content_disposition`.
+ *
+ * Sets Content-Disposition header for this write request.
+ *
+ * ### Capability
+ *
+ * Check `opendal_capability.write_with_content_disposition` before using this feature.
+ *
+ * ### Behavior
+ *
+ * - If supported, sets Content-Disposition as system metadata on the target file
+ * - The value should follow HTTP Content-Disposition header format
+ * - Common values include:
+ *   - `inline` - Content displayed within browser
+ *   - `attachment` - Content downloaded as file
+ *   - `attachment; filename="example.jpg"` - Downloaded with specified filename
+ * - If not supported, the value will be ignored
+ *
+ * This operation allows controlling how the content should be displayed or downloaded.
+ *
+ * The setter stores `content_disposition` without copying it, so the string must
+ * stay valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param content_disposition The string to borrow; NULL unsets it.
  */
 void opendal_write_options_set_content_disposition(struct opendal_write_options *opts,
                                                    const char *content_disposition);
 
 /**
- * \brief Set Content-Encoding.
+ * \brief Set `content_encoding`.
+ *
+ * Sets Content-Encoding header for this write request.
+ *
+ * ### Capability
+ *
+ * Check `opendal_capability.write_with_content_encoding` before using this feature.
+ *
+ * ### Behavior
+ *
+ * - If supported, sets Content-Encoding as system metadata on the target file
+ * - The value should follow HTTP Content-Encoding header format
+ * - Common values include:
+ *   - `gzip` - Content encoded using gzip compression
+ *   - `deflate` - Content encoded using deflate compression
+ *   - `br` - Content encoded using Brotli compression
+ *   - `identity` - No encoding applied (default value)
+ * - If not supported, the value will be ignored
+ *
+ * This operation allows specifying the encoding applied to the content being written.
+ *
+ * The setter stores `content_encoding` without copying it, so the string must stay
+ * valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param content_encoding The string to borrow; NULL unsets it.
  */
 void opendal_write_options_set_content_encoding(struct opendal_write_options *opts,
                                                 const char *content_encoding);
 
 /**
- * \brief Set If-Match.
+ * \brief Set `if_match`.
+ *
+ * Write only when the file at the write path has this exact ETag.
+ *
+ * The condition succeeds when the file exists and its ETag equals this
+ * value. A file with a different ETag, or a missing file, fails the
+ * write with `OPENDAL_CONDITION_NOT_MATCH`. Only concrete
+ * ETag values are portable; a wildcard such as `"*"` has no portable
+ * meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise `opendal_capability.write_with_if_match`.
+ *
+ * The setter stores `if_match` without copying it, so the string must stay valid
+ * until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param if_match The string to borrow; NULL unsets it.
  */
 void opendal_write_options_set_if_match(struct opendal_write_options *opts, const char *if_match);
 
 /**
- * \brief Set If-None-Match.
+ * \brief Set `if_none_match`.
+ *
+ * Write only when the file at the write path does not have this ETag.
+ *
+ * With a concrete ETag value, the condition succeeds when the file has
+ * a different ETag or does not exist; the write then replaces or
+ * creates the file. A file whose ETag equals this value fails the write
+ * with `OPENDAL_CONDITION_NOT_MATCH`. Only concrete ETag
+ * values are portable; a wildcard such as `"*"` has no portable meaning
+ * here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.write_with_if_none_match`. Some services, such
+ * as `s3`, support `if_not_exists` but not `if_none_match`; use
+ * `if_not_exists` when you only need to guard against
+ * an existing file.
+ *
+ * The setter stores `if_none_match` without copying it, so the string must stay
+ * valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param if_none_match The string to borrow; NULL unsets it.
  */
 void opendal_write_options_set_if_none_match(struct opendal_write_options *opts,
                                              const char *if_none_match);
 
 /**
- * \brief Set if_not_exists.
+ * \brief Set `if_not_exists`.
+ *
+ * Write only when no file exists at the write path.
+ *
+ * The condition succeeds when the path is empty, so the write creates
+ * the file. An existing file fails the write with
+ * `OPENDAL_CONDITION_NOT_MATCH`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.write_with_if_not_exists`.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param if_not_exists The value to set.
  */
 void opendal_write_options_set_if_not_exists(struct opendal_write_options *opts,
                                              bool if_not_exists);
 
 /**
- * \brief Set concurrent.
+ * \brief Set `concurrent`.
+ *
+ * Sets concurrent write operations for this writer.
+ *
+ * ## Behavior
+ *
+ * - By default, OpenDAL writes files sequentially
+ * - When concurrent is set:
+ *   - Multiple write operations can execute in parallel
+ *   - Write operations return immediately without waiting if tasks space are available
+ *   - Close operation ensures all writes complete in order
+ *   - Memory usage increases with concurrency level
+ * - If not supported, falls back to sequential writes
+ *
+ * `opendal_operator_write_with()` without `chunk` passes the whole buffer to the
+ * service writer as one write. A service that splits the buffer internally, such
+ * as `fs` with `direct_io` on Linux, can write the parts concurrently.
+ *
+ * This feature significantly improves performance when:
+ * - Writing large files
+ * - Network latency is high
+ * - Storage service supports concurrent uploads like multipart uploads
+ *
+ * ## Performance Impact
+ *
+ * Setting appropriate concurrency can:
+ * - Increase write throughput
+ * - Reduce total write time
+ * - Better utilize available bandwidth
+ * - Trade memory for performance
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param concurrent The value to set; `0` is the default.
  */
 void opendal_write_options_set_concurrent(struct opendal_write_options *opts, uintptr_t concurrent);
 
 /**
- * \brief Set chunk.
+ * \brief Set `chunk`.
+ *
+ * Sets chunk size for buffered writes.
+ *
+ * ### Capability
+ *
+ * Check `opendal_capability.write_multi_min_size` and
+ * `opendal_capability.write_multi_max_size` for size limits.
+ *
+ * ### Behavior
+ *
+ * - By default, OpenDAL buffers data until it reaches the service's
+ *   `opendal_capability.write_multi_min_size` and then writes everything
+ *   buffered at once; a service without that minimum receives each write
+ *   as it arrives
+ * - `0` has the same behavior as leaving it unset
+ * - When chunk size is set:
+ *   - Data will be buffered until reaching chunk size
+ *   - Each chunk reaches the service writer as one write; a service may
+ *     add requests, such as the ones that start and complete an S3
+ *     multipart upload
+ *   - Last chunk may be smaller than chunk size
+ * - Important considerations:
+ *   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+ *     size below `opendal_capability.write_multi_min_size` to that minimum
+ *     and lowers one above `opendal_capability.write_multi_max_size` to
+ *     that maximum
+ *   - Smaller chunks increase API calls and costs
+ *   - Larger chunks increase memory usage, but improve performance and reduce costs
+ *
+ * ### Performance Impact
+ *
+ * Setting appropriate chunk size can:
+ * - Reduce number of API calls
+ * - Improve overall throughput
+ * - Lower operation costs
+ * - Better utilize network bandwidth
+ *
+ * The setter also sets `has_chunk`.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param chunk The value to set.
  */
 void opendal_write_options_set_chunk(struct opendal_write_options *opts, uintptr_t chunk);
 
 /**
- * \brief Set user metadata.
+ * \brief Set `user_metadata`.
+ *
+ * Sets user metadata for this write request.
+ *
+ * ### Capability
+ *
+ * Check `opendal_capability.write_with_user_metadata` before using this feature.
+ *
+ * ### Behavior
+ *
+ * - If supported, the user metadata will be attached to the object during write
+ * - Accepts key-value pairs where both key and value are strings
+ * - Some services, such as `s3`, return keys in lowercase
+ * - Services may have limitations for user metadata, for example:
+ *   - Key length is typically limited (e.g., 1024 bytes)
+ *   - Value length is typically limited (e.g., 4096 bytes)
+ *   - Total metadata size might be limited
+ *   - Some characters might be forbidden in keys
+ * - If not supported, the metadata will be ignored
+ *
+ * User metadata provides a way to attach custom metadata to objects during write operations.
+ * When the service exposes user metadata, `opendal_metadata_get_user_metadata()`
+ * on the result of a later `opendal_operator_stat()` returns it.
+ *
+ * The setter stores `pairs` without copying the pairs or their strings, so they
+ * must stay valid until the operation that uses `opts` returns. A pair whose `key`
+ * or `value` is NULL is skipped, and a later pair replaces an earlier pair with
+ * the same key.
+ *
+ * @param opts The opendal_write_options to modify.
+ * @param pairs The pairs to borrow; NULL unsets it.
+ * @param len The number of pairs at `pairs`; `0` unsets it.
  */
 void opendal_write_options_set_user_metadata(struct opendal_write_options *opts,
                                              const struct opendal_write_user_metadata_pair *pairs,
                                              uintptr_t len);
+
+/**
+ * \brief Free the heap memory used by opendal_write_options.
+ *
+ * @param opts The opendal_write_options to free.
+ */
+void opendal_write_options_free(struct opendal_write_options *opts);
 
 /**
  * \brief Construct a heap-allocated opendal_copy_options with default values.

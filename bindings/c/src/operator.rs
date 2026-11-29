@@ -447,7 +447,11 @@ pub unsafe extern "C" fn opendal_operator_write_with_cancel(
     let opts = if opts.is_null() {
         core::options::WriteOptions::default()
     } else {
-        (&*opts).into()
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string and the user metadata pairs in it readable
+        // until this call returns, as the `opendal_write_options_set_*`
+        // setters document.
+        (*opts).to_core()
     };
     let bytes = match bytes.to_buffer() {
         Ok(bytes) => bytes,
@@ -820,7 +824,11 @@ pub unsafe extern "C" fn opendal_operator_writer_with_cancel(
     let opts = if opts.is_null() {
         core::options::WriteOptions::default()
     } else {
-        (&*opts).into()
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string and the user metadata pairs in it readable
+        // until this call returns, as the `opendal_write_options_set_*`
+        // setters document.
+        (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
     match block_on_cancellable(

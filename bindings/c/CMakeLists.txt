@@ -104,6 +104,7 @@ set(GTEST_SRCS
     tests/reader.cpp
     tests/reader_options.cpp
     tests/stat.cpp
+    tests/write_options.cpp
 )
 add_executable(tests ${GTEST_SRCS})
 target_link_libraries(tests PRIVATE opendal_c_shared gtest_main)

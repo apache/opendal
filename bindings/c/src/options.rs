@@ -1509,6 +1509,539 @@ impl opendal_read_options {
     }
 }
 
+/// \brief Options for reader operations.
+///
+/// Each condition checks the file being read, and every condition must hold
+/// for the reader to produce data. Once the option and capability checks
+/// pass, a read that reaches storage fails with
+/// `OPENDAL_NOT_FOUND` for a missing file, no matter which
+/// conditions are set. An existing file that fails a condition returns
+/// `OPENDAL_CONDITION_NOT_MATCH`, and a condition the service does
+/// not advertise through its capability returns
+/// `OPENDAL_UNSUPPORTED`; OpenDAL never silently drops a
+/// condition. Without a positive `chunk`, or with `content_length_hint` set,
+/// `opendal_operator_reader_with()` checks the options and capabilities without
+/// accessing storage, so a missing file or a failed condition surfaces when
+/// reading from the returned reader. With a positive `chunk` and no
+/// `content_length_hint`, it first stats the file, so either can fail
+/// `opendal_operator_reader_with()` instead.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+///
+/// Use `opendal_reader_options_new()` to construct and `opendal_reader_options_free()` to free.
+///
+/// @see opendal_operator_reader_with
+/// @see opendal_reader_options_new
+/// @see opendal_reader_options_free
+/// @see opendal_reader_options_set_version
+/// @see opendal_reader_options_set_if_match
+/// @see opendal_reader_options_set_if_none_match
+/// @see opendal_reader_options_set_if_modified_since
+/// @see opendal_reader_options_set_if_unmodified_since
+/// @see opendal_reader_options_set_content_length_hint
+/// @see opendal_reader_options_set_concurrent
+/// @see opendal_reader_options_set_chunk
+/// @see opendal_reader_options_set_gap
+/// @see opendal_reader_options_set_prefetch
+#[repr(C)]
+pub struct opendal_reader_options {
+    /// Read the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the reader returns; it is not a
+    /// condition on the file. A version that does not exist returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// Check `opendal_capability.read_with_version` before using this
+    /// option.
+    ///
+    /// NULL means unset. `opendal_reader_options_set_version()` stores this pointer
+    /// without copying the string, and `opendal_reader_options_free()` does not free
+    /// it, so the string must stay valid until the operation that uses these options
+    /// returns.
+    pub version: *const c_char,
+    /// Read only when the file has this exact ETag.
+    ///
+    /// The condition succeeds when the file exists and its ETag equals this
+    /// value. A file with a different ETag returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`. Only concrete ETag values are
+    /// portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise `opendal_capability.read_with_if_match`.
+    ///
+    /// NULL means unset. `opendal_reader_options_set_if_match()` stores this pointer
+    /// without copying the string, and `opendal_reader_options_free()` does not free
+    /// it, so the string must stay valid until the operation that uses these options
+    /// returns.
+    pub if_match: *const c_char,
+    /// Read only when the file does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file
+    /// exists with a different ETag. A file whose ETag equals this value
+    /// returns `OPENDAL_CONDITION_NOT_MATCH`; a missing file
+    /// returns `OPENDAL_NOT_FOUND`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.read_with_if_none_match`.
+    ///
+    /// NULL means unset. `opendal_reader_options_set_if_none_match()` stores this
+    /// pointer without copying the string, and `opendal_reader_options_free()` does not
+    /// free it, so the string must stay valid until the operation that uses these
+    /// options returns.
+    pub if_none_match: *const c_char,
+    /// Whether `if_modified_since` has been set.
+    pub has_if_modified_since: bool,
+    /// Read only when the file was modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was modified after
+    /// this time. A file not modified since this time returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.read_with_if_modified_since`.
+    ///
+    /// Milliseconds since the Unix epoch, read only when `has_if_modified_since` is
+    /// true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+    pub if_modified_since: i64,
+    /// Whether `if_unmodified_since` has been set.
+    pub has_if_unmodified_since: bool,
+    /// Read only when the file was not modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was not modified
+    /// after this time. A file modified after this time returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.read_with_if_unmodified_since`.
+    ///
+    /// Milliseconds since the Unix epoch, read only when `has_if_unmodified_since` is
+    /// true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+    pub if_unmodified_since: i64,
+    /// Whether `content_length_hint` has been set.
+    pub has_content_length_hint: bool,
+    /// Known content length of the object.
+    ///
+    /// This is an execution hint that allows OpenDAL to avoid extra metadata
+    /// requests while planning reads. It must not be used as an object identity
+    /// or consistency condition.
+    ///
+    /// Read only when `has_content_length_hint` is true.
+    pub content_length_hint: u64,
+    /// Set `concurrent` for the operation.
+    ///
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
+    ///
+    /// By setting `concurrent`, opendal will fetch chunks concurrently with
+    /// the given chunk size. Without `chunk`, a reader from
+    /// `opendal_operator_reader_with()` does not read concurrently.
+    pub concurrent: usize,
+    /// Whether `chunk` has been set.
+    pub has_chunk: bool,
+    /// Set `chunk` for the operation.
+    ///
+    /// By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
+    /// chunk based on their own needs.
+    /// `0` has the same behavior as leaving it unset.
+    ///
+    /// `opendal_operator_reader_with()` with a positive `chunk` first stats the file
+    /// to learn its length, unless `content_length_hint` is set.
+    /// That stat carries the reader's version and conditions, so each of them
+    /// also needs its stat capability, such as
+    /// `opendal_capability.stat_with_if_modified_since` for
+    /// `if_modified_since`; otherwise `opendal_operator_reader_with()` returns
+    /// `OPENDAL_UNSUPPORTED`.
+    ///
+    /// Read only when `has_chunk` is true.
+    pub chunk: usize,
+    /// Whether `gap` has been set.
+    pub has_gap: bool,
+    /// The reader reads the whole file as one range, so `gap`, which merges nearby
+    /// ranges, has no effect.
+    ///
+    /// Read only when `has_gap` is true.
+    pub gap: usize,
+    /// Controls the number of prefetched bytes ranges that can be buffered in memory
+    /// during concurrent reading.
+    ///
+    /// When performing concurrent reads with an `opendal_reader`, this option limits how many
+    /// completed-but-not-yet-read chunks can be buffered. Once the number of buffered
+    /// chunks reaches this limit, no new read tasks will be spawned until some of the
+    /// buffered chunks are consumed.
+    ///
+    /// - Default value: 0 (no prefetching, strict back-pressure control)
+    /// - Set to a higher value to allow more aggressive prefetching at the cost of memory
+    ///
+    /// This option helps prevent memory exhaustion when reading large files with high
+    /// concurrency settings.
+    pub prefetch: usize,
+}
+
+impl opendal_reader_options {
+    /// \brief Construct a heap-allocated opendal_reader_options with default values.
+    ///
+    /// @return A new opendal_reader_options with all options set to their defaults.
+    ///
+    /// @see opendal_reader_options_free
+    #[no_mangle]
+    pub extern "C" fn opendal_reader_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `version`.
+    ///
+    /// Read the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the reader returns; it is not a
+    /// condition on the file. A version that does not exist returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// Check `opendal_capability.read_with_version` before using this
+    /// option.
+    ///
+    /// The setter stores `version` without copying it, so the string must stay valid
+    /// until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param version The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_version(
+        opts: *mut opendal_reader_options,
+        version: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).version = version;
+        }
+    }
+
+    /// \brief Set `if_match`.
+    ///
+    /// Read only when the file has this exact ETag.
+    ///
+    /// The condition succeeds when the file exists and its ETag equals this
+    /// value. A file with a different ETag returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`. Only concrete ETag values are
+    /// portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise `opendal_capability.read_with_if_match`.
+    ///
+    /// The setter stores `if_match` without copying it, so the string must stay valid
+    /// until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param if_match The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_if_match(
+        opts: *mut opendal_reader_options,
+        if_match: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).if_match = if_match;
+        }
+    }
+
+    /// \brief Set `if_none_match`.
+    ///
+    /// Read only when the file does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file
+    /// exists with a different ETag. A file whose ETag equals this value
+    /// returns `OPENDAL_CONDITION_NOT_MATCH`; a missing file
+    /// returns `OPENDAL_NOT_FOUND`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.read_with_if_none_match`.
+    ///
+    /// The setter stores `if_none_match` without copying it, so the string must stay
+    /// valid until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param if_none_match The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_if_none_match(
+        opts: *mut opendal_reader_options,
+        if_none_match: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).if_none_match = if_none_match;
+        }
+    }
+
+    /// \brief Set `if_modified_since`.
+    ///
+    /// Read only when the file was modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was modified after
+    /// this time. A file not modified since this time returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.read_with_if_modified_since`.
+    ///
+    /// The setter also sets `has_if_modified_since`. A value out of range fails the
+    /// operation with `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param if_modified_since Milliseconds since the Unix epoch.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_if_modified_since(
+        opts: *mut opendal_reader_options,
+        if_modified_since: i64,
+    ) {
+        if !opts.is_null() {
+            (*opts).has_if_modified_since = true;
+            (*opts).if_modified_since = if_modified_since;
+        }
+    }
+
+    /// \brief Set `if_unmodified_since`.
+    ///
+    /// Read only when the file was not modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was not modified
+    /// after this time. A file modified after this time returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.read_with_if_unmodified_since`.
+    ///
+    /// The setter also sets `has_if_unmodified_since`. A value out of range fails the
+    /// operation with `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param if_unmodified_since Milliseconds since the Unix epoch.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_if_unmodified_since(
+        opts: *mut opendal_reader_options,
+        if_unmodified_since: i64,
+    ) {
+        if !opts.is_null() {
+            (*opts).has_if_unmodified_since = true;
+            (*opts).if_unmodified_since = if_unmodified_since;
+        }
+    }
+
+    /// \brief Set `content_length_hint`.
+    ///
+    /// Known content length of the object.
+    ///
+    /// This is an execution hint that allows OpenDAL to avoid extra metadata
+    /// requests while planning reads. It must not be used as an object identity
+    /// or consistency condition.
+    ///
+    /// The setter also sets `has_content_length_hint`.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param content_length_hint The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_content_length_hint(
+        opts: *mut opendal_reader_options,
+        content_length_hint: u64,
+    ) {
+        if !opts.is_null() {
+            (*opts).has_content_length_hint = true;
+            (*opts).content_length_hint = content_length_hint;
+        }
+    }
+
+    /// \brief Set `concurrent`.
+    ///
+    /// Set `concurrent` for the operation.
+    ///
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
+    ///
+    /// By setting `concurrent`, opendal will fetch chunks concurrently with
+    /// the given chunk size. Without `chunk`, a reader from
+    /// `opendal_operator_reader_with()` does not read concurrently.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param concurrent The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_concurrent(
+        opts: *mut opendal_reader_options,
+        concurrent: usize,
+    ) {
+        if !opts.is_null() {
+            (*opts).concurrent = concurrent;
+        }
+    }
+
+    /// \brief Set `chunk`.
+    ///
+    /// Set `chunk` for the operation.
+    ///
+    /// By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
+    /// chunk based on their own needs.
+    /// `0` has the same behavior as leaving it unset.
+    ///
+    /// `opendal_operator_reader_with()` with a positive `chunk` first stats the file
+    /// to learn its length, unless `content_length_hint` is set.
+    /// That stat carries the reader's version and conditions, so each of them
+    /// also needs its stat capability, such as
+    /// `opendal_capability.stat_with_if_modified_since` for
+    /// `if_modified_since`; otherwise `opendal_operator_reader_with()` returns
+    /// `OPENDAL_UNSUPPORTED`.
+    ///
+    /// The setter also sets `has_chunk`.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param chunk The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_chunk(
+        opts: *mut opendal_reader_options,
+        chunk: usize,
+    ) {
+        if !opts.is_null() {
+            (*opts).has_chunk = true;
+            (*opts).chunk = chunk;
+        }
+    }
+
+    /// \brief Set `gap`.
+    ///
+    /// The reader reads the whole file as one range, so `gap`, which merges nearby
+    /// ranges, has no effect.
+    ///
+    /// The setter also sets `has_gap`.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param gap The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_gap(
+        opts: *mut opendal_reader_options,
+        gap: usize,
+    ) {
+        if !opts.is_null() {
+            (*opts).has_gap = true;
+            (*opts).gap = gap;
+        }
+    }
+
+    /// \brief Set `prefetch`.
+    ///
+    /// Controls the number of prefetched bytes ranges that can be buffered in memory
+    /// during concurrent reading.
+    ///
+    /// When performing concurrent reads with an `opendal_reader`, this option limits how many
+    /// completed-but-not-yet-read chunks can be buffered. Once the number of buffered
+    /// chunks reaches this limit, no new read tasks will be spawned until some of the
+    /// buffered chunks are consumed.
+    ///
+    /// - Default value: 0 (no prefetching, strict back-pressure control)
+    /// - Set to a higher value to allow more aggressive prefetching at the cost of memory
+    ///
+    /// This option helps prevent memory exhaustion when reading large files with high
+    /// concurrency settings.
+    ///
+    /// @param opts The opendal_reader_options to modify.
+    /// @param prefetch The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_set_prefetch(
+        opts: *mut opendal_reader_options,
+        prefetch: usize,
+    ) {
+        if !opts.is_null() {
+            (*opts).prefetch = prefetch;
+        }
+    }
+
+    /// \brief Free the heap memory used by opendal_reader_options.
+    ///
+    /// @param opts The opendal_reader_options to free.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_reader_options_free(opts: *mut opendal_reader_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+}
+
+impl Default for opendal_reader_options {
+    fn default() -> Self {
+        Self {
+            version: std::ptr::null(),
+            if_match: std::ptr::null(),
+            if_none_match: std::ptr::null(),
+            has_if_modified_since: false,
+            if_modified_since: 0,
+            has_if_unmodified_since: false,
+            if_unmodified_since: 0,
+            has_content_length_hint: false,
+            content_length_hint: 0,
+            concurrent: 0,
+            has_chunk: false,
+            chunk: 0,
+            has_gap: false,
+            gap: 0,
+            prefetch: 0,
+        }
+    }
+}
+
+impl opendal_reader_options {
+    /// Copy these options into core `ReaderOptions`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a timestamp is out of range, which C reports as
+    /// `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// # Safety
+    ///
+    /// * A non-null `version` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    /// * A non-null `if_match` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    /// * A non-null `if_none_match` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::ReaderOptions> {
+        Ok(options::ReaderOptions {
+            version: unsafe { optional_string(self.version, "version") },
+            if_match: unsafe { optional_string(self.if_match, "if_match") },
+            if_none_match: unsafe { optional_string(self.if_none_match, "if_none_match") },
+            if_version_match: None,
+            if_version_not_match: None,
+            if_modified_since: optional_timestamp(
+                self.has_if_modified_since,
+                self.if_modified_since,
+                "if_modified_since",
+            )?,
+            if_unmodified_since: optional_timestamp(
+                self.has_if_unmodified_since,
+                self.if_unmodified_since,
+                "if_unmodified_since",
+            )?,
+            content_length_hint: self
+                .has_content_length_hint
+                .then_some(self.content_length_hint),
+            concurrent: self.concurrent,
+            chunk: self.has_chunk.then_some(self.chunk),
+            gap: self.has_gap.then_some(self.gap),
+            prefetch: self.prefetch,
+            checksum: false,
+        })
+    }
+}
+
 /// Read a C string passed for the option `name`.
 unsafe fn option_str<'a>(ptr: *const c_char, name: &str) -> &'a str {
     CStr::from_ptr(ptr)

@@ -102,6 +102,7 @@ set(GTEST_SRCS
     tests/opinfo.cpp
     tests/read.cpp
     tests/reader.cpp
+    tests/reader_options.cpp
     tests/stat.cpp
 )
 add_executable(tests ${GTEST_SRCS})

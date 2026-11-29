@@ -24,6 +24,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -84,6 +85,22 @@ var (
 	_ func(contentType string) WithReadFn        = ReadWithOverrideContentType
 	_ func(cacheControl string) WithReadFn       = ReadWithOverrideCacheControl
 	_ func(contentDisposition string) WithReadFn = ReadWithOverrideContentDisposition
+)
+
+// The reader options released before options.go was generated from core.
+// The generator must keep each of them with this exact signature.
+var (
+	_ func(*readerOptions)                  = WithReaderFn(nil)
+	_ func(version string) WithReaderFn     = ReaderWithVersion
+	_ func(ifMatch string) WithReaderFn     = ReaderWithIfMatch
+	_ func(ifNoneMatch string) WithReaderFn = ReaderWithIfNoneMatch
+	_ func(t time.Time) WithReaderFn        = ReaderWithIfModifiedSince
+	_ func(t time.Time) WithReaderFn        = ReaderWithIfUnmodifiedSince
+	_ func(length uint64) WithReaderFn      = ReaderWithContentLengthHint
+	_ func(concurrent uint) WithReaderFn    = ReaderWithConcurrent
+	_ func(chunk uint) WithReaderFn         = ReaderWithChunk
+	_ func(gap uint) WithReaderFn           = ReaderWithGap
+	_ func(prefetch uint) WithReaderFn      = ReaderWithPrefetch
 )
 
 // exportedFuncs returns the sorted package-level functions whose names start
@@ -159,6 +176,20 @@ func TestReadOptionsExportedSet(t *testing.T) {
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported read options = %v, want %v", options, want)
+	}
+}
+
+// TestReaderOptionsExportedSet fails when the generator adds or drops a
+// reader option, such as exposing `checksum` as ReaderWithChecksum.
+func TestReaderOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "ReaderWith")
+	want := []string{
+		"ReaderWithChunk", "ReaderWithConcurrent", "ReaderWithContentLengthHint", "ReaderWithGap",
+		"ReaderWithIfMatch", "ReaderWithIfModifiedSince", "ReaderWithIfNoneMatch", "ReaderWithIfUnmodifiedSince",
+		"ReaderWithPrefetch", "ReaderWithVersion",
+	}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported reader options = %v, want %v", options, want)
 	}
 }
 
@@ -744,6 +775,261 @@ func TestReadOptionsRejectInvalidStrings(t *testing.T) {
 				}
 				if freed != 1 {
 					t.Fatalf("read options freed %d times, want 1", freed)
+				}
+			})
+		}
+	}
+}
+
+// TestReaderOptionsOnMemory creates readers on a memory operator with each
+// reader option through the live C library, and reads each one to the end.
+func TestReaderOptionsOnMemory(t *testing.T) {
+	ctx := context.Background()
+	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/reader-options"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	if _, err := op.Write(ctx, "file", []byte("0123456789abcdef")); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first error is from Operator.Reader, the second from reading the
+	// returned Reader to the end.
+	read := func(path string, opts ...WithReaderFn) (string, error, error) {
+		r, err := op.Reader(ctx, path, opts...)
+		if err != nil {
+			return "", err, nil
+		}
+		data, err := io.ReadAll(r)
+		if closeErr := r.Close(); closeErr != nil {
+			t.Fatalf("Close(%s) = %v", path, closeErr)
+		}
+		return string(data), nil, err
+	}
+	code := func(err error) ErrorCode {
+		var opendalErr *Error
+		if !errors.As(err, &opendalErr) {
+			t.Fatalf("error %v is not an *Error", err)
+		}
+		return opendalErr.Code()
+	}
+
+	// Memory ignores gap, an empty string or a zero count leaves an option
+	// unset, and a chunked reader trusts the content length hint.
+	for _, tc := range []struct {
+		name string
+		opts []WithReaderFn
+		want string
+	}{
+		{"none", nil, "0123456789abcdef"},
+		{"chunk_concurrent_gap_prefetch", []WithReaderFn{
+			ReaderWithChunk(3), ReaderWithConcurrent(4), ReaderWithGap(1), ReaderWithPrefetch(2),
+		}, "0123456789abcdef"},
+		{"content_length_hint", []WithReaderFn{ReaderWithChunk(4), ReaderWithContentLengthHint(8)}, "01234567"},
+		{"zero_values", []WithReaderFn{
+			ReaderWithVersion(""), ReaderWithIfMatch(""), ReaderWithIfNoneMatch(""),
+			ReaderWithConcurrent(0), ReaderWithChunk(0), ReaderWithGap(0), ReaderWithPrefetch(0),
+		}, "0123456789abcdef"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, createErr, readErr := read("file", tc.opts...)
+			if createErr != nil || readErr != nil || data != tc.want {
+				t.Fatalf("Reader(file) read %q, errors %v, %v; want %q", data, createErr, readErr, tc.want)
+			}
+		})
+	}
+
+	// Without a positive chunk, creating a reader does not access storage,
+	// so a missing file fails the first read. With a positive chunk and no
+	// content length hint, creating the reader stats the file.
+	for _, tc := range []struct {
+		name string
+		opts []WithReaderFn
+		stat bool
+	}{
+		{"none", nil, false},
+		{"concurrent_gap_prefetch", []WithReaderFn{ReaderWithConcurrent(4), ReaderWithGap(1), ReaderWithPrefetch(2)}, false},
+		{"chunk", []WithReaderFn{ReaderWithChunk(4)}, true},
+		{"chunk_content_length_hint", []WithReaderFn{ReaderWithChunk(4), ReaderWithContentLengthHint(16)}, false},
+	} {
+		t.Run("missing_"+tc.name, func(t *testing.T) {
+			_, createErr, readErr := read("missing", tc.opts...)
+			err := readErr
+			if tc.stat {
+				err = createErr
+			}
+			if err == nil || code(err) != CodeNotFound || (tc.stat && readErr != nil) || (!tc.stat && createErr != nil) {
+				t.Fatalf("Reader(missing) errors %v, %v; want CodeNotFound from %s", createErr, readErr,
+					map[bool]string{true: "Operator.Reader", false: "the read"}[tc.stat])
+			}
+		})
+	}
+
+	// Memory advertises none of the read version and condition capabilities,
+	// so each fails reader creation before the file is found.
+	now := time.Now()
+	for _, tc := range []struct {
+		name string
+		opt  WithReaderFn
+		code ErrorCode
+	}{
+		{"version", ReaderWithVersion("v1"), CodeUnsupported},
+		{"if_match", ReaderWithIfMatch(`"etag"`), CodeUnsupported},
+		{"if_none_match", ReaderWithIfNoneMatch(`"etag"`), CodeUnsupported},
+		{"if_modified_since", ReaderWithIfModifiedSince(now), CodeUnsupported},
+		{"if_unmodified_since", ReaderWithIfUnmodifiedSince(now), CodeUnsupported},
+		{"out_of_range_time", ReaderWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC)), CodeConfigInvalid},
+	} {
+		for _, path := range []string{"file", "missing"} {
+			t.Run(tc.name+"_"+path, func(t *testing.T) {
+				_, createErr, _ := read(path, tc.opt)
+				if createErr == nil || code(createErr) != tc.code {
+					t.Fatalf("Reader(%s) = %v, want error code %d", path, createErr, tc.code)
+				}
+			})
+		}
+	}
+}
+
+// TestReaderOptionsReachC covers what memory cannot show: each set option
+// reaches its C setter with its value, times arrive in Unix milliseconds,
+// and empty strings and zero counts reach no setter, while a zero content
+// length hint does.
+func TestReaderOptionsReachC(t *testing.T) {
+	got := map[string]any{}
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, ffiReaderOptionsNew.sym, func() *opendalReaderOptions { return &opendalReaderOptions{} })
+	for name, ffi := range map[string]*FFI[func(*opendalReaderOptions, string) ([]byte, error), func(*opendalReaderOptions, *byte)]{
+		"version":       ffiReaderOptionsSetVersion,
+		"if_match":      ffiReaderOptionsSetIfMatch,
+		"if_none_match": ffiReaderOptionsSetIfNoneMatch,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReaderOptions, value string) ([]byte, error) {
+			got[name] = value
+			return append([]byte(value), 0), nil
+		})
+	}
+	for name, ffi := range map[string]*FFI[func(*opendalReaderOptions, int64), func(*opendalReaderOptions, int64)]{
+		"if_modified_since":   ffiReaderOptionsSetIfModifiedSince,
+		"if_unmodified_since": ffiReaderOptionsSetIfUnmodifiedSince,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReaderOptions, ms int64) {
+			got[name] = ms
+		})
+	}
+	ctx = context.WithValue(ctx, ffiReaderOptionsSetContentLengthHint.sym, func(_ *opendalReaderOptions, value uint64) {
+		got["content_length_hint"] = value
+	})
+	for name, ffi := range map[string]*FFI[func(*opendalReaderOptions, uint), func(*opendalReaderOptions, uint)]{
+		"concurrent": ffiReaderOptionsSetConcurrent,
+		"chunk":      ffiReaderOptionsSetChunk,
+		"gap":        ffiReaderOptionsSetGap,
+		"prefetch":   ffiReaderOptionsSetPrefetch,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReaderOptions, value uint) {
+			got[name] = value
+		})
+	}
+
+	_, keepAlive, err := newOpendalReaderOptions(ctx, parseReaderOptions(
+		ReaderWithVersion("v1"),
+		ReaderWithIfMatch(`"m"`),
+		ReaderWithIfNoneMatch(`"n"`),
+		ReaderWithIfModifiedSince(time.UnixMilli(1700000000123)),
+		ReaderWithIfUnmodifiedSince(time.UnixMilli(1700000000456).Add(999*time.Microsecond)),
+		ReaderWithContentLengthHint(4096),
+		ReaderWithConcurrent(4),
+		ReaderWithChunk(1024),
+		ReaderWithGap(512),
+		ReaderWithPrefetch(3),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"version":             "v1",
+		"if_match":            `"m"`,
+		"if_none_match":       `"n"`,
+		"if_modified_since":   int64(1700000000123),
+		"if_unmodified_since": int64(1700000000456),
+		"content_length_hint": uint64(4096),
+		"concurrent":          uint(4),
+		"chunk":               uint(1024),
+		"gap":                 uint(512),
+		"prefetch":            uint(3),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("C setters got %v, want %v", got, want)
+	}
+	if len(keepAlive) != 3 {
+		t.Fatalf("kept %d strings alive, want 3", len(keepAlive))
+	}
+
+	clear(got)
+	_, keepAlive, err = newOpendalReaderOptions(ctx, parseReaderOptions(
+		ReaderWithVersion(""),
+		ReaderWithIfMatch(""),
+		ReaderWithIfNoneMatch(""),
+		ReaderWithContentLengthHint(0),
+		ReaderWithConcurrent(0),
+		ReaderWithChunk(0),
+		ReaderWithGap(0),
+		ReaderWithPrefetch(0),
+	))
+	want = map[string]any{"content_length_hint": uint64(0)}
+	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 0 {
+		t.Fatalf("zero options reached C setters %v, kept %d strings, err %v; want %v", got, len(keepAlive), err, want)
+	}
+
+	clear(got)
+	if _, _, err := newOpendalReaderOptions(ctx, parseReaderOptions()); err != nil || len(got) != 0 {
+		t.Fatalf("no options reached C setters %v, err %v", got, err)
+	}
+}
+
+// TestReaderOptionsRejectInvalidStrings covers the error path of each reader
+// string option: a string that C cannot take fails Operator.Reader before any
+// C setter or the C reader runs, and frees the C options once.
+func TestReaderOptionsRejectInvalidStrings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ffi *FFI[func(*opendalReaderOptions, string) ([]byte, error), func(*opendalReaderOptions, *byte)]
+		opt func(string) WithReaderFn
+	}{
+		"version":       {ffiReaderOptionsSetVersion, ReaderWithVersion},
+		"if_match":      {ffiReaderOptionsSetIfMatch, ReaderWithIfMatch},
+		"if_none_match": {ffiReaderOptionsSetIfNoneMatch, ReaderWithIfNoneMatch},
+	} {
+		for _, value := range []string{"a\x00b", "\xff"} {
+			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
+				cOpts := &opendalReaderOptions{}
+				freed, setterCalled, readerCalled := 0, false, false
+				ctx := context.Background()
+				ctx = context.WithValue(ctx, ffiReaderOptionsNew.sym, func() *opendalReaderOptions { return cOpts })
+				ctx = context.WithValue(ctx, ffiReaderOptionsFree.sym, func(opts *opendalReaderOptions) {
+					if opts != cOpts {
+						t.Fatalf("freed reader options = %p, want %p", opts, cOpts)
+					}
+					freed++
+				})
+				ctx = context.WithValue(ctx, tc.ffi.sym, tc.ffi.withFunc(ctx, func(*opendalReaderOptions, *byte) {
+					setterCalled = true
+				}))
+				ctx = context.WithValue(ctx, ffiOperatorReader.sym, func(*opendalOperator, string, *opendalReaderOptions, *opendalCancelToken) (*opendalReader, error) {
+					readerCalled = true
+					return &opendalReader{}, nil
+				})
+
+				op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+				r, err := op.Reader(context.Background(), "file", tc.opt(value))
+				if err == nil || r != nil {
+					t.Fatalf("Reader with %s %q = (%v, %v), want nil and error", name, value, r, err)
+				}
+				if setterCalled || readerCalled {
+					t.Fatalf("C setter called: %v, reader called: %v; want neither", setterCalled, readerCalled)
+				}
+				if freed != 1 {
+					t.Fatalf("reader options freed %d times, want 1", freed)
 				}
 			})
 		}

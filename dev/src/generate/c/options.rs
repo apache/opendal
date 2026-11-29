@@ -24,9 +24,9 @@
 //! Core fields it does not list keep their core default in the conversion and
 //! stay out of C and Go.
 //!
-//! Only `ListOptions`, `StatOptions`, `DeleteOptions`, and `ReadOptions` are
-//! generated so far. The other option structs are still written by hand in
-//! `bindings/c/src/types.rs` and the Go operation files.
+//! Only `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadOptions`, and
+//! `ReaderOptions` are generated so far. The other option structs are still
+//! written by hand in `bindings/c/src/types.rs` and the Go operation files.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -266,6 +266,80 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                     `opendal_read_options_set_range_from()` sets, first",
                 go: "and an open-ended range, such as no range or one that\n\
                      `ReadWithRangeFrom` sets, first",
+            },
+        ],
+    },
+    OptionsSpec {
+        core: "ReaderOptions",
+        fields: &[
+            ("version", Repr::BorrowedString, "version"),
+            ("if_match", Repr::BorrowedString, "ifMatch"),
+            ("if_none_match", Repr::BorrowedString, "ifNoneMatch"),
+            ("if_modified_since", Repr::FlaggedMillis, "t"),
+            ("if_unmodified_since", Repr::FlaggedMillis, "t"),
+            ("content_length_hint", Repr::FlaggedU64, "length"),
+            ("concurrent", Repr::Usize, "concurrent"),
+            ("chunk", Repr::FlaggedUsize, "chunk"),
+            ("gap", Repr::FlaggedUsize, "gap"),
+            ("prefetch", Repr::Usize, "prefetch"),
+        ],
+        binding_note: None,
+        // Core documents `gap` as how `Reader::fetch` merges ranges, which C
+        // and Go do not expose.
+        docs: &[(
+            "gap",
+            &[
+                "The reader reads the whole file as one range, so `gap`, which merges nearby",
+                "ranges, has no effect.",
+            ],
+        )],
+        // C and Go readers read the whole file, without a suffix range or
+        // `Reader::fetch`, so creating one with a positive `chunk` and no
+        // `content_length_hint` stats the file before it returns.
+        rewrites: &[
+            Rewrite {
+                core: "Creating the reader checks the options and capabilities\n\
+                       without accessing storage, so a missing file or a failed condition\n\
+                       surfaces when reading from it.",
+                c: "Without a positive `chunk`, or with `content_length_hint` set,\n\
+                    `opendal_operator_reader_with()` checks the options and capabilities without\n\
+                    accessing storage, so a missing file or a failed condition surfaces when\n\
+                    reading from the returned reader. With a positive `chunk` and no\n\
+                    `content_length_hint`, it first stats the file, so either can fail\n\
+                    `opendal_operator_reader_with()` instead.",
+                go: "Without a positive `chunk`, or with `content_length_hint` set,\n\
+                     `Operator.Reader` checks the options and capabilities without accessing\n\
+                     storage, so a missing file or a failed condition surfaces when reading from\n\
+                     the returned `Reader`. With a positive `chunk` and no\n\
+                     `content_length_hint`, it first stats the file, so either can fail\n\
+                     `Operator.Reader` instead.",
+            },
+            Rewrite {
+                core: "Without `chunk`, only [`crate::Reader::fetch`]\n\
+                       reads concurrently, with one request per merged range.",
+                c: "Without `chunk`, a reader from\n\
+                    `opendal_operator_reader_with()` does not read concurrently.",
+                go: "Without `chunk`, a `Reader` from\n`Operator.Reader` does not read concurrently.",
+            },
+            Rewrite {
+                core: "A read with a positive `chunk` and an open-ended or suffix range first\n\
+                       stats the file to learn its length, unless `content_length_hint` is set\n\
+                       or an earlier read from this reader observed the length. Unlike with\n\
+                       [`ReadOptions::chunk`], an empty suffix range also stats the file.",
+                c: "`opendal_operator_reader_with()` with a positive `chunk` first stats the file\n\
+                    to learn its length, unless `content_length_hint` is set.",
+                go: "`Operator.Reader` with a positive `chunk` first stats the file to learn its\n\
+                     length, unless `content_length_hint` is set.",
+            },
+            Rewrite {
+                core: "`if_modified_since`; otherwise the read returns",
+                c: "`if_modified_since`; otherwise `opendal_operator_reader_with()` returns",
+                go: "`if_modified_since`; otherwise `Operator.Reader` returns",
+            },
+            Rewrite {
+                core: "When performing concurrent reads with `Reader`, this option",
+                c: "When performing concurrent reads with an `opendal_reader`, this option",
+                go: "When performing concurrent reads with a `Reader`, this option",
             },
         ],
     },
@@ -512,7 +586,6 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             spec.core
         );
     }
-    check_rewrites(core, spec)?;
     // The docs of `spec` that replace core's, by field or `range` member.
     let own_doc = |name: &str| -> Option<Vec<String>> {
         let (_, lines) = spec.docs.iter().find(|&&(key, _)| key == name)?;
@@ -710,6 +783,9 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             go_ffi_type,
         });
     }
+    // After the field checks, so that a released field gone from core fails
+    // as missing rather than as a stale rewrite of its doc.
+    check_rewrites(core, spec)?;
     // Pad the Go struct fields as gofmt aligns them.
     let width = go_struct
         .iter()
@@ -1418,8 +1494,10 @@ mod tests {
     /// Go names a capability as its `Capability` method, an error kind as the
     /// `*Error` whose `Code()` is the `ErrorCode`, and a released field as
     /// its option function. The paragraph that points to the Rust performance
-    /// guide is gone, `Some(0)` and `None` read as `0` and unset, and C and Go
-    /// word the `ReadOptions` empty read without `limit`.
+    /// guide is gone, `Some(0)` and `None` read as `0` and unset, C and Go
+    /// word the `ReadOptions` empty read without `limit`, and the
+    /// `ReaderOptions` docs describe the C and Go readers, which read the whole
+    /// file and stat it on creation when `chunk` is positive.
     fn expected_paragraphs(core_doc: &[String], spec: &OptionsSpec, lang: Lang) -> Vec<String> {
         use regex::{Captures, Regex};
 
@@ -1465,6 +1543,50 @@ mod tests {
                 (
                     "and an open-ended or nonempty suffix range first",
                     "and an open-ended range, such as no range or one that `ReadWithRangeFrom` sets, first",
+                ),
+            ],
+            ("ReaderOptions", Lang::C) => &[
+                (
+                    "Creating the reader checks the options and capabilities\nwithout accessing storage, so a missing file or a failed condition\nsurfaces when reading from it.",
+                    "Without a positive `chunk`, or with `content_length_hint` set, `opendal_operator_reader_with()` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the returned reader. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `opendal_operator_reader_with()` instead.",
+                ),
+                (
+                    "Without `chunk`, only [`crate::Reader::fetch`]\nreads concurrently, with one request per merged range.",
+                    "Without `chunk`, a reader from `opendal_operator_reader_with()` does not read concurrently.",
+                ),
+                (
+                    "A read with a positive `chunk` and an open-ended or suffix range first\nstats the file to learn its length, unless `content_length_hint` is set\nor an earlier read from this reader observed the length. Unlike with\n[`ReadOptions::chunk`], an empty suffix range also stats the file.",
+                    "`opendal_operator_reader_with()` with a positive `chunk` first stats the file to learn its length, unless `content_length_hint` is set.",
+                ),
+                (
+                    "`if_modified_since`; otherwise the read returns",
+                    "`if_modified_since`; otherwise `opendal_operator_reader_with()` returns",
+                ),
+                (
+                    "When performing concurrent reads with `Reader`, this option",
+                    "When performing concurrent reads with an `opendal_reader`, this option",
+                ),
+            ],
+            ("ReaderOptions", Lang::Go) => &[
+                (
+                    "Creating the reader checks the options and capabilities\nwithout accessing storage, so a missing file or a failed condition\nsurfaces when reading from it.",
+                    "Without a positive `chunk`, or with `content_length_hint` set, `Operator.Reader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the returned `Reader`. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `Operator.Reader` instead.",
+                ),
+                (
+                    "Without `chunk`, only [`crate::Reader::fetch`]\nreads concurrently, with one request per merged range.",
+                    "Without `chunk`, a `Reader` from `Operator.Reader` does not read concurrently.",
+                ),
+                (
+                    "A read with a positive `chunk` and an open-ended or suffix range first\nstats the file to learn its length, unless `content_length_hint` is set\nor an earlier read from this reader observed the length. Unlike with\n[`ReadOptions::chunk`], an empty suffix range also stats the file.",
+                    "`Operator.Reader` with a positive `chunk` first stats the file to learn its length, unless `content_length_hint` is set.",
+                ),
+                (
+                    "`if_modified_since`; otherwise the read returns",
+                    "`if_modified_since`; otherwise `Operator.Reader` returns",
+                ),
+                (
+                    "When performing concurrent reads with `Reader`, this option",
+                    "When performing concurrent reads with a `Reader`, this option",
                 ),
             ],
             _ => &[],
@@ -1603,8 +1725,8 @@ mod tests {
     }
 
     /// The docs that replace core's doc of a field, one entry per paragraph,
-    /// as written for review: C and Go read a single range, so `gap` does
-    /// nothing.
+    /// as written for review: C and Go reads and readers read a single range,
+    /// so `gap` does nothing.
     fn own_paragraphs(core: &str, name: &str, lang: Lang) -> Option<Vec<String>> {
         let doc = match (core, name, lang) {
             ("ReadOptions", "gap", Lang::C) => {
@@ -1612,6 +1734,12 @@ mod tests {
             }
             ("ReadOptions", "gap", Lang::Go) => {
                 "A read selects one byte range, so `ReadWithGap`, which merges nearby ranges, has no effect."
+            }
+            ("ReaderOptions", "gap", Lang::C) => {
+                "The reader reads the whole file as one range, so `gap`, which merges nearby ranges, has no effect."
+            }
+            ("ReaderOptions", "gap", Lang::Go) => {
+                "The reader reads the whole file as one range, so `ReaderWithGap`, which merges nearby ranges, has no effect."
             }
             _ => return None,
         };
@@ -1916,6 +2044,9 @@ mod tests {
             "/// See the conditional operation specification\n",
             "    /// Check `opendal_capability.delete_with_version` before using this\n",
             "///   combination of conditions also returns `OPENDAL_UNSUPPORTED`.\n",
+            "/// `opendal_operator_reader_with()` checks the options and capabilities without\n",
+            "    /// `opendal_operator_reader_with()` with a positive `chunk` first stats the file\n",
+            "    /// When performing concurrent reads with an `opendal_reader`, this option limits how many\n",
         ] {
             assert!(c.contains(expected), "C docs must contain {expected:?}");
         }
@@ -1928,6 +2059,9 @@ mod tests {
             "// See the conditional operation specification\n",
             "// Check `Capability.DeleteWithVersion` before using this\n",
             "//     combination of conditions also returns an `*Error` whose `Code()` is `CodeUnsupported`.\n",
+            "// condition. Without a positive `ReaderWithChunk`, or with `ReaderWithContentLengthHint` set,\n",
+            "// `Operator.Reader` with a positive `ReaderWithChunk` first stats the file to learn its\n",
+            "// When performing concurrent reads with a `Reader`, this option limits how many\n",
         ] {
             assert!(go.contains(expected), "Go docs must contain {expected:?}");
         }
@@ -1976,12 +2110,18 @@ mod tests {
                 assert!(capability_members.iter().any(|m| m == member), "{code}");
             } else if code.starts_with("OPENDAL_") {
                 assert!(codes.iter().any(|c| c == code), "{code}");
+            } else if code == "opendal_reader" {
+                assert!(
+                    header.contains("\ntypedef struct opendal_reader {"),
+                    "{code}"
+                );
             }
         }
 
         let capability_go =
             std::fs::read_to_string(workspace.join("bindings/go/capability.go")).unwrap();
         let error_go = std::fs::read_to_string(workspace.join("bindings/go/error.go")).unwrap();
+        let reader_go = std::fs::read_to_string(workspace.join("bindings/go/reader.go")).unwrap();
         for code in doc_code_spans(&go, "//") {
             assert!(!code.contains("::"), "{code}");
             assert!(!released.contains(&code), "{code} must use its Go name");
@@ -2003,9 +2143,22 @@ mod tests {
                         || error_go.contains(&format!("\n\t{code} ErrorCode")),
                     "{code}"
                 );
-            } else if ["ListWith", "StatWith", "DeleteWith", "ReadWith"]
-                .iter()
-                .any(|prefix| code.starts_with(prefix))
+            } else if code == "Operator.Reader" {
+                assert!(
+                    reader_go.contains("\nfunc (op *Operator) Reader(ctx context.Context, "),
+                    "{code}"
+                );
+            } else if code == "Reader" {
+                assert!(reader_go.contains("\ntype Reader struct {"), "{code}");
+            } else if [
+                "ListWith",
+                "StatWith",
+                "DeleteWith",
+                "ReadWith",
+                "ReaderWith",
+            ]
+            .iter()
+            .any(|prefix| code.starts_with(prefix))
             {
                 let name = code.split_once('(').map_or(code, |(name, _)| name);
                 assert!(go.contains(&format!("\nfunc {name}(")), "{code}");
@@ -2150,6 +2303,74 @@ mod tests {
             );
         }
 
+        // Reader strings are borrowed as read strings are.
+        let reader = format!("\n{}", c_struct(&c, "opendal_reader_options"));
+        for name in ["version", "if_match", "if_none_match"] {
+            let member = doc(&reader, "    ///", &format!("    pub {name}: "));
+            assert!(
+                member.contains(&format!(
+                    "`opendal_reader_options_set_{name}()` stores this pointer without copying"
+                )) && member.contains("`opendal_reader_options_free()` does not free it"),
+                "{member}"
+            );
+            let setter = doc(
+                &c,
+                "    ///",
+                &format!("    pub unsafe extern \"C\" fn opendal_reader_options_set_{name}("),
+            );
+            assert!(
+                setter.contains(&format!("stores `{name}` without copying it"))
+                    && setter.contains(&format!(
+                        "@param {name} The string to borrow; NULL unsets it."
+                    )),
+                "{setter}"
+            );
+            let option = doc(
+                &go,
+                "//",
+                &format!("func ReaderWith{}(", super::super::to_pascal(name)),
+            );
+            assert!(
+                option.contains("An empty string leaves it unset."),
+                "{option}"
+            );
+        }
+        for name in ["content_length_hint", "chunk", "gap"] {
+            let member = doc(&reader, "    ///", &format!("    pub {name}: "));
+            assert!(
+                member.ends_with(&format!("Read only when `has_{name}` is true.")),
+                "{member}"
+            );
+            let setter = doc(
+                &c,
+                "    ///",
+                &format!("    pub unsafe extern \"C\" fn opendal_reader_options_set_{name}("),
+            );
+            assert!(
+                setter.contains(&format!("The setter also sets `has_{name}`.")),
+                "{setter}"
+            );
+        }
+        // `concurrent` and `prefetch` have no `has_*` member.
+        for name in ["concurrent", "prefetch"] {
+            let member = doc(&reader, "    ///", &format!("    pub {name}: "));
+            assert!(!member.contains("has_"), "{member}");
+        }
+        for (option, skips_zero) in [
+            ("ReaderWithContentLengthHint", false),
+            ("ReaderWithConcurrent", true),
+            ("ReaderWithChunk", true),
+            ("ReaderWithGap", true),
+            ("ReaderWithPrefetch", true),
+        ] {
+            let option = doc(&go, "//", &format!("func {option}("));
+            assert_eq!(
+                option.ends_with("A value of 0 leaves it unset."),
+                skips_zero,
+                "{option}"
+            );
+        }
+
         let setter = doc(
             &c,
             "    ///",
@@ -2187,6 +2408,26 @@ mod tests {
             err,
             "core ReadOptions docs no longer contain `A read with a zero limit or an empty \
              range validates`; review its C and Go rewrite"
+        );
+
+        let mut parsed = core_options();
+        let reader = parsed
+            .iter_mut()
+            .find(|o| o.name == "ReaderOptions")
+            .unwrap();
+        let chunk = reader
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "chunk")
+            .unwrap();
+        for line in &mut chunk.doc {
+            *line = line.replace("otherwise the read returns", "otherwise it returns");
+        }
+        let err = build(&parsed, &names()).err().unwrap().to_string();
+        assert_eq!(
+            err,
+            "core ReaderOptions docs no longer contain ``if_modified_since`; otherwise the read \
+             returns`; review its C and Go rewrite"
         );
     }
 
@@ -2381,6 +2622,9 @@ mod tests {
         assert!(rendered.contains(
             "pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::ReadOptions> {"
         ));
+        assert!(rendered.contains(
+            "pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::ReaderOptions> {"
+        ));
         // rustfmt output of main's hand-written conversion, which keeps
         // `chunk`, `gap`, and `content_length_hint` unset unless their
         // `has_*` member is true.
@@ -2390,6 +2634,7 @@ mod tests {
             "            concurrent: self.concurrent,\n",
             "            chunk: self.has_chunk.then_some(self.chunk),\n",
             "            gap: self.has_gap.then_some(self.gap),\n",
+            "            prefetch: self.prefetch,\n",
         ] {
             assert!(rendered.contains(expected), "{expected}");
         }
@@ -2419,6 +2664,10 @@ mod tests {
                 "checksum"
             ]
         );
+        assert_eq!(
+            defaulted_fields(&rendered, "ReaderOptions"),
+            ["if_version_match", "if_version_not_match", "checksum"]
+        );
     }
 
     #[test]
@@ -2429,6 +2678,8 @@ mod tests {
             ("DeleteOptions", "recursive"),
             ("ReadOptions", "range"),
             ("ReadOptions", "content_length_hint"),
+            ("ReaderOptions", "if_none_match"),
+            ("ReaderOptions", "prefetch"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();
@@ -2508,6 +2759,48 @@ mod tests {
                 "content_length_hint",
                 OptionKind::OptionUsize,
                 "`content_length_hint` has kind OptionUsize",
+            ),
+            (
+                "ReaderOptions",
+                "if_match",
+                OptionKind::Bool,
+                "`if_match` has kind Bool",
+            ),
+            (
+                "ReaderOptions",
+                "if_modified_since",
+                OptionKind::OptionString,
+                "`if_modified_since` has kind OptionString",
+            ),
+            (
+                "ReaderOptions",
+                "content_length_hint",
+                OptionKind::OptionUsize,
+                "`content_length_hint` has kind OptionUsize",
+            ),
+            (
+                "ReaderOptions",
+                "concurrent",
+                OptionKind::OptionUsize,
+                "`concurrent` has kind OptionUsize",
+            ),
+            (
+                "ReaderOptions",
+                "chunk",
+                OptionKind::OptionU64,
+                "`chunk` has kind OptionU64",
+            ),
+            (
+                "ReaderOptions",
+                "gap",
+                OptionKind::Usize,
+                "`gap` has kind Usize",
+            ),
+            (
+                "ReaderOptions",
+                "prefetch",
+                OptionKind::OptionUsize,
+                "`prefetch` has kind OptionUsize",
             ),
         ] {
             let mut parsed = core_options();

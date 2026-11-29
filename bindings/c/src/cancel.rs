@@ -765,7 +765,7 @@ mod tests {
         });
 
         let mut reader = std::ptr::null_mut();
-        let reader_opts = crate::types::opendal_reader_options {
+        let reader_opts = crate::options::opendal_reader_options {
             has_chunk: true,
             chunk: 4,
             ..Default::default()

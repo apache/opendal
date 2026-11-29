@@ -670,22 +670,94 @@ typedef struct opendal_reader {
 } opendal_reader;
 
 /**
- * \brief The options for creating a reader via `opendal_operator_reader_with`.
+ * \brief Options for reader operations.
  *
- * Use `opendal_reader_options_new()` to construct and
- * `opendal_reader_options_free()` to free.
+ * Each condition checks the file being read, and every condition must hold
+ * for the reader to produce data. Once the option and capability checks
+ * pass, a read that reaches storage fails with
+ * `OPENDAL_NOT_FOUND` for a missing file, no matter which
+ * conditions are set. An existing file that fails a condition returns
+ * `OPENDAL_CONDITION_NOT_MATCH`, and a condition the service does
+ * not advertise through its capability returns
+ * `OPENDAL_UNSUPPORTED`; OpenDAL never silently drops a
+ * condition. Without a positive `chunk`, or with `content_length_hint` set,
+ * `opendal_operator_reader_with()` checks the options and capabilities without
+ * accessing storage, so a missing file or a failed condition surfaces when
+ * reading from the returned reader. With a positive `chunk` and no
+ * `content_length_hint`, it first stats the file, so either can fail
+ * `opendal_operator_reader_with()` instead.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
+ * Use `opendal_reader_options_new()` to construct and `opendal_reader_options_free()` to free.
+ *
+ * @see opendal_operator_reader_with
+ * @see opendal_reader_options_new
+ * @see opendal_reader_options_free
+ * @see opendal_reader_options_set_version
+ * @see opendal_reader_options_set_if_match
+ * @see opendal_reader_options_set_if_none_match
+ * @see opendal_reader_options_set_if_modified_since
+ * @see opendal_reader_options_set_if_unmodified_since
+ * @see opendal_reader_options_set_content_length_hint
+ * @see opendal_reader_options_set_concurrent
+ * @see opendal_reader_options_set_chunk
+ * @see opendal_reader_options_set_gap
+ * @see opendal_reader_options_set_prefetch
  */
 typedef struct opendal_reader_options {
   /**
-   * The version of the object to read; NULL means unset.
+   * Read the given version of the file instead of the current one.
+   *
+   * This selects which stored version the reader returns; it is not a
+   * condition on the file. A version that does not exist returns
+   * `OPENDAL_NOT_FOUND`.
+   *
+   * Check `opendal_capability.read_with_version` before using this
+   * option.
+   *
+   * NULL means unset. `opendal_reader_options_set_version()` stores this pointer
+   * without copying the string, and `opendal_reader_options_free()` does not free
+   * it, so the string must stay valid until the operation that uses these options
+   * returns.
    */
   const char *version;
   /**
-   * If-Match header value; NULL means unset.
+   * Read only when the file has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag returns
+   * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+   * `OPENDAL_NOT_FOUND`. Only concrete ETag values are
+   * portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise `opendal_capability.read_with_if_match`.
+   *
+   * NULL means unset. `opendal_reader_options_set_if_match()` stores this pointer
+   * without copying the string, and `opendal_reader_options_free()` does not free
+   * it, so the string must stay valid until the operation that uses these options
+   * returns.
    */
   const char *if_match;
   /**
-   * If-None-Match header value; NULL means unset.
+   * Read only when the file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file
+   * exists with a different ETag. A file whose ETag equals this value
+   * returns `OPENDAL_CONDITION_NOT_MATCH`; a missing file
+   * returns `OPENDAL_NOT_FOUND`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.read_with_if_none_match`.
+   *
+   * NULL means unset. `opendal_reader_options_set_if_none_match()` stores this
+   * pointer without copying the string, and `opendal_reader_options_free()` does not
+   * free it, so the string must stay valid until the operation that uses these
+   * options returns.
    */
   const char *if_none_match;
   /**
@@ -693,7 +765,19 @@ typedef struct opendal_reader_options {
    */
   bool has_if_modified_since;
   /**
-   * If-Modified-Since condition, in Unix milliseconds.
+   * Read only when the file was modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was modified after
+   * this time. A file not modified since this time returns
+   * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+   * `OPENDAL_NOT_FOUND`.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.read_with_if_modified_since`.
+   *
+   * Milliseconds since the Unix epoch, read only when `has_if_modified_since` is
+   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_modified_since;
   /**
@@ -701,7 +785,19 @@ typedef struct opendal_reader_options {
    */
   bool has_if_unmodified_since;
   /**
-   * If-Unmodified-Since condition, in Unix milliseconds.
+   * Read only when the file was not modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was not modified
+   * after this time. A file modified after this time returns
+   * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+   * `OPENDAL_NOT_FOUND`.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.read_with_if_unmodified_since`.
+   *
+   * Milliseconds since the Unix epoch, read only when `has_if_unmodified_since` is
+   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_unmodified_since;
   /**
@@ -709,12 +805,25 @@ typedef struct opendal_reader_options {
    */
   bool has_content_length_hint;
   /**
-   * Known content length of the object, used as an execution hint to avoid
-   * extra metadata requests while planning reads.
+   * Known content length of the object.
+   *
+   * This is an execution hint that allows OpenDAL to avoid extra metadata
+   * requests while planning reads. It must not be used as an object identity
+   * or consistency condition.
+   *
+   * Read only when `has_content_length_hint` is true.
    */
   uint64_t content_length_hint;
   /**
-   * Concurrent read operations. `0` falls back to sequential reads.
+   * Set `concurrent` for the operation.
+   *
+   * OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+   * read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+   * files concurrently on supported storage services.
+   *
+   * By setting `concurrent`, opendal will fetch chunks concurrently with
+   * the given chunk size. Without `chunk`, a reader from
+   * `opendal_operator_reader_with()` does not read concurrently.
    */
   uintptr_t concurrent;
   /**
@@ -722,7 +831,21 @@ typedef struct opendal_reader_options {
    */
   bool has_chunk;
   /**
-   * Chunk size for each read request.
+   * Set `chunk` for the operation.
+   *
+   * By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
+   * chunk based on their own needs.
+   * `0` has the same behavior as leaving it unset.
+   *
+   * `opendal_operator_reader_with()` with a positive `chunk` first stats the file
+   * to learn its length, unless `content_length_hint` is set.
+   * That stat carries the reader's version and conditions, so each of them
+   * also needs its stat capability, such as
+   * `opendal_capability.stat_with_if_modified_since` for
+   * `if_modified_since`; otherwise `opendal_operator_reader_with()` returns
+   * `OPENDAL_UNSUPPORTED`.
+   *
+   * Read only when `has_chunk` is true.
    */
   uintptr_t chunk;
   /**
@@ -730,11 +853,26 @@ typedef struct opendal_reader_options {
    */
   bool has_gap;
   /**
-   * Gap size for merging nearby range reads.
+   * The reader reads the whole file as one range, so `gap`, which merges nearby
+   * ranges, has no effect.
+   *
+   * Read only when `has_gap` is true.
    */
   uintptr_t gap;
   /**
-   * Number of prefetched byte ranges buffered during concurrent reads.
+   * Controls the number of prefetched bytes ranges that can be buffered in memory
+   * during concurrent reading.
+   *
+   * When performing concurrent reads with an `opendal_reader`, this option limits how many
+   * completed-but-not-yet-read chunks can be buffered. Once the number of buffered
+   * chunks reaches this limit, no new read tasks will be spawned until some of the
+   * buffered chunks are consumed.
+   *
+   * - Default value: 0 (no prefetching, strict back-pressure control)
+   * - Set to a higher value to allow more aggressive prefetching at the cost of memory
+   *
+   * This option helps prevent memory exhaustion when reading large files with high
+   * concurrency settings.
    */
   uintptr_t prefetch;
 } opendal_reader_options;
@@ -2209,6 +2347,10 @@ struct opendal_error *opendal_operator_reader(const struct opendal_operator *op,
  * * The memory pointed to by `path` must contain a valid nul terminator at the end of
  *   the string.
  * * `reader` must be a valid, aligned, writable pointer.
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_reader_options` string setters
+ *   store the caller's pointer, not a copy.
  *
  * # Panic
  *
@@ -2225,6 +2367,13 @@ struct opendal_error *opendal_operator_reader_with(const struct opendal_operator
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
  * On cancellation or failure, writes NULL to `*reader` and returns an `opendal_error *`
  * (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_reader_options` string setters
+ *   store the caller's pointer, not a copy.
  */
 struct opendal_error *opendal_operator_reader_with_cancel(const struct opendal_operator *op,
                                                           const char *path,
@@ -3897,6 +4046,229 @@ void opendal_read_options_set_override_content_disposition(struct opendal_read_o
 void opendal_read_options_free(struct opendal_read_options *opts);
 
 /**
+ * \brief Construct a heap-allocated opendal_reader_options with default values.
+ *
+ * @return A new opendal_reader_options with all options set to their defaults.
+ *
+ * @see opendal_reader_options_free
+ */
+struct opendal_reader_options *opendal_reader_options_new(void);
+
+/**
+ * \brief Set `version`.
+ *
+ * Read the given version of the file instead of the current one.
+ *
+ * This selects which stored version the reader returns; it is not a
+ * condition on the file. A version that does not exist returns
+ * `OPENDAL_NOT_FOUND`.
+ *
+ * Check `opendal_capability.read_with_version` before using this
+ * option.
+ *
+ * The setter stores `version` without copying it, so the string must stay valid
+ * until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param version The string to borrow; NULL unsets it.
+ */
+void opendal_reader_options_set_version(struct opendal_reader_options *opts, const char *version);
+
+/**
+ * \brief Set `if_match`.
+ *
+ * Read only when the file has this exact ETag.
+ *
+ * The condition succeeds when the file exists and its ETag equals this
+ * value. A file with a different ETag returns
+ * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+ * `OPENDAL_NOT_FOUND`. Only concrete ETag values are
+ * portable; a wildcard such as `"*"` has no portable meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise `opendal_capability.read_with_if_match`.
+ *
+ * The setter stores `if_match` without copying it, so the string must stay valid
+ * until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param if_match The string to borrow; NULL unsets it.
+ */
+void opendal_reader_options_set_if_match(struct opendal_reader_options *opts, const char *if_match);
+
+/**
+ * \brief Set `if_none_match`.
+ *
+ * Read only when the file does not have this ETag.
+ *
+ * With a concrete ETag value, the condition succeeds when the file
+ * exists with a different ETag. A file whose ETag equals this value
+ * returns `OPENDAL_CONDITION_NOT_MATCH`; a missing file
+ * returns `OPENDAL_NOT_FOUND`. Only concrete ETag values
+ * are portable; a wildcard such as `"*"` has no portable meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.read_with_if_none_match`.
+ *
+ * The setter stores `if_none_match` without copying it, so the string must stay
+ * valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param if_none_match The string to borrow; NULL unsets it.
+ */
+void opendal_reader_options_set_if_none_match(struct opendal_reader_options *opts,
+                                              const char *if_none_match);
+
+/**
+ * \brief Set `if_modified_since`.
+ *
+ * Read only when the file was modified after this timestamp.
+ *
+ * The condition succeeds when the file exists and was modified after
+ * this time. A file not modified since this time returns
+ * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+ * `OPENDAL_NOT_FOUND`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.read_with_if_modified_since`.
+ *
+ * The setter also sets `has_if_modified_since`. A value out of range fails the
+ * operation with `OPENDAL_CONFIG_INVALID`.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param if_modified_since Milliseconds since the Unix epoch.
+ */
+void opendal_reader_options_set_if_modified_since(struct opendal_reader_options *opts,
+                                                  int64_t if_modified_since);
+
+/**
+ * \brief Set `if_unmodified_since`.
+ *
+ * Read only when the file was not modified after this timestamp.
+ *
+ * The condition succeeds when the file exists and was not modified
+ * after this time. A file modified after this time returns
+ * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+ * `OPENDAL_NOT_FOUND`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.read_with_if_unmodified_since`.
+ *
+ * The setter also sets `has_if_unmodified_since`. A value out of range fails the
+ * operation with `OPENDAL_CONFIG_INVALID`.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param if_unmodified_since Milliseconds since the Unix epoch.
+ */
+void opendal_reader_options_set_if_unmodified_since(struct opendal_reader_options *opts,
+                                                    int64_t if_unmodified_since);
+
+/**
+ * \brief Set `content_length_hint`.
+ *
+ * Known content length of the object.
+ *
+ * This is an execution hint that allows OpenDAL to avoid extra metadata
+ * requests while planning reads. It must not be used as an object identity
+ * or consistency condition.
+ *
+ * The setter also sets `has_content_length_hint`.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param content_length_hint The value to set.
+ */
+void opendal_reader_options_set_content_length_hint(struct opendal_reader_options *opts,
+                                                    uint64_t content_length_hint);
+
+/**
+ * \brief Set `concurrent`.
+ *
+ * Set `concurrent` for the operation.
+ *
+ * OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+ * read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+ * files concurrently on supported storage services.
+ *
+ * By setting `concurrent`, opendal will fetch chunks concurrently with
+ * the given chunk size. Without `chunk`, a reader from
+ * `opendal_operator_reader_with()` does not read concurrently.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param concurrent The value to set.
+ */
+void opendal_reader_options_set_concurrent(struct opendal_reader_options *opts,
+                                           uintptr_t concurrent);
+
+/**
+ * \brief Set `chunk`.
+ *
+ * Set `chunk` for the operation.
+ *
+ * By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
+ * chunk based on their own needs.
+ * `0` has the same behavior as leaving it unset.
+ *
+ * `opendal_operator_reader_with()` with a positive `chunk` first stats the file
+ * to learn its length, unless `content_length_hint` is set.
+ * That stat carries the reader's version and conditions, so each of them
+ * also needs its stat capability, such as
+ * `opendal_capability.stat_with_if_modified_since` for
+ * `if_modified_since`; otherwise `opendal_operator_reader_with()` returns
+ * `OPENDAL_UNSUPPORTED`.
+ *
+ * The setter also sets `has_chunk`.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param chunk The value to set.
+ */
+void opendal_reader_options_set_chunk(struct opendal_reader_options *opts, uintptr_t chunk);
+
+/**
+ * \brief Set `gap`.
+ *
+ * The reader reads the whole file as one range, so `gap`, which merges nearby
+ * ranges, has no effect.
+ *
+ * The setter also sets `has_gap`.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param gap The value to set.
+ */
+void opendal_reader_options_set_gap(struct opendal_reader_options *opts, uintptr_t gap);
+
+/**
+ * \brief Set `prefetch`.
+ *
+ * Controls the number of prefetched bytes ranges that can be buffered in memory
+ * during concurrent reading.
+ *
+ * When performing concurrent reads with an `opendal_reader`, this option limits how many
+ * completed-but-not-yet-read chunks can be buffered. Once the number of buffered
+ * chunks reaches this limit, no new read tasks will be spawned until some of the
+ * buffered chunks are consumed.
+ *
+ * - Default value: 0 (no prefetching, strict back-pressure control)
+ * - Set to a higher value to allow more aggressive prefetching at the cost of memory
+ *
+ * This option helps prevent memory exhaustion when reading large files with high
+ * concurrency settings.
+ *
+ * @param opts The opendal_reader_options to modify.
+ * @param prefetch The value to set.
+ */
+void opendal_reader_options_set_prefetch(struct opendal_reader_options *opts, uintptr_t prefetch);
+
+/**
+ * \brief Free the heap memory used by opendal_reader_options.
+ *
+ * @param opts The opendal_reader_options to free.
+ */
+void opendal_reader_options_free(struct opendal_reader_options *opts);
+
+/**
  * \brief Construct a heap-allocated opendal_write_options with default values.
  */
 struct opendal_write_options *opendal_write_options_new(void);
@@ -3968,75 +4340,6 @@ void opendal_write_options_set_chunk(struct opendal_write_options *opts, uintptr
 void opendal_write_options_set_user_metadata(struct opendal_write_options *opts,
                                              const struct opendal_write_user_metadata_pair *pairs,
                                              uintptr_t len);
-
-/**
- * \brief Construct a heap-allocated opendal_reader_options with default values.
- */
-struct opendal_reader_options *opendal_reader_options_new(void);
-
-/**
- * \brief Free the heap memory used by opendal_reader_options.
- */
-void opendal_reader_options_free(struct opendal_reader_options *opts);
-
-/**
- * \brief Set the version of the object to read.
- */
-void opendal_reader_options_set_version(struct opendal_reader_options *opts, const char *version);
-
-/**
- * \brief Set If-Match.
- */
-void opendal_reader_options_set_if_match(struct opendal_reader_options *opts, const char *if_match);
-
-/**
- * \brief Set If-None-Match.
- */
-void opendal_reader_options_set_if_none_match(struct opendal_reader_options *opts,
-                                              const char *if_none_match);
-
-/**
- * \brief Set If-Modified-Since, in Unix milliseconds.
- */
-void opendal_reader_options_set_if_modified_since(struct opendal_reader_options *opts,
-                                                  int64_t if_modified_since);
-
-/**
- * \brief Set If-Unmodified-Since, in Unix milliseconds.
- */
-void opendal_reader_options_set_if_unmodified_since(struct opendal_reader_options *opts,
-                                                    int64_t if_unmodified_since);
-
-/**
- * \brief Set the known content length of the object.
- *
- * This is an execution hint that allows OpenDAL to avoid extra metadata
- * requests while planning reads. It must not be used as an object identity
- * or consistency condition.
- */
-void opendal_reader_options_set_content_length_hint(struct opendal_reader_options *opts,
-                                                    uint64_t content_length_hint);
-
-/**
- * \brief Set concurrent read operations.
- */
-void opendal_reader_options_set_concurrent(struct opendal_reader_options *opts,
-                                           uintptr_t concurrent);
-
-/**
- * \brief Set chunk size.
- */
-void opendal_reader_options_set_chunk(struct opendal_reader_options *opts, uintptr_t chunk);
-
-/**
- * \brief Set gap size.
- */
-void opendal_reader_options_set_gap(struct opendal_reader_options *opts, uintptr_t gap);
-
-/**
- * \brief Set the number of prefetched byte ranges buffered during concurrent reads.
- */
-void opendal_reader_options_set_prefetch(struct opendal_reader_options *opts, uintptr_t prefetch);
 
 /**
  * \brief Construct a heap-allocated opendal_copy_options with default values.

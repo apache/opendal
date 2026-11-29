@@ -1406,41 +1406,107 @@ export interface ReadOptions {
   contentDisposition?: string
 }
 
+/**
+ * Options for stat operations.
+ *
+ * Each condition checks the file being observed, and every condition must
+ * hold for the stat to return metadata. With valid, supported options, stat
+ * returns `crate::ErrorKind::NotFound` for a missing file. An existing
+ * file that fails a condition returns
+ * `crate::ErrorKind::ConditionNotMatch`, and a condition the service does
+ * not advertise through its capability returns
+ * `crate::ErrorKind::Unsupported`; OpenDAL never silently drops a
+ * condition.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ */
 export interface StatOptions {
-  /** * Sets version for this operation.
-   * Retrieves data of a specified version of the given path.
+  /**
+   * Stat the given version of the file instead of the current one.
+   *
+   * This selects which stored version the stat describes; it is not a
+   * condition on the file. A version that does not exist returns
+   * `crate::ErrorKind::NotFound`.
+   *
+   * Check `Capability.statWithVersion` before using this
+   * option.
    */
   version?: string
-  /** * Sets if-match condition for this operation.
-   * If file exists and its etag doesn't match, an error will be returned.
+  /**
+   * Stat only when the file has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag returns
+   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
+   * `crate::ErrorKind::NotFound`. Only concrete ETag values are
+   * portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns `crate::ErrorKind::Unsupported` when the
+   * service does not advertise `Capability.statWithIfMatch`.
    */
   ifMatch?: string
-  /** * Sets if-none-match condition for this operation.
-   * If file exists and its etag matches, an error will be returned.
+  /**
+   * Stat only when the file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file
+   * exists with a different ETag. A file whose ETag equals this value
+   * returns `crate::ErrorKind::ConditionNotMatch`; a missing file
+   * returns `crate::ErrorKind::NotFound`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns `crate::ErrorKind::Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfNoneMatch`.
    */
   ifNoneMatch?: string
-  /** * Sets if-modified-since condition for this operation.
-   * If file exists and hasn't been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Stat only when the file was modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was modified after
+   * this time. A file not modified since this time returns
+   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
+   * `crate::ErrorKind::NotFound`.
+   *
+   * The operation returns `crate::ErrorKind::Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfModifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifModifiedSince?: string
-  /** * Sets if-unmodified-since condition for this operation.
-   * If file exists and has been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Stat only when the file was not modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was not modified
+   * after this time. A file modified after this time returns
+   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
+   * `crate::ErrorKind::NotFound`.
+   *
+   * The operation returns `crate::ErrorKind::Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfUnmodifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifUnmodifiedSince?: string
-  /** * Specifies the content-type header for presigned operations.
-   * Only meaningful when used along with presign.
+  /**
+   * Request a `content-type` response header override from services that
+   * support it, including for presigned stat requests.
    */
   overrideContentType?: string
-  /** * Specifies the cache-control header for presigned operations.
-   * Only meaningful when used along with presign.
+  /**
+   * Request a `cache-control` response header override from services that
+   * support it, including for presigned stat requests.
    */
   overrideCacheControl?: string
-  /** * Specifies the content-disposition header for presigned operations.
-   * Only meaningful when used along with presign.
+  /**
+   * Request a `content-disposition` response header override from services
+   * that support it, including for presigned stat requests.
    */
   overrideContentDisposition?: string
 }

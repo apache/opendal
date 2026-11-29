@@ -162,8 +162,8 @@ struct StatOptions {
 /// - A service-side conflict unrelated to these conditions surfaces as
 /// `Conflict`.
 ///
-/// Once every condition holds, deleting a missing file remains a successful
-/// no-op.
+/// With valid, supported options, deleting a missing file remains a successful
+/// no-op once every condition holds.
 ///
 /// See the conditional operation specification for the complete cross-operation
 /// contract.

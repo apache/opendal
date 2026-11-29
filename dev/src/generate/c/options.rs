@@ -65,7 +65,8 @@ enum Repr {
     /// the conversion fails with `ConfigInvalid` when the value is out of
     /// range. Go skips a nil time and passes `UnixMilli()`.
     FlaggedMillis,
-    /// `usize` as `usize`, whose default is `0`. Go skips `0`.
+    /// `usize` as `usize`, whose default is `0`, which the C docs state. Go
+    /// skips `0`.
     Usize,
     /// `Option<usize>` as a `has_<name>` `bool` followed by `<name>`, a
     /// `usize`. The setter sets both. Go skips `0`, so it cannot set `0`.
@@ -295,7 +296,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         )],
         // C and Go readers read the whole file, without a suffix range or
         // `Reader::fetch`, so creating one with a positive `chunk` and no
-        // `content_length_hint` stats the file before it returns.
+        // `content_length_hint` stats the file before it returns. Seeking one
+        // from the end stats it too while its length is unknown.
         rewrites: &[
             Rewrite {
                 core: "Creating the reader checks the options and capabilities\n\
@@ -306,13 +308,21 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                     accessing storage, so a missing file or a failed condition surfaces when\n\
                     reading from the returned reader. With a positive `chunk` and no\n\
                     `content_length_hint`, it first stats the file, so either can fail\n\
-                    `opendal_operator_reader_with()` instead.",
+                    `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with\n\
+                    `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's\n\
+                    length, from `content_length_hint`, the stat for `chunk`, or an earlier read\n\
+                    on a service that reports it. Each such stat carries the reader's version\n\
+                    and conditions, as `chunk` describes.",
                 go: "Without a positive `chunk`, or with `content_length_hint` set,\n\
                      `Operator.Reader` checks the options and capabilities without accessing\n\
                      storage, so a missing file or a failed condition surfaces when reading from\n\
                      the returned `Reader`. With a positive `chunk` and no\n\
                      `content_length_hint`, it first stats the file, so either can fail\n\
-                     `Operator.Reader` instead.",
+                     `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the\n\
+                     file unless the `Reader` knows the file's length, from\n\
+                     `content_length_hint`, the stat for `chunk`, or an earlier read on a\n\
+                     service that reports it. Each such stat carries the reader's version and\n\
+                     conditions, as `chunk` describes.",
             },
             Rewrite {
                 core: "Without `chunk`, only [`crate::Reader::fetch`]\n\
@@ -688,7 +698,13 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 )),
                 "Milliseconds since the Unix epoch.",
             ),
-            Repr::Usize => ("usize", "0", None, None, "The value to set."),
+            Repr::Usize => (
+                "usize",
+                "0",
+                Some("`0` is the default.".to_owned()),
+                None,
+                "The value to set; `0` is the default.",
+            ),
             Repr::FlaggedUsize | Repr::FlaggedU64 => (
                 if repr == Repr::FlaggedUsize {
                     "usize"
@@ -1548,7 +1564,7 @@ mod tests {
             ("ReaderOptions", Lang::C) => &[
                 (
                     "Creating the reader checks the options and capabilities\nwithout accessing storage, so a missing file or a failed condition\nsurfaces when reading from it.",
-                    "Without a positive `chunk`, or with `content_length_hint` set, `opendal_operator_reader_with()` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the returned reader. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `opendal_operator_reader_with()` instead.",
+                    "Without a positive `chunk`, or with `content_length_hint` set, `opendal_operator_reader_with()` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the returned reader. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's length, from `content_length_hint`, the stat for `chunk`, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
                 ),
                 (
                     "Without `chunk`, only [`crate::Reader::fetch`]\nreads concurrently, with one request per merged range.",
@@ -1570,7 +1586,7 @@ mod tests {
             ("ReaderOptions", Lang::Go) => &[
                 (
                     "Creating the reader checks the options and capabilities\nwithout accessing storage, so a missing file or a failed condition\nsurfaces when reading from it.",
-                    "Without a positive `chunk`, or with `content_length_hint` set, `Operator.Reader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the returned `Reader`. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `Operator.Reader` instead.",
+                    "Without a positive `chunk`, or with `content_length_hint` set, `Operator.Reader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the returned `Reader`. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the file unless the `Reader` knows the file's length, from `content_length_hint`, the stat for `chunk`, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
                 ),
                 (
                     "Without `chunk`, only [`crate::Reader::fetch`]\nreads concurrently, with one request per merged range.",
@@ -2047,6 +2063,7 @@ mod tests {
             "/// `opendal_operator_reader_with()` checks the options and capabilities without\n",
             "    /// `opendal_operator_reader_with()` with a positive `chunk` first stats the file\n",
             "    /// When performing concurrent reads with an `opendal_reader`, this option limits how many\n",
+            "/// `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's\n",
         ] {
             assert!(c.contains(expected), "C docs must contain {expected:?}");
         }
@@ -2062,6 +2079,7 @@ mod tests {
             "// condition. Without a positive `ReaderWithChunk`, or with `ReaderWithContentLengthHint` set,\n",
             "// `Operator.Reader` with a positive `ReaderWithChunk` first stats the file to learn its\n",
             "// When performing concurrent reads with a `Reader`, this option limits how many\n",
+            "// `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the\n",
         ] {
             assert!(go.contains(expected), "Go docs must contain {expected:?}");
         }
@@ -2108,6 +2126,8 @@ mod tests {
                 );
             } else if let Some(member) = code.strip_prefix("opendal_capability.") {
                 assert!(capability_members.iter().any(|m| m == member), "{code}");
+            } else if code.starts_with("OPENDAL_SEEK_") {
+                assert!(header.contains(&format!("\n#define {code} ")), "{code}");
             } else if code.starts_with("OPENDAL_") {
                 assert!(codes.iter().any(|c| c == code), "{code}");
             } else if code == "opendal_reader" {
@@ -2150,6 +2170,11 @@ mod tests {
                 );
             } else if code == "Reader" {
                 assert!(reader_go.contains("\ntype Reader struct {"), "{code}");
+            } else if code == "Reader.Seek" {
+                assert!(
+                    reader_go.contains("\nfunc (r *Reader) Seek(offset int64, whence int) "),
+                    "{code}"
+                );
             } else if [
                 "ListWith",
                 "StatWith",
@@ -2351,11 +2376,26 @@ mod tests {
                 "{setter}"
             );
         }
-        // `concurrent` and `prefetch` have no `has_*` member.
-        for name in ["concurrent", "prefetch"] {
-            let member = doc(&reader, "    ///", &format!("    pub {name}: "));
+        // `concurrent` and `prefetch` have no `has_*` member, so C states
+        // what `0` means, as `main`'s hand-written reader docs did.
+        for (members, name) in [
+            (&reader, "concurrent"),
+            (&reader, "prefetch"),
+            (&read, "concurrent"),
+        ] {
+            let member = doc(members, "    ///", &format!("    pub {name}: "));
             assert!(!member.contains("has_"), "{member}");
+            assert!(member.ends_with("`0` is the default."), "{member}");
         }
+        let setter = doc(
+            &c,
+            "    ///",
+            "    pub unsafe extern \"C\" fn opendal_reader_options_set_prefetch(",
+        );
+        assert!(
+            setter.ends_with("@param prefetch The value to set; `0` is the default."),
+            "{setter}"
+        );
         for (option, skips_zero) in [
             ("ReaderWithContentLengthHint", false),
             ("ReaderWithConcurrent", true),

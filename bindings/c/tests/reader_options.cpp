@@ -338,3 +338,39 @@ TEST_F(OpendalReaderOptionsMemoryTest, CreateWithUnsupportedOption)
         opendal_reader_options_free(opts);
     }
 }
+
+// Seeking from the end stats the file unless the reader knows its length,
+// here from the content length hint or from the stat for a positive chunk.
+TEST_F(OpendalReaderOptionsMemoryTest, SeekEndStatsUnlessLengthKnown)
+{
+    auto seek_end = [this](const char* path, const opendal_reader_options* opts) {
+        opendal_reader* reader = nullptr;
+        opendal_error* err = opendal_operator_reader_with(this->p, path, opts, &reader);
+        if (err != nullptr) {
+            std::string result = "create " + error(err->code);
+            opendal_error_free(err);
+            return result;
+        }
+        uint64_t pos = 99;
+        err = opendal_reader_seek(reader, -4, OPENDAL_SEEK_END, &pos);
+        std::string result = std::to_string(pos);
+        if (err != nullptr) {
+            result = "seek " + error(err->code);
+            opendal_error_free(err);
+        }
+        opendal_reader_free(reader);
+        return result;
+    };
+
+    opendal_reader_options* opts = opendal_reader_options_new();
+    EXPECT_EQ(seek_end("file", opts), "12");
+    EXPECT_EQ(seek_end("missing", opts), "seek " + error(OPENDAL_NOT_FOUND));
+    opendal_reader_options_set_content_length_hint(opts, 16);
+    EXPECT_EQ(seek_end("missing", opts), "12");
+    opendal_reader_options_free(opts);
+
+    opts = opendal_reader_options_new();
+    opendal_reader_options_set_chunk(opts, 4);
+    EXPECT_EQ(seek_end("file", opts), "12");
+    opendal_reader_options_free(opts);
+}

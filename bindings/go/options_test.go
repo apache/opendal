@@ -866,6 +866,36 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 		})
 	}
 
+	// Seeking from the end stats the file unless the Reader knows its length,
+	// here from the content length hint.
+	for _, tc := range []struct {
+		name  string
+		opts  []WithReaderFn
+		pos   int64
+		fails bool
+	}{
+		{"none", nil, 0, true},
+		{"content_length_hint", []WithReaderFn{ReaderWithContentLengthHint(16)}, 12, false},
+	} {
+		t.Run("seek_end_missing_"+tc.name, func(t *testing.T) {
+			r, err := op.Reader(ctx, "missing", tc.opts...)
+			if err != nil {
+				t.Fatalf("Reader(missing) = %v", err)
+			}
+			pos, err := r.Seek(-4, io.SeekEnd)
+			if closeErr := r.Close(); closeErr != nil {
+				t.Fatalf("Close(missing) = %v", closeErr)
+			}
+			if tc.fails {
+				if err == nil || code(err) != CodeNotFound {
+					t.Fatalf("Seek(-4, io.SeekEnd) = %d, %v; want CodeNotFound", pos, err)
+				}
+			} else if err != nil || pos != tc.pos {
+				t.Fatalf("Seek(-4, io.SeekEnd) = %d, %v; want %d", pos, err, tc.pos)
+			}
+		})
+	}
+
 	// Memory advertises none of the read version and condition capabilities,
 	// so each fails reader creation before the file is found.
 	now := time.Now()

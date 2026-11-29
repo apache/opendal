@@ -1120,7 +1120,11 @@ var ffiReadOptionsFree = newDirectFFI[func(opts *opendalReadOptions)]("opendal_r
 // storage, so a missing file or a failed condition surfaces when reading from
 // the returned `Reader`. With a positive `ReaderWithChunk` and no
 // `ReaderWithContentLengthHint`, it first stats the file, so either can fail
-// `Operator.Reader` instead.
+// `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the
+// file unless the `Reader` knows the file's length, from
+// `ReaderWithContentLengthHint`, the stat for `ReaderWithChunk`, or an earlier read on a
+// service that reports it. Each such stat carries the reader's version and
+// conditions, as `ReaderWithChunk` describes.
 //
 // See the conditional operation specification
 // for the complete cross-operation contract.

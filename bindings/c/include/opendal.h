@@ -572,6 +572,8 @@ typedef struct opendal_read_options {
    *
    * By setting `concurrent`, opendal will fetch chunks concurrently with
    * the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+   *
+   * `0` is the default.
    */
   uintptr_t concurrent;
   /**
@@ -685,7 +687,11 @@ typedef struct opendal_reader {
  * accessing storage, so a missing file or a failed condition surfaces when
  * reading from the returned reader. With a positive `chunk` and no
  * `content_length_hint`, it first stats the file, so either can fail
- * `opendal_operator_reader_with()` instead.
+ * `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with
+ * `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's
+ * length, from `content_length_hint`, the stat for `chunk`, or an earlier read
+ * on a service that reports it. Each such stat carries the reader's version
+ * and conditions, as `chunk` describes.
  *
  * See the conditional operation specification
  * for the complete cross-operation contract.
@@ -824,6 +830,8 @@ typedef struct opendal_reader_options {
    * By setting `concurrent`, opendal will fetch chunks concurrently with
    * the given chunk size. Without `chunk`, a reader from
    * `opendal_operator_reader_with()` does not read concurrently.
+   *
+   * `0` is the default.
    */
   uintptr_t concurrent;
   /**
@@ -873,6 +881,8 @@ typedef struct opendal_reader_options {
    *
    * This option helps prevent memory exhaustion when reading large files with high
    * concurrency settings.
+   *
+   * `0` is the default.
    */
   uintptr_t prefetch;
 } opendal_reader_options;
@@ -3933,7 +3943,7 @@ void opendal_read_options_set_if_unmodified_since(struct opendal_read_options *o
  * the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
  *
  * @param opts The opendal_read_options to modify.
- * @param concurrent The value to set.
+ * @param concurrent The value to set; `0` is the default.
  */
 void opendal_read_options_set_concurrent(struct opendal_read_options *opts, uintptr_t concurrent);
 
@@ -4197,7 +4207,7 @@ void opendal_reader_options_set_content_length_hint(struct opendal_reader_option
  * `opendal_operator_reader_with()` does not read concurrently.
  *
  * @param opts The opendal_reader_options to modify.
- * @param concurrent The value to set.
+ * @param concurrent The value to set; `0` is the default.
  */
 void opendal_reader_options_set_concurrent(struct opendal_reader_options *opts,
                                            uintptr_t concurrent);
@@ -4257,7 +4267,7 @@ void opendal_reader_options_set_gap(struct opendal_reader_options *opts, uintptr
  * concurrency settings.
  *
  * @param opts The opendal_reader_options to modify.
- * @param prefetch The value to set.
+ * @param prefetch The value to set; `0` is the default.
  */
 void opendal_reader_options_set_prefetch(struct opendal_reader_options *opts, uintptr_t prefetch);
 

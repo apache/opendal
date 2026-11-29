@@ -240,46 +240,61 @@ class NightlyReportTests(unittest.TestCase):
         self.assertEqual(summary["counts"], {"passed": 0, "failed": 1, "unknown": 0})
 
     def test_extracts_top_level_test_and_retry_steps(self):
-        jobs = [
-            {
-                "name": "behavior / core / ubuntu-latest / s3 / aws_s3",
-                "status": "completed",
-                "conclusion": "success",
-                "labels": ["ubuntu-latest"],
-                "html_url": "https://example.invalid/s3",
-                "steps": [
-                    {"name": "Test Core", "conclusion": "failure"},
-                    {"name": "Retry Test Core", "conclusion": "success"},
-                ],
-            },
-            {
-                "name": "behavior / core / ubuntu-latest / s3 / aws_s3_sse",
-                "status": "completed",
-                "conclusion": "failure",
-                "labels": ["ubuntu-latest"],
-                "html_url": "https://example.invalid/s3-sse",
-                "steps": [
-                    {"name": "Test Core", "conclusion": "failure"},
-                    {"name": "Retry Test Core", "conclusion": "failure"},
-                ],
-            },
-        ]
-        outcomes = report.extract_outcomes(jobs, "tier-b", "Report Nightly Status")
-        by_id = {o.item_id: o for o in outcomes}
-        self.assertEqual(
-            by_id["behavior / core / ubuntu-latest / s3 / aws_s3"].state, "passed"
-        )
-        self.assertEqual(
-            by_id["behavior / core / ubuntu-latest / s3 / aws_s3"].first_attempt,
-            "failure",
-        )
-        self.assertEqual(
-            by_id["behavior / core / ubuntu-latest / s3 / aws_s3"].retry_attempt,
-            "success",
-        )
-        self.assertEqual(
-            by_id["behavior / core / ubuntu-latest / s3 / aws_s3_sse"].state, "failed"
-        )
+        for test_name, retry_name in (
+            ("Test Core", "Retry Test Core"),
+            ("Test", "Retry Test"),
+            ("Test service", "Retry Test service"),
+        ):
+            for retry_result, job_result, state, first_attempt in (
+                ("success", "success", "passed", "failure"),
+                ("failure", "failure", "failed", "failure"),
+                ("skipped", "success", "passed", "success"),
+                ("cancelled", "cancelled", "unknown", "success"),
+            ):
+                with self.subTest(test=test_name, retry=retry_result):
+                    job = {
+                        "name": "behavior_live / live-service",
+                        "status": "completed",
+                        "conclusion": job_result,
+                        "steps": [
+                            {
+                                "name": test_name,
+                                "status": "completed",
+                                "conclusion": "success",
+                            },
+                            {
+                                "name": retry_name,
+                                "status": "completed",
+                                "conclusion": retry_result,
+                            },
+                        ],
+                    }
+                    [outcome] = report.extract_outcomes(
+                        [job], "tier-b", "Report Nightly Status"
+                    )
+                    self.assertEqual(outcome.state, state)
+                    self.assertEqual(outcome.first_attempt, first_attempt)
+                    self.assertEqual(
+                        outcome.retry_attempt,
+                        None if retry_result == "skipped" else retry_result,
+                    )
+                    self.assertEqual(
+                        outcome.failed_step,
+                        retry_name if retry_result == "failure" else None,
+                    )
+
+    def test_unrelated_retry_does_not_change_first_attempt(self):
+        job = {
+            "name": "behavior_live / live-service",
+            "status": "completed",
+            "conclusion": "success",
+            "steps": [
+                {"name": "Test Core", "status": "completed", "conclusion": "success"},
+                {"name": "Retry Test", "status": "completed", "conclusion": "success"},
+            ],
+        }
+        [outcome] = report.extract_outcomes([job], "tier-b", "Report Nightly Status")
+        self.assertEqual(outcome.first_attempt, "success")
 
     def test_tier_b_requires_two_consecutive_failures(self):
         job_fail = [
@@ -290,8 +305,8 @@ class NightlyReportTests(unittest.TestCase):
                 "labels": ["ubuntu-latest"],
                 "html_url": "https://example.invalid/s3",
                 "steps": [
-                    {"name": "Test Core", "conclusion": "failure"},
-                    {"name": "Retry Test Core", "conclusion": "failure"},
+                    {"name": "Test Core", "status": "completed", "conclusion": "success"},
+                    {"name": "Retry Test Core", "status": "completed", "conclusion": "failure"},
                 ],
             }
         ]
@@ -347,6 +362,7 @@ class NightlyReportTests(unittest.TestCase):
             gh_second.created[0]["title"],
             "[Nightly Live] behavior / core / ubuntu-latest / s3 / aws_s3",
         )
+        self.assertIn("**First Attempt:** `failure`", gh_second.created[0]["body"])
 
     def test_only_explicit_pass_closes_open_issue_not_cancelled_or_missing(self):
         open_issues = [

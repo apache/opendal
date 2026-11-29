@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -33,6 +34,9 @@ namespace opendal {
  * @struct {{ s.name }}
  * @brief {{ s.brief }}
  */
+{%- for line in s.hpp_doc_lines %}
+///{% if line %} {{ line }}{% endif %}
+{%- endfor %}
 struct {{ s.name }} {
 {%- for m in s.members %}
 {%- for line in m.hpp_doc_lines %}

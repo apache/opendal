@@ -92,19 +92,6 @@ rust::Vec<ffi::HashMapValue> ToFfiHashMap(
   return values;
 }
 
-ffi::FfiStatOptions ToFfiOptions(const StatOptions &options) {
-  return ffi::FfiStatOptions{
-      ToFfiOptionalString(options.version),
-      ToFfiOptionalString(options.if_match),
-      ToFfiOptionalString(options.if_none_match),
-      ToFfiOptionalTimestamp(options.if_modified_since),
-      ToFfiOptionalTimestamp(options.if_unmodified_since),
-      ToFfiOptionalString(options.override_content_type),
-      ToFfiOptionalString(options.override_cache_control),
-      ToFfiOptionalString(options.override_content_disposition),
-  };
-}
-
 ffi::FfiReadOptions ToFfiOptions(const ReadOptions &options) {
   return ffi::FfiReadOptions{
       ToFfiBytesRange(options.range),
@@ -319,7 +306,7 @@ Metadata Operator::Stat(std::string_view path) {
 
 Metadata Operator::Stat(std::string_view path, const StatOptions &options) {
   return utils::parse_metadata(CheckedOperator(operator_).stat_options(
-      utils::rust_str(path), ToFfiOptions(options)));
+      utils::rust_str(path), utils::ToFfiOptions(options)));
 }
 
 std::vector<Entry> Operator::List(std::string_view path) {

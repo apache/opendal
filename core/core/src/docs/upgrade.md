@@ -1,5 +1,23 @@
 # Unreleased
 
+## Native Alluxio service removal
+
+OpenDAL removes the native Alluxio REST service, including the
+`services-alluxio` Cargo feature, the Rust builder `opendal::services::Alluxio`
+and `AlluxioConfig`, and the `opendal-service-alluxio` crate. The built-in
+registry no longer resolves the `alluxio` scheme. In Rust, `Operator::via_iter`
+and `Operator::from_uri` now return `ErrorKind::Unsupported` for that scheme.
+Java, Python, Node.js, and .NET also drop support for the scheme. Java, Python,
+and .NET remove their typed Alluxio configuration APIs.
+
+To keep using the Alluxio REST API, pin to an earlier OpenDAL release that
+includes the service (such as `opendal` 0.59.5 for Rust) or use a client that
+supports your Alluxio deployment. If your application can access the
+underlying storage directly through a supported OpenDAL service, configure
+that service with its own endpoint, credentials, and root. Verify that the
+paths resolve to the intended data and that the service supports the
+operations your application needs before switching.
+
 ## Deprecation of `FoyerLayer`
 
 `FoyerLayer` (`layers-foyer`) is deprecated in favor of `CacheLayer` (`layers-cache`) backed by `services::Foyer` (`services-foyer`):

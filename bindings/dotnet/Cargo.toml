@@ -131,7 +131,6 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-sqlite",
   "services-azfile",
   "services-swift",
-  "services-alluxio",
   "services-goosefs",
   "services-b2",
   "services-seafile",

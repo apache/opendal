@@ -106,6 +106,25 @@ See the [user guide](https://opendal.apache.org/docs/bindings/swift) for more
 examples, and [Services](https://opendal.apache.org/services) for the full list
 of backends and their configuration keys.
 
+## Read into a reusable buffer
+
+Use `blockingReader` to process a file one chunk at a time. Process only the
+bytes returned by each read and stop when a read into a nonempty buffer returns
+zero.
+
+```swift
+let reader = try op.blockingReader("/demo")
+var buffer = [UInt8](repeating: 0, count: 8192)
+while true {
+    let count = try buffer.withUnsafeMutableBytes { try reader.read(into: $0) }
+    if count == 0 { break }
+    print(buffer.prefix(count))
+}
+```
+
+Opening and reading can both throw `OperatorError`. Release the reader when
+you finish or stop early.
+
 ## List entries
 
 Use `blockingLister` to open a nonrecursive listing. Use a trailing slash

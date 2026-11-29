@@ -685,8 +685,9 @@ pub struct StatOptions {
 ///
 /// - A false condition fails the write with
 ///   [`crate::ErrorKind::ConditionNotMatch`] and leaves the previously
-///   visible file unchanged. Depending on the service, the error may surface
-///   when the write starts, while writing, or when closing the writer.
+///   visible file unchanged. Creating a writer does not access storage, so
+///   depending on the service, the error surfaces while writing or when
+///   closing the writer.
 /// - A condition the service does not advertise through its capability fails
 ///   the write with [`crate::ErrorKind::Unsupported`]; OpenDAL never
 ///   silently drops a condition. A service that cannot preserve a
@@ -809,7 +810,7 @@ pub struct WriteOptions {
     ///
     /// - If supported, the user metadata will be attached to the object during write
     /// - Accepts key-value pairs where both key and value are strings
-    /// - Keys are case-insensitive in most services
+    /// - Some services, such as `s3`, return keys in lowercase
     /// - Services may have limitations for user metadata, for example:
     ///   - Key length is typically limited (e.g., 1024 bytes)
     ///   - Value length is typically limited (e.g., 4096 bytes)
@@ -951,6 +952,9 @@ pub struct WriteOptions {
     ///   - Memory usage increases with concurrency level
     /// - If not supported, falls back to sequential writes
     ///
+    /// A write of a single buffer without `chunk` reaches the service as one
+    /// write, so `concurrent` has no effect on it.
+    ///
     /// This feature significantly improves performance when:
     /// - Writing large files
     /// - Network latency is high
@@ -972,14 +976,20 @@ pub struct WriteOptions {
     ///
     /// ### Behavior
     ///
-    /// - By default, OpenDAL sets optimal chunk size based on service capabilities
+    /// - By default, OpenDAL buffers data until it reaches the service's
+    ///   [`crate::Capability::write_multi_min_size`] and then writes everything
+    ///   buffered at once; a service without that minimum receives each write
+    ///   as it arrives
     /// - `Some(0)` has the same behavior as `None`
     /// - When chunk size is set:
     ///   - Data will be buffered until reaching chunk size
     ///   - One API call will be made per chunk
     ///   - Last chunk may be smaller than chunk size
     /// - Important considerations:
-    ///   - Some services require minimum chunk sizes (e.g. S3's EntityTooSmall error)
+    ///   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+    ///     size below [`crate::Capability::write_multi_min_size`] to that minimum
+    ///     and lowers one above [`crate::Capability::write_multi_max_size`] to
+    ///     that maximum
     ///   - Smaller chunks increase API calls and costs
     ///   - Larger chunks increase memory usage, but improve performance and reduce costs
     ///

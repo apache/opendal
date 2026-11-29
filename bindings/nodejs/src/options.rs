@@ -19,20 +19,19 @@ use napi::Status;
 use napi::bindgen_prelude::BigInt;
 use opendal::BytesRange;
 use opendal::raw::Timestamp;
-use std::collections::HashMap;
-
-use crate::validate::parse_count;
 
 mod delete;
 mod list;
 mod read;
 mod reader;
 mod stat;
+mod write;
 pub use delete::DeleteOptions;
 pub use list::ListOptions;
 pub use read::ReadOptions;
 pub use reader::ReaderOptions;
 pub use stat::StatOptions;
+pub use write::WriteOptions;
 
 /// Convert a JavaScript `BigInt` into a `u64` offset or size.
 ///
@@ -84,111 +83,6 @@ fn parse_timestamp(value: &str, field: &str) -> napi::Result<Timestamp> {
             format!("{field} must be an ISO 8601 timestamp, for example 2024-01-01T00:00:00Z"),
         )
     })
-}
-
-#[napi(object)]
-#[derive(Default, Debug)]
-pub struct WriteOptions {
-    /// Append bytes into a path.
-    ///
-    /// ### Notes
-    ///
-    /// - It always appends content to the end of the file.
-    /// - It will create file if the path does not exist.
-    pub append: Option<bool>,
-
-    /// Set the chunk of op.
-    ///
-    /// If chunk is set, the data will be chunked by the underlying writer.
-    ///
-    /// ## NOTE
-    ///
-    /// A service could have their own minimum chunk size while perform write
-    /// operations like multipart uploads. So the chunk size may be larger than
-    /// the given buffer size.
-    pub chunk: Option<BigInt>,
-
-    /// Set the [Content-Type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Type) of op.
-    pub content_type: Option<String>,
-
-    /// Set the [Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition) of op.
-    pub content_disposition: Option<String>,
-
-    /// Set the [Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control) of op.
-    pub cache_control: Option<String>,
-
-    /// Set the [Content-Encoding] https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Encoding of op.
-    pub content_encoding: Option<String>,
-
-    /// Sets user metadata of op.
-    ///
-    /// If chunk is set, the user metadata will be attached to the object during write.
-    ///
-    /// ## NOTE
-    ///
-    /// - Services may have limitations for user metadata, for example:
-    ///   - Key length is typically limited (e.g., 1024 bytes)
-    ///   - Value length is typically limited (e.g., 4096 bytes)
-    ///   - Total metadata size might be limited
-    ///   - Some characters might be forbidden in keys
-    pub user_metadata: Option<HashMap<String, String>>,
-
-    /// Sets if-match condition of op.
-    ///
-    /// This operation provides conditional write functionality based on ETag matching,
-    /// helping prevent unintended overwrites in concurrent scenarios.
-    pub if_match: Option<String>,
-
-    /// Sets if-none-match condition of op.
-    ///
-    /// This operation provides conditional write functionality based on ETag non-matching,
-    /// useful for preventing overwriting existing resources or ensuring unique writes.
-    pub if_none_match: Option<String>,
-
-    /// Sets if_not_exists condition of op.
-    ///
-    /// This operation provides a way to ensure write operations only create new resources
-    /// without overwriting existing ones, useful for implementing "create if not exists" logic.
-    pub if_not_exists: Option<bool>,
-
-    /// Sets concurrent of op.
-    ///
-    /// - By default, OpenDAL writes files sequentially
-    /// - When concurrent is set:
-    ///   - Multiple write operations can execute in parallel
-    ///   - Write operations return immediately without waiting if tasks space are available
-    ///   - Close operation ensures all writes complete in order
-    ///   - Memory usage increases with concurrency level
-    ///
-    /// The value must be an integer between 0 and 4294967295.
-    pub concurrent: Option<f64>,
-}
-
-impl TryFrom<WriteOptions> for opendal::options::WriteOptions {
-    type Error = napi::Error;
-
-    fn try_from(value: WriteOptions) -> napi::Result<Self> {
-        let concurrent = value
-            .concurrent
-            .map(|v| parse_count(v, "concurrent", 0))
-            .transpose()?
-            .unwrap_or_default();
-
-        Ok(Self {
-            append: value.append.unwrap_or_default(),
-            chunk: value.chunk.map(|chunk| chunk.get_u64().1 as usize),
-            content_type: value.content_type,
-            content_disposition: value.content_disposition,
-            cache_control: value.cache_control,
-            content_encoding: value.content_encoding,
-            user_metadata: value.user_metadata,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_not_exists: value.if_not_exists.unwrap_or_default(),
-            concurrent,
-            ..Default::default()
-        })
-    }
 }
 
 #[cfg(test)]

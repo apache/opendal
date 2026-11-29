@@ -8443,9 +8443,12 @@ dependencies = [
 name = "opendal-service-remotestorage"
 version = "0.59.5"
 dependencies = [
+ "futures",
  "http 1.5.0",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-layer-retry",
  "percent-encoding",
  "serde",
  "serde_json",

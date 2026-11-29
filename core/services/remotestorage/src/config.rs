@@ -31,6 +31,11 @@ pub struct RemoteStorageConfig {
     /// `href` of the user's WebFinger `remotestorage` link.
     ///
     /// For example: `https://storage.example.com/alice`
+    ///
+    /// This field is required.
+    ///
+    /// <!-- @example https://storage.example.com/alice -->
+    /// <!-- @required true -->
     pub endpoint: Option<String>,
     /// OAuth bearer token granted by the user's storage server.
     pub token: Option<String>,

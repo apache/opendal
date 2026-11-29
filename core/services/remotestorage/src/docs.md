@@ -35,10 +35,11 @@ It is tested against RSilo (draft -27) and armadietto (draft -22).
 - **Folders.** A folder exists only while it contains at least one document.
   Stat on an empty folder returns `NotFound`, and empty folders are not
   listed. The service cannot create folders.
-- **Ranged reads.** Range support is optional in remoteStorage. When a server
-  ignores the `Range` header and returns the whole document, the service
-  discards the bytes outside the requested range, so the download costs as
-  much as reading the whole document.
+- **Ranged reads.** Range support is optional in remoteStorage, so ranged
+  and suffix reads depend on the server supporting the `Range` header. When a
+  server ignores it and returns the whole document, the read fails with
+  `Unexpected` instead of downloading the document. RSilo and 5apps support
+  ranges; armadietto does not, so read whole documents there.
 - **Conditional reads.** Reads support `if_none_match`. The specification
   defines no conditional GET for `If-Match`.
 - **Last modified.** Servers on drafts before -11 do not report a

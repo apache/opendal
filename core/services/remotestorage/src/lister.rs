@@ -41,8 +41,6 @@ impl RemoteStorageLister {
 
 impl oio::PageList for RemoteStorageLister {
     async fn next_page(&self, ctx: &mut oio::PageContext) -> Result<()> {
-        ctx.done = true;
-
         // Folder GETs enumerate one folder. Resolve a partial name in its parent.
         let folder = if self.path.ends_with('/') {
             self.path.as_str()
@@ -54,8 +52,13 @@ impl oio::PageList for RemoteStorageLister {
             .list_folder(&self.ctx, Operation::List, folder)
             .await?;
 
+        // A folder description is a single page. Mark the listing done only
+        // after the page is processed, so a retried `next()` after a failed
+        // GET sends the GET again.
+
         // An empty folder does not exist in remoteStorage.
         if desc.items.is_empty() {
+            ctx.done = true;
             return Ok(());
         }
 
@@ -74,6 +77,7 @@ impl oio::PageList for RemoteStorageLister {
             ctx.entries.push_back(Entry::new(&path, meta));
         }
 
+        ctx.done = true;
         Ok(())
     }
 }
@@ -111,4 +115,79 @@ fn item_metadata(path: &str, item: FolderItem) -> Result<Metadata> {
     }
 
     Ok(meta.build())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    use http::Request;
+    use http::Response;
+    use http::StatusCode;
+    use opendal_executor_tokio::TokioExecutor;
+    use opendal_layer_retry::RetryLayer;
+
+    use super::*;
+    use crate::RemoteStorage;
+
+    const LISTING: &str = r#"{"@context":"http://remotestorage.io/spec/folder-description","items":{"a.txt":{"ETag":"e1","Content-Type":"text/plain","Content-Length":5}}}"#;
+
+    /// Answers the first folder GET with 503 and every later one with a listing.
+    #[derive(Debug)]
+    struct UnavailableOnce {
+        requests: Arc<AtomicUsize>,
+    }
+
+    impl HttpTransport for UnavailableOnce {
+        async fn fetch(&self, _req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let (status, body) = match self.requests.fetch_add(1, Ordering::SeqCst) {
+                0 => (StatusCode::SERVICE_UNAVAILABLE, ""),
+                _ => (StatusCode::OK, LISTING),
+            };
+            let size = body.len() as u64;
+            Ok(Response::builder()
+                .status(status)
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    Some(size),
+                ))
+                .expect("response must build"))
+        }
+    }
+
+    #[tokio::test]
+    async fn list_retries_folder_get_after_temporary_error() -> Result<()> {
+        let requests = Arc::new(AtomicUsize::new(0));
+        let op = Operator::new(
+            RemoteStorage::default()
+                .endpoint("https://storage.example.com/alice")
+                .token("token"),
+        )?
+        .with_context(
+            OperationContext::new()
+                .with_http_transport(HttpTransporter::new(UnavailableOnce {
+                    requests: requests.clone(),
+                }))
+                .with_executor(Executor::with(TokioExecutor::default())),
+        )
+        .layer(
+            RetryLayer::new()
+                .with_min_delay(Duration::from_millis(1))
+                .with_max_times(1),
+        );
+
+        let entries = op.list("docs/").await?;
+
+        assert_eq!(
+            requests.load(Ordering::SeqCst),
+            2,
+            "the folder GET must be retried"
+        );
+        let paths: Vec<_> = entries.iter().map(|e| e.path()).collect();
+        assert!(paths.contains(&"docs/a.txt"), "entries: {paths:?}");
+        Ok(())
+    }
 }

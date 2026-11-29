@@ -29,7 +29,7 @@ use std::fs;
 use std::path::Path;
 use syn::{FnArg, GenericArgument, ImplItem, Item, PathArguments, ReturnType, Type};
 
-use super::options::doc_lines;
+use super::rustdoc::doc_lines;
 
 /// The FFI shape of one accessor's return type.
 ///

@@ -627,10 +627,28 @@ class CopyKwargs(TypedDict, total=False):
 
 
 class RenameKwargs(TypedDict, total=False):
-    """Options for `rename` operations."""
+    """Options for rename operations.
+
+    The condition checks the destination file, never the source. A missing
+    source fails the rename with `opendal.exceptions.NotFound`; when a
+    condition error applies at the same time, which exception the rename raises
+    is unspecified.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     if_not_exists: bool
-    """Whether to fail if a file already exists at the target path."""
+    """Rename only when no file exists at the destination path.
+
+    The condition succeeds when the destination path is empty. An
+    existing destination file fails the rename with
+    `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().rename_with_if_not_exists`.
+    """
 
 
 class DeleteKwargs(TypedDict, total=False):

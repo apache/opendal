@@ -27,6 +27,8 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 
 #include "utils/rust_converter.hpp"
 
@@ -79,6 +81,18 @@ ffi::options::OptionalTimestamp ToFfiOptionalTimestamp(
   return ffi::options::OptionalTimestamp{
       true, static_cast<std::int64_t>(seconds),
       static_cast<std::uint32_t>(nanoseconds)};
+}
+
+ffi::options::OptionalStringMap ToFfiOptionalStringMap(
+    const std::optional<std::unordered_map<std::string, std::string>> &value) {
+  rust::Vec<ffi::options::HashMapValue> values;
+  if (value.has_value()) {
+    values.reserve(value->size());
+    for (const auto &[key, item] : *value) {
+      values.push_back({rust_string(key), rust_string(item)});
+    }
+  }
+  return ffi::options::OptionalStringMap{value.has_value(), std::move(values)};
 }
 
 ffi::options::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {

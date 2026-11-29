@@ -104,7 +104,7 @@ pub fn parse(path: &Path) -> Result<Vec<OptionsStruct>> {
 }
 
 /// Option fields whose types bindings do not mirror yet, as `(struct, field)`.
-const NOT_MIRRORED: &[(&str, &str)] = &[("WriteOptions", "checksum")];
+pub const NOT_MIRRORED: &[(&str, &str)] = &[("WriteOptions", "checksum")];
 
 fn parse_struct(struct_: &ItemStruct) -> Result<OptionsStruct> {
     let name = struct_.ident.to_string();

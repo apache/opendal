@@ -16,9 +16,11 @@
 // under the License.
 
 //! The generated `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `ReadOptions`, and `ReaderOptions` conversions in `options.rs` carry every
-//! bridge field to the core field of the same name, and absent values stay
-//! absent.
+//! `ReadOptions`, `ReaderOptions`, and `WriteOptions` conversions in
+//! `options.rs` carry every bridge field to the core field of the same name,
+//! and absent values stay absent.
+
+use std::collections::HashMap;
 
 use opendal::BytesRange;
 use opendal::options::DeleteOptions;
@@ -26,6 +28,7 @@ use opendal::options::ListOptions;
 use opendal::options::ReadOptions;
 use opendal::options::ReaderOptions;
 use opendal::options::StatOptions;
+use opendal::options::WriteOptions;
 use opendal::raw::Timestamp;
 
 use crate::options::ffi;
@@ -439,4 +442,95 @@ fn test_reader_options_reject_out_of_range_timestamps() {
             "{err}"
         );
     }
+}
+
+fn bridge_string_map(entries: Option<&[(&str, &str)]>) -> ffi::OptionalStringMap {
+    ffi::OptionalStringMap {
+        has_value: entries.is_some(),
+        value: entries
+            .unwrap_or(&[("ignored", "ignored")])
+            .iter()
+            .map(|&(key, value)| ffi::HashMapValue {
+                key: key.to_string(),
+                value: value.to_string(),
+            })
+            .collect(),
+    }
+}
+
+fn absent_write_options() -> ffi::FfiWriteOptions {
+    ffi::FfiWriteOptions {
+        append: false,
+        cache_control: bridge_string(None),
+        content_type: bridge_string(None),
+        content_disposition: bridge_string(None),
+        content_encoding: bridge_string(None),
+        user_metadata: bridge_string_map(None),
+        if_match: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_not_exists: false,
+        concurrent: 0,
+        chunk: bridge_usize(None),
+    }
+}
+
+#[test]
+fn test_write_options_carry_every_field() {
+    let opts = ffi::FfiWriteOptions {
+        append: true,
+        cache_control: bridge_string(Some("cache_control")),
+        content_type: bridge_string(Some("content_type")),
+        content_disposition: bridge_string(Some("content_disposition")),
+        content_encoding: bridge_string(Some("content_encoding")),
+        user_metadata: bridge_string_map(Some(&[("owner", "cpp"), ("Key", "Value")])),
+        if_match: bridge_string(Some("if_match")),
+        if_none_match: bridge_string(Some("if_none_match")),
+        if_not_exists: true,
+        concurrent: 4,
+        chunk: bridge_usize(Some(16)),
+    };
+
+    // The options that C++ does not expose keep their core defaults, as on
+    // `main`.
+    let expected = WriteOptions {
+        append: true,
+        cache_control: Some("cache_control".to_string()),
+        content_type: Some("content_type".to_string()),
+        content_disposition: Some("content_disposition".to_string()),
+        content_encoding: Some("content_encoding".to_string()),
+        user_metadata: Some(HashMap::from([
+            ("owner".to_string(), "cpp".to_string()),
+            ("Key".to_string(), "Value".to_string()),
+        ])),
+        if_match: Some("if_match".to_string()),
+        if_none_match: Some("if_none_match".to_string()),
+        if_not_exists: true,
+        concurrent: 4,
+        chunk: Some(16),
+        ..Default::default()
+    };
+    assert_eq!(WriteOptions::from(opts), expected);
+}
+
+#[test]
+fn test_write_options_keep_explicit_empty_values() {
+    // An empty map and a zero chunk are set values, as on `main`.
+    let opts = ffi::FfiWriteOptions {
+        user_metadata: bridge_string_map(Some(&[])),
+        chunk: bridge_usize(Some(0)),
+        ..absent_write_options()
+    };
+
+    let options = WriteOptions::from(opts);
+    assert_eq!(options.user_metadata, Some(HashMap::new()));
+    assert_eq!(options.chunk, Some(0));
+}
+
+#[test]
+fn test_write_options_keep_absent_values_absent() {
+    // C++ sends a value behind `has_value == false`; it must not reach core.
+    assert_eq!(
+        WriteOptions::from(absent_write_options()),
+        WriteOptions::default()
+    );
 }

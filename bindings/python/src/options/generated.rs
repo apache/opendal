@@ -490,3 +490,296 @@ impl From<ReadOptions> for ocore::options::ReadOptions {
         }
     }
 }
+
+/// Options for write operations.
+///
+/// Each condition checks the file currently stored at the write path, and
+/// the service evaluates it atomically with the write's visible commit:
+///
+/// - A false condition fails the write with
+/// `opendal.exceptions.ConditionNotMatch` and leaves the previously
+/// visible file unchanged. In a write mode, `open()` does not access storage,
+/// so depending on the service, a check against the stored file fails
+/// while writing to the file or when closing it.
+/// - A condition the service does not advertise through its capability fails
+/// the write with `opendal.exceptions.Unsupported`; OpenDAL never
+/// silently drops a condition. A service that cannot preserve a
+/// combination of conditions also raises `opendal.exceptions.Unsupported`.
+/// - A service-side conflict unrelated to these conditions surfaces as
+/// `opendal.exceptions.Conflict`, or as `OSError` from the `write()` or
+/// `flush()` of a file from `open()`.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct WriteOptions {
+    /// Sets append mode for this operation.
+    ///
+    /// ### Capability
+    ///
+    /// Check `op.capability().write_can_append` before using this option.
+    ///
+    /// ### Behavior
+    ///
+    /// - By default, write operations overwrite existing files
+    /// - When append is set to true:
+    ///   - New data will be appended to the end of existing file
+    ///   - If file doesn't exist, it will be created
+    /// - If not supported, raises `opendal.exceptions.Unsupported`
+    ///
+    /// This operation allows adding data to existing files instead of overwriting them.
+    pub append: Option<bool>,
+    /// Sets chunk size for buffered writes.
+    ///
+    /// ### Capability
+    ///
+    /// Check `op.capability().write_multi_min_size` and `op.capability().write_multi_max_size` for size limits.
+    ///
+    /// ### Behavior
+    ///
+    /// - By default, OpenDAL buffers data until it reaches the service's
+    /// `op.capability().write_multi_min_size` and then writes everything
+    /// buffered at once. Without that minimum, `write()` passes its bytes to
+    /// the service writer as one write, and `open()` sets `chunk` to 256 KiB
+    /// - `0` has the same behavior as `None`
+    /// - When chunk size is set:
+    ///   - Data will be buffered until reaching chunk size
+    ///   - Each chunk reaches the service writer as one write; a service may
+    /// add requests, such as the ones that start and complete an S3
+    /// multipart upload
+    ///   - Last chunk may be smaller than chunk size
+    /// - Important considerations:
+    ///   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+    /// size below `op.capability().write_multi_min_size` to that minimum
+    /// and lowers one above `op.capability().write_multi_max_size` to
+    /// that maximum
+    ///   - Smaller chunks increase API calls and costs
+    ///   - Larger chunks increase memory usage, but improve performance and reduce costs
+    ///
+    /// ### Performance Impact
+    ///
+    /// Setting appropriate chunk size can:
+    /// - Reduce number of API calls
+    /// - Improve overall throughput
+    /// - Lower operation costs
+    /// - Better utilize network bandwidth
+    pub chunk: Option<usize>,
+    /// Sets concurrent write operations for `write()` or a file from `open()`.
+    ///
+    /// ## Behavior
+    ///
+    /// - By default, OpenDAL writes files sequentially
+    /// - When concurrent is set:
+    ///   - Multiple write operations can execute in parallel
+    ///   - Write operations return immediately without waiting if tasks space are available
+    ///   - Close operation ensures all writes complete in order
+    ///   - Memory usage increases with concurrency level
+    /// - If not supported, falls back to sequential writes
+    ///
+    /// `write()` without `chunk` passes its bytes to the service writer as one
+    /// write. A service that splits the buffer internally, such as `fs` with
+    /// `direct_io` on Linux, can write the parts concurrently.
+    ///
+    /// This feature significantly improves performance when:
+    /// - Writing large files
+    /// - Network latency is high
+    /// - Storage service supports concurrent uploads like multipart uploads
+    ///
+    /// ## Performance Impact
+    ///
+    /// Setting appropriate concurrency can:
+    /// - Increase write throughput
+    /// - Reduce total write time
+    /// - Better utilize available bandwidth
+    /// - Trade memory for performance
+    pub concurrent: Option<usize>,
+    /// Sets Cache-Control header for this write operation.
+    ///
+    /// ### Capability
+    ///
+    /// Check `op.capability().write_with_cache_control` before using this feature.
+    ///
+    /// ### Behavior
+    ///
+    /// - If supported, sets Cache-Control as system metadata on the target file
+    /// - The value should follow HTTP Cache-Control header format
+    /// - If not supported, the value will be ignored
+    ///
+    /// This operation allows controlling caching behavior for the written content.
+    ///
+    /// ### Use Cases
+    ///
+    /// - Setting browser cache duration
+    /// - Configuring CDN behavior
+    /// - Optimizing content delivery
+    /// - Managing cache invalidation
+    ///
+    /// ### References
+    ///
+    /// - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
+    /// - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
+    pub cache_control: Option<String>,
+    /// Sets `Content-Type` header for this write operation.
+    ///
+    /// ## Capability
+    ///
+    /// Check `op.capability().write_with_content_type` before using this feature.
+    ///
+    /// ### Behavior
+    ///
+    /// - If supported, sets Content-Type as system metadata on the target file
+    /// - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
+    /// - If not supported, the value will be ignored
+    ///
+    /// This operation allows specifying the media type of the content being written.
+    pub content_type: Option<String>,
+    /// Sets Content-Disposition header for this write request.
+    ///
+    /// ### Capability
+    ///
+    /// Check `op.capability().write_with_content_disposition` before using this feature.
+    ///
+    /// ### Behavior
+    ///
+    /// - If supported, sets Content-Disposition as system metadata on the target file
+    /// - The value should follow HTTP Content-Disposition header format
+    /// - Common values include:
+    ///   - `inline` - Content displayed within browser
+    ///   - `attachment` - Content downloaded as file
+    ///   - `attachment; filename="example.jpg"` - Downloaded with specified filename
+    /// - If not supported, the value will be ignored
+    ///
+    /// This operation allows controlling how the content should be displayed or downloaded.
+    pub content_disposition: Option<String>,
+    /// Sets Content-Encoding header for this write request.
+    ///
+    /// ### Capability
+    ///
+    /// Check `op.capability().write_with_content_encoding` before using this feature.
+    ///
+    /// ### Behavior
+    ///
+    /// - If supported, sets Content-Encoding as system metadata on the target file
+    /// - The value should follow HTTP Content-Encoding header format
+    /// - Common values include:
+    ///   - `gzip` - Content encoded using gzip compression
+    ///   - `deflate` - Content encoded using deflate compression
+    ///   - `br` - Content encoded using Brotli compression
+    ///   - `identity` - No encoding applied (default value)
+    /// - If not supported, the value will be ignored
+    ///
+    /// This operation allows specifying the encoding applied to the content being written.
+    pub content_encoding: Option<String>,
+    /// Write only when the file at the write path has this exact ETag.
+    ///
+    /// The condition succeeds when the file exists and its ETag equals this
+    /// value. A file with a different ETag, or a missing file, fails the
+    /// write with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    /// ETag values are portable; a wildcard such as `"*"` has no portable
+    /// meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise `op.capability().write_with_if_match`.
+    pub if_match: Option<String>,
+    /// Write only when the file at the write path does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file has
+    /// a different ETag or does not exist; the write then replaces or
+    /// creates the file. A file whose ETag equals this value fails the write
+    /// with `opendal.exceptions.ConditionNotMatch`. Only concrete ETag
+    /// values are portable; a wildcard such as `"*"` has no portable meaning
+    /// here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().write_with_if_none_match`. Some services, such
+    /// as `s3`, support `if_not_exists` but not `if_none_match`; use
+    /// `if_not_exists` when you only need to guard against
+    /// an existing file.
+    pub if_none_match: Option<String>,
+    /// Write only when no file exists at the write path.
+    ///
+    /// The condition succeeds when the path is empty, so the write creates
+    /// the file. An existing file fails the write with
+    /// `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().write_with_if_not_exists`.
+    pub if_not_exists: Option<bool>,
+    /// Sets user metadata for this write request.
+    ///
+    /// ### Capability
+    ///
+    /// Check `op.capability().write_with_user_metadata` before using this feature.
+    ///
+    /// ### Behavior
+    ///
+    /// - If supported, the user metadata will be attached to the object during write
+    /// - Accepts key-value pairs where both key and value are strings
+    /// - Some services, such as `s3`, return keys in lowercase
+    /// - Services may have limitations for user metadata, for example:
+    ///   - Key length is typically limited (e.g., 1024 bytes)
+    ///   - Value length is typically limited (e.g., 4096 bytes)
+    ///   - Total metadata size might be limited
+    ///   - Some characters might be forbidden in keys
+    /// - If not supported, the metadata will be ignored
+    ///
+    /// User metadata provides a way to attach custom metadata to objects during write operations.
+    /// A later `stat()` returns this metadata as `user_metadata` when the
+    /// service exposes user metadata.
+    pub user_metadata: Option<std::collections::HashMap<String, String>>,
+    /// The algorithm the service uses to verify the full object before committing.
+    /// `None` preserves the service default.
+    pub checksum: Option<ocore::ChecksumAlgo>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            append: extract_optional(&dict, "append")?,
+            chunk: extract_optional(&dict, "chunk")?,
+            concurrent: extract_optional(&dict, "concurrent")?,
+            cache_control: extract_optional(&dict, "cache_control")?,
+            content_type: extract_optional(&dict, "content_type")?,
+            content_disposition: extract_optional(&dict, "content_disposition")?,
+            content_encoding: extract_optional(&dict, "content_encoding")?,
+            if_match: extract_optional(&dict, "if_match")?,
+            if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_not_exists: extract_optional(&dict, "if_not_exists")?,
+            user_metadata: extract_optional(&dict, "user_metadata")?,
+            checksum: extract_optional(&dict, "checksum")?
+                .map(|name: String| super::parse_checksum_algorithm(&name))
+                .transpose()?,
+        })
+    }
+}
+
+impl From<WriteOptions> for ocore::options::WriteOptions {
+    fn from(opts: WriteOptions) -> Self {
+        Self {
+            append: opts.append.unwrap_or(false),
+            cache_control: opts.cache_control,
+            content_type: opts.content_type,
+            content_disposition: opts.content_disposition,
+            content_encoding: opts.content_encoding,
+            content_language: None,
+            user_metadata: opts.user_metadata,
+            expires: None,
+            if_match: opts.if_match,
+            if_none_match: opts.if_none_match,
+            if_version_match: None,
+            if_version_not_match: None,
+            if_not_exists: opts.if_not_exists.unwrap_or(false),
+            if_not_changed: None,
+            concurrent: opts.concurrent.unwrap_or_default(),
+            chunk: opts.chunk,
+            checksum: opts.checksum.map(ocore::WriteChecksum::Algo),
+        }
+    }
+}

@@ -336,14 +336,22 @@ typedef struct opendal_operator_options {
 
 /**
  * \brief A key-value pair for write user metadata.
+ *
+ * `opendal_write_options.user_metadata` points to an array of these pairs,
+ * and the operation reads the first `user_metadata_len` of them. A pair whose
+ * `key` or `value` is NULL is skipped.
  */
 typedef struct opendal_write_user_metadata_pair {
   /**
-   * The metadata key.
+   * The metadata key. A non-null key must point to a nul-terminated UTF-8
+   * string that stays valid until the operation that uses the options
+   * returns.
    */
   const char *key;
   /**
-   * The metadata value.
+   * The metadata value. A non-null value must point to a nul-terminated
+   * UTF-8 string that stays valid until the operation that uses the options
+   * returns.
    */
   const char *value;
 } opendal_write_user_metadata_pair;

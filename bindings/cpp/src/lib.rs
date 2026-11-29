@@ -74,28 +74,6 @@ mod ffi {
         nanoseconds: u32,
     }
 
-    struct FfiBytesRange {
-        kind: u8,
-        start: u64,
-        end: u64,
-    }
-
-    struct FfiReadOptions {
-        range: FfiBytesRange,
-        version: OptionalString,
-        if_match: OptionalString,
-        if_none_match: OptionalString,
-        if_modified_since: OptionalTimestamp,
-        if_unmodified_since: OptionalTimestamp,
-        content_length_hint: OptionalU64,
-        concurrent: usize,
-        chunk: OptionalUsize,
-        gap: OptionalUsize,
-        override_content_type: OptionalString,
-        override_cache_control: OptionalString,
-        override_content_disposition: OptionalString,
-    }
-
     struct FfiReaderOptions {
         version: OptionalString,
         if_match: OptionalString,
@@ -180,6 +158,8 @@ mod ffi {
         type FfiStatOptions = crate::options::ffi::FfiStatOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiDeleteOptions = crate::options::ffi::FfiDeleteOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiReadOptions = crate::options::ffi::FfiReadOptions;
     }
 
     extern "Rust" {
@@ -385,15 +365,6 @@ fn optional_timestamp(v: ffi::OptionalTimestamp) -> Result<Option<Timestamp>> {
     }
 }
 
-fn bytes_range(v: ffi::FfiBytesRange) -> od::BytesRange {
-    match v.kind {
-        1 => od::BytesRange::new(v.start, None),
-        2 => od::BytesRange::new(v.start, Some(v.end.saturating_sub(v.start))),
-        3 => od::BytesRange::suffix(v.end),
-        _ => od::BytesRange::default(),
-    }
-}
-
 fn user_metadata(
     has_value: bool,
     values: Vec<ffi::HashMapValue>,
@@ -403,25 +374,6 @@ fn user_metadata(
             .into_iter()
             .map(|value| (value.key, value.value))
             .collect()
-    })
-}
-
-fn read_options(opts: ffi::FfiReadOptions) -> Result<od::options::ReadOptions> {
-    Ok(od::options::ReadOptions {
-        range: bytes_range(opts.range),
-        version: optional_string(opts.version),
-        if_match: optional_string(opts.if_match),
-        if_none_match: optional_string(opts.if_none_match),
-        if_modified_since: optional_timestamp(opts.if_modified_since)?,
-        if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
-        content_length_hint: optional_u64(opts.content_length_hint),
-        concurrent: opts.concurrent,
-        chunk: optional_usize(opts.chunk),
-        gap: optional_usize(opts.gap),
-        override_content_type: optional_string(opts.override_content_type),
-        override_cache_control: optional_string(opts.override_cache_control),
-        override_content_disposition: optional_string(opts.override_content_disposition),
-        ..Default::default()
     })
 }
 
@@ -482,7 +434,7 @@ impl Operator {
     }
 
     fn read_options(&self, path: &str, opts: ffi::FfiReadOptions) -> Result<Vec<u8>> {
-        Ok(self.0.read_options(path, read_options(opts)?)?.to_vec())
+        Ok(self.0.read_options(path, opts.try_into()?)?.to_vec())
     }
 
     fn write(&self, path: &str, bs: &[u8]) -> Result<()> {

@@ -42,57 +42,6 @@ class Entry {
 };
 
 /**
- * @struct ReadRange
- * @brief Byte range used by read operations.
- */
-struct ReadRange {
-  enum class Type : std::uint8_t {
-    FULL = 0,
-    OFFSET = 1,
-    RANGE = 2,
-    SUFFIX = 3,
-  };
-
-  Type type{Type::FULL};
-  std::uint64_t start{0};
-  std::uint64_t end{0};
-
-  static ReadRange Full() { return {}; }
-
-  static ReadRange Offset(std::uint64_t offset) {
-    return {Type::OFFSET, offset, 0};
-  }
-
-  static ReadRange Range(std::uint64_t start, std::uint64_t end) {
-    return {Type::RANGE, start, end};
-  }
-
-  static ReadRange Suffix(std::uint64_t size) {
-    return {Type::SUFFIX, 0, size};
-  }
-};
-
-/**
- * @struct ReadOptions
- * @brief Options for read operations.
- */
-struct ReadOptions {
-  ReadRange range;
-  std::optional<std::string> version;
-  std::optional<std::string> if_match;
-  std::optional<std::string> if_none_match;
-  std::optional<std::chrono::system_clock::time_point> if_modified_since;
-  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
-  std::optional<std::uint64_t> content_length_hint;
-  std::size_t concurrent{0};
-  std::optional<std::size_t> chunk;
-  std::optional<std::size_t> gap;
-  std::optional<std::string> override_content_type;
-  std::optional<std::string> override_cache_control;
-  std::optional<std::string> override_content_disposition;
-};
-
-/**
  * @struct ReaderOptions
  * @brief Options for creating readers.
  */

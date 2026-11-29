@@ -77,11 +77,6 @@ ffi::OptionalTimestamp ToFfiOptionalTimestamp(
                                 static_cast<std::uint32_t>(nanoseconds)};
 }
 
-ffi::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {
-  return ffi::FfiBytesRange{static_cast<std::uint8_t>(range.type), range.start,
-                            range.end};
-}
-
 rust::Vec<ffi::HashMapValue> ToFfiHashMap(
     const std::unordered_map<std::string, std::string> &map) {
   rust::Vec<ffi::HashMapValue> values;
@@ -90,24 +85,6 @@ rust::Vec<ffi::HashMapValue> ToFfiHashMap(
     values.push_back({utils::rust_string(key), utils::rust_string(value)});
   }
   return values;
-}
-
-ffi::FfiReadOptions ToFfiOptions(const ReadOptions &options) {
-  return ffi::FfiReadOptions{
-      ToFfiBytesRange(options.range),
-      ToFfiOptionalString(options.version),
-      ToFfiOptionalString(options.if_match),
-      ToFfiOptionalString(options.if_none_match),
-      ToFfiOptionalTimestamp(options.if_modified_since),
-      ToFfiOptionalTimestamp(options.if_unmodified_since),
-      ToFfiOptionalU64(options.content_length_hint),
-      options.concurrent,
-      ToFfiOptionalUsize(options.chunk),
-      ToFfiOptionalUsize(options.gap),
-      ToFfiOptionalString(options.override_content_type),
-      ToFfiOptionalString(options.override_cache_control),
-      ToFfiOptionalString(options.override_content_disposition),
-  };
 }
 
 ffi::FfiReaderOptions ToFfiOptions(const ReaderOptions &options) {
@@ -229,7 +206,7 @@ std::string Operator::Read(std::string_view path) {
 
 std::string Operator::Read(std::string_view path, const ReadOptions &options) {
   auto rust_vec = CheckedOperator(operator_).read_options(
-      utils::rust_str(path), ToFfiOptions(options));
+      utils::rust_str(path), utils::ToFfiOptions(options));
   return {rust_vec.begin(), rust_vec.end()};
 }
 

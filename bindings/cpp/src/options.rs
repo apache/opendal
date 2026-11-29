@@ -34,10 +34,22 @@ pub mod ffi {
         value: usize,
     }
 
+    struct OptionalU64 {
+        has_value: bool,
+        value: u64,
+    }
+
     struct OptionalTimestamp {
         has_value: bool,
         seconds: i64,
         nanoseconds: u32,
+    }
+
+    /// A C++ `ReadRange`, whose `kind` is its `ReadRange::Type`.
+    struct FfiBytesRange {
+        kind: u8,
+        start: u64,
+        end: u64,
     }
 
     struct FfiListOptions {
@@ -63,6 +75,22 @@ pub mod ffi {
         version: OptionalString,
         recursive: bool,
     }
+
+    struct FfiReadOptions {
+        range: FfiBytesRange,
+        version: OptionalString,
+        if_match: OptionalString,
+        if_none_match: OptionalString,
+        if_modified_since: OptionalTimestamp,
+        if_unmodified_since: OptionalTimestamp,
+        content_length_hint: OptionalU64,
+        concurrent: usize,
+        chunk: OptionalUsize,
+        gap: OptionalUsize,
+        override_content_type: OptionalString,
+        override_cache_control: OptionalString,
+        override_content_disposition: OptionalString,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -70,6 +98,10 @@ fn optional_string(v: ffi::OptionalString) -> Option<String> {
 }
 
 fn optional_usize(v: ffi::OptionalUsize) -> Option<usize> {
+    v.has_value.then_some(v.value)
+}
+
+fn optional_u64(v: ffi::OptionalU64) -> Option<u64> {
     v.has_value.then_some(v.value)
 }
 
@@ -83,6 +115,15 @@ fn optional_timestamp(
         )?))
     } else {
         Ok(None)
+    }
+}
+
+fn bytes_range(v: ffi::FfiBytesRange) -> opendal::BytesRange {
+    match v.kind {
+        1 => opendal::BytesRange::new(v.start, None),
+        2 => opendal::BytesRange::new(v.start, Some(v.end.saturating_sub(v.start))),
+        3 => opendal::BytesRange::suffix(v.end),
+        _ => opendal::BytesRange::default(),
     }
 }
 
@@ -136,5 +177,33 @@ impl From<ffi::FfiDeleteOptions> for opendal::options::DeleteOptions {
             // - `if_not_changed`
             ..Default::default()
         }
+    }
+}
+
+impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {
+    type Error = opendal::Error;
+
+    fn try_from(opts: ffi::FfiReadOptions) -> Result<Self, Self::Error> {
+        Ok(Self {
+            range: bytes_range(opts.range),
+            version: optional_string(opts.version),
+            if_match: optional_string(opts.if_match),
+            if_none_match: optional_string(opts.if_none_match),
+            if_modified_since: optional_timestamp(opts.if_modified_since)?,
+            if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
+            content_length_hint: optional_u64(opts.content_length_hint),
+            concurrent: opts.concurrent,
+            chunk: optional_usize(opts.chunk),
+            gap: optional_usize(opts.gap),
+            override_content_type: optional_string(opts.override_content_type),
+            override_cache_control: optional_string(opts.override_cache_control),
+            override_content_disposition: optional_string(opts.override_content_disposition),
+            // Not exposed in C++ yet:
+            // - `limit`
+            // - `if_version_match`
+            // - `if_version_not_match`
+            // - `checksum`
+            ..Default::default()
+        })
     }
 }

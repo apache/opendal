@@ -50,6 +50,14 @@ ffi::options::OptionalUsize ToFfiOptionalUsize(
   return ffi::options::OptionalUsize{false, 0};
 }
 
+ffi::options::OptionalU64 ToFfiOptionalU64(
+    const std::optional<std::uint64_t> &value) {
+  if (value.has_value()) {
+    return ffi::options::OptionalU64{true, *value};
+  }
+  return ffi::options::OptionalU64{false, 0};
+}
+
 ffi::options::OptionalTimestamp ToFfiOptionalTimestamp(
     const std::optional<std::chrono::system_clock::time_point> &value) {
   if (!value.has_value()) {
@@ -71,6 +79,11 @@ ffi::options::OptionalTimestamp ToFfiOptionalTimestamp(
   return ffi::options::OptionalTimestamp{
       true, static_cast<std::int64_t>(seconds),
       static_cast<std::uint32_t>(nanoseconds)};
+}
+
+ffi::options::FfiBytesRange ToFfiBytesRange(const ReadRange &range) {
+  return ffi::options::FfiBytesRange{static_cast<std::uint8_t>(range.type),
+                                     range.start, range.end};
 }
 
 }  // namespace

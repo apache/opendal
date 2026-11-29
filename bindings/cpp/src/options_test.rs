@@ -15,12 +15,14 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! The generated `ListOptions`, `StatOptions`, and `DeleteOptions`
-//! conversions in `options.rs` carry every bridge field to the core field of
-//! the same name, and absent values stay absent.
+//! The generated `ListOptions`, `StatOptions`, `DeleteOptions`, and
+//! `ReadOptions` conversions in `options.rs` carry every bridge field to the
+//! core field of the same name, and absent values stay absent.
 
+use opendal::BytesRange;
 use opendal::options::DeleteOptions;
 use opendal::options::ListOptions;
+use opendal::options::ReadOptions;
 use opendal::options::StatOptions;
 use opendal::raw::Timestamp;
 
@@ -190,4 +192,154 @@ fn test_delete_options_keep_absent_values_absent() {
     };
 
     assert_eq!(DeleteOptions::from(opts), DeleteOptions::default());
+}
+
+fn bridge_usize(value: Option<usize>) -> ffi::OptionalUsize {
+    ffi::OptionalUsize {
+        has_value: value.is_some(),
+        value: value.unwrap_or(7),
+    }
+}
+
+fn bridge_u64(value: Option<u64>) -> ffi::OptionalU64 {
+    ffi::OptionalU64 {
+        has_value: value.is_some(),
+        value: value.unwrap_or(7),
+    }
+}
+
+/// A C++ `ReadRange` with `ReadRange::Type` `kind`.
+fn bridge_range(kind: u8, start: u64, end: u64) -> ffi::FfiBytesRange {
+    ffi::FfiBytesRange { kind, start, end }
+}
+
+fn absent_read_options() -> ffi::FfiReadOptions {
+    ffi::FfiReadOptions {
+        // `ReadRange::Full()` sends its zero `start` and `end`.
+        range: bridge_range(0, 0, 0),
+        version: bridge_string(None),
+        if_match: bridge_string(None),
+        if_none_match: bridge_string(None),
+        if_modified_since: bridge_timestamp(None),
+        if_unmodified_since: bridge_timestamp(None),
+        content_length_hint: bridge_u64(None),
+        concurrent: 0,
+        chunk: bridge_usize(None),
+        gap: bridge_usize(None),
+        override_content_type: bridge_string(None),
+        override_cache_control: bridge_string(None),
+        override_content_disposition: bridge_string(None),
+    }
+}
+
+#[test]
+fn test_read_options_carry_every_field() {
+    let opts = ffi::FfiReadOptions {
+        range: bridge_range(2, 3, 10),
+        version: bridge_string(Some("version")),
+        if_match: bridge_string(Some("if_match")),
+        if_none_match: bridge_string(Some("if_none_match")),
+        if_modified_since: bridge_timestamp(Some((1_700_000_000, 250_000))),
+        if_unmodified_since: bridge_timestamp(Some((-1, 999_999_000))),
+        content_length_hint: bridge_u64(Some(u64::MAX)),
+        concurrent: 4,
+        chunk: bridge_usize(Some(16)),
+        gap: bridge_usize(Some(32)),
+        override_content_type: bridge_string(Some("override_content_type")),
+        override_cache_control: bridge_string(Some("override_cache_control")),
+        override_content_disposition: bridge_string(Some("override_content_disposition")),
+    };
+
+    // The options that C++ does not expose keep their core defaults, as on
+    // `main`.
+    let expected = ReadOptions {
+        range: BytesRange::new(3, Some(7)),
+        version: Some("version".to_string()),
+        if_match: Some("if_match".to_string()),
+        if_none_match: Some("if_none_match".to_string()),
+        if_modified_since: Some(Timestamp::new(1_700_000_000, 250_000).unwrap()),
+        if_unmodified_since: Some(Timestamp::new(-1, 999_999_000).unwrap()),
+        content_length_hint: Some(u64::MAX),
+        concurrent: 4,
+        chunk: Some(16),
+        gap: Some(32),
+        override_content_type: Some("override_content_type".to_string()),
+        override_cache_control: Some("override_cache_control".to_string()),
+        override_content_disposition: Some("override_content_disposition".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(ReadOptions::try_from(opts).unwrap(), expected);
+}
+
+#[test]
+fn test_read_options_convert_each_range_type() {
+    // `(ReadRange::Type, start, end)` and the core range that `main` sent.
+    for (kind, start, end, expected) in [
+        (0, 3, 10, BytesRange::default()),
+        (1, 3, 10, BytesRange::new(3, None)),
+        (2, 3, 10, BytesRange::new(3, Some(7))),
+        // An `end` before `start` reads nothing.
+        (2, 10, 3, BytesRange::new(10, Some(0))),
+        (3, 3, 10, BytesRange::suffix(10)),
+        // A type that C++ does not declare reads the whole file.
+        (4, 3, 10, BytesRange::default()),
+        (u8::MAX, 3, 10, BytesRange::default()),
+    ] {
+        let opts = ffi::FfiReadOptions {
+            range: bridge_range(kind, start, end),
+            ..absent_read_options()
+        };
+        assert_eq!(
+            ReadOptions::try_from(opts).unwrap().range,
+            expected,
+            "kind {kind}"
+        );
+    }
+}
+
+#[test]
+fn test_read_options_keep_explicit_zeros() {
+    let opts = ffi::FfiReadOptions {
+        content_length_hint: bridge_u64(Some(0)),
+        chunk: bridge_usize(Some(0)),
+        gap: bridge_usize(Some(0)),
+        ..absent_read_options()
+    };
+
+    let options = ReadOptions::try_from(opts).unwrap();
+    assert_eq!(options.content_length_hint, Some(0));
+    assert_eq!(options.chunk, Some(0));
+    assert_eq!(options.gap, Some(0));
+}
+
+#[test]
+fn test_read_options_keep_absent_values_absent() {
+    // C++ sends a value behind `has_value == false`; it must not reach core.
+    assert_eq!(
+        ReadOptions::try_from(absent_read_options()).unwrap(),
+        ReadOptions::default()
+    );
+}
+
+#[test]
+fn test_read_options_reject_out_of_range_timestamps() {
+    // The read fails before reaching the service, as it did on `main`.
+    for opts in [
+        ffi::FfiReadOptions {
+            if_modified_since: bridge_timestamp(Some((i64::MAX, 0))),
+            ..absent_read_options()
+        },
+        ffi::FfiReadOptions {
+            if_unmodified_since: bridge_timestamp(Some((i64::MAX, 0))),
+            ..absent_read_options()
+        },
+    ] {
+        let err = ReadOptions::try_from(opts).unwrap_err();
+        assert_eq!(err.kind(), opendal::ErrorKind::Unexpected);
+        assert!(
+            err.to_string()
+                .contains("create timestamp from '9223372036854775807' seconds"),
+            "{err}"
+        );
+    }
 }

@@ -68,7 +68,21 @@ class ReadOptions:
 
 @final
 class StatOptions:
-    """Options for `stat` operations."""
+    """
+    Options for stat operations.
+
+    Each condition checks the file being observed, and every condition must
+    hold for the stat to return metadata. A missing file fails the stat with
+    `opendal.exceptions.NotFound` no matter which conditions are set. An
+    existing file that fails a condition raises
+    `opendal.exceptions.ConditionNotMatch`, and a condition the service does
+    not advertise through its capability raises
+    `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+    condition.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
 @final
 class WriteOptions:

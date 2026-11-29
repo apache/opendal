@@ -199,7 +199,6 @@ mod tests {
             [
                 "ReadOptions",
                 "WriteOptions",
-                "StatOptions",
                 "CopyOptions",
                 "RenameOptions",
                 "DeleteOptions"
@@ -228,7 +227,7 @@ mod tests {
             "The user metadata to set on the file."
         );
 
-        for option in [&options[3], &options[4]] {
+        for option in [&options[2], &options[3]] {
             assert!(
                 option
                     .fields
@@ -239,7 +238,7 @@ mod tests {
             );
         }
 
-        let delete = &options[5];
+        let delete = &options[4];
         assert_eq!(delete.fields.len(), 3);
         assert_eq!(
             delete.fields[1].doc,

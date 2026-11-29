@@ -17,7 +17,6 @@
  * under the License.
  */
 
-#include <chrono>
 #include <cstdint>
 #include <stdexcept>
 
@@ -55,28 +54,6 @@ ffi::OptionalUsize ToFfiOptionalUsize(const std::optional<std::size_t> &value) {
   return ffi::OptionalUsize{false, 0};
 }
 
-ffi::OptionalTimestamp ToFfiOptionalTimestamp(
-    const std::optional<std::chrono::system_clock::time_point> &value) {
-  if (!value.has_value()) {
-    return ffi::OptionalTimestamp{false, 0, 0};
-  }
-
-  auto duration = value->time_since_epoch();
-  auto seconds_duration =
-      std::chrono::duration_cast<std::chrono::seconds>(duration);
-  auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                         duration - seconds_duration)
-                         .count();
-  auto seconds = seconds_duration.count();
-  if (nanoseconds < 0) {
-    --seconds;
-    nanoseconds += 1000000000;
-  }
-
-  return ffi::OptionalTimestamp{true, static_cast<std::int64_t>(seconds),
-                                static_cast<std::uint32_t>(nanoseconds)};
-}
-
 rust::Vec<ffi::HashMapValue> ToFfiHashMap(
     const std::unordered_map<std::string, std::string> &map) {
   rust::Vec<ffi::HashMapValue> values;
@@ -85,21 +62,6 @@ rust::Vec<ffi::HashMapValue> ToFfiHashMap(
     values.push_back({utils::rust_string(key), utils::rust_string(value)});
   }
   return values;
-}
-
-ffi::FfiReaderOptions ToFfiOptions(const ReaderOptions &options) {
-  return ffi::FfiReaderOptions{
-      ToFfiOptionalString(options.version),
-      ToFfiOptionalString(options.if_match),
-      ToFfiOptionalString(options.if_none_match),
-      ToFfiOptionalTimestamp(options.if_modified_since),
-      ToFfiOptionalTimestamp(options.if_unmodified_since),
-      ToFfiOptionalU64(options.content_length_hint),
-      options.concurrent,
-      ToFfiOptionalUsize(options.chunk),
-      ToFfiOptionalUsize(options.gap),
-      options.prefetch,
-  };
 }
 
 ffi::FfiWriteOptions ToFfiOptions(const WriteOptions &options) {
@@ -322,8 +284,8 @@ Reader Operator::GetReader(std::string_view path) {
 
 Reader Operator::GetReader(std::string_view path,
                            const ReaderOptions &options) {
-  return CheckedOperator(operator_).reader_options(utils::rust_str(path),
-                                                   ToFfiOptions(options));
+  return CheckedOperator(operator_).reader_options(
+      utils::rust_str(path), utils::ToFfiOptions(options));
 }
 
 Writer Operator::GetWriter(std::string_view path) {

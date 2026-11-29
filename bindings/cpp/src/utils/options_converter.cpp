@@ -136,4 +136,19 @@ ffi::options::FfiReadOptions ToFfiOptions(const ReadOptions &options) {
   };
 }
 
+ffi::options::FfiReaderOptions ToFfiOptions(const ReaderOptions &options) {
+  return ffi::options::FfiReaderOptions{
+      ToFfiOptionalString(options.version),
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalTimestamp(options.if_modified_since),
+      ToFfiOptionalTimestamp(options.if_unmodified_since),
+      ToFfiOptionalU64(options.content_length_hint),
+      options.concurrent,
+      ToFfiOptionalUsize(options.chunk),
+      ToFfiOptionalUsize(options.gap),
+      options.prefetch,
+  };
+}
+
 }  // namespace opendal::utils

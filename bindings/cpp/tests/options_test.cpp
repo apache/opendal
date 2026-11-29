@@ -17,11 +17,16 @@
  * under the License.
  */
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <ios>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include "gmock/gmock.h"
@@ -563,4 +568,324 @@ TEST(OptionsTest, ReadOptionsErrorsStartWithErrorKind) {
       }
     }
   }
+}
+
+TEST(OptionsTest, ReaderOptionsPositionalInitializerReachesBridge) {
+  const std::chrono::system_clock::time_point modified{
+      std::chrono::seconds{1700000000} + std::chrono::microseconds{250}};
+  const std::chrono::system_clock::time_point unmodified{
+      std::chrono::microseconds{-1}};
+  // Every member in the order `data_structure.hpp` declared them before
+  // `ReaderOptions` was generated.
+  const opendal::ReaderOptions options{
+      /*version=*/"version",
+      /*if_match=*/"if_match",
+      /*if_none_match=*/"if_none_match",
+      /*if_modified_since=*/modified,
+      /*if_unmodified_since=*/unmodified,
+      /*content_length_hint=*/std::uint64_t{42},
+      /*concurrent=*/4,
+      /*chunk=*/16,
+      /*gap=*/32,
+      /*prefetch=*/8,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.version.has_value);
+  EXPECT_EQ(std::string(ffi.version.value), "version");
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "if_match");
+  EXPECT_TRUE(ffi.if_none_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_none_match.value), "if_none_match");
+  EXPECT_TRUE(ffi.if_modified_since.has_value);
+  EXPECT_EQ(ffi.if_modified_since.seconds, std::int64_t{1700000000});
+  EXPECT_EQ(ffi.if_modified_since.nanoseconds, std::uint32_t{250000});
+  // A time before the epoch keeps a non-negative nanosecond part.
+  EXPECT_TRUE(ffi.if_unmodified_since.has_value);
+  EXPECT_EQ(ffi.if_unmodified_since.seconds, std::int64_t{-1});
+  EXPECT_EQ(ffi.if_unmodified_since.nanoseconds, std::uint32_t{999999000});
+  EXPECT_TRUE(ffi.content_length_hint.has_value);
+  EXPECT_EQ(ffi.content_length_hint.value, std::uint64_t{42});
+  EXPECT_EQ(ffi.concurrent, std::size_t{4});
+  EXPECT_TRUE(ffi.chunk.has_value);
+  EXPECT_EQ(ffi.chunk.value, std::size_t{16});
+  EXPECT_TRUE(ffi.gap.has_value);
+  EXPECT_EQ(ffi.gap.value, std::size_t{32});
+  EXPECT_EQ(ffi.prefetch, std::size_t{8});
+}
+
+TEST(OptionsTest, ReaderOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::ReaderOptions options;
+  auto &[version, if_match, if_none_match, if_modified_since,
+         if_unmodified_since, content_length_hint, concurrent, chunk, gap,
+         prefetch] = options;
+
+  EXPECT_EQ(&version, &options.version);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&if_none_match, &options.if_none_match);
+  EXPECT_EQ(&if_modified_since, &options.if_modified_since);
+  EXPECT_EQ(&if_unmodified_since, &options.if_unmodified_since);
+  EXPECT_EQ(&content_length_hint, &options.content_length_hint);
+  EXPECT_EQ(&concurrent, &options.concurrent);
+  EXPECT_EQ(&chunk, &options.chunk);
+  EXPECT_EQ(&gap, &options.gap);
+  EXPECT_EQ(&prefetch, &options.prefetch);
+}
+
+TEST(OptionsTest, DefaultReaderOptionsReachBridgeAbsent) {
+  const opendal::ReaderOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.version.has_value);
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_modified_since.has_value);
+  EXPECT_FALSE(ffi.if_unmodified_since.has_value);
+  EXPECT_FALSE(ffi.content_length_hint.has_value);
+  EXPECT_EQ(ffi.concurrent, std::size_t{0});
+  EXPECT_FALSE(ffi.chunk.has_value);
+  EXPECT_FALSE(ffi.gap.has_value);
+  EXPECT_EQ(ffi.prefetch, std::size_t{0});
+}
+
+namespace {
+
+// Read `reader` to its end with `opendal::Reader::Read`, `size` bytes at a
+// time.
+std::string ReadToEnd(opendal::Reader &reader, std::streamsize size = 4096) {
+  std::string out;
+  std::string buf(static_cast<std::size_t>(size), '\0');
+  while (true) {
+    const auto n = reader.Read(buf.data(), size);
+    if (n == 0) {
+      return out;
+    }
+    out.append(buf.data(), static_cast<std::size_t>(n));
+  }
+}
+
+class ReaderOptionsTempDir {
+ public:
+  ReaderOptionsTempDir() {
+    static std::atomic<unsigned> next_id{0};
+    path_ = std::filesystem::temp_directory_path() /
+            ("opendal-cpp-reader-options-" +
+             std::to_string(
+                 std::chrono::steady_clock::now().time_since_epoch().count()) +
+             "-" + std::to_string(next_id.fetch_add(1)));
+    std::filesystem::create_directories(path_);
+  }
+
+  ~ReaderOptionsTempDir() {
+    std::error_code ignored;
+    std::filesystem::remove_all(path_, ignored);
+  }
+
+  ReaderOptionsTempDir(const ReaderOptionsTempDir &) = delete;
+  ReaderOptionsTempDir &operator=(const ReaderOptionsTempDir &) = delete;
+
+  std::string path() const { return path_.string(); }
+
+ private:
+  std::filesystem::path path_;
+};
+
+}  // namespace
+
+TEST(OptionsTest, ReaderOptionsSucceedOnMemory) {
+  opendal::Operator op("memory");
+  op.Write("reader_succeed", "0123456789");
+
+  opendal::ReaderOptions content_length_hint;
+  content_length_hint.content_length_hint = 10;
+  opendal::ReaderOptions concurrent;
+  concurrent.chunk = 3;
+  concurrent.concurrent = 2;
+  concurrent.prefetch = 1;
+  opendal::ReaderOptions no_chunk;
+  no_chunk.chunk = 0;
+  opendal::ReaderOptions gap;
+  gap.gap = 0;
+  for (const auto &options : {opendal::ReaderOptions{}, content_length_hint,
+                              concurrent, no_chunk, gap}) {
+    auto reader = op.GetReader("reader_succeed", options);
+    EXPECT_EQ(ReadToEnd(reader, 4), "0123456789");
+  }
+
+  // `chunk` reaches core: on `memory`, a read that ends past the end of the
+  // file fails with `RangeNotSatisfied` only when a chunk starts there, and
+  // `0` reads as `std::nullopt` does.
+  opendal::ReaderOptions past_end;
+  past_end.content_length_hint = 12;
+  for (const std::optional<std::size_t> chunk :
+       {std::optional<std::size_t>{}, std::optional<std::size_t>{0}}) {
+    past_end.chunk = chunk;
+    auto reader = op.GetReader("reader_succeed", past_end);
+    EXPECT_THAT([&] { ReadToEnd(reader); },
+                ::testing::ThrowsMessage<std::exception>(
+                    ::testing::StartsWith("Unexpected")));
+  }
+  past_end.chunk = 2;
+  auto reader = op.GetReader("reader_succeed", past_end);
+  EXPECT_THAT([&] { ReadToEnd(reader); },
+              ::testing::ThrowsMessage<std::exception>(
+                  ::testing::StartsWith("RangeNotSatisfied")));
+}
+
+TEST(OptionsTest, ReaderOptionsContentLengthHintSetsReaderLength) {
+  opendal::Operator op("memory");
+  op.Write("reader_hint", "0123456789");
+
+  // The reader takes the hint as the file length.
+  opendal::ReaderOptions shorter;
+  shorter.content_length_hint = 4;
+  auto reader = op.GetReader("reader_hint", shorter);
+  EXPECT_EQ(ReadToEnd(reader, 3), "0123");
+  EXPECT_EQ(reader.Seek(0, std::ios_base::end), std::streampos{4});
+  EXPECT_EQ(reader.Seek(-2, std::ios_base::end), std::streampos{2});
+  EXPECT_EQ(ReadToEnd(reader), "23");
+  // `ReadAt` ignores the hint and reads the range it is given.
+  char range[6];
+  EXPECT_EQ(reader.ReadAt(range, sizeof(range), 4), 6);
+  EXPECT_EQ(std::string(range, sizeof(range)), "456789");
+
+  // A larger hint fails the read that reaches past the end of the file.
+  opendal::ReaderOptions longer;
+  longer.content_length_hint = 12;
+  auto past_end = op.GetReader("reader_hint", longer);
+  EXPECT_EQ(past_end.Seek(0, std::ios_base::end), std::streampos{12});
+  past_end.Seek(0, std::ios_base::beg);
+  char buf[3];
+  for (int i = 0; i < 3; i++) {
+    EXPECT_EQ(past_end.Read(buf, sizeof(buf)), 3);
+  }
+  EXPECT_THROW(past_end.Read(buf, sizeof(buf)), std::exception);
+
+  // Without the hint, the reader takes the length from its stat.
+  auto stat = op.GetReader("reader_hint", opendal::ReaderOptions{});
+  EXPECT_EQ(stat.Seek(0, std::ios_base::end), std::streampos{10});
+}
+
+TEST(OptionsTest, ReaderOptionsErrorsStartWithErrorKind) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("reader_errors", "hello");
+
+  // Without `content_length_hint`, `GetReader` stats the file, so a missing
+  // file fails `GetReader` with `NotFound`. With it, the first read does.
+  EXPECT_THAT(
+      [&] { op.GetReader("reader_errors_missing", opendal::ReaderOptions{}); },
+      ThrowsMessage<std::exception>(
+          AllOf(StartsWith("NotFound"), HasSubstr(" at stat"))));
+  opendal::ReaderOptions hint;
+  hint.content_length_hint = 5;
+  auto missing = op.GetReader("reader_errors_missing", hint);
+  EXPECT_THAT([&] { ReadToEnd(missing); },
+              ThrowsMessage<std::exception>(StartsWith("NotFound")));
+  // A `Read` at the hint does not reach storage, so it returns 0 instead,
+  // while `ReadAt` still fails.
+  char buf[4];
+  missing.Seek(5, std::ios_base::beg);
+  EXPECT_EQ(missing.Read(buf, sizeof(buf)), 0);
+  opendal::ReaderOptions zero;
+  zero.content_length_hint = 0;
+  auto empty = op.GetReader("reader_errors_missing", zero);
+  EXPECT_EQ(empty.Read(buf, sizeof(buf)), 0);
+  EXPECT_THAT([&] { empty.ReadAt(buf, sizeof(buf), 0); },
+              ThrowsMessage<std::exception>(StartsWith("NotFound")));
+
+  // The memory service advertises none of these conditions for stat or read.
+  // Without the hint, the stat rejects each one; with it, creating the reader
+  // does. Neither looks for the file.
+  const auto info = op.Info();
+  ASSERT_FALSE(info.stat_with_version || info.read_with_version);
+  ASSERT_FALSE(info.stat_with_if_match || info.read_with_if_match);
+  ASSERT_FALSE(info.stat_with_if_none_match || info.read_with_if_none_match);
+  ASSERT_FALSE(info.stat_with_if_modified_since ||
+               info.read_with_if_modified_since);
+  ASSERT_FALSE(info.stat_with_if_unmodified_since ||
+               info.read_with_if_unmodified_since);
+  opendal::ReaderOptions version;
+  version.version = "version";
+  opendal::ReaderOptions if_match;
+  if_match.if_match = "etag";
+  opendal::ReaderOptions if_none_match;
+  if_none_match.if_none_match = "etag";
+  opendal::ReaderOptions if_modified_since;
+  if_modified_since.if_modified_since = std::chrono::system_clock::now();
+  opendal::ReaderOptions if_unmodified_since;
+  if_unmodified_since.if_unmodified_since = std::chrono::system_clock::now();
+  const std::pair<std::string, opendal::ReaderOptions> cases[] = {
+      {"version", version},
+      {"if_match", if_match},
+      {"if_none_match", if_none_match},
+      {"if_modified_since", if_modified_since},
+      {"if_unmodified_since", if_unmodified_since},
+  };
+  for (const auto &item : cases) {
+    for (const bool with_hint : {false, true}) {
+      for (const char *path : {"reader_errors", "reader_errors_missing"}) {
+        auto options = item.second;
+        if (with_hint) {
+          options.content_length_hint = 5;
+        }
+        const std::string operation = with_hint ? "read" : "stat";
+        EXPECT_THAT([&] { op.GetReader(path, options); },
+                    ThrowsMessage<std::exception>(AllOf(
+                        StartsWith("Unsupported"),
+                        HasSubstr("operation " + operation +
+                                  " with the arguments " + item.first + "."))))
+            << item.first << " on " << path << " with hint " << with_hint;
+      }
+    }
+  }
+}
+
+TEST(OptionsTest, ReaderOptionsStatNeedsStatCapabilityOnFs) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  op.Write("reader_fs", "0123456789");
+
+  // `fs` reads with `if_modified_since` but cannot stat with it.
+  const auto info = op.Info();
+  ASSERT_TRUE(info.read_with_if_modified_since);
+  ASSERT_FALSE(info.stat_with_if_modified_since);
+
+  opendal::ReaderOptions past;
+  past.if_modified_since =
+      std::chrono::system_clock::time_point{std::chrono::seconds{1546300800}};
+  for (const char *path : {"reader_fs", "reader_fs_missing"}) {
+    EXPECT_THAT([&] { op.GetReader(path, past); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("Unsupported"),
+                          HasSubstr("operation stat with the arguments "
+                                    "if_modified_since."))))
+        << path;
+  }
+
+  // With `content_length_hint`, `GetReader` skips the stat, and the condition
+  // and a missing file surface when reading.
+  past.content_length_hint = 10;
+  auto reader = op.GetReader("reader_fs", past);
+  EXPECT_EQ(ReadToEnd(reader), "0123456789");
+  auto missing = op.GetReader("reader_fs_missing", past);
+  EXPECT_THAT([&] { ReadToEnd(missing); },
+              ThrowsMessage<std::exception>(StartsWith("NotFound")));
+  opendal::ReaderOptions future = past;
+  future.if_modified_since =
+      std::chrono::system_clock::now() + std::chrono::hours{24};
+  auto unmodified = op.GetReader("reader_fs", future);
+  EXPECT_THAT([&] { ReadToEnd(unmodified); },
+              ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
 }

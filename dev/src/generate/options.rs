@@ -194,27 +194,9 @@ mod tests {
         let options = parse(&path).unwrap();
 
         let names: Vec<&str> = options.iter().map(|o| o.name.as_str()).collect();
-        assert_eq!(names, ["WriteOptions", "CopyOptions", "RenameOptions"]);
+        assert_eq!(names, ["CopyOptions", "RenameOptions"]);
 
-        let write = &options[0];
-        assert_eq!(write.doc, "Options for `write` operations.");
-        assert_eq!(write.fields.len(), 12);
-        assert_eq!(write.fields[0].name, "append");
-        assert_eq!(write.fields[0].ty, OptionType::Bool);
-        assert_eq!(write.fields[1].name, "chunk");
-        assert_eq!(write.fields[1].ty, OptionType::Int);
-        assert_eq!(write.fields[3].name, "cache_control");
-        assert_eq!(write.fields[3].ty, OptionType::Str);
-        assert_eq!(write.fields[11].name, "checksum");
-        assert_eq!(write.fields[11].ty, OptionType::ChecksumAlgo);
-        assert_eq!(write.fields[10].name, "user_metadata");
-        assert_eq!(write.fields[10].ty, OptionType::Dict);
-        assert_eq!(
-            write.fields[10].doc,
-            "The user metadata to set on the file."
-        );
-
-        for option in [&options[1], &options[2]] {
+        for option in &options {
             assert!(
                 option
                     .fields
@@ -226,8 +208,8 @@ mod tests {
         }
 
         // A field doc keeps its paragraphs, which `options.py` renders as
-        // separate docstring paragraphs. No hand-written struct has an
-        // `Option<u64>` or a timestamp any more, so a sample covers them.
+        // separate docstring paragraphs. The hand-written structs only have
+        // `Option<bool>` fields now, so a sample covers the other types.
         let options = parse_struct(&syn::parse_quote! {
             pub struct FakeOptions {
                 /// First paragraph,
@@ -239,6 +221,11 @@ mod tests {
                 pub offset: Option<u64>,
                 /// A time.
                 pub since: Option<jiff::Timestamp>,
+                pub chunk: Option<usize>,
+                pub name: Option<String>,
+                pub append: bool,
+                pub user_metadata: Option<HashMap<String, String>>,
+                pub checksum: Option<ocore::ChecksumAlgo>,
             }
         })
         .unwrap();
@@ -246,8 +233,20 @@ mod tests {
             options.fields[0].doc,
             "First paragraph,\ncontinued.\n\nSecond paragraph."
         );
-        assert_eq!(options.fields[1].ty, OptionType::Int);
         assert_eq!(options.fields[1].doc, "An offset.");
-        assert_eq!(options.fields[2].ty, OptionType::DateTime);
+        let types: Vec<OptionType> = options.fields.iter().map(|f| f.ty).collect();
+        assert_eq!(
+            types,
+            [
+                OptionType::Bool,
+                OptionType::Int,
+                OptionType::DateTime,
+                OptionType::Int,
+                OptionType::Str,
+                OptionType::Bool,
+                OptionType::Dict,
+                OptionType::ChecksumAlgo,
+            ]
+        );
     }
 }

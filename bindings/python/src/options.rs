@@ -17,7 +17,6 @@
 
 use opendal::{self as ocore, BytesRange};
 use pyo3::Borrowed;
-use pyo3::FromPyObject;
 use pyo3::PyAny;
 use pyo3::PyErr;
 use pyo3::PyResult;
@@ -28,7 +27,6 @@ use pyo3::pyclass;
 use pyo3::types::PyAnyMethods;
 use pyo3::types::PyDict;
 use pyo3::types::PyDictMethods;
-use std::collections::HashMap;
 
 mod generated;
 pub use generated::*;
@@ -159,6 +157,15 @@ impl ReadOptions {
     }
 }
 
+impl WriteOptions {
+    /// Extract writer options for `open()` in a write mode. Rejects keys that
+    /// are not write options, except read options set to `None`.
+    pub fn from_open_kwargs(dict: &pyo3::Bound<'_, PyDict>) -> PyResult<Self> {
+        reject_unknown_kwargs(dict, WRITE_OPTION_KEYS, true)?;
+        dict.extract()
+    }
+}
+
 const CHECKSUM_ALGORITHMS: &[(&str, ocore::ChecksumAlgo)] = &[
     ("crc32c", ocore::ChecksumAlgo::Crc32c),
     ("crc64nvme", ocore::ChecksumAlgo::Crc64Nvme),
@@ -182,64 +189,6 @@ pub(crate) fn checksum_into_python(checksum: ocore::Checksum) -> Option<(&'stati
     Some((name, checksum.value))
 }
 
-/// Options for `write` operations.
-#[pyclass(module = "opendal")]
-#[derive(Default)]
-pub struct WriteOptions {
-    /// Whether to append to the file instead of overwriting it.
-    pub append: Option<bool>,
-    /// The chunk size to use when writing the file.
-    pub chunk: Option<usize>,
-    /// The number of concurrent requests to make when writing the file.
-    pub concurrent: Option<usize>,
-    /// The cache control header to set on the file.
-    pub cache_control: Option<String>,
-    /// The content type header to set on the file.
-    pub content_type: Option<String>,
-    /// The content disposition header to set on the file.
-    pub content_disposition: Option<String>,
-    /// The content encoding header to set on the file.
-    pub content_encoding: Option<String>,
-    /// The ETag to match when writing the file.
-    pub if_match: Option<String>,
-    /// The ETag to not match when writing the file.
-    pub if_none_match: Option<String>,
-    /// Whether to fail if the file already exists.
-    pub if_not_exists: Option<bool>,
-    /// The user metadata to set on the file.
-    pub user_metadata: Option<HashMap<String, String>>,
-    /// The algorithm the service uses to verify the full object before committing.
-    /// `None` preserves the service default.
-    pub checksum: Option<ocore::ChecksumAlgo>,
-}
-
-impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-        reject_unknown_kwargs(&dict, WRITE_OPTION_KEYS, true)?;
-
-        Ok(Self {
-            append: extract_optional(&dict, "append")?,
-            chunk: extract_optional(&dict, "chunk")?,
-            concurrent: extract_optional(&dict, "concurrent")?,
-            cache_control: extract_optional(&dict, "cache_control")?,
-            content_type: extract_optional(&dict, "content_type")?,
-            content_disposition: extract_optional(&dict, "content_disposition")?,
-            content_encoding: extract_optional(&dict, "content_encoding")?,
-            if_match: extract_optional(&dict, "if_match")?,
-            if_none_match: extract_optional(&dict, "if_none_match")?,
-            if_not_exists: extract_optional(&dict, "if_not_exists")?,
-            user_metadata: extract_optional(&dict, "user_metadata")?,
-            checksum: extract_optional::<String>(&dict, "checksum")?
-                .as_deref()
-                .map(parse_checksum_algorithm)
-                .transpose()?,
-        })
-    }
-}
-
 impl From<ReadOptions> for ocore::options::ReaderOptions {
     fn from(opts: ReadOptions) -> Self {
         Self {
@@ -257,26 +206,6 @@ impl From<ReadOptions> for ocore::options::ReaderOptions {
             chunk: opts.chunk,
             gap: opts.gap,
             prefetch: opts.prefetch.unwrap_or_default(),
-            ..Default::default()
-        }
-    }
-}
-
-impl From<WriteOptions> for ocore::options::WriteOptions {
-    fn from(opts: WriteOptions) -> Self {
-        Self {
-            append: opts.append.unwrap_or(false),
-            concurrent: opts.concurrent.unwrap_or_default(),
-            chunk: opts.chunk,
-            content_type: opts.content_type,
-            content_disposition: opts.content_disposition,
-            cache_control: opts.cache_control,
-            content_encoding: opts.content_encoding,
-            user_metadata: opts.user_metadata,
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_not_exists: opts.if_not_exists.unwrap_or(false),
-            checksum: opts.checksum.map(ocore::WriteChecksum::Algo),
             ..Default::default()
         }
     }

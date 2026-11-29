@@ -379,8 +379,8 @@ class AsyncOperator:
             update (`"+"`) modes, or if the mode conflicts with `append` or
             `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
         ConditionNotMatch
-            If create mode (`"x"`) targets an existing file. The failure can
-            surface from `write()` or `close()`.
+            If create mode (`"x"`) targets an existing file, or another write
+            condition fails. The failure can surface from `write()` or `close()`.
         Unsupported
             If the service does not support the requested read or write options,
             including the selected checksum algorithm. Append writes cannot request
@@ -395,6 +395,9 @@ class AsyncOperator:
             file size. With a positive `chunk` and no `size`, `open()` stats the
             file first and raises such errors as `opendal.exceptions` classes
             itself.
+            In write, append, or create mode, if writing fails other than by a
+            failed condition. The failure surfaces from the file's `write()`,
+            while `close()` raises such errors as `opendal.exceptions` classes.
 
         Returns
         -------
@@ -807,7 +810,9 @@ class AsyncOperator:
         chunk : int, optional
             The chunk size to use when writing the file.
         concurrent : int, optional
-            The number of concurrent requests to make when writing the file.
+            The number of writes to run concurrently. Without `chunk`, `write()`
+            passes its bytes to the service writer as one write, which only a
+            service that splits it internally can write concurrently.
         cache_control : str, optional
             The cache control header to set on the file.
         content_type : str, optional
@@ -832,9 +837,12 @@ class AsyncOperator:
         ------
         ValueError
             If the checksum name is unrecognized.
+        ConditionNotMatch
+            If `if_match`, `if_none_match`, or `if_not_exists` fails.
         Unsupported
-            If the service cannot verify the write with the selected algorithm,
-            including when appending.
+            If the service does not support `append`, a requested condition, or
+            the selected checksum algorithm. Append writes cannot request a
+            checksum.
         ChecksumMismatch
             If the checksum fails verification.
 
@@ -1162,8 +1170,9 @@ class Operator:
             update (`"+"`) modes, or if the mode conflicts with `append` or
             `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
         ConditionNotMatch
-            If create mode (`"x"`) targets an existing file. The failure can
-            surface from `write()`, `flush()`, or `close()`.
+            If create mode (`"x"`) targets an existing file, or another write
+            condition fails. The failure can surface from `write()`, `flush()`,
+            or `close()`.
         Unsupported
             If the service does not support the requested read or write options,
             including the selected checksum algorithm. Append writes cannot request
@@ -1178,6 +1187,10 @@ class Operator:
             file size. With a positive `chunk` and no `size`, `open()` stats the
             file first and raises such errors as `opendal.exceptions` classes
             itself.
+            In write, append, or create mode, if writing fails other than by a
+            failed condition. The failure surfaces from the file's `write()` or
+            `flush()`, while `close()` raises such errors as `opendal.exceptions`
+            classes.
 
         Returns
         -------
@@ -1415,7 +1428,9 @@ class Operator:
         chunk : int, optional
             The chunk size to use when writing the file.
         concurrent : int, optional
-            The number of concurrent requests to make when writing the file.
+            The number of writes to run concurrently. Without `chunk`, `write()`
+            passes its bytes to the service writer as one write, which only a
+            service that splits it internally can write concurrently.
         cache_control : str, optional
             The cache control header to set on the file.
         content_type : str, optional
@@ -1440,9 +1455,12 @@ class Operator:
         ------
         ValueError
             If the checksum name is unrecognized.
+        ConditionNotMatch
+            If `if_match`, `if_none_match`, or `if_not_exists` fails.
         Unsupported
-            If the service cannot verify the write with the selected algorithm,
-            including when appending.
+            If the service does not support `append`, a requested condition, or
+            the selected checksum algorithm. Append writes cannot request a
+            checksum.
         ChecksumMismatch
             If the checksum fails verification.
         """

@@ -160,11 +160,18 @@ if (OPENDAL_FEATURES)
     list(APPEND CARGO_BUILD_FLAGS "--features" "${OPENDAL_FEATURES}")
 endif ()
 
+set(CARGO_BUILD_COMMAND cargo build)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(RUST_LINK_RESPONSE "${CMAKE_CURRENT_BINARY_DIR}/rust-link.rsp")
+    set(CARGO_BUILD_COMMAND ${CMAKE_COMMAND} "-DRUST_LINK_RESPONSE=${RUST_LINK_RESPONSE}"
+        -P "${PROJECT_SOURCE_DIR}/cargo-link.cmake" --)
+endif()
+
 add_custom_target(cargo_build
         COMMAND ${CMAKE_COMMAND} -E env ${CARGO_BUILD_ENV} "OPENDAL_CPP_BRIDGE_DIR=${CXX_BRIDGE_DIR}"
-                cargo build --manifest-path ${CARGO_MANIFEST} ${CARGO_BUILD_FLAGS}
+                ${CARGO_BUILD_COMMAND} --manifest-path ${CARGO_MANIFEST} ${CARGO_BUILD_FLAGS}
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-        BYPRODUCTS ${RUST_BRIDGE_CPP} ${RUST_LIB} ${RUST_HEADER_FILE}
+        BYPRODUCTS ${RUST_BRIDGE_CPP} ${RUST_LIB} ${RUST_HEADER_FILE} ${RUST_LINK_RESPONSE}
         USES_TERMINAL
         VERBATIM
         COMMENT "Running cargo..."
@@ -178,7 +185,13 @@ if (OPENDAL_ENABLE_ASYNC)
     target_compile_options(opendal_cpp PUBLIC -include ${PROJECT_SOURCE_DIR}/include/async_defs.hpp)
 endif()
 target_link_libraries(opendal_cpp PUBLIC ${RUST_LIB})
-target_link_libraries(opendal_cpp PRIVATE ${CMAKE_DL_LIBS})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Consumers need the native libraries after the Rust static archive.
+    target_link_libraries(opendal_cpp PRIVATE "-Xlinker \"@${RUST_LINK_RESPONSE}\"")
+    set_property(TARGET opendal_cpp APPEND PROPERTY INTERFACE_LINK_DEPENDS "${RUST_LINK_RESPONSE}")
+else()
+    target_link_libraries(opendal_cpp PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 add_dependencies(opendal_cpp cargo_build)
 

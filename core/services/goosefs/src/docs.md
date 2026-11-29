@@ -18,9 +18,8 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 
 ## Notes
 
-GooseFS service uses native gRPC protocol (not REST API like Alluxio),
-which means it connects directly to GooseFS Master (port 9200) and
-Worker (port 9203) without requiring a Proxy component.
+The GooseFS service uses native gRPC to connect directly to GooseFS Master
+(port 9200) and Worker (port 9203).
 
 Features:
 - **Read metadata**: Streams expose full-file metadata from the SDK reader before

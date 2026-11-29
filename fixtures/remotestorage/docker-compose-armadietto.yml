@@ -1,0 +1,67 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# armadietto's current (modular) server, which stores documents in S3.
+services:
+  silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46
+    command: server /data
+    ports:
+      - 127.0.0.1:9000:9000
+    environment:
+      MINIO_ROOT_USER: "minioadmin"
+      MINIO_ROOT_PASSWORD: "minioadmin"
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  armadietto:
+    image: docker.io/remotestorage/armadietto-modular:2026-08-29-20-39
+    depends_on:
+      silo:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:8000:8000
+    environment:
+      S3_ENDPOINT: "http://silo:9000"
+      S3_ACCESS_KEY: "minioadmin"
+      S3_SECRET_KEY: "minioadmin"
+      # Test-only secret; mint_armadietto_token.py signs tokens with it.
+      JWT_SECRET: "opendal-test-jwt-secret"
+    configs:
+      - source: armadietto-conf
+        target: /etc/armadietto/conf.json
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+configs:
+  armadietto-conf:
+    content: |
+      {
+        "host_identity": "localhost",
+        "basePath": "",
+        "allow_signup": false,
+        "http": { "host": "0.0.0.0", "port": 8000 },
+        "https": { "enable": false, "force": false },
+        "folder_items_contain_type": true,
+        "logging": { "log_dir": "logs", "stdout": ["info"], "log_files": [] }
+      }

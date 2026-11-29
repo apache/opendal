@@ -248,6 +248,7 @@ services-redis-native-tls = [
   "dep:opendal-service-redis",
   "opendal-service-redis?/native-tls",
 ]
+services-remotestorage = ["dep:opendal-service-remotestorage"]
 services-rocksdb = ["dep:opendal-service-rocksdb"]
 services-rustfs = ["dep:opendal-service-s3"]
 services-s3 = ["dep:opendal-service-s3"]
@@ -382,6 +383,7 @@ opendal-service-persy = { path = "services/persy", version = "0.59.5", optional 
 opendal-service-postgresql = { path = "services/postgresql", version = "0.59.5", optional = true, default-features = false }
 opendal-service-redb = { path = "services/redb", version = "0.59.5", optional = true, default-features = false }
 opendal-service-redis = { path = "services/redis", version = "0.59.5", optional = true, default-features = false }
+opendal-service-remotestorage = { path = "services/remotestorage", version = "0.59.5", optional = true, default-features = false }
 opendal-service-rocksdb = { path = "services/rocksdb", version = "0.59.5", optional = true, default-features = false }
 opendal-service-s3 = { path = "services/s3", version = "0.59.5", optional = true, default-features = false }
 opendal-service-seafile = { path = "services/seafile", version = "0.59.5", optional = true, default-features = false }

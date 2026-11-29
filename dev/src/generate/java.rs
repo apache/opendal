@@ -264,7 +264,8 @@ struct OptionProperty {
 fn enabled_service(srv: &str) -> bool {
     match srv {
         // not enabled in bindings/java/Cargo.toml
-        "foundationdb" | "ftp" | "git" | "hdfs" | "hf3fs" | "rocksdb" | "tikv" => false,
+        "foundationdb" | "ftp" | "git" | "hdfs" | "hf3fs" | "remotestorage" | "rocksdb"
+        | "tikv" => false,
         _ => true,
     }
 }
@@ -839,12 +840,13 @@ fn option_field_javadoc(
                 "Application transfer and Java thread counts are independent of this setting."
             ).to_owned());
         }
-        ("ReaderOptions", "prefetch") => details.push(concat!(
-            "This option counts completed chunks buffered ahead of consumption, regardless of their size in bytes. ",
-            "The default of {@code 0} applies strict backpressure. Negative values fail with ",
-            "{@link OpenDALException.Code#ConfigInvalid}. This setting applies only to ",
-            "chunked reads enabled by {@link #chunk}."
-        ).to_owned()),
+        ("ReaderOptions", "prefetch") => {
+            details.extend(paragraphs().skip(1).filter(|paragraph| !paragraph.is_empty()).map(render));
+            details.push(concat!(
+                "This setting applies only to chunked reads enabled by {@link #chunk}. ",
+                "Negative values fail with {@link OpenDALException.Code#ConfigInvalid}."
+            ).to_owned());
+        }
         ("ReadOptions" | "ReaderOptions", "content_length_hint") => details.extend([
             concat!(
                 "Supply the full object length in bytes, regardless of the requested range. ",
@@ -1512,10 +1514,13 @@ mod tests {
                         assert_field(
                             "prefetch",
                             &[
-                                "counts completed chunks buffered ahead of consumption, regardless of their size in bytes",
-                                "{@code 0} applies strict backpressure",
-                                "Negative values fail with {@link OpenDALException.Code#ConfigInvalid}",
+                                "Up to {@code prefetch} finished reads can each free a slot for another range read before OpenDAL collects their results.",
+                                "The default, {@code 0}, disables these extra slots.",
+                                "Reads already submitted under {@link #concurrent} can still finish and wait to be collected.",
+                                "Serial reads collect each result before starting the next read.",
+                                "Higher values can increase memory use.",
                                 "chunked reads enabled by {@link #chunk}",
+                                "Negative values fail with {@link OpenDALException.Code#ConfigInvalid}",
                             ],
                         );
                     }

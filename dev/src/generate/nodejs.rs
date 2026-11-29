@@ -188,8 +188,9 @@ struct JsOptions {
     /// Exposed core fields that JS names differently, as `(core, napi)`.
     /// Every other field keeps its core name.
     renamed: &'static [(&'static str, &'static str)],
-    /// JS docs for exposed core fields whose core doc does not hold for the
-    /// JS methods, as `(core, doc lines)`.
+    /// JS docs that replace the core doc of a member, as `(napi member, doc
+    /// lines)`, where the core doc does not hold for the JS methods. The
+    /// `offset` and `size` members of a `range` need one.
     docs: &'static [(&'static str, &'static [&'static str])],
 }
 
@@ -297,33 +298,38 @@ const READ_OPTIONS: JsOptions = JsOptions {
         ("override_content_disposition", "content_disposition"),
     ],
     // Core documents how `Reader::fetch` merges ranges, which JS does not
-    // expose.
-    docs: &[(
-        "gap",
-        &[
-            "Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.",
-        ],
-    )],
+    // expose, and documents `range` in Rust range syntax.
+    docs: &[
+        (
+            "gap",
+            &[
+                "Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.",
+            ],
+        ),
+        (
+            "offset",
+            &[
+                "Read from this byte offset instead of from the start of the file.",
+                "",
+                "An offset at or beyond the end of the file can return an empty buffer or",
+                "fail the read, depending on the service and on `chunk`. A negative value,",
+                "or one above `2^64 - 1`, fails the operation.",
+            ],
+        ),
+        (
+            "size",
+            &[
+                "Read this many bytes from `offset`. Without `size`, the read continues to",
+                "the end of the file.",
+                "",
+                "A `size` of `0n` validates the other options, then returns an empty buffer",
+                "without accessing storage. A file that ends before `offset` plus `size`",
+                "fails the read. A negative value, or one above `2^64 - 1`, fails the",
+                "operation.",
+            ],
+        ),
+    ],
 };
-
-/// The JS docs of the `offset` and `size` members that carry a core
-/// `BytesRange`, whose core doc describes Rust range syntax.
-const OFFSET_DOC: &[&str] = &[
-    "Read from this byte offset instead of from the start of the file.",
-    "",
-    "Whether an offset at or beyond the end of the file returns an empty buffer",
-    "or fails the read depends on the service. A negative value, or one above",
-    "`2^64 - 1`, fails the operation.",
-];
-const SIZE_DOC: &[&str] = &[
-    "Read this many bytes from `offset`. Without `size`, the read continues to",
-    "the end of the file.",
-    "",
-    "A `size` of `0n` validates the other options, then returns an empty buffer",
-    "without accessing storage. A file that ends before `offset` plus `size`",
-    "fails the read. A negative value, or one above `2^64 - 1`, fails the",
-    "operation.",
-];
 
 /// Render model for one field of a napi options object.
 #[derive(Serialize)]
@@ -390,29 +396,29 @@ fn render_options(
         }
         let js = js_type(js_name(options, name), form);
         fallible |= js.fallible;
-        if form == Js::OffsetSize {
-            for (member, doc) in [("offset", OFFSET_DOC), ("size", SIZE_DOC)] {
-                fields.push(OptionsField {
-                    name: member.to_string(),
-                    rs_type: js.rs_type,
-                    doc: doc.iter().map(|line| line.to_string()).collect(),
-                });
-            }
-            continue;
-        }
-        let mut doc = match options.docs.iter().find(|&&(core, _)| core == name) {
-            Some((_, doc)) => doc.iter().map(|line| line.to_string()).collect(),
-            None => js_doc(&field.doc, options, capabilities),
+        let members = match form {
+            Js::OffsetSize => vec!["offset", "size"],
+            _ => vec![js_name(options, name)],
         };
-        if !js.note.is_empty() {
-            doc.push(String::new());
-            doc.extend(js.note.iter().map(|line| line.to_string()));
+        for member in members {
+            let mut doc = match options.docs.iter().find(|&&(js, _)| js == member) {
+                Some((_, doc)) => doc.iter().map(|line| line.to_string()).collect(),
+                None if form == Js::OffsetSize => bail!(
+                    "{struct_name}::{member} needs a JS doc, because core documents \
+                     `{name}` in Rust range syntax"
+                ),
+                None => js_doc(&field.doc, options, capabilities),
+            };
+            if !js.note.is_empty() {
+                doc.push(String::new());
+                doc.extend(js.note.iter().map(|line| line.to_string()));
+            }
+            fields.push(OptionsField {
+                name: member.to_string(),
+                rs_type: js.rs_type,
+                doc,
+            });
         }
-        fields.push(OptionsField {
-            name: js_name(options, name).to_string(),
-            rs_type: js.rs_type,
-            doc,
-        });
     }
 
     // List every core field instead of ending with `..Default::default()`, so
@@ -540,16 +546,14 @@ fn js_type(name: &str, form: Js) -> JsType {
 /// "`Some(0)` has the same behavior as `None`" reads "`0` has the same
 /// behavior as omitting it".
 ///
-/// A paragraph that links the performance guide is dropped, because that
-/// guide covers the Rust API only.
+/// Core's paragraph that points to the performance guide is dropped, because
+/// that guide covers the Rust API only. Only the exact paragraph is dropped,
+/// so a reworded one shows up in review instead of disappearing.
 fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField]) -> Vec<String> {
     let mut doc = Vec::with_capacity(lines.len());
     let mut first = true;
     for paragraph in lines.split(|line| line.is_empty()) {
-        if paragraph
-            .iter()
-            .any(|line| line.contains("core/core/src/docs/performance"))
-        {
+        if paragraph.join(" ") == PERFORMANCE_GUIDE {
             continue;
         }
         if !first {
@@ -572,6 +576,12 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
     }
     doc
 }
+
+/// The paragraph that core options docs use to point to the Rust performance
+/// guide.
+const PERFORMANCE_GUIDE: &str = "Refer to the \
+    [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
+    for more details.";
 
 /// Replace each reference-style rustdoc link to a crate item,
 /// `[text][crate::path]`, with its text.
@@ -875,6 +885,17 @@ mod tests {
             let err = render(changed, options).unwrap_err().to_string();
             assert!(err.contains(expected), "{err}");
         }
+
+        // Core documents `range` in Rust range syntax, so its JS members
+        // cannot fall back to the core doc.
+        let undocumented = JsOptions {
+            docs: &READ_OPTIONS.docs[..2],
+            ..READ_OPTIONS
+        };
+        let err = render(core_options("ReadOptions"), &undocumented)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("ReadOptions::size needs a JS doc"), "{err}");
     }
 
     #[test]
@@ -1147,8 +1168,12 @@ mod tests {
             "",
             "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
             "for more details.",
+            "",
+            "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+            "for reads.",
         ]
         .map(String::from);
+        // A reworded paragraph stays, so a review sees it.
         assert_eq!(
             js_doc(&lines, &READ_OPTIONS, &core_capabilities()),
             [
@@ -1157,6 +1182,9 @@ mod tests {
                 "`0` has the same behavior as omitting it.",
                 "- `0` has the same behavior as omitting it",
                 "Other `Some(1)` and `None` stay.",
+                "",
+                "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)",
+                "for reads.",
             ]
         );
         // Docs without such text keep every line and blank line.
@@ -1425,9 +1453,9 @@ mod tests {
                 "offset",
                 &[
                     "Read from this byte offset instead of from the start of the file.",
-                    "Whether an offset at or beyond the end of the file returns an empty buffer \
-                     or fails the read depends on the service. A negative value, or one above \
-                     `2^64 - 1`, fails the operation.",
+                    "An offset at or beyond the end of the file can return an empty buffer or \
+                     fail the read, depending on the service and on `chunk`. A negative value, \
+                     or one above `2^64 - 1`, fails the operation.",
                 ],
             ),
             (

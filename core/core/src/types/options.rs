@@ -323,12 +323,12 @@ pub struct ReadOptions {
 
     /// Set `concurrent` for the operation.
     ///
-    /// OpenDAL by default to read file without concurrent. This is not efficient for cases when users
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
     /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
-    /// files concurrently on support storage services.
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the give chunk size. Without `chunk`, `concurrent` has no effect.
+    /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.

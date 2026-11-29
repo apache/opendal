@@ -115,9 +115,14 @@ describe('ReadOptions keeps its historical surface', () => {
     test(`${method} converts each member as main did`, async () => {
       // `offset` and `size` select one byte range together.
       assert.equal((await read(op, file, { offset: 3n, size: 4n })).toString(), '3456')
-      // A zero `chunk` or `concurrent` keeps the default single request.
       assert.equal((await read(op, file, { chunk: 0, concurrent: 0 })).toString(), content)
       assert.equal((await read(op, file, { chunk: 4, concurrent: 2 })).toString(), content)
+      // `chunk` reaches core: only a chunked read checks an offset past the
+      // end against the file size on memory, and a zero `chunk` reads as if
+      // it were omitted.
+      assert.equal((await read(op, file, { offset: 100n })).length, 0)
+      assert.equal((await read(op, file, { offset: 100n, chunk: 0 })).length, 0)
+      await expect(read(op, file, { offset: 100n, chunk: 4 })).rejects.toThrowError(/^RangeNotSatisfied \(permanent\)/)
       // `gap` ignores its sign and the bits above 64, as main did.
       assert.equal((await read(op, file, { gap: -1n })).toString(), content)
       assert.equal((await read(op, file, { gap: 1n << 64n })).toString(), content)

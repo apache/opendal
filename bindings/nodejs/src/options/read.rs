@@ -47,12 +47,12 @@ pub struct ReadOptions {
 
     /// Set `concurrent` for the operation.
     ///
-    /// OpenDAL by default to read file without concurrent. This is not efficient for cases when users
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
     /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
-    /// files concurrently on support storage services.
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the give chunk size. Without `chunk`, `concurrent` has no effect.
+    /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
     ///
     /// The value must be an integer between 0 and 4294967295.
     pub concurrent: Option<f64>,
@@ -69,9 +69,9 @@ pub struct ReadOptions {
 
     /// Read from this byte offset instead of from the start of the file.
     ///
-    /// Whether an offset at or beyond the end of the file returns an empty buffer
-    /// or fails the read depends on the service. A negative value, or one above
-    /// `2^64 - 1`, fails the operation.
+    /// An offset at or beyond the end of the file can return an empty buffer or
+    /// fail the read, depending on the service and on `chunk`. A negative value,
+    /// or one above `2^64 - 1`, fails the operation.
     pub offset: Option<napi::bindgen_prelude::BigInt>,
 
     /// Read this many bytes from `offset`. Without `size`, the read continues to

@@ -319,6 +319,47 @@ export function run(op) {
       await memory.delete(filename)
     })
 
+    test('writer.close releases its pending request when its worker terminates', async () => {
+      const server = createServer()
+      server.listen(0, '127.0.0.1')
+      onTestFinished(() => {
+        server.closeAllConnections()
+        server.close()
+      })
+      await once(server, 'listening')
+      const requested = once(server, 'request')
+      const worker = new Worker(
+        `
+          const { workerData } = require('node:worker_threads')
+          import(workerData.entry).then(async ({ Operator }) => {
+            const op = new Operator('webdav', { endpoint: workerData.endpoint })
+            const writer = await op.writer('object')
+            await writer.write('hello')
+            writer.close()
+          })
+        `,
+        {
+          eval: true,
+          workerData: {
+            entry: new URL('../../index.mjs', import.meta.url).href,
+            endpoint: `http://127.0.0.1:${server.address().port}`,
+          },
+        },
+      )
+      onTestFinished(() => worker.terminate())
+
+      // WebDAV buffers the write, so the first request comes from close().
+      const [, response] = await Promise.race([
+        requested,
+        once(worker, 'exit').then(([code]) => {
+          throw new Error(`Worker exited before starting its request (${code})`)
+        }),
+      ])
+      const disconnected = once(response, 'close')
+      expect(await worker.terminate()).toBe(1)
+      await disconnected
+    }, 10000)
+
     test('overlapping lister next calls return every entry exactly once', async () => {
       const memory = new Operator('memory')
       const dirname = `lister_concurrency_${randomUUID()}/`

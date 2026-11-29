@@ -59,11 +59,15 @@ The client reads files from only one directory, so `config_dir` replaces
 | `simple` or unset | `user`, then `HADOOP_USER_NAME`, then the operating system user. |
 | `kerberos` | The principal from `kerberos_principal`, or the default principal of the default credential cache. With `user`, or else `HADOOP_PROXY_USER`, the principal impersonates that user. |
 
-`kerberos_keytab` and `kerberos_cache` require `kerberos_principal`, and every
-`kerberos_*` setting requires `kerberos` authentication. Building the service
-fails with [`ErrorKind::ConfigInvalid`] otherwise. To check the authentication
-setting, building a service with `kerberos_*` settings reads the Hadoop
-configuration files a second time.
+To use Kerberos, set `hadoop.security.authentication` to `kerberos`.
+`kerberos_keytab` and `kerberos_cache` require `kerberos_principal`. With any
+`kerberos_*` setting, building the service, for example through
+`Operator::new`, fails with [`ErrorKind::ConfigInvalid`] when the effective
+`hadoop.security.authentication` is unset or exactly `simple`. Other values
+pass this check, and building does not connect to the cluster, so other
+authentication problems surface on the first operation. To check the
+authentication setting, building a service with `kerberos_*` settings reads the
+Hadoop configuration files a second time.
 
 With `kerberos_keytab`, the client requests tickets from the KDC when it first
 connects. Without `kerberos_cache`, it keeps them in an in-memory credential

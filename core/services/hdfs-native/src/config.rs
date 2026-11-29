@@ -88,10 +88,14 @@ pub struct HdfsNativeConfig {
     pub user: Option<String>,
     /// Kerberos principal that the client authenticates as.
     ///
-    /// Requires `hadoop.security.authentication` set to `kerberos` in
-    /// `options` or in the Hadoop configuration files. Building the service
-    /// fails with `ConfigInvalid` otherwise, because the client would ignore
-    /// the Kerberos settings and connect with simple authentication.
+    /// Set `hadoop.security.authentication` to `kerberos` in `options` or in
+    /// the Hadoop configuration files. With any `kerberos_*` option, building
+    /// the service, for example through `Operator::new`, fails with
+    /// `ConfigInvalid` when the effective value is unset or exactly `simple`,
+    /// because the client would ignore the Kerberos settings and connect with
+    /// simple authentication. Other values pass this check, and building does
+    /// not connect to the cluster, so other authentication problems surface on
+    /// the first operation.
     ///
     /// Without `kerberos_keytab` or `kerberos_cache`, the client looks up this
     /// principal's tickets in the default credential cache. When no

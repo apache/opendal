@@ -2236,10 +2236,14 @@ public interface ServiceConfig {
         public final String kerberosKeytab;
         /**
          * <p>Kerberos principal that the client authenticates as.</p>
-         * <p>Requires <code>hadoop.security.authentication</code> set to <code>kerberos</code> in
-         * <code>options</code> or in the Hadoop configuration files. Building the service
-         * fails with <code>ConfigInvalid</code> otherwise, because the client would ignore
-         * the Kerberos settings and connect with simple authentication.</p>
+         * <p>Set <code>hadoop.security.authentication</code> to <code>kerberos</code> in <code>options</code> or in
+         * the Hadoop configuration files. With any <code>kerberos_*</code> option, building
+         * the service, for example through <code>Operator::new</code>, fails with
+         * <code>ConfigInvalid</code> when the effective value is unset or exactly <code>simple</code>,
+         * because the client would ignore the Kerberos settings and connect with
+         * simple authentication. Other values pass this check, and building does
+         * not connect to the cluster, so other authentication problems surface on
+         * the first operation.</p>
          * <p>Without <code>kerberos_keytab</code> or <code>kerberos_cache</code>, the client looks up this
          * principal's tickets in the default credential cache. When no
          * <code>kerberos_*</code> option is set, a client with Kerberos authentication uses

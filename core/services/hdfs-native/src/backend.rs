@@ -126,9 +126,13 @@ impl HdfsNativeBuilder {
 
     /// Set the Kerberos principal that the client authenticates as.
     ///
-    /// Requires `hadoop.security.authentication` set to `kerberos` in
-    /// [`Self::options`] or in the Hadoop configuration files; building the
-    /// service fails with [`ErrorKind::ConfigInvalid`] otherwise. Without a
+    /// Set `hadoop.security.authentication` to `kerberos` in
+    /// [`Self::options`] or in the Hadoop configuration files. With any
+    /// `kerberos_*` setting, building the service, for example through
+    /// `Operator::new`, fails with [`ErrorKind::ConfigInvalid`] when the
+    /// effective value is unset or exactly `simple`. Other values pass this
+    /// check, and building does not connect to the cluster, so other
+    /// authentication problems surface on the first operation. Without a
     /// keytab or credential cache, the client looks up this principal's
     /// tickets in the default credential cache.
     ///

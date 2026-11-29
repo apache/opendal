@@ -34,17 +34,90 @@ pub const HA_NAMENODE_RPC_ADDRESS_PREFIX: &str = "dfs.namenode.rpc-address";
 #[non_exhaustive]
 pub struct HdfsNativeConfig {
     /// work dir of this backend
+    ///
+    /// <!-- @group General -->
     pub root: Option<String>,
     /// name_node of this backend
+    ///
+    /// <!-- @group General -->
     pub name_node: Option<String>,
     /// Deprecated: HDFS Native append capability is enabled by default.
+    ///
+    /// <!-- @group Deprecated -->
     #[deprecated(
         since = "0.57.0",
         note = "HDFS Native append capability is enabled by default and this option is no longer needed."
     )]
     pub enable_append: bool,
-    /// other options for hdfs client
+    /// Hadoop configuration properties for the client, such as
+    /// `dfs.client.socket-timeout`.
+    ///
+    /// These properties override the values from the Hadoop configuration
+    /// files. See `config_dir` for the files the client reads.
+    ///
+    /// <!-- @group General -->
     pub options: Option<HashMap<String, String>>,
+    /// Directory that contains the Hadoop configuration files.
+    ///
+    /// The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and
+    /// `mapred-site.xml` from one directory: `config_dir` when it is set,
+    /// otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting
+    /// `config_dir` stops the client from reading the files in
+    /// `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override
+    /// the values from these files.
+    ///
+    /// Building the service fails with `ConfigInvalid` when `config_dir` is
+    /// not a directory.
+    ///
+    /// <!-- @group General -->
+    /// <!-- @example /etc/hadoop/conf -->
+    pub config_dir: Option<String>,
+    /// HDFS user that the client acts as.
+    ///
+    /// Without Kerberos, the NameNode accepts this name as the caller. When
+    /// `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating
+    /// system user.
+    ///
+    /// With Kerberos, the authenticated principal impersonates this user. The
+    /// cluster must allow the impersonation through its `hadoop.proxyuser.*`
+    /// settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`;
+    /// when that is also unset, it acts as the principal.
+    ///
+    /// <!-- @group Credentials -->
+    /// <!-- @example alice -->
+    pub user: Option<String>,
+    /// Kerberos principal that the client authenticates as.
+    ///
+    /// Requires `hadoop.security.authentication` set to `kerberos` in
+    /// `options` or in the Hadoop configuration files. Building the service
+    /// fails with `ConfigInvalid` otherwise, because the client would ignore
+    /// the Kerberos settings and connect with simple authentication.
+    ///
+    /// Without `kerberos_keytab` or `kerberos_cache`, the client looks up this
+    /// principal's tickets in the default credential cache. When no
+    /// `kerberos_*` option is set, a client with Kerberos authentication uses
+    /// the default principal of the default credential cache.
+    ///
+    /// <!-- @group Credentials -->
+    /// <!-- @example alice@EXAMPLE.COM -->
+    pub kerberos_principal: Option<String>,
+    /// Path to the keytab that the client obtains Kerberos tickets from.
+    ///
+    /// Requires `kerberos_principal`. The client keeps the tickets in an
+    /// in-memory credential cache that belongs to this service, unless
+    /// `kerberos_cache` is set.
+    ///
+    /// <!-- @group Credentials -->
+    /// <!-- @example /etc/security/keytabs/alice.keytab -->
+    pub kerberos_keytab: Option<String>,
+    /// Kerberos credential cache that the client reads tickets from.
+    ///
+    /// Requires `kerberos_principal`. With `kerberos_keytab`, the client also
+    /// stores the tickets it obtains from the keytab in this cache.
+    ///
+    /// <!-- @group Credentials -->
+    /// <!-- @example FILE:/tmp/krb5cc_alice -->
+    pub kerberos_cache: Option<String>,
 }
 
 impl Debug for HdfsNativeConfig {
@@ -53,6 +126,9 @@ impl Debug for HdfsNativeConfig {
             .field("root", &self.root)
             .field("name_node", &self.name_node)
             .field("options", &self.options)
+            .field("config_dir", &self.config_dir)
+            .field("user", &self.user)
+            .field("kerberos_principal", &self.kerberos_principal)
             .finish_non_exhaustive()
     }
 }
@@ -128,6 +204,55 @@ mod tests {
         let cfg = HdfsNativeConfig::from_uri(&uri).unwrap();
         assert_eq!(cfg.name_node.as_deref(), Some("hdfs://namenode:9000"));
         assert_eq!(cfg.root.as_deref(), Some("user/project"));
+    }
+
+    #[test]
+    fn from_iter_reads_client_options() {
+        let cfg = HdfsNativeConfig::from_iter([
+            ("config_dir".to_string(), "/etc/hadoop/conf".to_string()),
+            ("user".to_string(), "alice".to_string()),
+            (
+                "kerberos_principal".to_string(),
+                "alice@EXAMPLE.COM".to_string(),
+            ),
+            (
+                "kerberos_keytab".to_string(),
+                "/etc/security/keytabs/alice.keytab".to_string(),
+            ),
+            (
+                "kerberos_cache".to_string(),
+                "FILE:/tmp/krb5cc_alice".to_string(),
+            ),
+        ])
+        .unwrap();
+
+        assert_eq!(cfg.config_dir.as_deref(), Some("/etc/hadoop/conf"));
+        assert_eq!(cfg.user.as_deref(), Some("alice"));
+        assert_eq!(cfg.kerberos_principal.as_deref(), Some("alice@EXAMPLE.COM"));
+        assert_eq!(
+            cfg.kerberos_keytab.as_deref(),
+            Some("/etc/security/keytabs/alice.keytab")
+        );
+        assert_eq!(
+            cfg.kerberos_cache.as_deref(),
+            Some("FILE:/tmp/krb5cc_alice")
+        );
+    }
+
+    #[test]
+    fn debug_omits_kerberos_keytab_and_cache() {
+        let cfg = HdfsNativeConfig {
+            user: Some("alice".to_string()),
+            kerberos_principal: Some("alice@EXAMPLE.COM".to_string()),
+            kerberos_keytab: Some("/etc/security/keytabs/alice.keytab".to_string()),
+            kerberos_cache: Some("FILE:/tmp/krb5cc_alice".to_string()),
+            ..Default::default()
+        };
+
+        let debug = format!("{cfg:?}");
+        assert!(debug.contains("alice@EXAMPLE.COM"), "{debug}");
+        assert!(!debug.contains("alice.keytab"), "{debug}");
+        assert!(!debug.contains("krb5cc_alice"), "{debug}");
     }
 
     #[test]

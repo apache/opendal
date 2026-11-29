@@ -31,6 +31,64 @@ Use [`crate::HdfsNativeConfig`] for serializable configuration and this builder'
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
 
+Each built service owns one `hdfs-native` client. The service creates the
+client when it is built and reuses it for every operation. The client opens
+NameNode connections, and authenticates them, on first use.
+
+### Hadoop configuration
+
+The client resolves each Hadoop property from the first of these sources that
+sets it:
+
+1. `options`.
+2. The Hadoop configuration files in `config_dir`.
+3. The Hadoop configuration files in `HADOOP_CONF_DIR`, when `config_dir` is
+   unset.
+4. The Hadoop configuration files in `$HADOOP_HOME/etc/hadoop`, when
+   `config_dir` and `HADOOP_CONF_DIR` are unset.
+
+The client reads files from only one directory, so `config_dir` replaces
+`HADOOP_CONF_DIR` rather than adding to it.
+
+### Identity
+
+`hadoop.security.authentication` selects how the client authenticates.
+
+| Authentication | NameNode caller |
+| --- | --- |
+| `simple` or unset | `user`, then `HADOOP_USER_NAME`, then the operating system user. |
+| `kerberos` | The principal from `kerberos_principal`, or the default principal of the default credential cache. With `user`, or else `HADOOP_PROXY_USER`, the principal impersonates that user. |
+
+`kerberos_keytab` and `kerberos_cache` require `kerberos_principal`, and every
+`kerberos_*` setting requires `kerberos` authentication. Building the service
+fails with [`ErrorKind::ConfigInvalid`] otherwise. To check the authentication
+setting, building a service with `kerberos_*` settings reads the Hadoop
+configuration files a second time.
+
+With `kerberos_keytab`, the client requests tickets from the KDC when it first
+connects. Without `kerberos_cache`, it keeps them in an in-memory credential
+cache that belongs to this service, so services with different principals in
+one process do not share tickets.
+
+The Kerberos library reads `KRB5_CONFIG` and `KRB5CCNAME` for the whole
+process. Services without `kerberos_*` settings can also authenticate with the
+delegation tokens in `HADOOP_TOKEN_FILE_LOCATION`.
+
+```rust,no_run
+use opendal_core::Operator;
+use opendal_service_hdfs_native::HdfsNative;
+
+# fn main() -> opendal_core::Result<()> {
+let builder = HdfsNative::default()
+    .name_node("hdfs://namenode.example.com:8020")
+    .config_dir("/etc/hadoop/conf")
+    .kerberos_principal("alice@EXAMPLE.COM")
+    .kerberos_keytab("/etc/security/keytabs/alice.keytab");
+let op = Operator::new(builder)?;
+# Ok(())
+# }
+```
+
 ## Encryption zones
 
 Reading and writing files in HDFS encryption zones requires a Hadoop KMS client.

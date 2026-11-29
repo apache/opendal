@@ -130,7 +130,7 @@ func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 		t.Fatalf("op.Check() failed: %v", err)
 	}
 
-	// 3. OperatorInfo and Capability via output parameter.
+	// 3. OperatorInfo and Capability via the capability functions.
 	info := op.Info()
 	if info.GetScheme() != "memory" {
 		t.Fatalf("info.GetScheme() = %q, want memory", info.GetScheme())

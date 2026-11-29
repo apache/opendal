@@ -165,39 +165,36 @@ bool opendal_check_capability(const opendal_operator* op,
     if (!info)
         return false;
 
-    opendal_capability cap;
-    opendal_operator_info_get_capability(info, &cap);
-
     bool result = true;
-    if (required.stat && !cap.stat)
+    if (required.stat && !opendal_operator_info_capability_stat(info))
         result = false;
-    if (required.read && !cap.read)
+    if (required.read && !opendal_operator_info_capability_read(info))
         result = false;
-    if (required.write && !cap.write)
+    if (required.write && !opendal_operator_info_capability_write(info))
         result = false;
-    if (required.delete_ && !cap.delete_)
+    if (required.delete_ && !opendal_operator_info_capability_delete(info))
         result = false;
-    if (required.list && !cap.list)
+    if (required.list && !opendal_operator_info_capability_list(info))
         result = false;
-    if (required.list_with_start_after && !cap.list_with_start_after)
+    if (required.list_with_start_after && !opendal_operator_info_capability_list_with_start_after(info))
         result = false;
-    if (required.list_with_recursive && !cap.list_with_recursive)
+    if (required.list_with_recursive && !opendal_operator_info_capability_list_with_recursive(info))
         result = false;
-    if (required.copy && !cap.copy)
+    if (required.copy && !opendal_operator_info_capability_copy(info))
         result = false;
-    if (required.rename && !cap.rename)
+    if (required.rename && !opendal_operator_info_capability_rename(info))
         result = false;
-    if (required.create_dir && !cap.create_dir)
+    if (required.create_dir && !opendal_operator_info_capability_create_dir(info))
         result = false;
-    if (required.presign && !cap.presign)
+    if (required.presign && !opendal_operator_info_capability_presign(info))
         result = false;
-    if (required.presign_read && !cap.presign_read)
+    if (required.presign_read && !opendal_operator_info_capability_presign_read(info))
         result = false;
-    if (required.presign_write && !cap.presign_write)
+    if (required.presign_write && !opendal_operator_info_capability_presign_write(info))
         result = false;
-    if (required.presign_stat && !cap.presign_stat)
+    if (required.presign_stat && !opendal_operator_info_capability_presign_stat(info))
         result = false;
-    if (required.presign_delete && !cap.presign_delete)
+    if (required.presign_delete && !opendal_operator_info_capability_presign_delete(info))
         result = false;
 
     opendal_operator_info_free(info);

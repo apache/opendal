@@ -40,7 +40,7 @@ func (op *Operator) Info() *OperatorInfo {
 		scheme:     ffiOperatorInfoGetScheme.symbol(op.ctx)(inner),
 		root:       ffiOperatorInfoGetRoot.symbol(op.ctx)(inner),
 		name:       ffiOperatorInfoGetName.symbol(op.ctx)(inner),
-		capability: &Capability{inner: ffiOperatorInfoGetCapability.symbol(op.ctx)(inner)},
+		capability: newCapability(op.ctx, inner),
 	}
 }
 
@@ -89,17 +89,6 @@ func (c *Capability) Blocking() bool {
 var ffiOperatorInfoNew = newDirectFFI[func(op *opendalOperator) *opendalOperatorInfo]("opendal_operator_info_new")
 
 var ffiOperatorInfoFree = newDirectFFI[func(info *opendalOperatorInfo)]("opendal_operator_info_free")
-
-var ffiOperatorInfoGetCapability = newFFI(
-	"opendal_operator_info_get_capability",
-	func(_ context.Context, cFunc func(info *opendalOperatorInfo, cap *opendalCapability)) func(info *opendalOperatorInfo) *opendalCapability {
-		return func(info *opendalOperatorInfo) *opendalCapability {
-			var cap opendalCapability
-			cFunc(info, &cap)
-			return &cap
-		}
-	},
-)
 
 var ffiOperatorInfoGetScheme = func() *FFI[func(info *opendalOperatorInfo) string, func(info *opendalOperatorInfo) *byte] {
 	_ = ffiStringFree

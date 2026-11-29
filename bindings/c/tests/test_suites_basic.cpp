@@ -28,10 +28,7 @@ void test_check(opendal_test_context* ctx)
     opendal_operator_info* info = opendal_operator_info_new(ctx->config->operator_instance);
     OPENDAL_ASSERT_NOT_NULL(info, "Should be able to get operator info");
 
-    opendal_capability cap;
-    opendal_operator_info_get_capability(info, &cap);
-
-    if (cap.list) {
+    if (opendal_operator_info_capability_list(info)) {
         // Only perform the standard check if list operations are supported
         opendal_error* error = opendal_operator_check(ctx->config->operator_instance);
         OPENDAL_ASSERT_NO_ERROR(error, "Check operation should succeed");

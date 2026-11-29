@@ -187,11 +187,42 @@ pub const OperatorInfo = struct {
         return .{ .ptr = c.opendal_operator_info_get_name(self.inner) };
     }
 
-    pub fn capability(self: *const OperatorInfo) c.opendal_capability {
-        var cap: c.opendal_capability = undefined;
-        c.opendal_operator_info_get_capability(self.inner, &cap);
+    /// Read every capability of the operator. Each field has the name of a
+    /// core capability.
+    pub fn capability(self: *const OperatorInfo) Capability {
+        var cap: Capability = undefined;
+        inline for (@typeInfo(Capability).@"struct".fields) |field| {
+            @field(cap, field.name) = @field(c, capability_prefix ++ field.name)(self.inner);
+        }
         return cap;
     }
+};
+
+const capability_prefix = "opendal_operator_info_capability_";
+
+/// Capabilities of an operator, with one field for each
+/// `opendal_operator_info_capability_*` function in the C header: `bool` for a
+/// flag, and `usize` for a limit, which is zero when the operator defines none.
+pub const Capability = blk: {
+    @setEvalBranchQuota(100_000);
+    var fields: []const std.builtin.Type.StructField = &.{};
+    for (@typeInfo(c).@"struct".decls) |decl| {
+        if (!std.mem.startsWith(u8, decl.name, capability_prefix)) continue;
+        const T = @typeInfo(@TypeOf(@field(c, decl.name))).@"fn".return_type.?;
+        fields = fields ++ [_]std.builtin.Type.StructField{.{
+            .name = decl.name[capability_prefix.len..],
+            .type = T,
+            .default_value_ptr = null,
+            .is_comptime = false,
+            .alignment = @alignOf(T),
+        }};
+    }
+    break :blk @Type(.{ .@"struct" = .{
+        .layout = .auto,
+        .fields = fields,
+        .decls = &.{},
+        .is_tuple = false,
+    } });
 };
 
 pub const Lister = struct {
@@ -524,6 +555,12 @@ test "operator info" {
     try testing.expect(cap.read);
     try testing.expect(cap.write);
     try testing.expect(cap.stat);
+    try testing.expect(cap.delete);
+    try testing.expect(!cap.presign);
+    try testing.expectEqual(@as(usize, 0), cap.write_multi_max_size);
+    // Capabilities added after the struct was released are fields too.
+    try testing.expect(@hasField(Capability, "list_with_glob"));
+    try testing.expect(@hasField(Capability, "delete_max_size"));
 }
 
 test "metadata optional fields" {

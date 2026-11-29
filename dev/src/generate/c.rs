@@ -15,17 +15,19 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Generator for the C binding and the Go binding, which mirrors the C ABI.
+//! Generator for the C binding and the Go binding, which wraps the C ABI.
 //!
-//! The Go binding loads `libopendal_c` through purego and reads
-//! `opendal_capability` by memory layout, so both sides are rendered in the
-//! same frozen field order to keep the layouts in lockstep.
+//! The Go binding loads `libopendal_c` through purego, so each C function or
+//! struct it calls is rendered from the same core list as its Go counterpart.
+//! Each capability crosses the ABI as its own
+//! `opendal_operator_info_capability_*` function, so no capability field order
+//! is part of the ABI.
 
 mod options;
 
 use super::capability;
 use super::metadata::{self, MetadataKind};
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
@@ -35,12 +37,20 @@ use std::path::Path;
 /// Render model handed to the C and Go capability templates.
 #[derive(Serialize)]
 struct CapabilityField {
-    /// snake_case field name in core and in the C struct.
+    /// snake_case field name in core.
     name: String,
-    /// lowerCamelCase field name in the Go `opendalCapability` mirror.
+    /// Exported C function that returns this capability.
+    c_function: String,
+    /// Signature line(s) of `c_function`, laid out as rustfmt does.
+    c_signature: String,
+    /// Body line(s) of `c_function`, laid out as rustfmt does.
+    c_body: String,
+    /// lowerCamelCase field name in the Go `Capability`.
     go_field: String,
-    /// `go_field` padded so that gofmt column alignment is already satisfied.
+    /// `go_field` padded so that gofmt aligns the struct field types.
     go_field_padded: String,
+    /// `go_field:` padded so that gofmt aligns the composite literal values.
+    go_key_padded: String,
     /// PascalCase accessor name on the Go `Capability`.
     go_method: String,
     /// Plain `bool` flag when true, `Option<usize>` limit when false.
@@ -78,143 +88,41 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
     options::generate(workspace_dir)
 }
 
-/// Core names of the `opendal_capability` fields, in their declaration order.
-///
-/// C callers may initialize the struct by position, and the Go mirror reads it
-/// by memory layout. The first 57 fields keep the order released in C binding
-/// 0.47.8 (OpenDAL v0.59.5). This order is append-only: generation fails until
-/// every core field is listed, so append each new core field to the end of
-/// this list.
-const FROZEN_CAPABILITY_ORDER: &[&str] = &[
-    "stat",
-    "stat_with_if_match",
-    "stat_with_if_none_match",
-    "stat_with_if_modified_since",
-    "stat_with_if_unmodified_since",
-    "stat_with_override_cache_control",
-    "stat_with_override_content_disposition",
-    "stat_with_override_content_type",
-    "stat_with_version",
-    "read",
-    "read_with_if_match",
-    "read_with_if_none_match",
-    "read_with_override_cache_control",
-    "read_with_override_content_disposition",
-    "read_with_override_content_type",
-    "read_with_if_modified_since",
-    "read_with_if_unmodified_since",
-    "read_with_version",
-    "write",
-    "write_can_multi",
-    "write_can_empty",
-    "write_can_append",
-    "write_with_content_type",
-    "write_with_content_disposition",
-    "write_with_content_encoding",
-    "write_with_cache_control",
-    "write_with_if_match",
-    "write_with_if_none_match",
-    "write_with_if_not_exists",
-    "write_with_user_metadata",
-    "write_multi_max_size",
-    "write_multi_min_size",
-    "write_total_max_size",
-    "create_dir",
-    "delete",
-    "delete_with_version",
-    "delete_with_recursive",
-    "copy",
-    "copy_with_if_not_exists",
-    "copy_with_if_match",
-    "copy_with_source_version",
-    "copy_can_multi",
-    "copy_multi_max_size",
-    "copy_multi_min_size",
-    "rename",
-    "list",
-    "list_with_limit",
-    "list_with_start_after",
-    "list_with_recursive",
-    "list_with_versions",
-    "list_with_deleted",
-    "presign",
-    "presign_read",
-    "presign_stat",
-    "presign_write",
-    "presign_delete",
-    "shared",
-    "stat_with_if_version_match",
-    "stat_with_if_version_not_match",
-    "read_with_if_version_match",
-    "read_with_if_version_not_match",
-    "read_with_suffix",
-    "read_with_checksum",
-    "write_can_copy_from",
-    "write_with_content_language",
-    "write_with_if_version_match",
-    "write_with_if_version_not_match",
-    "write_with_expires",
-    "write_with_checksum",
-    "delete_with_if_match",
-    "delete_with_if_none_match",
-    "delete_with_if_version_match",
-    "delete_with_if_version_not_match",
-    "delete_max_size",
-    "copy_with_if_none_match",
-    "copy_with_if_version_match",
-    "copy_with_if_version_not_match",
-    "copy_with_user_metadata",
-    "copy_with_content_type",
-    "copy_with_content_language",
-    "compose",
-    "compose_with_content_type",
-    "compose_with_content_disposition",
-    "compose_with_content_encoding",
-    "compose_with_cache_control",
-    "compose_with_user_metadata",
-    "compose_with_if_match",
-    "compose_with_if_none_match",
-    "compose_with_if_version_match",
-    "compose_with_if_version_not_match",
-    "compose_with_if_not_exists",
-    "compose_with_source_version",
-    "compose_with_source_if_match",
-    "restore",
-    "restore_with_version",
-    "restore_with_if_not_exists",
-    "rename_with_if_not_exists",
-    "list_with_glob",
-];
+/// rustfmt `max_width` for the generated Rust.
+const RUSTFMT_MAX_WIDTH: usize = 100;
+/// rustfmt `chain_width` for the generated Rust.
+const RUSTFMT_CHAIN_WIDTH: usize = 60;
 
-/// Order the core capability fields by `FROZEN_CAPABILITY_ORDER`.
+/// Lay out a capability function signature the way rustfmt does.
 ///
-/// Fails if a core field is not listed, so a new field cannot take an
-/// unreviewed position, and if a listed field no longer exists in core,
-/// because dropping it would shift every later field.
-fn frozen_order(
-    mut fields: Vec<capability::CapabilityField>,
-) -> Result<Vec<capability::CapabilityField>> {
-    if let Some(field) = fields
-        .iter()
-        .find(|f| !FROZEN_CAPABILITY_ORDER.contains(&f.name.as_str()))
-    {
-        bail!(
-            "new core capability `{}` must be appended to FROZEN_CAPABILITY_ORDER in dev/src/generate/c.rs",
-            field.name
-        );
+/// `ci_bindings_go.yml` regenerates `bindings/c/src/capability.rs` through
+/// `generate -l go` and checks the diff without running rustfmt, so the
+/// rendered file must already be format-stable.
+fn c_signature(function: &str, ty: &str) -> String {
+    let one_line = format!("    pub extern \"C\" fn {function}(&self) -> {ty} {{");
+    if one_line.len() <= RUSTFMT_MAX_WIDTH {
+        one_line
+    } else {
+        format!("    pub extern \"C\" fn {function}(\n        &self,\n    ) -> {ty} {{")
     }
-    FROZEN_CAPABILITY_ORDER
-        .iter()
-        .map(|name| {
-            let index = fields
-                .iter()
-                .position(|f| f.name == *name)
-                .with_context(|| {
-                    format!("FROZEN_CAPABILITY_ORDER field `{name}` is missing from core")
-                })?;
-            Ok(fields.swap_remove(index))
-        })
-        .collect()
+}
+
+/// Lay out the body of a capability function the way rustfmt does.
+fn c_body(name: &str, is_bool: bool) -> String {
+    let tail = if is_bool { "" } else { ".unwrap_or(0)" };
+    let chain = format!("self.deref().capability().{name}{tail}");
+    if chain.len() <= RUSTFMT_CHAIN_WIDTH {
+        return format!("        {chain}");
+    }
+    let mut lines = vec![
+        "        self.deref()".to_string(),
+        "            .capability()".to_string(),
+        format!("            .{name}"),
+    ];
+    if !is_bool {
+        lines.push("            .unwrap_or(0)".to_string());
+    }
+    lines.join("\n")
 }
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
@@ -227,7 +135,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 /// Render every capability output as `(path relative to workspace, content)`.
 fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
-    let parsed = frozen_order(capability::parse(&source)?)?;
+    let parsed = capability::parse(&source)?;
 
     let width = parsed
         .iter()
@@ -239,8 +147,13 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
         .map(|f| {
             let go_method = to_pascal(&f.name);
             let go_field = lower_first(&go_method);
+            let c_function = format!("opendal_operator_info_capability_{}", f.name);
             CapabilityField {
+                c_signature: c_signature(&c_function, if f.is_bool { "bool" } else { "usize" }),
+                c_body: c_body(&f.name, f.is_bool),
+                c_function,
                 go_field_padded: format!("{go_field:<width$} "),
+                go_key_padded: format!("{:<w$} ", format!("{go_field}:"), w = width + 1),
                 go_field,
                 go_method,
                 name: f.name,
@@ -253,10 +166,18 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
     let mut env = Environment::new();
     env.add_template("capability_rs", include_str!("c/capability_rs.j2"))?;
     env.add_template("capability_go", include_str!("c/capability_go.j2"))?;
+    env.add_template(
+        "capability_fixture_go",
+        include_str!("c/capability_fixture_go.j2"),
+    )?;
 
     let outputs = [
         ("capability_rs", "bindings/c/src/capability.rs"),
         ("capability_go", "bindings/go/capability.go"),
+        (
+            "capability_fixture_go",
+            "bindings/go/capability_fixture_test.go",
+        ),
     ];
     let mut rendered = Vec::with_capacity(outputs.len());
     for (template, relative) in outputs {
@@ -368,141 +289,13 @@ fn lower_first(s: &str) -> String {
 mod tests {
     use super::*;
 
-    /// `opendal_capability` fields released in C binding 0.47.8 (OpenDAL
-    /// v0.59.5), copied from `bindings/c/src/operator_info.rs` at `v0.59.5`.
-    const RELEASED_C_FIELDS: [&str; 57] = [
-        "stat: bool",
-        "stat_with_if_match: bool",
-        "stat_with_if_none_match: bool",
-        "stat_with_if_modified_since: bool",
-        "stat_with_if_unmodified_since: bool",
-        "stat_with_override_cache_control: bool",
-        "stat_with_override_content_disposition: bool",
-        "stat_with_override_content_type: bool",
-        "stat_with_version: bool",
-        "read: bool",
-        "read_with_if_match: bool",
-        "read_with_if_none_match: bool",
-        "read_with_override_cache_control: bool",
-        "read_with_override_content_disposition: bool",
-        "read_with_override_content_type: bool",
-        "read_with_if_modified_since: bool",
-        "read_with_if_unmodified_since: bool",
-        "read_with_version: bool",
-        "write: bool",
-        "write_can_multi: bool",
-        "write_can_empty: bool",
-        "write_can_append: bool",
-        "write_with_content_type: bool",
-        "write_with_content_disposition: bool",
-        "write_with_content_encoding: bool",
-        "write_with_cache_control: bool",
-        "write_with_if_match: bool",
-        "write_with_if_none_match: bool",
-        "write_with_if_not_exists: bool",
-        "write_with_user_metadata: bool",
-        "write_multi_max_size: usize",
-        "write_multi_min_size: usize",
-        "write_total_max_size: usize",
-        "create_dir: bool",
-        "delete: bool",
-        "delete_with_version: bool",
-        "delete_with_recursive: bool",
-        "copy: bool",
-        "copy_with_if_not_exists: bool",
-        "copy_with_if_match: bool",
-        "copy_with_source_version: bool",
-        "copy_can_multi: bool",
-        "copy_multi_max_size: usize",
-        "copy_multi_min_size: usize",
-        "rename: bool",
-        "list: bool",
-        "list_with_limit: bool",
-        "list_with_start_after: bool",
-        "list_with_recursive: bool",
-        "list_with_versions: bool",
-        "list_with_deleted: bool",
-        "presign: bool",
-        "presign_read: bool",
-        "presign_stat: bool",
-        "presign_write: bool",
-        "presign_delete: bool",
-        "shared: bool",
-    ];
-
-    /// The `opendalCapability` mirror of `RELEASED_C_FIELDS`, copied from
-    /// `bindings/go/types.go` at `v0.59.5`.
-    const RELEASED_GO_FIELDS: [&str; 57] = [
-        "stat uint8",
-        "statWithIfMatch uint8",
-        "statWithIfNoneMatch uint8",
-        "statWithIfModifiedSince uint8",
-        "statWithIfUnmodifiedSince uint8",
-        "statWithOverrideCacheControl uint8",
-        "statWithOverrideContentDisposition uint8",
-        "statWithOverrideContentType uint8",
-        "statWithVersion uint8",
-        "read uint8",
-        "readWithIfMatch uint8",
-        "readWithIfNoneMatch uint8",
-        "readWithOverrideCacheControl uint8",
-        "readWithOverrideContentDisposition uint8",
-        "readWithOverrideContentType uint8",
-        "readWithIfModifiedSince uint8",
-        "readWithIfUnmodifiedSince uint8",
-        "readWithVersion uint8",
-        "write uint8",
-        "writeCanMulti uint8",
-        "writeCanEmpty uint8",
-        "writeCanAppend uint8",
-        "writeWithContentType uint8",
-        "writeWithContentDisposition uint8",
-        "writeWithContentEncoding uint8",
-        "writeWithCacheControl uint8",
-        "writeWithIfMatch uint8",
-        "writeWithIfNoneMatch uint8",
-        "writeWithIfNotExists uint8",
-        "writeWithUserMetadata uint8",
-        "writeMultiMaxSize uint",
-        "writeMultiMinSize uint",
-        "writeTotalMaxSize uint",
-        "createDir uint8",
-        "delete uint8",
-        "deleteWithVersion uint8",
-        "deleteWithRecursive uint8",
-        "copy uint8",
-        "copyWithIfNotExists uint8",
-        "copyWithIfMatch uint8",
-        "copyWithSourceVersion uint8",
-        "copyCanMulti uint8",
-        "copyMultiMaxSize uint",
-        "copyMultiMinSize uint",
-        "rename uint8",
-        "list uint8",
-        "listWithLimit uint8",
-        "listWithStartAfter uint8",
-        "listWithRecursive uint8",
-        "listWithVersions uint8",
-        "listWithDeleted uint8",
-        "presign uint8",
-        "presignRead uint8",
-        "presignStat uint8",
-        "presignWrite uint8",
-        "presignDelete uint8",
-        "shared uint8",
-    ];
-
-    fn workspace_dir() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
-    }
-
     fn core_fields() -> Vec<capability::CapabilityField> {
-        capability::parse(&workspace_dir().join("core/core/src/types/capability.rs"))
+        capability::parse(&crate::workspace_dir().join("core/core/src/types/capability.rs"))
             .expect("parse core capability")
     }
 
     fn rendered(path: &str) -> String {
-        render_capability(&workspace_dir())
+        render_capability(&crate::workspace_dir())
             .unwrap()
             .into_iter()
             .find(|(relative, _)| *relative == path)
@@ -510,64 +303,91 @@ mod tests {
             .expect("rendered output")
     }
 
-    /// Field declarations of the struct opened by `open`, without Rust's
-    /// `pub` and trailing comma and with whitespace collapsed.
-    fn struct_fields(source: &str, open: &str) -> Vec<String> {
-        let body = source.split_once(open).expect("struct start").1;
-        let body = body.split_once("\n}").expect("struct end").0;
-        body.lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .map(|line| {
-                line.trim_start_matches("pub ")
-                    .trim_end_matches(',')
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .collect()
+    /// `source` with every run of whitespace collapsed to one space, so checks
+    /// do not depend on gofmt or rustfmt alignment.
+    fn squashed(source: &str) -> String {
+        source.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     #[test]
-    fn test_rendered_capability_keeps_released_prefix() {
-        let c = struct_fields(
-            &rendered("bindings/c/src/capability.rs"),
-            "pub struct opendal_capability {",
-        );
-        let go = struct_fields(
-            &rendered("bindings/go/capability.go"),
-            "type opendalCapability struct {",
-        );
-        assert_eq!(c[..RELEASED_C_FIELDS.len()], RELEASED_C_FIELDS);
-        assert_eq!(go[..RELEASED_GO_FIELDS.len()], RELEASED_GO_FIELDS);
-        assert_eq!(c.len(), core_fields().len());
-        assert_eq!(go.len(), c.len());
-    }
-
-    #[test]
-    fn test_frozen_order_rejects_unlisted_core_field() {
-        let mut fields = core_fields();
-        fields.insert(
-            fields.len() / 2,
-            capability::CapabilityField {
-                name: "new_mid".to_string(),
-                is_bool: true,
-                doc: String::new(),
-            },
-        );
-        let err = frozen_order(fields).unwrap_err().to_string();
+    fn test_rendered_c_reads_each_core_capability() {
+        let c = squashed(&rendered("bindings/c/src/capability.rs"))
+            .replace("( &self, )", "(&self)")
+            .replace("self.deref() .capability() .", "self.deref().capability().");
+        for f in core_fields() {
+            let (ty, value) = if f.is_bool {
+                ("bool", format!("self.deref().capability().{}", f.name))
+            } else {
+                (
+                    "usize",
+                    format!("self.deref().capability().{}.unwrap_or(0)", f.name),
+                )
+            };
+            let function = format!(
+                "pub extern \"C\" fn opendal_operator_info_capability_{}(&self) -> {ty} {{ {value} }}",
+                f.name
+            );
+            assert_eq!(c.matches(&function).count(), 1, "C lacks `{function}`");
+        }
         assert!(
-            err.contains("`new_mid` must be appended to FROZEN_CAPABILITY_ORDER"),
-            "{err}"
+            !c.contains("opendal_capability {"),
+            "C still renders the struct"
         );
     }
 
     #[test]
-    fn test_frozen_order_rejects_missing_frozen_field() {
-        let mut fields = core_fields();
-        fields.retain(|f| f.name != "read");
-        let err = frozen_order(fields).unwrap_err().to_string();
-        assert!(err.contains("`read` is missing from core"), "{err}");
+    fn test_rendered_c_is_rustfmt_stable() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let source = format!("{}\n", rendered("bindings/c/src/capability.rs"));
+        let mut child = Command::new("rustfmt")
+            .arg("--emit=stdout")
+            .arg("--config-path")
+            .arg(crate::workspace_dir().join("rustfmt.toml"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("rustfmt must be installed to check generated Rust");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "rustfmt failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), source);
+    }
+
+    #[test]
+    fn test_rendered_go_reads_each_c_function() {
+        let go = squashed(&rendered("bindings/go/capability.go"));
+        let fixture = squashed(&rendered("bindings/go/capability_fixture_test.go"));
+        for f in core_fields() {
+            let method = to_pascal(&f.name);
+            let field = lower_first(&method);
+            let ty = if f.is_bool { "bool" } else { "uint" };
+            for expected in [
+                format!(
+                    "var ffiCapability{method} = newDirectFFI[func(info *opendalOperatorInfo) {ty}](\"opendal_operator_info_capability_{}\")",
+                    f.name
+                ),
+                format!("{field}: ffiCapability{method}.symbol(ctx)(info),"),
+                format!("func (c *Capability) {method}() {ty} {{ return c.{field} }}"),
+            ] {
+                assert_eq!(go.matches(&expected).count(), 1, "Go lacks `{expected}`");
+            }
+            let mock = format!(
+                "ctx = context.WithValue(ctx, ffiCapability{method}.sym, func(got *opendalOperatorInfo) {ty} {{ check(got) return want.{field} }})"
+            );
+            assert_eq!(fixture.matches(&mock).count(), 1, "fixture lacks `{mock}`");
+        }
     }
 
     #[test]

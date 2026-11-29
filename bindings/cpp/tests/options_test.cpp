@@ -1333,7 +1333,7 @@ TEST(OptionsTest, RenameOptionsIfNotExistsOnFs) {
   opendal::RenameOptions if_not_exists;
   if_not_exists.if_not_exists = true;
 
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
   // `fs` renames with `RENAME_NOREPLACE` on Linux.
   ASSERT_TRUE(op.Info().rename_with_if_not_exists);
   EXPECT_THAT([&] { op.Rename("source", "destination", if_not_exists); },

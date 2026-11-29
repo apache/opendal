@@ -205,18 +205,18 @@ func parseReaderOptions(opts ...WithReaderFn) *readerOptions {
 	return o
 }
 
-type readOptionsKeepAlive struct {
+type readerOptionsKeepAlive struct {
 	strings [][]byte
 }
 
-func newOpendalReaderOptions(ctx context.Context, o *readerOptions) (*opendalReaderOptions, readOptionsKeepAlive, error) {
+func newOpendalReaderOptions(ctx context.Context, o *readerOptions) (*opendalReaderOptions, readerOptionsKeepAlive, error) {
 	cOpts := ffiReaderOptionsNew.symbol(ctx)()
-	keepAlive := readOptionsKeepAlive{}
+	keepAlive := readerOptionsKeepAlive{}
 
 	// fail frees the C-allocated options before returning
-	fail := func(err error) (*opendalReaderOptions, readOptionsKeepAlive, error) {
+	fail := func(err error) (*opendalReaderOptions, readerOptionsKeepAlive, error) {
 		ffiReaderOptionsFree.symbol(ctx)(cOpts)
-		return nil, readOptionsKeepAlive{}, err
+		return nil, readerOptionsKeepAlive{}, err
 	}
 
 	setString := func(value string, set func(*opendalReaderOptions, string) ([]byte, error)) error {
@@ -324,7 +324,7 @@ func (op *Operator) Reader(ctx context.Context, path string, opts ...WithReaderF
 	}
 
 	var cOpts *opendalReaderOptions
-	var keepAlive readOptionsKeepAlive
+	var keepAlive readerOptionsKeepAlive
 	if len(opts) > 0 {
 		o := parseReaderOptions(opts...)
 		cOpts, keepAlive, err = newOpendalReaderOptions(op.ctx, o)

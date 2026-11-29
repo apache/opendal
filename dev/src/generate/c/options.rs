@@ -848,16 +848,16 @@ fn range_model(
                 doc: with_note(&c_length, Some("Read only when `has_length` is true.")),
             },
         ],
-        c_param_type: "u64",
+        c_param_type: "",
         setter_doc: paragraphs(&[
-            line("\\brief Set `range` to `length` bytes from `offset`."),
+            line("\\brief Set the range to `length` bytes from `offset`."),
             c_offset.clone(),
             c_length,
             line("The setter also sets `has_length`."),
             params(&[offset_param, length_param]),
         ]),
         range_from_setter_doc: paragraphs(&[
-            line("\\brief Set `range` to start at `offset` and continue to the end of the file."),
+            line("\\brief Set the range to start at `offset` and continue to the end of the file."),
             c_offset,
             line("The setter also clears `has_length` and sets `length` to `0`."),
             params(&[offset_param]),
@@ -877,23 +877,28 @@ fn range_model(
             go_offset,
         ]),
         go_option,
-        go_param: "offset",
-        go_param_type: "uint64",
-        go_field: "range".to_owned(),
+        // The range branches of the templates name their own parameters and
+        // private fields.
+        go_param: "",
+        go_param_type: "",
+        go_field: String::new(),
         go_ffi,
-        go_ffi_type: "uint64",
+        go_ffi_type: "",
     }
 }
 
 /// Fail when a rewrite of `spec` matches none of the core docs that C and Go
-/// render, so a rewrite never goes stale when core rewords its text.
+/// render, so a rewrite never goes stale when core rewords its text. A range
+/// renders the docs of `spec` instead of core's.
 fn check_rewrites(core: &OptionsStruct, spec: &OptionsSpec) -> Result<()> {
     let rendered: Vec<String> = std::iter::once(&core.doc)
         .chain(
             core.fields
                 .iter()
                 .filter(|f| {
-                    spec.fields.iter().any(|&(name, _, _)| name == f.name)
+                    spec.fields
+                        .iter()
+                        .any(|&(name, repr, _)| name == f.name && repr != Repr::Range)
                         && !spec.docs.iter().any(|&(key, _)| key == f.name)
                 })
                 .map(|f| &f.doc),
@@ -1136,11 +1141,21 @@ fn with_note(doc: &[String], note: Option<&str>) -> Vec<String> {
     lines
 }
 
-/// `text` wrapped at 80 columns.
+/// `text` wrapped at 80 columns, never inside a code span.
 fn wrap(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        match words.last_mut() {
+            Some(last) if last.matches('`').count() % 2 == 1 => {
+                last.push(' ');
+                last.push_str(word);
+            }
+            _ => words.push(word.to_owned()),
+        }
+    }
     let mut lines = Vec::new();
     let mut line = String::new();
-    for word in text.split(' ') {
+    for word in &words {
         if !line.is_empty() && line.len() + 1 + word.len() > 80 {
             lines.push(std::mem::take(&mut line));
         }
@@ -1654,7 +1669,7 @@ mod tests {
         assert_eq!(
             setter("range"),
             doc(&[
-                &line("\\brief Set `range` to `length` bytes from `offset`."),
+                &line("\\brief Set the range to `length` bytes from `offset`."),
                 &offset("chunk"),
                 &length,
                 &line("The setter also sets `has_length`."),
@@ -1668,7 +1683,7 @@ mod tests {
             setter("range_from"),
             doc(&[
                 &line(
-                    "\\brief Set `range` to start at `offset` and continue to the end of the file."
+                    "\\brief Set the range to start at `offset` and continue to the end of the file."
                 ),
                 &offset("chunk"),
                 &line("The setter also clears `has_length` and sets `length` to `0`."),
@@ -2173,6 +2188,55 @@ mod tests {
             "core ReadOptions docs no longer contain `A read with a zero limit or an empty \
              range validates`; review its C and Go rewrite"
         );
+    }
+
+    /// C and Go render the docs of `spec` for a range, so a rewrite that
+    /// matches only core's `range` doc changes nothing and fails.
+    #[test]
+    fn test_rewrites_skip_the_range_doc() {
+        let parsed = core_options();
+        let core = parsed.iter().find(|o| o.name == "ReadOptions").unwrap();
+        assert!(
+            core.fields.iter().any(
+                |f| f.name == "range" && f.doc.join(" ").contains("`BytesRange::suffix(1024)`")
+            )
+        );
+        let read = spec("ReadOptions");
+        let spec = OptionsSpec {
+            core: "ReadOptions",
+            fields: read.fields,
+            binding_note: None,
+            docs: read.docs,
+            rewrites: &[Rewrite {
+                core: "`BytesRange::suffix(1024)`",
+                c: "a suffix",
+                go: "a suffix",
+            }],
+        };
+        let err = options_model(core, &spec, &names()).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "core ReadOptions docs no longer contain ``BytesRange::suffix(1024)``; review its C \
+             and Go rewrite"
+        );
+    }
+
+    /// A wrapped line never ends inside a code span, so each span stays on one
+    /// doc line.
+    #[test]
+    fn test_wrap_keeps_code_spans_whole() {
+        let text = format!("{}`a b c d e f g h i j` end", "word ".repeat(14));
+        let lines = wrap(&text);
+        assert_eq!(
+            lines,
+            [
+                "word ".repeat(14).trim_end().to_owned(),
+                "`a b c d e f g h i j` end".to_owned()
+            ]
+        );
+        for line in &lines {
+            assert!(line.len() <= 80, "{line}");
+        }
     }
 
     /// The docs that replace core's must belong to a released field, and a

@@ -3621,7 +3621,7 @@ void opendal_delete_options_free(struct opendal_delete_options *opts);
 struct opendal_read_options *opendal_read_options_new(void);
 
 /**
- * \brief Set `range` to `length` bytes from `offset`.
+ * \brief Set the range to `length` bytes from `offset`.
  *
  * Read from this byte offset instead of from the start of the file.
  *
@@ -3645,7 +3645,7 @@ void opendal_read_options_set_range(struct opendal_read_options *opts,
                                     uint64_t length);
 
 /**
- * \brief Set `range` to start at `offset` and continue to the end of the file.
+ * \brief Set the range to start at `offset` and continue to the end of the file.
  *
  * Read from this byte offset instead of from the start of the file.
  *

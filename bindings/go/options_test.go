@@ -20,6 +20,7 @@ package opendal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -693,5 +694,56 @@ func TestReadOptionsReachC(t *testing.T) {
 	clear(got)
 	if _, _, err := newOpendalReadOptions(ctx, parseReadOptions()); err != nil || len(got) != 0 {
 		t.Fatalf("no options reached C setters %v, err %v", got, err)
+	}
+}
+
+// TestReadOptionsRejectInvalidStrings covers the error path of each read
+// string option: a string that C cannot take fails the read before any C
+// setter or the read itself runs, and frees the C options once.
+func TestReadOptionsRejectInvalidStrings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ffi *FFI[func(*opendalReadOptions, string) ([]byte, error), func(*opendalReadOptions, *byte)]
+		opt func(string) WithReadFn
+	}{
+		"version":                      {ffiReadOptionsSetVersion, ReadWithVersion},
+		"if_match":                     {ffiReadOptionsSetIfMatch, ReadWithIfMatch},
+		"if_none_match":                {ffiReadOptionsSetIfNoneMatch, ReadWithIfNoneMatch},
+		"override_content_type":        {ffiReadOptionsSetOverrideContentType, ReadWithOverrideContentType},
+		"override_cache_control":       {ffiReadOptionsSetOverrideCacheControl, ReadWithOverrideCacheControl},
+		"override_content_disposition": {ffiReadOptionsSetOverrideContentDisposition, ReadWithOverrideContentDisposition},
+	} {
+		for _, value := range []string{"a\x00b", "\xff"} {
+			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
+				cOpts := &opendalReadOptions{}
+				freed, setterCalled, readCalled := 0, false, false
+				ctx := context.Background()
+				ctx = context.WithValue(ctx, ffiReadOptionsNew.sym, func() *opendalReadOptions { return cOpts })
+				ctx = context.WithValue(ctx, ffiReadOptionsFree.sym, func(opts *opendalReadOptions) {
+					if opts != cOpts {
+						t.Fatalf("freed read options = %p, want %p", opts, cOpts)
+					}
+					freed++
+				})
+				ctx = context.WithValue(ctx, tc.ffi.sym, tc.ffi.withFunc(ctx, func(*opendalReadOptions, *byte) {
+					setterCalled = true
+				}))
+				ctx = context.WithValue(ctx, ffiOperatorRead.sym, func(*opendalOperator, string, *opendalReadOptions, *opendalCancelToken) (opendalBytes, error) {
+					readCalled = true
+					return opendalBytes{}, nil
+				})
+
+				op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+				data, err := op.Read(context.Background(), "file", tc.opt(value))
+				if err == nil || data != nil {
+					t.Fatalf("Read with %s %q = (%q, %v), want nil and error", name, value, data, err)
+				}
+				if setterCalled || readCalled {
+					t.Fatalf("C setter called: %v, read called: %v; want neither", setterCalled, readCalled)
+				}
+				if freed != 1 {
+					t.Fatalf("read options freed %d times, want 1", freed)
+				}
+			})
+		}
 	}
 }

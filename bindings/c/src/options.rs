@@ -1053,7 +1053,7 @@ impl opendal_read_options {
         Box::into_raw(Box::new(Self::default()))
     }
 
-    /// \brief Set `range` to `length` bytes from `offset`.
+    /// \brief Set the range to `length` bytes from `offset`.
     ///
     /// Read from this byte offset instead of from the start of the file.
     ///
@@ -1084,7 +1084,7 @@ impl opendal_read_options {
         }
     }
 
-    /// \brief Set `range` to start at `offset` and continue to the end of the file.
+    /// \brief Set the range to start at `offset` and continue to the end of the file.
     ///
     /// Read from this byte offset instead of from the start of the file.
     ///

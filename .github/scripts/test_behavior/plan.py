@@ -279,9 +279,9 @@ def _filter_binding_cases(
     # These fixtures target core services without enabling bindings.
     cases = [v for v in cases if v["service"] not in ["github", "hf3fs"]]
 
-    # The default Java and .NET native libraries omit the services-ftp feature.
+    # The default Java and .NET native libraries omit FTP and remoteStorage.
     if language in ("java", "dotnet"):
-        cases = [v for v in cases if v["service"] != "ftp"]
+        cases = [v for v in cases if v["service"] not in {"ftp", "remotestorage"}]
 
     if language == "java":
         cases = [

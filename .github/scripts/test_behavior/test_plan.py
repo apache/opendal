@@ -328,6 +328,27 @@ class BehaviorTestPlan(unittest.TestCase):
                 }
                 self.assertNotIn("ftp", binding_services)
 
+    def test_nightly_local_keeps_remotestorage_for_bindings_that_enable_it(self):
+        result = plan([], mode="nightly-local")
+        core_setups = {
+            setup
+            for target in result["core"]
+            for case in target["cases"]
+            if case["service"] == "remotestorage"
+            for setup in case["setups"]
+        }
+        self.assertIn("armadietto", core_setups)
+        self.assertIn("rsilo", core_setups)
+
+        bindings = {
+            language
+            for language in LANGUAGE_BINDING
+            for target in result[f"binding_{language}"]
+            for case in target["cases"]
+            if case["service"] == "remotestorage"
+        }
+        self.assertEqual(bindings, {"c", "cpp", "go", "nodejs", "python"})
+
     def test_nightly_live_ignores_empty_diff_and_excludes_local_setups(self):
         result = plan([], mode="nightly-live")
         self.assertTrue(result["components"]["core"])

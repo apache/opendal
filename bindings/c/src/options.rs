@@ -661,6 +661,168 @@ impl opendal_stat_options {
     }
 }
 
+/// \brief Options for delete operations.
+///
+/// Each condition checks the file currently stored at the delete path, and
+/// every condition must hold for the delete to proceed:
+///
+/// - A false condition fails the delete with
+///   `OPENDAL_CONDITION_NOT_MATCH`.
+/// - A condition the service does not advertise through its capability fails
+///   the delete with `OPENDAL_UNSUPPORTED`; OpenDAL never
+///   silently drops a condition. A service that cannot preserve a
+///   combination of conditions also returns `OPENDAL_UNSUPPORTED`.
+/// - A service-side conflict unrelated to these conditions surfaces as
+///   `OPENDAL_CONFLICT`.
+///
+/// Once every condition holds, deleting a missing file remains a successful
+/// no-op.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+///
+/// Use `opendal_delete_options_new()` to construct and `opendal_delete_options_free()` to free.
+///
+/// @see opendal_operator_delete_with
+/// @see opendal_delete_options_new
+/// @see opendal_delete_options_free
+/// @see opendal_delete_options_set_version
+/// @see opendal_delete_options_set_recursive
+#[repr(C)]
+pub struct opendal_delete_options {
+    /// Delete the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the delete removes; it is not a
+    /// condition on the file.
+    ///
+    /// Check `opendal_capability.delete_with_version` before using this
+    /// option.
+    ///
+    /// NULL means unset. `opendal_delete_options_set_version()` stores a copy of the
+    /// string, and `opendal_delete_options_free()` frees it.
+    pub version: *mut c_char,
+    /// Whether to delete the target recursively.
+    ///
+    /// The default, `false`, deletes a single object. With `true`, a trailing
+    /// slash (for example, `"a/"`) scopes deletion to a directory and its
+    /// descendants across services. Prefix matching for paths without a
+    /// trailing slash is service-specific. On prefix-based services such as
+    /// `memory`, `"a"` also matches entries under `"ab/"`.
+    pub recursive: bool,
+}
+
+impl opendal_delete_options {
+    /// \brief Construct a heap-allocated opendal_delete_options with default values.
+    ///
+    /// @return A new opendal_delete_options with all options set to their defaults.
+    ///
+    /// @see opendal_delete_options_free
+    #[no_mangle]
+    pub extern "C" fn opendal_delete_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `version`.
+    ///
+    /// Delete the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the delete removes; it is not a
+    /// condition on the file.
+    ///
+    /// Check `opendal_capability.delete_with_version` before using this
+    /// option.
+    ///
+    /// @param opts The opendal_delete_options to modify.
+    /// @param version The string to copy; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_delete_options_set_version(
+        opts: *mut opendal_delete_options,
+        version: *const c_char,
+    ) {
+        if opts.is_null() {
+            return;
+        }
+        // Allocate before freeing the old value so self-aliasing or substring
+        // pointers into `opts->version` remain valid while reading.
+        let new_ptr = if version.is_null() {
+            std::ptr::null_mut()
+        } else {
+            let value = option_str(version, "version");
+            CString::new(value).unwrap().into_raw()
+        };
+        let old_ptr = std::mem::replace(&mut (*opts).version, new_ptr);
+        if !old_ptr.is_null() {
+            drop(CString::from_raw(old_ptr));
+        }
+    }
+
+    /// \brief Set `recursive`.
+    ///
+    /// Whether to delete the target recursively.
+    ///
+    /// The default, `false`, deletes a single object. With `true`, a trailing
+    /// slash (for example, `"a/"`) scopes deletion to a directory and its
+    /// descendants across services. Prefix matching for paths without a
+    /// trailing slash is service-specific. On prefix-based services such as
+    /// `memory`, `"a"` also matches entries under `"ab/"`.
+    ///
+    /// @param opts The opendal_delete_options to modify.
+    /// @param recursive The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_delete_options_set_recursive(
+        opts: *mut opendal_delete_options,
+        recursive: bool,
+    ) {
+        if !opts.is_null() {
+            (*opts).recursive = recursive;
+        }
+    }
+
+    /// \brief Free the heap memory used by opendal_delete_options.
+    ///
+    /// @param opts The opendal_delete_options to free.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_delete_options_free(opts: *mut opendal_delete_options) {
+        if !opts.is_null() {
+            let o = &mut *opts;
+            if !o.version.is_null() {
+                drop(CString::from_raw(o.version));
+                o.version = std::ptr::null_mut();
+            }
+            drop(Box::from_raw(opts));
+        }
+    }
+}
+
+impl Default for opendal_delete_options {
+    fn default() -> Self {
+        Self {
+            version: std::ptr::null_mut(),
+            recursive: false,
+        }
+    }
+}
+
+impl opendal_delete_options {
+    /// Copy these options into core `DeleteOptions`.
+    ///
+    /// # Safety
+    ///
+    /// * A non-null `version` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    pub(crate) unsafe fn to_core(&self) -> options::DeleteOptions {
+        options::DeleteOptions {
+            version: unsafe { optional_string(self.version, "version") },
+            recursive: self.recursive,
+            if_match: None,
+            if_none_match: None,
+            if_version_match: None,
+            if_version_not_match: None,
+            if_not_changed: None,
+        }
+    }
+}
+
 /// Read a C string passed for the option `name`.
 unsafe fn option_str<'a>(ptr: *const c_char, name: &str) -> &'a str {
     CStr::from_ptr(ptr)

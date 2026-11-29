@@ -57,6 +57,14 @@ var (
 	_ func(contentDisposition string) WithStatFn = StatWithOverrideContentDisposition
 )
 
+// The delete options released before options.go was generated from core.
+// The generator must keep each of them with this exact signature.
+var (
+	_ func(*deleteOptions)              = WithDeleteFn(nil)
+	_ func(version string) WithDeleteFn = DeleteWithVersion
+	_ func(recursive bool) WithDeleteFn = DeleteWithRecursive
+)
+
 // exportedFuncs returns the sorted package-level functions whose names start
 // with prefix.
 func exportedFuncs(t *testing.T, prefix string) []string {
@@ -105,6 +113,16 @@ func TestStatOptionsExportedSet(t *testing.T) {
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported stat options = %v, want %v", options, want)
+	}
+}
+
+// TestDeleteOptionsExportedSet fails when the generator adds or drops a
+// delete option, such as exposing `if_match` as DeleteWithIfMatch.
+func TestDeleteOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "DeleteWith")
+	want := []string{"DeleteWithRecursive", "DeleteWithVersion"}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported delete options = %v, want %v", options, want)
 	}
 }
 
@@ -328,5 +346,115 @@ func TestStatOptionsReachC(t *testing.T) {
 	))
 	if err != nil || len(got) != 0 || len(keepAlive) != 0 {
 		t.Fatalf("empty options reached C setters %v, kept %d strings, err %v", got, len(keepAlive), err)
+	}
+}
+
+// TestDeleteOptionsOnMemory deletes on a memory operator with each delete
+// option through the live C library.
+func TestDeleteOptionsOnMemory(t *testing.T) {
+	ctx := context.Background()
+	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/delete-options"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	write := func(paths ...string) {
+		t.Helper()
+		for _, path := range paths {
+			if _, err := op.Write(ctx, path, []byte(path)); err != nil {
+				t.Fatalf("Write(%q) = %v", path, err)
+			}
+		}
+	}
+	exists := func(path string) bool {
+		t.Helper()
+		ok, err := op.IsExist(ctx, path)
+		if err != nil {
+			t.Fatalf("IsExist(%q) = %v", path, err)
+		}
+		return ok
+	}
+
+	// Memory lacks Capability.DeleteWithVersion, so a version fails whether
+	// or not the file exists. An empty version is still a version.
+	write("file")
+	for _, version := range []string{"v1", ""} {
+		for _, path := range []string{"file", "missing"} {
+			err := op.Delete(ctx, path, DeleteWithVersion(version))
+			var opendalErr *Error
+			if !errors.As(err, &opendalErr) || opendalErr.Code() != CodeUnsupported {
+				t.Fatalf("Delete(%q, version %q) = %v, want Unsupported error", path, version, err)
+			}
+		}
+	}
+	if !exists("file") {
+		t.Fatal("Delete with a version removed file")
+	}
+
+	for _, opts := range [][]WithDeleteFn{nil, {DeleteWithRecursive(true)}} {
+		if err := op.Delete(ctx, "missing", opts...); err != nil {
+			t.Fatalf("Delete(missing) with %d options = %v", len(opts), err)
+		}
+	}
+
+	// Not recursive, a directory's children stay; recursive with a trailing
+	// slash deletes only the directory; and on memory "a" also matches
+	// entries under "ab/".
+	write("a/x", "a/sub/y", "ab/z")
+	_ = op.Delete(ctx, "a/", DeleteWithRecursive(true), DeleteWithRecursive(false))
+	if !exists("a/x") || !exists("a/sub/y") {
+		t.Fatal("Delete(a/) without recursive removed its children")
+	}
+	if err := op.Delete(ctx, "a/", DeleteWithRecursive(true)); err != nil {
+		t.Fatal(err)
+	}
+	if exists("a/x") || exists("a/sub/y") || !exists("ab/z") {
+		t.Fatal("Delete(a/) with recursive must remove a/ and keep ab/z")
+	}
+	write("a/x")
+	if err := op.Delete(ctx, "a", DeleteWithRecursive(true)); err != nil {
+		t.Fatal(err)
+	}
+	if exists("a/x") || exists("ab/z") {
+		t.Fatal("Delete(a) with recursive must remove a/x and ab/z on memory")
+	}
+}
+
+// TestDeleteOptionsReachC covers what memory cannot show: each option reaches
+// its C setter with its value, an empty version still reaches C, and the
+// version bytes are returned to keep alive.
+func TestDeleteOptionsReachC(t *testing.T) {
+	var versions []string
+	var recursive []bool
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, ffiDeleteOptionsNew.sym, func() *opendalDeleteOptions { return &opendalDeleteOptions{} })
+	ctx = context.WithValue(ctx, ffiDeleteOptionsSetVersion.sym, func(_ *opendalDeleteOptions, value string) ([]byte, error) {
+		versions = append(versions, value)
+		return append([]byte(value), 0), nil
+	})
+	ctx = context.WithValue(ctx, ffiDeleteOptionsSetRecursive.sym, func(_ *opendalDeleteOptions, value bool) {
+		recursive = append(recursive, value)
+	})
+
+	for _, tc := range []struct {
+		opts      []WithDeleteFn
+		versions  []string
+		recursive []bool
+	}{
+		{nil, nil, []bool{false}},
+		{[]WithDeleteFn{DeleteWithVersion("v1"), DeleteWithRecursive(true)}, []string{"v1"}, []bool{true}},
+		{[]WithDeleteFn{DeleteWithVersion("")}, []string{""}, []bool{false}},
+	} {
+		versions, recursive = nil, nil
+		_, keepAlive, err := newOpendalDeleteOptions(ctx, parseDeleteOptions(tc.opts...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(versions, tc.versions) || !slices.Equal(recursive, tc.recursive) {
+			t.Fatalf("C setters got versions %q, recursive %v; want %q, %v", versions, recursive, tc.versions, tc.recursive)
+		}
+		if len(keepAlive) != len(tc.versions) {
+			t.Fatalf("kept %d strings alive, want %d", len(keepAlive), len(tc.versions))
+		}
 	}
 }

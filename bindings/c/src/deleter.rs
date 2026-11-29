@@ -221,7 +221,11 @@ impl opendal_deleter {
         let delete_opts = if opts.is_null() {
             core::options::DeleteOptions::default()
         } else {
-            (&*opts).into()
+            // SAFETY: `opts` is non-null, and the caller of this function passes
+            // options whose non-null `version` is a readable, nul-terminated C
+            // string, such as the copy that `opendal_delete_options_set_version`
+            // makes.
+            (*opts).to_core()
         };
 
         let cancel_token = opendal_cancel_token::as_inner(cancel);

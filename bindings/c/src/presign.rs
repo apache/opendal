@@ -24,8 +24,8 @@ use opendal::raw::PresignedRequest as ocorePresignedRequest;
 use crate::cancel::{block_on_cancellable, opendal_cancel_token, CancellableError};
 use crate::error::opendal_error;
 use crate::operator::opendal_operator;
-use crate::options::opendal_stat_options;
-use crate::types::{opendal_delete_options, opendal_read_options, opendal_write_options};
+use crate::options::{opendal_delete_options, opendal_stat_options};
+use crate::types::{opendal_read_options, opendal_write_options};
 
 /// \brief The key-value pair for the headers of the presigned request.
 #[repr(C)]
@@ -341,7 +341,11 @@ pub unsafe extern "C" fn opendal_operator_presign_delete_with_cancel(
     let opts = if opts.is_null() {
         core::options::DeleteOptions::default()
     } else {
-        (&*opts).into()
+        // SAFETY: `opts` is non-null, and the caller of this function passes
+        // options whose non-null `version` is a readable, nul-terminated C
+        // string, such as the copy that `opendal_delete_options_set_version`
+        // makes.
+        (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
 

@@ -597,10 +597,26 @@ typedef struct opendal_writer {
 } opendal_writer;
 
 /**
- * \brief The options for the delete operation.
+ * \brief Options for delete operations.
  *
- * This struct carries the options for the delete operation, including an optional
- * version string and whether to delete recursively.
+ * Each condition checks the file currently stored at the delete path, and
+ * every condition must hold for the delete to proceed:
+ *
+ * - A false condition fails the delete with
+ *   `OPENDAL_CONDITION_NOT_MATCH`.
+ * - A condition the service does not advertise through its capability fails
+ *   the delete with `OPENDAL_UNSUPPORTED`; OpenDAL never
+ *   silently drops a condition. A service that cannot preserve a
+ *   combination of conditions also returns `OPENDAL_UNSUPPORTED`.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ *   `OPENDAL_CONFLICT`.
+ *
+ * Once every condition holds, deleting a missing file remains a successful
+ * no-op.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
  * Use `opendal_delete_options_new()` to construct and `opendal_delete_options_free()` to free.
  *
  * @see opendal_operator_delete_with
@@ -611,11 +627,26 @@ typedef struct opendal_writer {
  */
 typedef struct opendal_delete_options {
   /**
-   * Optional version string to delete a specific version; NULL means unset.
+   * Delete the given version of the file instead of the current one.
+   *
+   * This selects which stored version the delete removes; it is not a
+   * condition on the file.
+   *
+   * Check `opendal_capability.delete_with_version` before using this
+   * option.
+   *
+   * NULL means unset. `opendal_delete_options_set_version()` stores a copy of the
+   * string, and `opendal_delete_options_free()` frees it.
    */
   char *version;
   /**
-   * Whether to delete recursively; default false.
+   * Whether to delete the target recursively.
+   *
+   * The default, `false`, deletes a single object. With `true`, a trailing
+   * slash (for example, `"a/"`) scopes deletion to a directory and its
+   * descendants across services. Prefix matching for paths without a
+   * trailing slash is service-specific. On prefix-based services such as
+   * `memory`, `"a"` also matches entries under `"ab/"`.
    */
   bool recursive;
 } opendal_delete_options;
@@ -3287,18 +3318,34 @@ void opendal_stat_options_free(struct opendal_stat_options *opts);
 struct opendal_delete_options *opendal_delete_options_new(void);
 
 /**
- * \brief Set the version option.
+ * \brief Set `version`.
+ *
+ * Delete the given version of the file instead of the current one.
+ *
+ * This selects which stored version the delete removes; it is not a
+ * condition on the file.
+ *
+ * Check `opendal_capability.delete_with_version` before using this
+ * option.
  *
  * @param opts The opendal_delete_options to modify.
- * @param version The version string to delete; NULL to unset.
+ * @param version The string to copy; NULL unsets it.
  */
 void opendal_delete_options_set_version(struct opendal_delete_options *opts, const char *version);
 
 /**
- * \brief Set the recursive option.
+ * \brief Set `recursive`.
+ *
+ * Whether to delete the target recursively.
+ *
+ * The default, `false`, deletes a single object. With `true`, a trailing
+ * slash (for example, `"a/"`) scopes deletion to a directory and its
+ * descendants across services. Prefix matching for paths without a
+ * trailing slash is service-specific. On prefix-based services such as
+ * `memory`, `"a"` also matches entries under `"ab/"`.
  *
  * @param opts The opendal_delete_options to modify.
- * @param recursive Whether to delete recursively.
+ * @param recursive The value to set.
  */
 void opendal_delete_options_set_recursive(struct opendal_delete_options *opts, bool recursive);
 

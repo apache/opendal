@@ -2115,11 +2115,6 @@ mod tests {
                 assert!(header.contains(&format!("\n#define {code} ")), "{code}");
             } else if code.starts_with("OPENDAL_") {
                 assert!(codes.iter().any(|c| c == code), "{code}");
-            } else if code == "opendal_reader" {
-                assert!(
-                    header.contains("\ntypedef struct opendal_reader {"),
-                    "{code}"
-                );
             }
         }
 

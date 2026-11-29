@@ -1116,19 +1116,21 @@ fn subscribe_env_shutdown(env: &Env) -> Result<watch::Receiver<()>> {
 /// Cancels `fut` when the Node.js environment that started it shuts down.
 ///
 /// Without this, a call pending when its worker terminates would keep its
-/// native state, and any request that state has open, alive.
+/// native state, and any request that state has open, alive. Shutdown is
+/// checked before each poll of `fut`, so a call that has not started when its
+/// environment shuts down never starts.
 async fn until_env_shutdown<T>(
     mut env_shutdown: watch::Receiver<()>,
     fut: impl Future<Output = Result<T>>,
 ) -> Result<T> {
-    let fut = pin!(fut);
     let shutdown = pin!(env_shutdown.changed());
-    match future::select(fut, shutdown).await {
-        future::Either::Left((result, _)) => result,
-        future::Either::Right(_) => Err(Error::new(
+    let fut = pin!(fut);
+    match future::select(shutdown, fut).await {
+        future::Either::Left(_) => Err(Error::new(
             Status::Cancelled,
             "Node.js environment shut down before the call completed",
         )),
+        future::Either::Right((result, _)) => result,
     }
 }
 

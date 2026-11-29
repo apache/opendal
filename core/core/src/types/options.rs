@@ -403,8 +403,7 @@ pub struct ReadOptions {
 /// not advertise through its capability returns
 /// [`crate::ErrorKind::Unsupported`]; OpenDAL never silently drops a
 /// condition. Creating the reader checks the options and capabilities
-/// without accessing storage, so a missing file or a failed condition
-/// surfaces when reading from it.
+/// without accessing storage.
 ///
 /// See the [conditional operation specification][crate::docs::specs::conditional_operations]
 /// for the complete cross-operation contract.

@@ -705,8 +705,7 @@ const OPTIONS: &[OptionsSpec] = {
             cpp_rewrites: &[
                 (
                     "Creating the reader checks the options and capabilities without \
-                     accessing storage, so a missing file or a failed condition surfaces \
-                     when reading from it.",
+                     accessing storage.",
                     "Unless `content_length_hint` is set, `opendal::Operator::GetReader` \
                      first stats the file to learn its length. That stat carries `version` \
                      and the conditions, so a missing file or a failed condition fails \
@@ -1800,7 +1799,7 @@ single byte range, so `gap` has no effect.",
         ),
         (
             "ReaderOptions",
-            "Creating the reader checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from it.",
+            "Creating the reader checks the options and capabilities without accessing storage.",
             "Unless `content_length_hint` is set, `opendal::Operator::GetReader` first stats the file to learn its length. That stat carries `version` and the conditions, so a missing file or a failed condition fails `GetReader`, and each of them also needs its stat capability, such as [`crate::Capability::stat_with_if_modified_since`] for `if_modified_since`; otherwise `GetReader` fails with [`crate::ErrorKind::Unsupported`]. With `content_length_hint` set, `GetReader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when a read from the reader reaches storage.",
         ),
         (
@@ -2572,7 +2571,11 @@ single byte range, so `gap` has no effect.",
         // struct doc (`None`) or a member doc.
         let reader = OPTIONS.iter().find(|s| s.name == "ReaderOptions").unwrap();
         let rewordings = [
-            (None, "surfaces when reading from it.", "surfaces later."),
+            (
+                None,
+                "without accessing storage.",
+                "without contacting storage.",
+            ),
             (Some("version"), "before using this", "before you use this"),
             (
                 Some("if_match"),

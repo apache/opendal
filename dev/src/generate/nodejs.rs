@@ -397,8 +397,7 @@ const READER_OPTIONS: JsOptions = JsOptions {
         (
             concat!(
                 "Creating the reader checks the options and capabilities\n",
-                "without accessing storage, so a missing file or a failed condition\n",
-                "surfaces when reading from it.",
+                "without accessing storage.",
             ),
             concat!(
                 "Without a positive `chunk`, `reader()` and `readerSync()` check the\n",
@@ -1927,7 +1926,7 @@ mod tests {
                 ),
                 (
                     "Creating the reader checks the options and capabilities without accessing \
-                     storage, so a missing file or a failed condition surfaces when reading from it.",
+                     storage.",
                     "Without a positive `chunk`, `reader()` and `readerSync()` check the options and \
                      capabilities without accessing storage, so a missing file or a failed condition \
                      surfaces when reading from the returned reader. With a positive `chunk`, they \

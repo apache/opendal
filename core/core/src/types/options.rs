@@ -200,11 +200,11 @@ pub struct ListOptions {
 /// Options for read operations.
 ///
 /// Each condition checks the file being read, and every condition must hold
-/// for the read to proceed. A missing file fails the read with
-/// [`crate::ErrorKind::NotFound`] no matter which conditions are set. An
-/// existing file that fails a condition returns
-/// [`crate::ErrorKind::ConditionNotMatch`], and a condition the service does
-/// not advertise through its capability returns
+/// for the read to proceed. Once the option and capability checks pass, a
+/// read that reaches storage fails with [`crate::ErrorKind::NotFound`] for a
+/// missing file, no matter which conditions are set. An existing file that
+/// fails a condition returns [`crate::ErrorKind::ConditionNotMatch`], and a
+/// condition the service does not advertise through its capability returns
 /// [`crate::ErrorKind::Unsupported`]; OpenDAL never silently drops a
 /// condition. A read with a zero limit or an empty range validates the read
 /// options and capabilities, then returns an empty buffer without accessing
@@ -327,20 +327,29 @@ pub struct ReadOptions {
 
     /// Set `concurrent` for the operation.
     ///
-    /// OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-    /// read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-    /// on support storage services.
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the give chunk size.
+    /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
     pub concurrent: usize,
     /// Set `chunk` for the operation.
     ///
-    /// OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    /// By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+    /// based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
+    ///
+    /// A read with a positive `chunk` and an open-ended or nonempty suffix range first
+    /// stats the file to learn its length, unless `content_length_hint` is set.
+    /// That stat carries the read's version and conditions, so each of them
+    /// also needs its stat capability, such as
+    /// [`crate::Capability::stat_with_if_modified_since`] for
+    /// `if_modified_since`; otherwise the read returns
+    /// [`crate::ErrorKind::Unsupported`].
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
@@ -363,17 +372,14 @@ pub struct ReadOptions {
     /// for more details.
     pub gap: Option<usize>,
 
-    /// Specify the content-type header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-type` response header override from services that
+    /// support it, including for presigned read requests.
     pub override_content_type: Option<String>,
-    /// Specify the `cache-control` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `cache-control` response header override from services that
+    /// support it, including for presigned read requests.
     pub override_cache_control: Option<String>,
-    /// Specify the `content-disposition` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-disposition` response header override from services
+    /// that support it, including for presigned read requests.
     pub override_content_disposition: Option<String>,
 
     /// Request full-file checksum metadata when the service can provide it.

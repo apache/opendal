@@ -1663,7 +1663,10 @@ mod tests {
                 match class.name {
                     "ReadOptions" => assert_field(
                         field,
-                        &["<p>This option is only meaningful when used along with presign."],
+                        &[
+                            "response header override from services that support it",
+                            "including for presigned read requests.",
+                        ],
                     ),
                     "StatOptions" => assert_field(
                         field,

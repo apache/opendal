@@ -160,11 +160,6 @@ ffi::FfiRenameOptions ToFfiOptions(const RenameOptions &options) {
   return ffi::FfiRenameOptions{options.if_not_exists};
 }
 
-ffi::FfiDeleteOptions ToFfiOptions(const DeleteOptions &options) {
-  return ffi::FfiDeleteOptions{ToFfiOptionalString(options.version),
-                               options.recursive};
-}
-
 const ffi::Operator &CheckedOperator(const ffi::Operator *op) {
   if (op == nullptr) {
     throw std::logic_error(
@@ -286,7 +281,7 @@ void Operator::Remove(std::string_view path) {
 
 void Operator::Remove(std::string_view path, const DeleteOptions &options) {
   CheckedOperator(operator_).remove_options(utils::rust_str(path),
-                                            ToFfiOptions(options));
+                                            utils::ToFfiOptions(options));
 }
 
 void Operator::RemoveAll(const std::vector<std::string> &paths) {

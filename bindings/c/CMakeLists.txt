@@ -94,6 +94,7 @@ set(GTEST_SRCS
     tests/bdd.cpp
     tests/cancel.cpp
     tests/capability.cpp
+    tests/delete.cpp
     tests/error_msg.cpp
     tests/list.cpp
     tests/logging.cpp

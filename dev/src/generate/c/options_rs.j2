@@ -58,7 +58,7 @@ impl {{ o.c_name }} {
         opts: *mut {{ o.c_name }},
         {{ f.name }}: {{ f.c_param_type }},
     ) {
-{%- if f.repr == "owned_string" %}
+{%- if f.repr in ["owned_string", "owned_string_keep_alive"] %}
         if opts.is_null() {
             return;
         }
@@ -92,7 +92,7 @@ impl {{ o.c_name }} {
         if !opts.is_null() {
 {%- if o.owns_strings %}
             let o = &mut *opts;
-{%- for f in o.fields if f.repr == "owned_string" %}
+{%- for f in o.fields if f.repr in ["owned_string", "owned_string_keep_alive"] %}
             if !o.{{ f.name }}.is_null() {
                 drop(CString::from_raw(o.{{ f.name }}));
                 o.{{ f.name }} = std::ptr::null_mut();
@@ -128,7 +128,7 @@ impl {{ o.c_name }} {
     ///
     /// # Safety
     ///
-{%- for f in o.fields if f.repr in ["owned_string", "borrowed_string"] %}
+{%- for f in o.fields if f.repr in ["owned_string", "owned_string_keep_alive", "borrowed_string"] %}
     /// * A non-null `{{ f.name }}` must point to a readable, nul-terminated C string
     ///   for the duration of the copy.
 {%- endfor %}

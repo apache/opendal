@@ -436,7 +436,8 @@ TEST(OptionsTest, ReadOptionsRangesReadOnMemory) {
       {opendal::ReadRange::Suffix(2), "89"},
       // A suffix reads at most the whole file.
       {opendal::ReadRange::Suffix(1024), "0123456789"},
-      // An `end` before `start` reads nothing, as on `main`.
+      // An `end` that is not after `start` reads nothing, as on `main`.
+      {opendal::ReadRange::Range(5, 5), ""},
       {opendal::ReadRange::Range(5, 3), ""},
   };
   for (const auto &item : cases) {

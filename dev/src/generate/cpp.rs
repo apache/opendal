@@ -650,7 +650,8 @@ const OPTIONS: &[OptionsSpec] = {
                         "- `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.",
                         "- `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.",
                         "",
-                        "A `ReadRange::Range` whose `end` is past the end of the file fails the read.",
+                        "A `ReadRange::Range` whose `end` is not after `start` reads nothing, and one whose",
+                        "`end` is past the end of the file fails the read.",
                     ],
                 ),
                 (
@@ -1641,7 +1642,8 @@ conditions below cannot be set from C++ yet. Setting `version` fails with
 - `ReadRange::Range(0, 1024)` reads bytes `[0, 1024)`.
 - `ReadRange::Suffix(1024)` reads the last `min(1024, n)` bytes.
 
-A `ReadRange::Range` whose `end` is past the end of the file fails the read.",
+A `ReadRange::Range` whose `end` is not after `start` reads nothing, and one whose
+`end` is past the end of the file fails the read.",
         ),
         (
             "ReadOptions",
@@ -1766,7 +1768,18 @@ has no effect.",
         let read = &header[header.find(" * @struct ReadOptions\n").unwrap()..];
         let read = &read[..read.find("\n};\n").unwrap()];
         assert!(!read.to_lowercase().contains("presign"), "{read}");
-        for rust in ["[`", "](", "crate::", "ErrorKind::", "`Capability::"] {
+        // The rules for `Some(0)` and the performance guide match exact core
+        // text, so a reworded one must not slip through.
+        for rust in [
+            "[`",
+            "](",
+            "crate::",
+            "ErrorKind::",
+            "`Capability::",
+            "Some(",
+            "`None`",
+            "performance guide",
+        ] {
             assert!(!header.contains(rust), "header contains `{rust}`");
         }
 

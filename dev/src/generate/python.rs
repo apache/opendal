@@ -672,6 +672,10 @@ struct PyOptions {
     /// Python docs that replace the core doc of a keyword argument, as
     /// `(name, lines)`, where the core doc does not hold for Python.
     docs: &'static [(&'static str, &'static [&'static str])],
+    /// Python wording for core text that names what Python does not expose,
+    /// as `(core, Python)`. Each core text sits within one doc line, and
+    /// generation fails once no doc of the class contains it.
+    rewrites: &'static [(&'static str, &'static str)],
 }
 
 /// The Python options classes generated from `core/core/src/types/options.rs`.
@@ -692,6 +696,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ("deleted", "deleted", OptionKind::Bool, "Option<bool>"),
         ],
         docs: &[],
+        rewrites: &[],
     },
     PyOptions {
         name: "StatOptions",
@@ -747,6 +752,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ("checksum", "checksum", OptionKind::Bool, "bool"),
         ],
         docs: &[],
+        rewrites: &[],
     },
     PyOptions {
         name: "DeleteOptions",
@@ -766,6 +772,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ),
         ],
         docs: &[],
+        rewrites: &[],
     },
     // `read` and `presign_read` convert this class to core `ReadOptions`.
     // `open` in read mode, and `read` with a positive `prefetch`, convert it
@@ -882,10 +889,27 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                     "the end of the file.",
                     "",
                     "A `size` of `0` validates the other options, then returns empty bytes",
-                    "without accessing storage. A file that ends before `offset` plus `size`",
-                    "fails the read.",
+                    "without accessing storage. When `size` is positive, a file that ends",
+                    "before `offset` plus `size` fails the read.",
                 ],
             ),
+        ],
+        // Python has no `limit`, `content_length_hint`, or suffix range, and
+        // `read` returns `bytes`.
+        rewrites: &[
+            (
+                "A read with a zero limit or an empty range validates",
+                "A read with `size=0` validates",
+            ),
+            (
+                "then returns an empty buffer without accessing",
+                "then returns empty bytes without accessing",
+            ),
+            (
+                "and an open-ended or nonempty suffix range first",
+                "and no `size` first",
+            ),
+            (", unless `content_length_hint` is set.", "."),
         ],
     },
 ];
@@ -1280,6 +1304,30 @@ fn py_class(spec: &PyOptions, parsed: &[OptionsStruct], names: &PyNames) -> Resu
         });
     }
 
+    // The rewrites change docs rendered from core, not the Python docs.
+    let mut doc = py_doc(&core.doc, class, names, &renames)?;
+    let mut unused: Vec<&str> = spec.rewrites.iter().map(|&(from, _)| from).collect();
+    let from_core = fields
+        .iter_mut()
+        .filter(|f| !spec.docs.iter().any(|&(name, _)| name == f.name));
+    for line in doc
+        .iter_mut()
+        .chain(from_core.flat_map(|f| f.doc.iter_mut()))
+    {
+        for &(from, to) in spec.rewrites {
+            if line.contains(from) {
+                *line = line.replace(from, to);
+                unused.retain(|&text| text != from);
+            }
+        }
+    }
+    if let Some(text) = unused.first() {
+        bail!(
+            "core {class} docs no longer contain `{text}`; \
+             update its Python rewrite in dev/src/generate/python.rs"
+        );
+    }
+
     let mut conversion = Vec::with_capacity(core.fields.len());
     for field in &core.fields {
         let setters: Vec<&PyField> = fields.iter().filter(|f| f.core == field.name).collect();
@@ -1302,7 +1350,7 @@ fn py_class(spec: &PyOptions, parsed: &[OptionsStruct], names: &PyNames) -> Resu
 
     Ok(PyClass {
         name: class,
-        doc: py_doc(&core.doc, class, names, &renames)?,
+        doc,
         fields,
         conversion,
     })
@@ -1438,7 +1486,7 @@ fn render_options_py(workspace_dir: &Path, generated: &[PyClass]) -> Result<Stri
     // TypedDict inherits both.
     exports.push("OpenKwargs".to_string());
     out.push_str(
-        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options only, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options only.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating and raise `TypeError` in\n    read mode. Use the operator's `read()` method to supply response header\n    overrides.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk` and\n    no `size`, `open()` first stats the file, so it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur while reading and\n    raise `OSError` from the file's read methods.\n    \"\"\"\n",
+        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options only, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options only.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating and raise `TypeError` in\n    read mode. Use the operator's `read()` method to supply response header\n    overrides.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk` and\n    no `size`, `open()` first stats the file, so it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n    \"\"\"\n",
     );
 
     out.push_str("\n\n__all__ = [\n");
@@ -1586,6 +1634,37 @@ mod tests {
         ("override_content_disposition", "content_disposition"),
     ];
 
+    /// The Python wording of the `ReadOptions` docs for core text that names
+    /// what Python does not expose, as `(core, Python)`.
+    const READ_REWRITES: [(&str, &str); 4] = [
+        (
+            "A read with a zero limit or an empty range validates",
+            "A read with `size=0` validates",
+        ),
+        (
+            "then returns an empty buffer without accessing",
+            "then returns empty bytes without accessing",
+        ),
+        (
+            "and an open-ended or nonempty suffix range first",
+            "and no `size` first",
+        ),
+        (", unless `content_length_hint` is set.", "."),
+    ];
+
+    /// `py_doc` of a core `ReadOptions` doc, with the Python wording.
+    fn read_doc(core_doc: &[String], item: &str) -> Vec<String> {
+        py_doc(core_doc, item, &py_names(), &READ_RENAMES)
+            .unwrap()
+            .into_iter()
+            .map(|line| {
+                READ_REWRITES
+                    .iter()
+                    .fold(line, |line, (from, to)| line.replace(from, to))
+            })
+            .collect()
+    }
+
     /// The Python docs of the `ReadOptions` keyword arguments whose core
     /// docs do not hold for Python, as `(name, doc)`.
     const READ_PYTHON_DOCS: [(&str, &str); 4] = [
@@ -1621,8 +1700,8 @@ mod tests {
              the end of the file.\n\
              \n\
              A `size` of `0` validates the other options, then returns empty bytes\n\
-             without accessing storage. A file that ends before `offset` plus `size`\n\
-             fails the read.",
+             without accessing storage. When `size` is positive, a file that ends\n\
+             before `offset` plus `size` fails the read.",
         ),
     ];
 
@@ -1948,7 +2027,7 @@ print(json.dumps(docs))
             [
                 "version: read_with_version / NotFound".to_string(),
                 "concurrent:  / ".to_string(),
-                "chunk:  / ".to_string(),
+                "chunk: stat_with_if_modified_since / Unsupported".to_string(),
                 "gap:  / ".to_string(),
                 "offset:  / RangeNotSatisfied".to_string(),
                 "prefetch:  / ".to_string(),
@@ -1980,6 +2059,10 @@ print(json.dumps(docs))
                 "Reader",
                 "BytesRange",
                 "performance guide",
+                "limit",
+                "suffix",
+                "content_length_hint",
+                "empty buffer",
             ] {
                 assert!(!text.contains(rust), "{rust} in {text}");
             }
@@ -2421,10 +2504,7 @@ print(json.dumps(docs))
         let core = parsed.iter().find(|o| o.name == "ReadOptions").unwrap();
         let reader = parsed.iter().find(|o| o.name == "ReaderOptions").unwrap();
         let names = py_names();
-        assert_eq!(
-            class.doc,
-            py_doc(&core.doc, "ReadOptions", &names, &READ_RENAMES).unwrap()
-        );
+        assert_eq!(class.doc, read_doc(&core.doc, "ReadOptions"));
         for field in &class.fields {
             if let Some(&(_, doc)) = READ_PYTHON_DOCS.iter().find(|&&(n, _)| n == field.name) {
                 assert_eq!(field.doc.join("\n"), doc, "{}", field.name);
@@ -2435,12 +2515,28 @@ print(json.dumps(docs))
                 .find(|&&(_, python)| python == field.name)
                 .map_or(field.name, |&(core, _)| core);
             let core = core.fields.iter().find(|f| f.name == name).unwrap();
-            assert_eq!(
-                field.doc,
-                py_doc(&core.doc, name, &names, &READ_RENAMES).unwrap(),
-                "{name}"
-            );
+            assert_eq!(field.doc, read_doc(&core.doc, name), "{name}");
         }
+        // The Python wording, as a reader sees it.
+        let text = |doc: &[String]| doc.join(" ");
+        assert!(
+            text(&class.doc).contains(
+                "A read with `size=0` validates the read options and capabilities, \
+                 then returns empty bytes without accessing storage or evaluating \
+                 conditions against the file."
+            ),
+            "{:?}",
+            class.doc
+        );
+        let chunk = class.fields.iter().find(|f| f.name == "chunk").unwrap();
+        assert!(
+            text(&chunk.doc).contains(
+                "A read with a positive `chunk` and no `size` first stats the file to \
+                 learn its length. That stat carries the read's version and conditions"
+            ),
+            "{:?}",
+            chunk.doc
+        );
         // `prefetch` sets a field of core `ReaderOptions` and documents it.
         let prefetch = class.fields.iter().find(|f| f.name == "prefetch").unwrap();
         assert_eq!(prefetch.core, "ReaderOptions::prefetch");
@@ -2827,6 +2923,7 @@ print(json.dumps(docs))
             "`opendal.exceptions.Unsupported`",
             "`OSError`",
             "With a positive `chunk` and no `size`, `open()` first stats the file",
+            "or from `seek()` when seeking from the end needs the file's size",
         ] {
             assert!(open.contains(name), "{name}");
         }
@@ -3040,7 +3137,7 @@ print(json.dumps(docs))
             options.fields.iter().position(|f| f.name == name).unwrap()
         }
         type Mutation = fn(&mut OptionsStruct);
-        let cases: [(&str, Mutation, &str); 28] = [
+        let cases: [(&str, Mutation, &str); 30] = [
             (
                 "ListOptions",
                 |list| {
@@ -3251,6 +3348,30 @@ print(json.dumps(docs))
                 "core ReadOptions has fields the core options parser skips; Python cannot set them",
             ),
             (
+                "ReadOptions",
+                |read| {
+                    for line in &mut read.doc {
+                        *line = line.replace("a zero limit or an empty range", "an empty range");
+                    }
+                },
+                "core ReadOptions docs no longer contain \
+                 `A read with a zero limit or an empty range validates`; \
+                 update its Python rewrite in dev/src/generate/python.rs",
+            ),
+            (
+                "ReadOptions",
+                |read| {
+                    let i = position(read, "chunk");
+                    for line in &mut read.fields[i].doc {
+                        *line =
+                            line.replace("unless `content_length_hint` is set", "unless hinted");
+                    }
+                },
+                "core ReadOptions docs no longer contain \
+                 `, unless `content_length_hint` is set.`; \
+                 update its Python rewrite in dev/src/generate/python.rs",
+            ),
+            (
                 "ReaderOptions",
                 |reader| {
                     reader.fields.remove(position(reader, "prefetch"));
@@ -3419,6 +3540,7 @@ print(json.dumps(docs))
                 name,
                 options,
                 docs,
+                rewrites: &[],
             };
             assert_eq!(
                 py_class(&spec, &parsed, &py_names())
@@ -3427,6 +3549,25 @@ print(json.dumps(docs))
                 error
             );
         }
+
+        // A rewrite applies to docs rendered from core only, so a phrase
+        // that only a Python doc holds still fails generation.
+        let spec = PyOptions {
+            name: "ReadOptions",
+            options: &[OFFSET, SIZE],
+            docs: &[
+                ("offset", &["Offset, in Python words."]),
+                ("size", &["Size."]),
+            ],
+            rewrites: &[("in Python words", "rewritten")],
+        };
+        assert_eq!(
+            py_class(&spec, &parsed, &py_names())
+                .unwrap_err()
+                .to_string(),
+            "core ReadOptions docs no longer contain `in Python words`; \
+             update its Python rewrite in dev/src/generate/python.rs"
+        );
 
         // `offset` and `size`, in either order, set the range together, and
         // neither renames a `range` that another doc names.
@@ -3438,6 +3579,7 @@ print(json.dumps(docs))
                 name: "ReadOptions",
                 options,
                 docs: RANGE_DOCS,
+                rewrites: &[],
             };
             let class = py_class(&spec, &parsed, &py_names()).unwrap();
             assert_eq!(class.doc, ["Reads `range`."]);
@@ -3874,6 +4016,9 @@ print(json.dumps(docs))
             "`ErrorKind::NotFound`, a failed condition returns [`crate::ErrorKind::ConditionNotMatch`],",
             "and a missing capability returns [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported).",
             "",
+            r#"A read with a zero limit or an empty range validates "its" options,"#,
+            "then returns an empty buffer without accessing storage.",
+            "",
             "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance).",
         ]
         .map(String::from)
@@ -3900,6 +4045,11 @@ print(json.dumps(docs))
             }
             if field.name == "chunk" {
                 doc.push("`Some(0)` equals `None`.".into());
+                doc.push(
+                    "A positive `chunk` and an open-ended or nonempty suffix range first stat, \
+                     unless `content_length_hint` is set."
+                        .into(),
+                );
                 doc.push(String::new());
                 doc.push("Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance).".into());
             }
@@ -3931,11 +4081,19 @@ print(json.dumps(docs))
              A missing file raises\n\
              `opendal.exceptions.NotFound`, a failed condition raises \
              `opendal.exceptions.ConditionNotMatch`,\n\
-             and a missing capability raises `opendal.exceptions.Unsupported`."
+             and a missing capability raises `opendal.exceptions.Unsupported`.\n\
+             \n\
+             A read with `size=0` validates \"its\" options,\n\
+             then returns empty bytes without accessing storage."
         );
         assert_eq!(
             docs["ReadKwargs.chunk"],
-            "Reworded \"chunk\" doc, see the spec.\n`0` equals `None`."
+            "Reworded \"chunk\" doc, see the spec.\n\
+             Check `op.capability().stat_with_if_modified_since`.\n\
+             It raises\n\
+             `opendal.exceptions.Unsupported`.\n\
+             `0` equals `None`.\n\
+             A positive `chunk` and no `size` first stat."
         );
         assert_eq!(
             docs["ReadKwargs.content_type"],
@@ -4017,6 +4175,13 @@ print(json.dumps(docs))
         assert!(prefetch.contains("raises `ValueError`"), "{prefetch}");
 
         assert!(doc("gap").ends_with("so `gap` has no effect."));
+        // `open` names the same deferred errors as `OpenKwargs`.
+        let seek = "read methods, or from `seek()` when seeking from the end needs the";
+        assert_eq!(
+            operator.matches(seek).count(),
+            2,
+            "Operator.open and AsyncOperator.open"
+        );
         let gap = "    /// gap : int, optional\n    \
                    ///     Has no effect, because `read()` reads a single byte range.\n";
         assert_eq!(
@@ -4090,6 +4255,7 @@ print(json.dumps(docs))
                 "ReadOptions",
                 &[
                     "read_with_version",
+                    "stat_with_if_modified_since",
                     "read_with_if_match",
                     "read_with_if_none_match",
                     "read_with_if_modified_since",

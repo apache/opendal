@@ -391,9 +391,10 @@ class AsyncOperator:
         OSError
             In read mode, if reading fails, for example because the file is
             missing or a condition fails. The failure surfaces from the file's
-            read methods. With a positive `chunk` and no `size`, `open()`
-            stats the file first and raises such errors as `opendal.exceptions`
-            classes itself.
+            read methods, or from `seek()` when seeking from the end needs the
+            file size. With a positive `chunk` and no `size`, `open()` stats the
+            file first and raises such errors as `opendal.exceptions` classes
+            itself.
 
         Returns
         -------
@@ -1171,9 +1172,10 @@ class Operator:
         OSError
             In read mode, if reading fails, for example because the file is
             missing or a condition fails. The failure surfaces from the file's
-            read methods. With a positive `chunk` and no `size`, `open()`
-            stats the file first and raises such errors as `opendal.exceptions`
-            classes itself.
+            read methods, or from `seek()` when seeking from the end needs the
+            file size. With a positive `chunk` and no `size`, `open()` stats the
+            file first and raises such errors as `opendal.exceptions` classes
+            itself.
 
         Returns
         -------

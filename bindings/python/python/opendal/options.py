@@ -55,14 +55,14 @@ class ReadKwargs(TypedDict, total=False):
     """Options for read operations.
 
     Each condition checks the file being read, and every condition must hold
-    for the read to proceed. A missing file fails the read with
-    `opendal.exceptions.NotFound` no matter which conditions are set. An
-    existing file that fails a condition raises
-    `opendal.exceptions.ConditionNotMatch`, and a condition the service does
-    not advertise through its capability raises
+    for the read to proceed. Once the option and capability checks pass, a
+    read that reaches storage fails with `opendal.exceptions.NotFound` for a
+    missing file, no matter which conditions are set. An existing file that
+    fails a condition raises `opendal.exceptions.ConditionNotMatch`, and a
+    condition the service does not advertise through its capability raises
     `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
-    condition. A read with a zero limit or an empty range validates the read
-    options and capabilities, then returns an empty buffer without accessing
+    condition. A read with `size=0` validates the read
+    options and capabilities, then returns empty bytes without accessing
     storage or evaluating conditions against the file.
 
     See the conditional operation specification
@@ -82,18 +82,27 @@ class ReadKwargs(TypedDict, total=False):
     concurrent: int
     """Set `concurrent` for the operation.
 
-    OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-    read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-    on support storage services.
+    OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    files concurrently on supported storage services.
 
     By setting `concurrent`, opendal will fetch chunks concurrently with
-    the give chunk size.
+    the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
     """
     chunk: int
     """Set `chunk` for the operation.
 
-    OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+    based on their own needs.
     `0` has the same behavior as `None`.
+
+    A read with a positive `chunk` and no `size` first
+    stats the file to learn its length.
+    That stat carries the read's version and conditions, so each of them
+    also needs its stat capability, such as
+    `op.capability().stat_with_if_modified_since` for
+    `if_modified_since`; otherwise the read raises
+    `opendal.exceptions.Unsupported`.
     """
     gap: int
     """Each call to `read()` reads a single byte range, and so does each read
@@ -123,8 +132,8 @@ class ReadKwargs(TypedDict, total=False):
     the end of the file.
 
     A `size` of `0` validates the other options, then returns empty bytes
-    without accessing storage. A file that ends before `offset` plus `size`
-    fails the read.
+    without accessing storage. When `size` is positive, a file that ends
+    before `offset` plus `size` fails the read.
     """
     if_match: str
     """Read only when the file has this exact ETag.
@@ -176,19 +185,16 @@ class ReadKwargs(TypedDict, total=False):
     `op.capability().read_with_if_unmodified_since`.
     """
     content_type: str
-    """Specify the content-type header that should be sent back by the operation.
-
-    This option is only meaningful when used along with presign.
+    """Request a `content-type` response header override from services that
+    support it, including for presigned read requests.
     """
     cache_control: str
-    """Specify the `cache-control` header that should be sent back by the operation.
-
-    This option is only meaningful when used along with presign.
+    """Request a `cache-control` response header override from services that
+    support it, including for presigned read requests.
     """
     content_disposition: str
-    """Specify the `content-disposition` header that should be sent back by the operation.
-
-    This option is only meaningful when used along with presign.
+    """Request a `content-disposition` response header override from services
+    that support it, including for presigned read requests.
     """
 
 
@@ -445,8 +451,9 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     option that the service does not support. With a positive `chunk` and
     no `size`, `open()` first stats the file, so it also raises the
     `opendal.exceptions` class that the read options name for a missing file
-    or a failed condition. Otherwise those errors occur while reading and
-    raise `OSError` from the file's read methods.
+    or a failed condition. Otherwise those errors occur later and raise
+    `OSError` from the file's read methods, or from `seek()` when seeking
+    from the end needs the file's size.
     """
 
 

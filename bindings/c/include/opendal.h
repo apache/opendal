@@ -1592,13 +1592,13 @@ typedef struct opendal_copy_options {
    * OpenDAL may trust this value without reading source metadata. It can use
    * the value to plan copied ranges. An incorrect value can therefore cause
    * incomplete copy planning or failed requests. For example, on `s3` with `chunk`
-   * set, a value of at least the part size, which is `chunk` clamped to
-   * `opendal_capability.copy_multi_min_size` and `opendal_capability.copy_multi_max_size`, makes
-   * the copy plan multipart parts from this value. Then a value below the source
-   * length makes the copy succeed with only that many bytes at the destination,
-   * and a value above it fails the copy. A smaller value makes `s3` copy the whole
-   * object in one request. A service that does not split copies, such as `fs`,
-   * ignores this value.
+   * set, OpenDAL clamps `chunk` to `opendal_capability.copy_multi_min_size` and
+   * `opendal_capability.copy_multi_max_size` to determine the effective part size.
+   * OpenDAL plans multipart ranges from the hint when it is at least that size.
+   * With a hint below the source length, the multipart copy can succeed with
+   * only that many bytes at the destination. A hint above the source length
+   * fails the multipart copy. With a hint below the effective part size, `s3`
+   * attempts a whole-object copy in one request. The `fs` service ignores the hint.
    *
    * This option does not pin the source object or protect the copy from a
    * concurrent source change. Set it only when the caller can guarantee that
@@ -5195,13 +5195,13 @@ void opendal_copy_options_set_source_version(struct opendal_copy_options *opts,
  * OpenDAL may trust this value without reading source metadata. It can use
  * the value to plan copied ranges. An incorrect value can therefore cause
  * incomplete copy planning or failed requests. For example, on `s3` with `chunk`
- * set, a value of at least the part size, which is `chunk` clamped to
- * `opendal_capability.copy_multi_min_size` and `opendal_capability.copy_multi_max_size`, makes
- * the copy plan multipart parts from this value. Then a value below the source
- * length makes the copy succeed with only that many bytes at the destination,
- * and a value above it fails the copy. A smaller value makes `s3` copy the whole
- * object in one request. A service that does not split copies, such as `fs`,
- * ignores this value.
+ * set, OpenDAL clamps `chunk` to `opendal_capability.copy_multi_min_size` and
+ * `opendal_capability.copy_multi_max_size` to determine the effective part size.
+ * OpenDAL plans multipart ranges from the hint when it is at least that size.
+ * With a hint below the source length, the multipart copy can succeed with
+ * only that many bytes at the destination. A hint above the source length
+ * fails the multipart copy. With a hint below the effective part size, `s3`
+ * attempts a whole-object copy in one request. The `fs` service ignores the hint.
  *
  * This option does not pin the source object or protect the copy from a
  * concurrent source change. Set it only when the caller can guarantee that

@@ -431,8 +431,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         ],
         binding_note: None,
         docs: &[],
-        // C and Go copy and copier calls return no metadata, and a service
-        // that reports the copied size skips the hint only for that metadata.
+        // C and Go discard the result metadata. Describe the hint's effects
+        // on the copy itself.
         rewrites: &[
             Rewrite {
                 core: "the value to plan copied ranges and to construct the returned metadata.\n\
@@ -443,22 +443,22 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                        an authoritative copied size.",
                 c: "the value to plan copied ranges. An incorrect value can therefore cause\n\
                     incomplete copy planning or failed requests. For example, on `s3` with `chunk`\n\
-                    set, a value of at least the part size, which is `chunk` clamped to\n\
-                    `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size`, makes\n\
-                    the copy plan multipart parts from this value. Then a value below the source\n\
-                    length makes the copy succeed with only that many bytes at the destination,\n\
-                    and a value above it fails the copy. A smaller value makes `s3` copy the whole\n\
-                    object in one request. A service that does not split copies, such as `fs`,\n\
-                    ignores this value.",
+                    set, OpenDAL clamps `chunk` to `Capability::copy_multi_min_size` and\n\
+                    `Capability::copy_multi_max_size` to determine the effective part size.\n\
+                    OpenDAL plans multipart ranges from the hint when it is at least that size.\n\
+                    With a hint below the source length, the multipart copy can succeed with\n\
+                    only that many bytes at the destination. A hint above the source length\n\
+                    fails the multipart copy. With a hint below the effective part size, `s3`\n\
+                    attempts a whole-object copy in one request. The `fs` service ignores the hint.",
                 go: "the value to plan copied ranges. An incorrect value can therefore cause\n\
                      incomplete copy planning or failed requests. For example, on `s3` with `chunk`\n\
-                     set, a value of at least the part size, which is `chunk` clamped to\n\
-                     `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size`, makes\n\
-                     the copy plan multipart parts from this value. Then a value below the source\n\
-                     length makes the copy succeed with only that many bytes at the destination,\n\
-                     and a value above it fails the copy. A smaller value makes `s3` copy the whole\n\
-                     object in one request. A service that does not split copies, such as `fs`,\n\
-                     ignores this value.",
+                     set, OpenDAL clamps `chunk` to `Capability::copy_multi_min_size` and\n\
+                     `Capability::copy_multi_max_size` to determine the effective part size.\n\
+                     OpenDAL plans multipart ranges from the hint when it is at least that size.\n\
+                     With a hint below the source length, the multipart copy can succeed with\n\
+                     only that many bytes at the destination. A hint above the source length\n\
+                     fails the multipart copy. With a hint below the effective part size, `s3`\n\
+                     attempts a whole-object copy in one request. The `fs` service ignores the hint.",
             },
             Rewrite {
                 core: "Sets concurrent copy operations for this copier.",
@@ -1895,7 +1895,7 @@ mod tests {
             ("CopyOptions", Lang::C) => &[
                 (
                     "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
-                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, a value of at least the part size, which is `chunk` clamped to `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size`, makes the copy plan multipart parts from this value. Then a value below the source length makes the copy succeed with only that many bytes at the destination, and a value above it fails the copy. A smaller value makes `s3` copy the whole object in one request. A service that does not split copies, such as `fs`, ignores this value.",
+                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, OpenDAL clamps `chunk` to `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size` to determine the effective part size. OpenDAL plans multipart ranges from the hint when it is at least that size. With a hint below the source length, the multipart copy can succeed with only that many bytes at the destination. A hint above the source length fails the multipart copy. With a hint below the effective part size, `s3` attempts a whole-object copy in one request. The `fs` service ignores the hint.",
                 ),
                 (
                     "Sets concurrent copy operations for this copier.",
@@ -1905,7 +1905,7 @@ mod tests {
             ("CopyOptions", Lang::Go) => &[
                 (
                     "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
-                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, a value of at least the part size, which is `chunk` clamped to `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size`, makes the copy plan multipart parts from this value. Then a value below the source length makes the copy succeed with only that many bytes at the destination, and a value above it fails the copy. A smaller value makes `s3` copy the whole object in one request. A service that does not split copies, such as `fs`, ignores this value.",
+                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, OpenDAL clamps `chunk` to `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size` to determine the effective part size. OpenDAL plans multipart ranges from the hint when it is at least that size. With a hint below the source length, the multipart copy can succeed with only that many bytes at the destination. A hint above the source length fails the multipart copy. With a hint below the effective part size, `s3` attempts a whole-object copy in one request. The `fs` service ignores the hint.",
                 ),
                 (
                     "Sets concurrent copy operations for this copier.",

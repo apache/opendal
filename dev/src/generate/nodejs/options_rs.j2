@@ -21,7 +21,7 @@
 {%- endfor %}
 #[napi(object)]
 #[derive(Debug, Default)]
-pub struct ListOptions {
+pub struct {{ name }} {
 {%- for f in fields %}
 {%- if not loop.first %}
 {% endif %}
@@ -31,9 +31,24 @@ pub struct ListOptions {
     pub {{ f.name }}: {{ f.rs_type }},
 {%- endfor %}
 }
+{% if fallible %}
+impl TryFrom<{{ name }}> for opendal::options::{{ name }} {
+    type Error = napi::Error;
 
-impl From<ListOptions> for opendal::options::ListOptions {
-    fn from(value: ListOptions) -> Self {
+    fn try_from(value: {{ name }}) -> napi::Result<Self> {
+        Ok(Self {
+{%- for c in conversions %}
+            {{ c.name }}: {{ c.expr }},
+{%- endfor %}
+{%- if has_unmirrored_fields %}
+            ..Default::default()
+{%- endif %}
+        })
+    }
+}
+{%- else %}
+impl From<{{ name }}> for opendal::options::{{ name }} {
+    fn from(value: {{ name }}) -> Self {
         Self {
 {%- for c in conversions %}
             {{ c.name }}: {{ c.expr }},
@@ -44,3 +59,4 @@ impl From<ListOptions> for opendal::options::ListOptions {
         }
     }
 }
+{%- endif %}

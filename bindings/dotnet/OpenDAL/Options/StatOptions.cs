@@ -72,17 +72,17 @@ public sealed class StatOptions : IOptions<OpenDALStatOptions>
     public DateTimeOffset? IfUnmodifiedSince { get; init; }
 
     /// <summary>
-    /// Specify the content-type header that should be sent back by the operation.
+    /// Request a <c>content-type</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
     public string? OverrideContentType { get; init; }
 
     /// <summary>
-    /// Specify the <c>cache-control</c> header that should be sent back by the operation.
+    /// Request a <c>cache-control</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
     public string? OverrideCacheControl { get; init; }
 
     /// <summary>
-    /// Specify the <c>content-disposition</c> header that should be sent back by the operation.
+    /// Request a <c>content-disposition</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
     public string? OverrideContentDisposition { get; init; }
 

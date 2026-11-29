@@ -25,7 +25,7 @@
 /// file that fails a condition returns
 /// `crate::ErrorKind::ConditionNotMatch`, and a condition the service does
 /// not advertise through its capability returns
-/// `crate::ErrorKind::Unsupported`; OpenDAL never silently drops a
+/// an error whose message includes `Unsupported`; OpenDAL never silently drops a
 /// condition.
 ///
 /// See the conditional operation specification
@@ -51,7 +51,7 @@ pub struct StatOptions {
     /// `crate::ErrorKind::NotFound`. Only concrete ETag values are
     /// portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns `crate::ErrorKind::Unsupported` when the
+    /// The operation returns an error whose message includes `Unsupported` when the
     /// service does not advertise `Capability.statWithIfMatch`.
     pub if_match: Option<String>,
 
@@ -63,7 +63,7 @@ pub struct StatOptions {
     /// returns `crate::ErrorKind::NotFound`. Only concrete ETag values
     /// are portable; a wildcard such as `"*"` has no portable meaning here.
     ///
-    /// The operation returns `crate::ErrorKind::Unsupported` when the
+    /// The operation returns an error whose message includes `Unsupported` when the
     /// service does not advertise
     /// `Capability.statWithIfNoneMatch`.
     pub if_none_match: Option<String>,
@@ -75,7 +75,7 @@ pub struct StatOptions {
     /// `crate::ErrorKind::ConditionNotMatch`; a missing file returns
     /// `crate::ErrorKind::NotFound`.
     ///
-    /// The operation returns `crate::ErrorKind::Unsupported` when the
+    /// The operation returns an error whose message includes `Unsupported` when the
     /// service does not advertise
     /// `Capability.statWithIfModifiedSince`.
     ///
@@ -91,7 +91,7 @@ pub struct StatOptions {
     /// `crate::ErrorKind::ConditionNotMatch`; a missing file returns
     /// `crate::ErrorKind::NotFound`.
     ///
-    /// The operation returns `crate::ErrorKind::Unsupported` when the
+    /// The operation returns an error whose message includes `Unsupported` when the
     /// service does not advertise
     /// `Capability.statWithIfUnmodifiedSince`.
     ///

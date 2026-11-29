@@ -23,7 +23,6 @@ __all__ = ["Scheme"]
 class Scheme:
     Akamai: Final[Scheme]
     AliyunDrive: Final[Scheme]
-    Alluxio: Final[Scheme]
     Azblob: Final[Scheme]
     Azdls: Final[Scheme]
     Azfile: Final[Scheme]

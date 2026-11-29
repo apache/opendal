@@ -1014,7 +1014,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ],
         )],
         // Python has no writer, `if_not_changed`, `if_version_match`, or
-        // `Reader::metadata`, and `open()` sets a `chunk` of its own.
+        // `Reader::metadata`; `open()` sets a `chunk` and files raise `OSError`.
         rewrites: &[
             (
                 concat!(
@@ -1028,6 +1028,13 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                     "In a write mode, `open()` does not access storage,\n",
                     "so depending on the service, a check against the stored file fails\n",
                     "while writing to the file or when closing it.",
+                ),
+            ),
+            (
+                "surfaces as\n`opendal.exceptions.Conflict`.",
+                concat!(
+                    "surfaces as\n`opendal.exceptions.Conflict`, or as `OSError` from the `write()` or\n",
+                    "`flush()` of a file from `open()`.",
                 ),
             ),
             (
@@ -1958,7 +1965,7 @@ mod tests {
 
     /// The Python wording of the `WriteOptions` docs for core text that
     /// does not hold for Python, as `(core, Python)`.
-    const WRITE_REWRITES: [(&str, &str); 6] = [
+    const WRITE_REWRITES: [(&str, &str); 7] = [
         (
             "Creating a writer does not access storage, so\n\
              depending on the service, a check against the stored file fails while\n\
@@ -1968,6 +1975,11 @@ mod tests {
             "In a write mode, `open()` does not access storage,\n\
              so depending on the service, a check against the stored file fails\n\
              while writing to the file or when closing it.",
+        ),
+        (
+            "surfaces as\n`opendal.exceptions.Conflict`.",
+            "surfaces as\n`opendal.exceptions.Conflict`, or as `OSError` from the `write()` or\n\
+             `flush()` of a file from `open()`.",
         ),
         (
             "- If not supported, will return an error",
@@ -3116,6 +3128,14 @@ print(json.dumps(docs))
                 "In a write mode, `open()` does not access storage, so depending on the \
                  service, a check against the stored file fails while writing to the file \
                  or when closing it."
+            ),
+            "{:?}",
+            class.doc
+        );
+        assert!(
+            text(&class.doc).contains(
+                "surfaces as `opendal.exceptions.Conflict`, or as `OSError` from the \
+                 `write()` or `flush()` of a file from `open()`."
             ),
             "{:?}",
             class.doc
@@ -5049,7 +5069,8 @@ print(json.dumps(docs))
             "exists, without accessing storage.",
             "- A missing capability returns [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported),",
             "and a combination also returns `Unsupported`.",
-            "- A conflict surfaces as [`crate::ErrorKind::Conflict`].",
+            "- A conflict surfaces as",
+            "[`crate::ErrorKind::Conflict`].",
         ]
         .map(String::from)
         .to_vec();
@@ -5120,7 +5141,9 @@ print(json.dumps(docs))
              while writing to the file or when closing it.\n\
              - A missing capability raises `opendal.exceptions.Unsupported`,\n\
              and a combination also raises `opendal.exceptions.Unsupported`.\n\
-             - A conflict surfaces as `opendal.exceptions.Conflict`."
+             - A conflict surfaces as\n\
+             `opendal.exceptions.Conflict`, or as `OSError` from the `write()` or\n\
+             `flush()` of a file from `open()`."
         );
         assert_eq!(
             docs["WriteKwargs.append"],

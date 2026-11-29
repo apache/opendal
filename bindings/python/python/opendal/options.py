@@ -218,7 +218,8 @@ class WriteKwargs(TypedDict, total=False):
     silently drops a condition. A service that cannot preserve a
     combination of conditions also raises `opendal.exceptions.Unsupported`.
     - A service-side conflict unrelated to these conditions surfaces as
-    `opendal.exceptions.Conflict`.
+    `opendal.exceptions.Conflict`, or as `OSError` from the `write()` or
+    `flush()` of a file from `open()`.
 
     See the conditional operation specification
     for the complete cross-operation contract.

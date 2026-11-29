@@ -33,40 +33,6 @@ use std::collections::HashMap;
 mod generated;
 pub use generated::*;
 
-/// Options for `read` operations.
-#[pyclass(module = "opendal")]
-#[derive(Default)]
-pub struct ReadOptions {
-    /// The version of the file.
-    pub version: Option<String>,
-    /// The number of concurrent readers.
-    pub concurrent: Option<usize>,
-    /// The size of each chunk.
-    pub chunk: Option<usize>,
-    /// The gap between each chunk.
-    pub gap: Option<usize>,
-    /// The offset of the file.
-    pub offset: Option<u64>,
-    /// The number of completed chunks to buffer during concurrent reads.
-    pub prefetch: Option<usize>,
-    /// The size of the file.
-    pub size: Option<u64>,
-    /// The ETag of the file.
-    pub if_match: Option<String>,
-    /// The ETag of the file.
-    pub if_none_match: Option<String>,
-    /// The last modified time of the file.
-    pub if_modified_since: Option<jiff::Timestamp>,
-    /// The last modified time of the file.
-    pub if_unmodified_since: Option<jiff::Timestamp>,
-    /// The Content-Type response header override, where supported.
-    pub content_type: Option<String>,
-    /// The Cache-Control response header override, where supported.
-    pub cache_control: Option<String>,
-    /// The Content-Disposition response header override, where supported.
-    pub content_disposition: Option<String>,
-}
-
 fn map_exception(name: &str, err: PyErr) -> PyErr {
     PyErr::new::<PyTypeError, _>(format!("Unable to convert key: {name}. Error: {err}"))
 }
@@ -160,32 +126,6 @@ fn reject_unknown_kwargs(
     Ok(())
 }
 
-impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-        reject_unknown_kwargs(&dict, READ_OPTION_KEYS, false)?;
-
-        Ok(Self {
-            version: extract_optional(&dict, "version")?,
-            concurrent: extract_optional(&dict, "concurrent")?,
-            chunk: extract_optional(&dict, "chunk")?,
-            gap: extract_optional(&dict, "gap")?,
-            offset: extract_optional(&dict, "offset")?,
-            prefetch: extract_optional(&dict, "prefetch")?,
-            size: extract_optional(&dict, "size")?,
-            if_match: extract_optional(&dict, "if_match")?,
-            if_none_match: extract_optional(&dict, "if_none_match")?,
-            if_modified_since: extract_optional(&dict, "if_modified_since")?,
-            if_unmodified_since: extract_optional(&dict, "if_unmodified_since")?,
-            content_type: extract_optional(&dict, "content_type")?,
-            cache_control: extract_optional(&dict, "cache_control")?,
-            content_disposition: extract_optional(&dict, "content_disposition")?,
-        })
-    }
-}
-
 impl ReadOptions {
     /// Extract reader options for `open(..., "rb")`.
     ///
@@ -193,23 +133,8 @@ impl ReadOptions {
     /// cannot forward them. Use `read()` for response header overrides.
     pub fn from_open_kwargs(dict: &pyo3::Bound<'_, PyDict>) -> PyResult<Self> {
         reject_unknown_kwargs(dict, OPEN_READ_OPTION_KEYS, true)?;
-
-        Ok(Self {
-            version: extract_optional(dict, "version")?,
-            concurrent: extract_optional(dict, "concurrent")?,
-            chunk: extract_optional(dict, "chunk")?,
-            gap: extract_optional(dict, "gap")?,
-            offset: extract_optional(dict, "offset")?,
-            prefetch: extract_optional(dict, "prefetch")?,
-            size: extract_optional(dict, "size")?,
-            if_match: extract_optional(dict, "if_match")?,
-            if_none_match: extract_optional(dict, "if_none_match")?,
-            if_modified_since: extract_optional(dict, "if_modified_since")?,
-            if_unmodified_since: extract_optional(dict, "if_unmodified_since")?,
-            content_type: None,
-            cache_control: None,
-            content_disposition: None,
-        })
+        // The overrides are now absent or `None`, so they stay unset.
+        dict.extract()
     }
 
     pub fn make_range(&self) -> BytesRange {
@@ -312,31 +237,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
                 .map(parse_checksum_algorithm)
                 .transpose()?,
         })
-    }
-}
-
-impl From<ReadOptions> for ocore::options::ReadOptions {
-    fn from(opts: ReadOptions) -> Self {
-        Self {
-            range: opts.make_range(),
-            version: opts.version,
-            if_match: opts.if_match,
-            if_none_match: opts.if_none_match,
-            if_modified_since: opts
-                .if_modified_since
-                .map(crate::utils::timestamp_from_jiff),
-            if_unmodified_since: opts
-                .if_unmodified_since
-                .map(crate::utils::timestamp_from_jiff),
-            content_length_hint: None,
-            concurrent: opts.concurrent.unwrap_or_default(),
-            chunk: opts.chunk,
-            gap: opts.gap,
-            override_content_type: opts.content_type,
-            override_cache_control: opts.cache_control,
-            override_content_disposition: opts.content_disposition,
-            ..Default::default()
-        }
     }
 }
 

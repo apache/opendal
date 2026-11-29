@@ -296,6 +296,9 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-redb")]
     opendal_service_redb::register_redb_service(registry);
 
+    #[cfg(feature = "services-remotestorage")]
+    opendal_service_remotestorage::register_remotestorage_service(registry);
+
     #[cfg(feature = "services-rocksdb")]
     opendal_service_rocksdb::register_rocksdb_service(registry);
 
@@ -564,6 +567,8 @@ pub mod services {
     pub use opendal_service_redb::*;
     #[cfg(feature = "services-redis")]
     pub use opendal_service_redis::*;
+    #[cfg(feature = "services-remotestorage")]
+    pub use opendal_service_remotestorage::*;
     #[cfg(feature = "services-rocksdb")]
     pub use opendal_service_rocksdb::*;
     #[cfg(feature = "services-akamai")]

@@ -194,29 +194,17 @@ mod tests {
         let options = parse(&path).unwrap();
 
         let names: Vec<&str> = options.iter().map(|o| o.name.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "ReadOptions",
-                "WriteOptions",
-                "CopyOptions",
-                "RenameOptions"
-            ]
-        );
+        assert_eq!(names, ["WriteOptions", "CopyOptions", "RenameOptions"]);
 
-        let read = &options[0];
-        assert_eq!(read.doc, "Options for `read` operations.");
-        assert_eq!(read.fields.len(), 14);
-        assert_eq!(read.fields[0].name, "version");
-        assert_eq!(read.fields[0].ty, OptionType::Str);
-        assert_eq!(read.fields[4].name, "offset");
-        assert_eq!(read.fields[4].ty, OptionType::Int);
-        assert_eq!(read.fields[9].name, "if_modified_since");
-        assert_eq!(read.fields[9].ty, OptionType::DateTime);
-        assert_eq!(read.fields[0].doc, "The version of the file.");
-
-        let write = &options[1];
+        let write = &options[0];
+        assert_eq!(write.doc, "Options for `write` operations.");
         assert_eq!(write.fields.len(), 12);
+        assert_eq!(write.fields[0].name, "append");
+        assert_eq!(write.fields[0].ty, OptionType::Bool);
+        assert_eq!(write.fields[1].name, "chunk");
+        assert_eq!(write.fields[1].ty, OptionType::Int);
+        assert_eq!(write.fields[3].name, "cache_control");
+        assert_eq!(write.fields[3].ty, OptionType::Str);
         assert_eq!(write.fields[11].name, "checksum");
         assert_eq!(write.fields[11].ty, OptionType::ChecksumAlgo);
         assert_eq!(write.fields[10].name, "user_metadata");
@@ -226,7 +214,7 @@ mod tests {
             "The user metadata to set on the file."
         );
 
-        for option in [&options[2], &options[3]] {
+        for option in [&options[1], &options[2]] {
             assert!(
                 option
                     .fields
@@ -238,7 +226,8 @@ mod tests {
         }
 
         // A field doc keeps its paragraphs, which `options.py` renders as
-        // separate docstring paragraphs.
+        // separate docstring paragraphs. No hand-written struct has an
+        // `Option<u64>` or a timestamp any more, so a sample covers them.
         let options = parse_struct(&syn::parse_quote! {
             pub struct FakeOptions {
                 /// First paragraph,
@@ -246,6 +235,10 @@ mod tests {
                 ///
                 /// Second paragraph.
                 pub flag: Option<bool>,
+                /// An offset.
+                pub offset: Option<u64>,
+                /// A time.
+                pub since: Option<jiff::Timestamp>,
             }
         })
         .unwrap();
@@ -253,5 +246,8 @@ mod tests {
             options.fields[0].doc,
             "First paragraph,\ncontinued.\n\nSecond paragraph."
         );
+        assert_eq!(options.fields[1].ty, OptionType::Int);
+        assert_eq!(options.fields[1].doc, "An offset.");
+        assert_eq!(options.fields[2].ty, OptionType::DateTime);
     }
 }

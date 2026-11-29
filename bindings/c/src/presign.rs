@@ -308,6 +308,13 @@ pub unsafe extern "C" fn opendal_operator_presign_delete(
 /// writes the request to `*req` and returns NULL; free the request with
 /// `opendal_presigned_request_free()`. On failure, writes NULL to `*req` and
 /// returns an error that must be freed with `opendal_error_free()`.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+///   a copy of its string, which meets this.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_delete_with(
     op: &opendal_operator,
@@ -324,6 +331,13 @@ pub unsafe extern "C" fn opendal_operator_presign_delete_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*req` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+///   a copy of its string, which meets this.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_delete_with_cancel(
     op: &opendal_operator,
@@ -386,6 +400,13 @@ pub unsafe extern "C" fn opendal_operator_presign_stat(
 /// writes the request to `*req` and returns NULL; free the request with
 /// `opendal_presigned_request_free()`. On failure, writes NULL to `*req` and
 /// returns an error that must be freed with `opendal_error_free()`.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+///   store the caller's pointer, not a copy.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_stat_with(
     op: &opendal_operator,
@@ -402,6 +423,13 @@ pub unsafe extern "C" fn opendal_operator_presign_stat_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*req` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+///   store the caller's pointer, not a copy.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_stat_with_cancel(
     op: &opendal_operator,

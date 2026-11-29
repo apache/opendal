@@ -23,7 +23,6 @@ use pyo3::PyResult;
 use pyo3::conversion::FromPyObjectOwned;
 use pyo3::exceptions::PyTypeError;
 use pyo3::exceptions::PyValueError;
-use pyo3::pyclass;
 use pyo3::types::PyAnyMethods;
 use pyo3::types::PyDict;
 use pyo3::types::PyDictMethods;
@@ -207,22 +206,6 @@ impl From<ReadOptions> for ocore::options::ReaderOptions {
             gap: opts.gap,
             prefetch: opts.prefetch.unwrap_or_default(),
             ..Default::default()
-        }
-    }
-}
-
-/// Options for `rename` operations.
-#[pyclass(module = "opendal")]
-#[derive(Default, Debug)]
-pub struct RenameOptions {
-    /// Whether to fail if a file already exists at the target path.
-    pub if_not_exists: Option<bool>,
-}
-
-impl From<RenameOptions> for ocore::options::RenameOptions {
-    fn from(opts: RenameOptions) -> Self {
-        Self {
-            if_not_exists: opts.if_not_exists.unwrap_or(false),
         }
     }
 }

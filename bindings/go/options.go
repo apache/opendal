@@ -1463,3 +1463,574 @@ var ffiReaderOptionsSetGap = newDirectFFI[func(opts *opendalReaderOptions, gap u
 var ffiReaderOptionsSetPrefetch = newDirectFFI[func(opts *opendalReaderOptions, prefetch uint)]("opendal_reader_options_set_prefetch")
 
 var ffiReaderOptionsFree = newDirectFFI[func(opts *opendalReaderOptions)]("opendal_reader_options_free")
+
+// WithWriteFn is a functional option for write operations.
+//
+// Each condition checks the file currently stored at the write path, and
+// the service evaluates it atomically with the write's visible commit:
+//
+//   - A false condition fails the write with
+//     an `*Error` whose `Code()` is `CodeConditionNotMatch` and leaves the previously
+//     visible file unchanged.
+//     `Operator.Writer` does not access storage, so depending on the service, a
+//     check against the stored file fails `Writer.Write` or `Writer.Close` on the
+//     returned `Writer`.
+//   - A condition the service does not advertise through its capability fails
+//     the write with an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never
+//     silently drops a condition. A service that cannot preserve a
+//     combination of conditions also returns an `*Error` whose `Code()` is `CodeUnsupported`.
+//   - A service-side conflict unrelated to these conditions surfaces as
+//     an `*Error` whose `Code()` is `CodeConflict`.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithWriteFn func(*writeOptions)
+
+// WriteWithAppend sets the append option.
+//
+// Sets append mode for this operation.
+//
+// # Capability
+//
+// Check `Capability.WriteCanAppend` before using this option.
+//
+// # Behavior
+//
+//   - By default, write operations overwrite existing files
+//   - When append is set to true:
+//   - New data will be appended to the end of existing file
+//   - If file doesn't exist, it will be created
+//   - If not supported, will return an error
+//
+// This operation allows adding data to existing files instead of overwriting them.
+func WriteWithAppend(append bool) WithWriteFn {
+	return func(o *writeOptions) {
+		o.append = append
+	}
+}
+
+// WriteWithCacheControl sets the cache_control option.
+//
+// Sets Cache-Control header for this write operation.
+//
+// # Capability
+//
+// Check `Capability.WriteWithCacheControl` before using this feature.
+//
+// # Behavior
+//
+//   - If supported, sets Cache-Control as system metadata on the target file
+//   - The value should follow HTTP Cache-Control header format
+//   - If not supported, the value will be ignored
+//
+// This operation allows controlling caching behavior for the written content.
+//
+// # Use Cases
+//
+//   - Setting browser cache duration
+//   - Configuring CDN behavior
+//   - Optimizing content delivery
+//   - Managing cache invalidation
+//
+// # References
+//
+//   - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
+//   - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
+//
+// An empty string leaves it unset.
+func WriteWithCacheControl(cacheControl string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.cacheControl = cacheControl
+	}
+}
+
+// WriteWithContentType sets the content_type option.
+//
+// Sets `Content-Type` header for this write operation.
+//
+// # Capability
+//
+// Check `Capability.WriteWithContentType` before using this feature.
+//
+// # Behavior
+//
+//   - If supported, sets Content-Type as system metadata on the target file
+//   - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
+//   - If not supported, the value will be ignored
+//
+// This operation allows specifying the media type of the content being written.
+//
+// An empty string leaves it unset.
+func WriteWithContentType(contentType string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.contentType = contentType
+	}
+}
+
+// WriteWithContentDisposition sets the content_disposition option.
+//
+// Sets Content-Disposition header for this write request.
+//
+// # Capability
+//
+// Check `Capability.WriteWithContentDisposition` before using this feature.
+//
+// # Behavior
+//
+//   - If supported, sets Content-Disposition as system metadata on the target file
+//   - The value should follow HTTP Content-Disposition header format
+//   - Common values include:
+//   - `inline` - Content displayed within browser
+//   - `attachment` - Content downloaded as file
+//   - `attachment; filename="example.jpg"` - Downloaded with specified filename
+//   - If not supported, the value will be ignored
+//
+// This operation allows controlling how the content should be displayed or downloaded.
+//
+// An empty string leaves it unset.
+func WriteWithContentDisposition(contentDisposition string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.contentDisposition = contentDisposition
+	}
+}
+
+// WriteWithContentEncoding sets the content_encoding option.
+//
+// Sets Content-Encoding header for this write request.
+//
+// # Capability
+//
+// Check `Capability.WriteWithContentEncoding` before using this feature.
+//
+// # Behavior
+//
+//   - If supported, sets Content-Encoding as system metadata on the target file
+//   - The value should follow HTTP Content-Encoding header format
+//   - Common values include:
+//   - `gzip` - Content encoded using gzip compression
+//   - `deflate` - Content encoded using deflate compression
+//   - `br` - Content encoded using Brotli compression
+//   - `identity` - No encoding applied (default value)
+//   - If not supported, the value will be ignored
+//
+// This operation allows specifying the encoding applied to the content being written.
+//
+// An empty string leaves it unset.
+func WriteWithContentEncoding(contentEncoding string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.contentEncoding = contentEncoding
+	}
+}
+
+// WriteWithIfMatch sets the if_match option.
+//
+// Write only when the file at the write path has this exact ETag.
+//
+// The condition succeeds when the file exists and its ETag equals this
+// value. A file with a different ETag, or a missing file, fails the
+// write with an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete
+// ETag values are portable; a wildcard such as `"*"` has no portable
+// meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise `Capability.WriteWithIfMatch`.
+//
+// An empty string leaves it unset.
+func WriteWithIfMatch(ifMatch string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifMatch = ifMatch
+	}
+}
+
+// WriteWithIfNoneMatch sets the if_none_match option.
+//
+// Write only when the file at the write path does not have this ETag.
+//
+// With a concrete ETag value, the condition succeeds when the file has
+// a different ETag or does not exist; the write then replaces or
+// creates the file. A file whose ETag equals this value fails the write
+// with an `*Error` whose `Code()` is `CodeConditionNotMatch`. Only concrete ETag
+// values are portable; a wildcard such as `"*"` has no portable meaning
+// here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.WriteWithIfNoneMatch`. Some services, such
+// as `s3`, support `WriteWithIfNotExists` but not `WriteWithIfNoneMatch`; use
+// `WriteWithIfNotExists` when you only need to guard against
+// an existing file.
+//
+// An empty string leaves it unset.
+func WriteWithIfNoneMatch(ifNoneMatch string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifNoneMatch = ifNoneMatch
+	}
+}
+
+// WriteWithIfNotExists sets the if_not_exists option.
+//
+// Write only when no file exists at the write path.
+//
+// The condition succeeds when the path is empty, so the write creates
+// the file. An existing file fails the write with
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.WriteWithIfNotExists`.
+func WriteWithIfNotExists(ifNotExists bool) WithWriteFn {
+	return func(o *writeOptions) {
+		o.ifNotExists = ifNotExists
+	}
+}
+
+// WriteWithConcurrent sets the concurrent option.
+//
+// Sets concurrent write operations for this writer.
+//
+// # Behavior
+//
+//   - By default, OpenDAL writes files sequentially
+//   - When concurrent is set:
+//   - Multiple write operations can execute in parallel
+//   - Write operations return immediately without waiting if tasks space are available
+//   - Close operation ensures all writes complete in order
+//   - Memory usage increases with concurrency level
+//   - If not supported, falls back to sequential writes
+//
+// `Operator.Write` without `WriteWithChunk` passes the whole buffer to the service
+// writer as one write. A service that splits the buffer internally, such as
+// `fs` with `direct_io` on Linux, can write the parts concurrently.
+//
+// This feature significantly improves performance when:
+//   - Writing large files
+//   - Network latency is high
+//   - Storage service supports concurrent uploads like multipart uploads
+//
+// # Performance Impact
+//
+// Setting appropriate concurrency can:
+//   - Increase write throughput
+//   - Reduce total write time
+//   - Better utilize available bandwidth
+//   - Trade memory for performance
+//
+// A value of 0 leaves it unset.
+func WriteWithConcurrent(concurrent uint) WithWriteFn {
+	return func(o *writeOptions) {
+		o.concurrent = concurrent
+	}
+}
+
+// WriteWithChunk sets the chunk option.
+//
+// Sets chunk size for buffered writes.
+//
+// # Capability
+//
+// Check `Capability.WriteMultiMinSize` and `Capability.WriteMultiMaxSize` for size limits.
+//
+// # Behavior
+//
+//   - By default, OpenDAL buffers data until it reaches the service's
+//     `Capability.WriteMultiMinSize` and then writes everything
+//     buffered at once; a service without that minimum receives each write
+//     as it arrives
+//   - `0` has the same behavior as leaving it unset
+//   - When chunk size is set:
+//   - Data will be buffered until reaching chunk size
+//   - Each chunk reaches the service writer as one write; a service may
+//     add requests, such as the ones that start and complete an S3
+//     multipart upload
+//   - Last chunk may be smaller than chunk size
+//   - Important considerations:
+//   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+//     size below `Capability.WriteMultiMinSize` to that minimum
+//     and lowers one above `Capability.WriteMultiMaxSize` to
+//     that maximum
+//   - Smaller chunks increase API calls and costs
+//   - Larger chunks increase memory usage, but improve performance and reduce costs
+//
+// # Performance Impact
+//
+// Setting appropriate chunk size can:
+//   - Reduce number of API calls
+//   - Improve overall throughput
+//   - Lower operation costs
+//   - Better utilize network bandwidth
+//
+// A value of 0 leaves it unset.
+func WriteWithChunk(chunk uint) WithWriteFn {
+	return func(o *writeOptions) {
+		o.chunk = chunk
+	}
+}
+
+// WriteWithUserMetadata sets the user_metadata option.
+//
+// Sets user metadata for this write request.
+//
+// # Capability
+//
+// Check `Capability.WriteWithUserMetadata` before using this feature.
+//
+// # Behavior
+//
+//   - If supported, the user metadata will be attached to the object during write
+//   - Accepts key-value pairs where both key and value are strings
+//   - Some services, such as `s3`, return keys in lowercase
+//   - Services may have limitations for user metadata, for example:
+//   - Key length is typically limited (e.g., 1024 bytes)
+//   - Value length is typically limited (e.g., 4096 bytes)
+//   - Total metadata size might be limited
+//   - Some characters might be forbidden in keys
+//   - If not supported, the metadata will be ignored
+//
+// User metadata provides a way to attach custom metadata to objects during write operations.
+// When the service exposes user metadata, `Metadata.UserMetadata` on the
+// result of a later `Operator.Stat` returns it.
+//
+// An empty map leaves it unset.
+func WriteWithUserMetadata(userMetadata map[string]string) WithWriteFn {
+	return func(o *writeOptions) {
+		o.userMetadata = userMetadata
+	}
+}
+
+type writeOptions struct {
+	append             bool
+	cacheControl       string
+	contentType        string
+	contentDisposition string
+	contentEncoding    string
+	ifMatch            string
+	ifNoneMatch        string
+	ifNotExists        bool
+	concurrent         uint
+	chunk              uint
+	userMetadata       map[string]string
+}
+
+func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
+	o := &writeOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// writeOptionsKeepAlive holds the Go memory that the C options point to.
+type writeOptionsKeepAlive struct {
+	strings      [][]byte
+	userMetadata []opendalWriteUserMetadataPair
+}
+
+// newOpendalWriteOptions builds the C options from o. On error it frees
+// them; otherwise the caller frees them. The C options borrow the returned
+// memory, so the caller keeps it alive until the C call that uses the options
+// returns.
+func newOpendalWriteOptions(ctx context.Context, o *writeOptions) (*opendalWriteOptions, writeOptionsKeepAlive, error) {
+	cOpts := ffiWriteOptionsNew.symbol(ctx)()
+	var keepAlive writeOptionsKeepAlive
+	ffiWriteOptionsSetAppend.symbol(ctx)(cOpts, o.append)
+	if o.cacheControl != "" {
+		data, err := ffiWriteOptionsSetCacheControl.symbol(ctx)(cOpts, o.cacheControl)
+		if err != nil {
+			ffiWriteOptionsFree.symbol(ctx)(cOpts)
+			return nil, writeOptionsKeepAlive{}, err
+		}
+		keepAlive.strings = append(keepAlive.strings, data)
+	}
+	if o.contentType != "" {
+		data, err := ffiWriteOptionsSetContentType.symbol(ctx)(cOpts, o.contentType)
+		if err != nil {
+			ffiWriteOptionsFree.symbol(ctx)(cOpts)
+			return nil, writeOptionsKeepAlive{}, err
+		}
+		keepAlive.strings = append(keepAlive.strings, data)
+	}
+	if o.contentDisposition != "" {
+		data, err := ffiWriteOptionsSetContentDisposition.symbol(ctx)(cOpts, o.contentDisposition)
+		if err != nil {
+			ffiWriteOptionsFree.symbol(ctx)(cOpts)
+			return nil, writeOptionsKeepAlive{}, err
+		}
+		keepAlive.strings = append(keepAlive.strings, data)
+	}
+	if o.contentEncoding != "" {
+		data, err := ffiWriteOptionsSetContentEncoding.symbol(ctx)(cOpts, o.contentEncoding)
+		if err != nil {
+			ffiWriteOptionsFree.symbol(ctx)(cOpts)
+			return nil, writeOptionsKeepAlive{}, err
+		}
+		keepAlive.strings = append(keepAlive.strings, data)
+	}
+	if o.ifMatch != "" {
+		data, err := ffiWriteOptionsSetIfMatch.symbol(ctx)(cOpts, o.ifMatch)
+		if err != nil {
+			ffiWriteOptionsFree.symbol(ctx)(cOpts)
+			return nil, writeOptionsKeepAlive{}, err
+		}
+		keepAlive.strings = append(keepAlive.strings, data)
+	}
+	if o.ifNoneMatch != "" {
+		data, err := ffiWriteOptionsSetIfNoneMatch.symbol(ctx)(cOpts, o.ifNoneMatch)
+		if err != nil {
+			ffiWriteOptionsFree.symbol(ctx)(cOpts)
+			return nil, writeOptionsKeepAlive{}, err
+		}
+		keepAlive.strings = append(keepAlive.strings, data)
+	}
+	ffiWriteOptionsSetIfNotExists.symbol(ctx)(cOpts, o.ifNotExists)
+	if o.concurrent != 0 {
+		ffiWriteOptionsSetConcurrent.symbol(ctx)(cOpts, o.concurrent)
+	}
+	if o.chunk != 0 {
+		ffiWriteOptionsSetChunk.symbol(ctx)(cOpts, o.chunk)
+	}
+	if len(o.userMetadata) > 0 {
+		keepAlive.userMetadata = make([]opendalWriteUserMetadataPair, 0, len(o.userMetadata))
+		for key, value := range o.userMetadata {
+			keyData, err := byteSliceFromString(key)
+			if err != nil {
+				ffiWriteOptionsFree.symbol(ctx)(cOpts)
+				return nil, writeOptionsKeepAlive{}, err
+			}
+			valueData, err := byteSliceFromString(value)
+			if err != nil {
+				ffiWriteOptionsFree.symbol(ctx)(cOpts)
+				return nil, writeOptionsKeepAlive{}, err
+			}
+			keepAlive.strings = append(keepAlive.strings, keyData, valueData)
+			keepAlive.userMetadata = append(keepAlive.userMetadata, opendalWriteUserMetadataPair{key: &keyData[0], value: &valueData[0]})
+		}
+		ffiWriteOptionsSetUserMetadata.symbol(ctx)(cOpts, keepAlive.userMetadata)
+	}
+	return cOpts, keepAlive, nil
+}
+
+var ffiWriteOptionsNew = newDirectFFI[func() *opendalWriteOptions]("opendal_write_options_new")
+
+var ffiWriteOptionsSetAppend = newDirectFFI[func(opts *opendalWriteOptions, append bool)]("opendal_write_options_set_append")
+
+// ffiWriteOptionsSetCacheControl returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiWriteOptionsSetCacheControl = newFFI(
+	"opendal_write_options_set_cache_control",
+	func(_ context.Context, cFunc func(opts *opendalWriteOptions, cacheControl *byte)) func(opts *opendalWriteOptions, cacheControl string) ([]byte, error) {
+		return func(opts *opendalWriteOptions, cacheControl string) ([]byte, error) {
+			data, err := byteSliceFromString(cacheControl)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiWriteOptionsSetContentType returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiWriteOptionsSetContentType = newFFI(
+	"opendal_write_options_set_content_type",
+	func(_ context.Context, cFunc func(opts *opendalWriteOptions, contentType *byte)) func(opts *opendalWriteOptions, contentType string) ([]byte, error) {
+		return func(opts *opendalWriteOptions, contentType string) ([]byte, error) {
+			data, err := byteSliceFromString(contentType)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiWriteOptionsSetContentDisposition returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiWriteOptionsSetContentDisposition = newFFI(
+	"opendal_write_options_set_content_disposition",
+	func(_ context.Context, cFunc func(opts *opendalWriteOptions, contentDisposition *byte)) func(opts *opendalWriteOptions, contentDisposition string) ([]byte, error) {
+		return func(opts *opendalWriteOptions, contentDisposition string) ([]byte, error) {
+			data, err := byteSliceFromString(contentDisposition)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiWriteOptionsSetContentEncoding returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiWriteOptionsSetContentEncoding = newFFI(
+	"opendal_write_options_set_content_encoding",
+	func(_ context.Context, cFunc func(opts *opendalWriteOptions, contentEncoding *byte)) func(opts *opendalWriteOptions, contentEncoding string) ([]byte, error) {
+		return func(opts *opendalWriteOptions, contentEncoding string) ([]byte, error) {
+			data, err := byteSliceFromString(contentEncoding)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiWriteOptionsSetIfMatch returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiWriteOptionsSetIfMatch = newFFI(
+	"opendal_write_options_set_if_match",
+	func(_ context.Context, cFunc func(opts *opendalWriteOptions, ifMatch *byte)) func(opts *opendalWriteOptions, ifMatch string) ([]byte, error) {
+		return func(opts *opendalWriteOptions, ifMatch string) ([]byte, error) {
+			data, err := byteSliceFromString(ifMatch)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiWriteOptionsSetIfNoneMatch returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiWriteOptionsSetIfNoneMatch = newFFI(
+	"opendal_write_options_set_if_none_match",
+	func(_ context.Context, cFunc func(opts *opendalWriteOptions, ifNoneMatch *byte)) func(opts *opendalWriteOptions, ifNoneMatch string) ([]byte, error) {
+		return func(opts *opendalWriteOptions, ifNoneMatch string) ([]byte, error) {
+			data, err := byteSliceFromString(ifNoneMatch)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+var ffiWriteOptionsSetIfNotExists = newDirectFFI[func(opts *opendalWriteOptions, ifNotExists bool)]("opendal_write_options_set_if_not_exists")
+
+var ffiWriteOptionsSetConcurrent = newDirectFFI[func(opts *opendalWriteOptions, concurrent uint)]("opendal_write_options_set_concurrent")
+
+var ffiWriteOptionsSetChunk = newDirectFFI[func(opts *opendalWriteOptions, chunk uint)]("opendal_write_options_set_chunk")
+
+// ffiWriteOptionsSetUserMetadata passes C a pointer to the first pair, which C keeps.
+var ffiWriteOptionsSetUserMetadata = newFFI(
+	"opendal_write_options_set_user_metadata",
+	func(_ context.Context, cFunc func(opts *opendalWriteOptions, pairs *opendalWriteUserMetadataPair, length uint)) func(opts *opendalWriteOptions, userMetadata []opendalWriteUserMetadataPair) {
+		return func(opts *opendalWriteOptions, userMetadata []opendalWriteUserMetadataPair) {
+			var ptr *opendalWriteUserMetadataPair
+			if len(userMetadata) > 0 {
+				ptr = &userMetadata[0]
+			}
+			cFunc(opts, ptr, uint(len(userMetadata)))
+			runtime.KeepAlive(userMetadata)
+		}
+	},
+)
+
+var ffiWriteOptionsFree = newDirectFFI[func(opts *opendalWriteOptions)]("opendal_write_options_free")

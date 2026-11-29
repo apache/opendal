@@ -103,6 +103,23 @@ var (
 	_ func(prefetch uint) WithReaderFn      = ReaderWithPrefetch
 )
 
+// The write options released before options.go was generated from core.
+// The generator must keep each of them with this exact signature.
+var (
+	_ func(*writeOptions)                              = WithWriteFn(nil)
+	_ func(append bool) WithWriteFn                    = WriteWithAppend
+	_ func(cacheControl string) WithWriteFn            = WriteWithCacheControl
+	_ func(contentType string) WithWriteFn             = WriteWithContentType
+	_ func(contentDisposition string) WithWriteFn      = WriteWithContentDisposition
+	_ func(contentEncoding string) WithWriteFn         = WriteWithContentEncoding
+	_ func(userMetadata map[string]string) WithWriteFn = WriteWithUserMetadata
+	_ func(ifMatch string) WithWriteFn                 = WriteWithIfMatch
+	_ func(ifNoneMatch string) WithWriteFn             = WriteWithIfNoneMatch
+	_ func(ifNotExists bool) WithWriteFn               = WriteWithIfNotExists
+	_ func(concurrent uint) WithWriteFn                = WriteWithConcurrent
+	_ func(chunk uint) WithWriteFn                     = WriteWithChunk
+)
+
 // exportedFuncs returns the sorted package-level functions whose names start
 // with prefix.
 func exportedFuncs(t *testing.T, prefix string) []string {
@@ -190,6 +207,20 @@ func TestReaderOptionsExportedSet(t *testing.T) {
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported reader options = %v, want %v", options, want)
+	}
+}
+
+// TestWriteOptionsExportedSet fails when the generator adds or drops a write
+// option, such as exposing `content_language` as WriteWithContentLanguage.
+func TestWriteOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "WriteWith")
+	want := []string{
+		"WriteWithAppend", "WriteWithCacheControl", "WriteWithChunk", "WriteWithConcurrent",
+		"WriteWithContentDisposition", "WriteWithContentEncoding", "WriteWithContentType",
+		"WriteWithIfMatch", "WriteWithIfNoneMatch", "WriteWithIfNotExists", "WriteWithUserMetadata",
+	}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported write options = %v, want %v", options, want)
 	}
 }
 
@@ -1088,6 +1119,277 @@ func TestReaderOptionsRejectInvalidStrings(t *testing.T) {
 				}
 				if freed != 1 {
 					t.Fatalf("reader options freed %d times, want 1", freed)
+				}
+			})
+		}
+	}
+}
+
+// TestWriteOptionsOnMemory writes to a memory operator with each write option
+// through the live C library.
+func TestWriteOptionsOnMemory(t *testing.T) {
+	ctx := context.Background()
+	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/write-options"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	if _, err := op.Write(ctx, "file", []byte("0123456789")); err != nil {
+		t.Fatal(err)
+	}
+	code := func(err error) ErrorCode {
+		var opendalErr *Error
+		if !errors.As(err, &opendalErr) {
+			t.Fatalf("error %v is not an *Error", err)
+		}
+		return opendalErr.Code()
+	}
+	// The errors of Operator.Writer, of its two writes, and of Close.
+	writer := func(path string, opts ...WithWriteFn) [4]error {
+		w, err := op.Writer(ctx, path, opts...)
+		if err != nil {
+			return [4]error{err}
+		}
+		_, first := w.Write([]byte("01234"))
+		_, second := w.Write([]byte("56789"))
+		_, closeErr := w.Close(ctx)
+		return [4]error{nil, first, second, closeErr}
+	}
+
+	// Memory supports these, and an empty string, a zero count, or an empty
+	// map leaves an option unset.
+	for _, tc := range []struct {
+		name string
+		opts []WithWriteFn
+		meta map[string]string
+	}{
+		{"chunk_concurrent", []WithWriteFn{WriteWithChunk(3), WriteWithConcurrent(2)}, nil},
+		{"strings", []WithWriteFn{
+			WriteWithCacheControl("max-age=60"), WriteWithContentType("text/plain"),
+			WriteWithContentDisposition("attachment"), WriteWithContentEncoding("identity"),
+		}, nil},
+		{"user_metadata", []WithWriteFn{WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"})}, map[string]string{"a": "1", "b": "2"}},
+		{"zero_values", []WithWriteFn{
+			WriteWithAppend(false), WriteWithCacheControl(""), WriteWithContentType(""),
+			WriteWithContentDisposition(""), WriteWithContentEncoding(""), WriteWithIfMatch(""),
+			WriteWithIfNoneMatch(""), WriteWithIfNotExists(false), WriteWithConcurrent(0),
+			WriteWithChunk(0), WriteWithUserMetadata(map[string]string{}),
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if errs := writer(tc.name, tc.opts...); errs != [4]error{} {
+				t.Fatalf("Writer(%s) errors %v, want none", tc.name, errs)
+			}
+			data, err := op.Read(ctx, tc.name)
+			if err != nil || string(data) != "0123456789" {
+				t.Fatalf("Read(%s) = %q, %v", tc.name, data, err)
+			}
+			meta, err := op.Stat(ctx, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := meta.UserMetadata(); !reflect.DeepEqual(got, tc.meta) {
+				t.Fatalf("Stat(%s).UserMetadata() = %v, want %v", tc.name, got, tc.meta)
+			}
+		})
+	}
+
+	// Memory advertises none of append, if_match, and if_none_match, so each
+	// fails the write and Operator.Writer before storage is accessed, even
+	// for a missing path.
+	for _, tc := range []struct {
+		name string
+		opt  WithWriteFn
+	}{
+		{"append", WriteWithAppend(true)},
+		{"if_match", WriteWithIfMatch(`"x"`)},
+		{"if_none_match", WriteWithIfNoneMatch(`"x"`)},
+	} {
+		for _, path := range []string{"file", "missing"} {
+			t.Run(tc.name+"_"+path, func(t *testing.T) {
+				if _, err := op.Write(ctx, path, []byte("x"), tc.opt); err == nil || code(err) != CodeUnsupported {
+					t.Fatalf("Write(%s) = %v, want CodeUnsupported", path, err)
+				}
+				if errs := writer(path, tc.opt); errs[0] == nil || code(errs[0]) != CodeUnsupported {
+					t.Fatalf("Writer(%s) errors %v, want CodeUnsupported from Operator.Writer", path, errs)
+				}
+			})
+		}
+	}
+
+	// Operator.Writer does not access storage, so on memory an existing file
+	// fails WriteWithIfNotExists when the Writer closes.
+	if _, err := op.Write(ctx, "file", []byte("x"), WriteWithIfNotExists(true)); err == nil || code(err) != CodeConditionNotMatch {
+		t.Fatalf("Write(file) with WriteWithIfNotExists = %v, want CodeConditionNotMatch", err)
+	}
+	if errs := writer("file", WriteWithIfNotExists(true)); errs[0] != nil || errs[1] != nil || errs[2] != nil || errs[3] == nil || code(errs[3]) != CodeConditionNotMatch {
+		t.Fatalf("Writer(file) with WriteWithIfNotExists errors %v, want CodeConditionNotMatch from Close", errs)
+	}
+	if errs := writer("new", WriteWithIfNotExists(true)); errs != [4]error{} {
+		t.Fatalf("Writer(new) with WriteWithIfNotExists errors %v, want none", errs)
+	}
+}
+
+// TestWriteOptionsReachC covers what memory cannot show: each set option
+// reaches its C setter with its value, append and if_not_exists always reach
+// C, empty strings, zero counts, and an empty map reach no setter, and the
+// strings and pairs that C borrows are returned to keep alive.
+func TestWriteOptionsReachC(t *testing.T) {
+	got := map[string]any{}
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, ffiWriteOptionsNew.sym, func() *opendalWriteOptions { return &opendalWriteOptions{} })
+	for name, ffi := range map[string]*FFI[func(*opendalWriteOptions, string) ([]byte, error), func(*opendalWriteOptions, *byte)]{
+		"cache_control":       ffiWriteOptionsSetCacheControl,
+		"content_type":        ffiWriteOptionsSetContentType,
+		"content_disposition": ffiWriteOptionsSetContentDisposition,
+		"content_encoding":    ffiWriteOptionsSetContentEncoding,
+		"if_match":            ffiWriteOptionsSetIfMatch,
+		"if_none_match":       ffiWriteOptionsSetIfNoneMatch,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalWriteOptions, value string) ([]byte, error) {
+			got[name] = value
+			return append([]byte(value), 0), nil
+		})
+	}
+	for name, ffi := range map[string]*FFI[func(*opendalWriteOptions, bool), func(*opendalWriteOptions, bool)]{
+		"append":        ffiWriteOptionsSetAppend,
+		"if_not_exists": ffiWriteOptionsSetIfNotExists,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalWriteOptions, value bool) {
+			got[name] = value
+		})
+	}
+	for name, ffi := range map[string]*FFI[func(*opendalWriteOptions, uint), func(*opendalWriteOptions, uint)]{
+		"concurrent": ffiWriteOptionsSetConcurrent,
+		"chunk":      ffiWriteOptionsSetChunk,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalWriteOptions, value uint) {
+			got[name] = value
+		})
+	}
+	ctx = context.WithValue(ctx, ffiWriteOptionsSetUserMetadata.sym, func(_ *opendalWriteOptions, pairs []opendalWriteUserMetadataPair) {
+		metadata := map[string]string{}
+		for _, pair := range pairs {
+			metadata[BytePtrToString(pair.key)] = BytePtrToString(pair.value)
+		}
+		got["user_metadata"] = metadata
+	})
+
+	_, keepAlive, err := newOpendalWriteOptions(ctx, parseWriteOptions(
+		WriteWithAppend(true),
+		WriteWithCacheControl("max-age=60"),
+		WriteWithContentType("text/plain"),
+		WriteWithContentDisposition("attachment"),
+		WriteWithContentEncoding("gzip"),
+		WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"}),
+		WriteWithIfMatch(`"m"`),
+		WriteWithIfNoneMatch(`"n"`),
+		WriteWithIfNotExists(true),
+		WriteWithConcurrent(4),
+		WriteWithChunk(1024),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"append":              true,
+		"cache_control":       "max-age=60",
+		"content_type":        "text/plain",
+		"content_disposition": "attachment",
+		"content_encoding":    "gzip",
+		"user_metadata":       map[string]string{"a": "1", "b": "2"},
+		"if_match":            `"m"`,
+		"if_none_match":       `"n"`,
+		"if_not_exists":       true,
+		"concurrent":          uint(4),
+		"chunk":               uint(1024),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("C setters got %v, want %v", got, want)
+	}
+	if len(keepAlive.strings) != 10 || len(keepAlive.userMetadata) != 2 {
+		t.Fatalf("kept %d strings and %d pairs alive, want 10 and 2", len(keepAlive.strings), len(keepAlive.userMetadata))
+	}
+
+	clear(got)
+	_, keepAlive, err = newOpendalWriteOptions(ctx, parseWriteOptions(
+		WriteWithCacheControl(""),
+		WriteWithContentType(""),
+		WriteWithContentDisposition(""),
+		WriteWithContentEncoding(""),
+		WriteWithUserMetadata(map[string]string{}),
+		WriteWithIfMatch(""),
+		WriteWithIfNoneMatch(""),
+		WriteWithConcurrent(0),
+		WriteWithChunk(0),
+	))
+	want = map[string]any{"append": false, "if_not_exists": false}
+	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive.strings) != 0 || keepAlive.userMetadata != nil {
+		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+	}
+}
+
+// TestWriteOptionsRejectInvalidStrings covers the error path of each write
+// string option and of a user metadata key or value: a string that C cannot
+// take fails Operator.Write before any later C setter or the C write runs,
+// and frees the C options once.
+func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
+	options := map[string]func(string) WithWriteFn{
+		"cache_control":       WriteWithCacheControl,
+		"content_type":        WriteWithContentType,
+		"content_disposition": WriteWithContentDisposition,
+		"content_encoding":    WriteWithContentEncoding,
+		"if_match":            WriteWithIfMatch,
+		"if_none_match":       WriteWithIfNoneMatch,
+		"user_metadata_key": func(key string) WithWriteFn {
+			return WriteWithUserMetadata(map[string]string{key: "v"})
+		},
+		"user_metadata_value": func(value string) WithWriteFn {
+			return WriteWithUserMetadata(map[string]string{"k": value})
+		},
+	}
+	for name, opt := range options {
+		for _, value := range []string{"a\x00b", "\xff"} {
+			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
+				cOpts := &opendalWriteOptions{}
+				freed, setterCalled, writeCalled := 0, false, false
+				ctx := context.Background()
+				ctx = context.WithValue(ctx, ffiWriteOptionsNew.sym, func() *opendalWriteOptions { return cOpts })
+				ctx = context.WithValue(ctx, ffiWriteOptionsFree.sym, func(opts *opendalWriteOptions) {
+					if opts != cOpts {
+						t.Fatalf("freed write options = %p, want %p", opts, cOpts)
+					}
+					freed++
+				})
+				ctx = context.WithValue(ctx, ffiWriteOptionsSetAppend.sym, func(*opendalWriteOptions, bool) {})
+				ctx = context.WithValue(ctx, ffiWriteOptionsSetIfNotExists.sym, func(*opendalWriteOptions, bool) {})
+				for _, ffi := range []*FFI[func(*opendalWriteOptions, string) ([]byte, error), func(*opendalWriteOptions, *byte)]{
+					ffiWriteOptionsSetCacheControl, ffiWriteOptionsSetContentType,
+					ffiWriteOptionsSetContentDisposition, ffiWriteOptionsSetContentEncoding,
+					ffiWriteOptionsSetIfMatch, ffiWriteOptionsSetIfNoneMatch,
+				} {
+					ctx = context.WithValue(ctx, ffi.sym, ffi.withFunc(ctx, func(*opendalWriteOptions, *byte) {
+						setterCalled = true
+					}))
+				}
+				ctx = context.WithValue(ctx, ffiWriteOptionsSetUserMetadata.sym, func(*opendalWriteOptions, []opendalWriteUserMetadataPair) {
+					setterCalled = true
+				})
+				ctx = context.WithValue(ctx, ffiOperatorWriteWithMetadata.sym, func(*opendalOperator, string, []byte, *opendalWriteOptions, *opendalCancelToken) (*opendalMetadata, error) {
+					writeCalled = true
+					return nil, nil
+				})
+
+				op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+				meta, err := op.Write(context.Background(), "file", []byte("x"), opt(value))
+				if err == nil || meta != nil {
+					t.Fatalf("Write with %s %q = (%v, %v), want nil and error", name, value, meta, err)
+				}
+				if setterCalled || writeCalled {
+					t.Fatalf("C setter called: %v, write called: %v; want neither", setterCalled, writeCalled)
+				}
+				if freed != 1 {
+					t.Fatalf("write options freed %d times, want 1", freed)
 				}
 			})
 		}

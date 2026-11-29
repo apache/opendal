@@ -148,13 +148,4 @@ struct RenameOptions {
   bool if_not_exists{false};
 };
 
-/**
- * @struct DeleteOptions
- * @brief Options for delete operations.
- */
-struct DeleteOptions {
-  std::optional<std::string> version;
-  bool recursive{false};
-};
-
 }  // namespace opendal

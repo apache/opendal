@@ -142,4 +142,54 @@ struct StatOptions {
   std::optional<std::string> override_content_disposition;
 };
 
+/**
+ * @struct DeleteOptions
+ * @brief Options for delete operations.
+ */
+/// C++ exposes only `version` and `recursive`. Neither is a condition, so the
+/// conditions below cannot be set from C++ yet. Setting `version` fails with
+/// `Unsupported` when the operator's `opendal::Capability::delete_with_version`
+/// is false, even if the path is missing.
+///
+/// Each condition checks the file currently stored at the delete path, and
+/// every condition must hold for the delete to proceed:
+///
+/// - A false condition fails the delete with `ConditionNotMatch`.
+/// - A condition the service does not advertise through its capability fails
+/// the delete with `Unsupported`; OpenDAL never silently drops a condition. A
+/// service that cannot preserve a combination of conditions also returns
+/// `Unsupported`.
+/// - A service-side conflict unrelated to these conditions surfaces as
+/// `Conflict`.
+///
+/// With valid, supported options, deleting a missing file remains a successful
+/// no-op once every condition holds.
+///
+/// See the conditional operation specification for the complete cross-operation
+/// contract.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct DeleteOptions {
+  /// Delete the given version of the file instead of the current one.
+  ///
+  /// This selects which stored version the delete removes; it is not a
+  /// condition on the file.
+  ///
+  /// Check `opendal::Capability::delete_with_version` before using this option.
+  std::optional<std::string> version;
+  /// Whether to delete the target recursively.
+  ///
+  /// The default, `false`, deletes a single object. With `true`, a trailing
+  /// slash (for example, `"a/"`) scopes deletion to a directory and its
+  /// descendants across services. Prefix matching for paths without a trailing
+  /// slash is service-specific. On prefix-based services such as `memory`,
+  /// `"a"` also matches entries under `"ab/"`.
+  ///
+  /// With `true`, the operation returns `Unsupported` when the service does not
+  /// advertise `opendal::Capability::delete_with_recursive`.
+  bool recursive{false};
+};
+
 }  // namespace opendal

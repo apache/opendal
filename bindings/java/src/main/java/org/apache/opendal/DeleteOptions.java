@@ -46,6 +46,8 @@ public class DeleteOptions {
      * Whether to delete the target recursively.
      *
      * <p>The default, {@code false}, deletes a single object. With {@code true}, a trailing slash (for example, {@code "a/"}) scopes deletion to a directory and its descendants across services. Prefix matching for paths without a trailing slash is service-specific. On prefix-based services such as {@code memory}, {@code "a"} also matches entries under {@code "ab/"}.
+     *
+     * @see Capability#deleteWithRecursive
      */
     public final boolean recursive;
 

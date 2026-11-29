@@ -1043,7 +1043,8 @@ impl Operator {
     ///
     /// Notes
     /// -----
-    /// This operation will not return an error if the path does not exist.
+    /// Deleting a path that does not exist succeeds only when the supplied
+    /// options are valid and supported and all supplied conditions hold.
     ///
     /// Parameters
     /// ----------
@@ -1069,13 +1070,12 @@ impl Operator {
         check_runtime_process()?;
         let this = self.core.clone();
         if version.is_some() || recursive.is_some() || if_match.is_some() {
-            let opts = ocore::options::DeleteOptions {
+            let opts = DeleteOptions {
                 version,
-                recursive: recursive.unwrap_or(false),
+                recursive,
                 if_match,
-                ..Default::default()
             };
-            py.detach(move || this.delete_options(&path, opts))
+            py.detach(move || this.delete_options(&path, opts.into()))
                 .map_err(format_pyerr)
         } else {
             py.detach(move || this.delete(&path)).map_err(format_pyerr)
@@ -2019,17 +2019,13 @@ impl AsyncOperator {
     ///
     /// Notes
     /// -----
-    /// This operation will not return an error if the path does not exist.
+    /// Deleting a path that does not exist succeeds only when the supplied
+    /// options are valid and supported and all supplied conditions hold.
     ///
     /// Parameters
     /// ----------
     /// path : str
     ///     The path to the file.
-    ///
-    /// Returns
-    /// -------
-    /// coroutine
-    ///     An awaitable that completes when the file is deleted.
     /// version : str, optional
     ///     The version of the file to delete. Only supported on version-aware backends.
     /// recursive : bool, optional
@@ -2037,6 +2033,11 @@ impl AsyncOperator {
     ///     Only supported on backends that support recursive delete.
     /// if_match : str, optional
     ///     If set, only delete when the existing object's ETag matches.
+    ///
+    /// Returns
+    /// -------
+    /// coroutine
+    ///     An awaitable that completes when the file is deleted.
     #[pyo3(signature = (path, *, version=None, recursive=None, if_match=None) -> "collections.abc.Awaitable[None]")]
     pub fn delete<'p>(
         &'p self,
@@ -2050,13 +2051,14 @@ impl AsyncOperator {
         let path = path.to_string_lossy().to_string();
         future_into_py(py, async move {
             if version.is_some() || recursive.is_some() || if_match.is_some() {
-                let opts = ocore::options::DeleteOptions {
+                let opts = DeleteOptions {
                     version,
-                    recursive: recursive.unwrap_or(false),
+                    recursive,
                     if_match,
-                    ..Default::default()
                 };
-                this.delete_options(&path, opts).await.map_err(format_pyerr)
+                this.delete_options(&path, opts.into())
+                    .await
+                    .map_err(format_pyerr)
             } else {
                 this.delete(&path).await.map_err(format_pyerr)
             }

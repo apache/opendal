@@ -301,8 +301,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         rewrites: &[
             Rewrite {
                 core: "Creating the reader checks the options and capabilities\n\
-                       without accessing storage, so a missing file or a failed condition\n\
-                       surfaces when reading from it.",
+                       without accessing storage.",
                 c: "Without a positive `chunk`, or with `content_length_hint` set,\n\
                     `opendal_operator_reader_with()` checks the options and capabilities without\n\
                     accessing storage, so a missing file or a failed condition surfaces when a\n\
@@ -1560,7 +1559,7 @@ mod tests {
             ],
             ("ReaderOptions", Lang::C) => &[
                 (
-                    "Creating the reader checks the options and capabilities\nwithout accessing storage, so a missing file or a failed condition\nsurfaces when reading from it.",
+                    "Creating the reader checks the options and capabilities\nwithout accessing storage.",
                     "Without a positive `chunk`, or with `content_length_hint` set, `opendal_operator_reader_with()` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when a read from the returned reader reaches storage. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's length, from `content_length_hint`, the stat for `chunk`, an earlier successful `OPENDAL_SEEK_END` seek, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
                 ),
                 (
@@ -1578,7 +1577,7 @@ mod tests {
             ],
             ("ReaderOptions", Lang::Go) => &[
                 (
-                    "Creating the reader checks the options and capabilities\nwithout accessing storage, so a missing file or a failed condition\nsurfaces when reading from it.",
+                    "Creating the reader checks the options and capabilities\nwithout accessing storage.",
                     "Without a positive `chunk`, or with `content_length_hint` set, `Operator.Reader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when a read from the returned `Reader` reaches storage. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the file unless the `Reader` knows the file's length, from `content_length_hint`, the stat for `chunk`, an earlier successful `io.SeekEnd` seek, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
                 ),
                 (

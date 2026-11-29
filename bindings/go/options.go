@@ -2117,9 +2117,13 @@ func CopyWithSourceVersion(sourceVersion string) WithCopyFn {
 // OpenDAL may trust this value without reading source metadata. It can use
 // the value to plan copied ranges. An incorrect value can therefore cause
 // incomplete copy planning or failed requests. For example, on `s3` with `CopyWithChunk`
-// set, a value below the source length makes the copy succeed with only that many
-// bytes at the destination, and a value above it fails the copy. A service that
-// does not split copies, such as `fs`, ignores this value.
+// set, a value of at least the part size, which is `CopyWithChunk` clamped to
+// `Capability.CopyMultiMinSize` and `Capability.CopyMultiMaxSize`, makes
+// the copy plan multipart parts from this value. Then a value below the source
+// length makes the copy succeed with only that many bytes at the destination,
+// and a value above it fails the copy. A smaller value makes `s3` copy the whole
+// object in one request. A service that does not split copies, such as `fs`,
+// ignores this value.
 //
 // This option does not pin the source object or protect the copy from a
 // concurrent source change. Set it only when the caller can guarantee that

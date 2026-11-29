@@ -443,14 +443,22 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                        an authoritative copied size.",
                 c: "the value to plan copied ranges. An incorrect value can therefore cause\n\
                     incomplete copy planning or failed requests. For example, on `s3` with `chunk`\n\
-                    set, a value below the source length makes the copy succeed with only that many\n\
-                    bytes at the destination, and a value above it fails the copy. A service that\n\
-                    does not split copies, such as `fs`, ignores this value.",
+                    set, a value of at least the part size, which is `chunk` clamped to\n\
+                    `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size`, makes\n\
+                    the copy plan multipart parts from this value. Then a value below the source\n\
+                    length makes the copy succeed with only that many bytes at the destination,\n\
+                    and a value above it fails the copy. A smaller value makes `s3` copy the whole\n\
+                    object in one request. A service that does not split copies, such as `fs`,\n\
+                    ignores this value.",
                 go: "the value to plan copied ranges. An incorrect value can therefore cause\n\
                      incomplete copy planning or failed requests. For example, on `s3` with `chunk`\n\
-                     set, a value below the source length makes the copy succeed with only that many\n\
-                     bytes at the destination, and a value above it fails the copy. A service that\n\
-                     does not split copies, such as `fs`, ignores this value.",
+                     set, a value of at least the part size, which is `chunk` clamped to\n\
+                     `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size`, makes\n\
+                     the copy plan multipart parts from this value. Then a value below the source\n\
+                     length makes the copy succeed with only that many bytes at the destination,\n\
+                     and a value above it fails the copy. A smaller value makes `s3` copy the whole\n\
+                     object in one request. A service that does not split copies, such as `fs`,\n\
+                     ignores this value.",
             },
             Rewrite {
                 core: "Sets concurrent copy operations for this copier.",
@@ -1003,9 +1011,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     c_doc.extend(wrap(&format!(
         "A caller that declares the struct itself must initialize every member, for \
          example with `{c_name} opts = {{0}};`, because a function that takes these \
-         options reads every member{inactive}. That function reads the options and the \
-         strings they point to only until it returns, also when it returns a lister, \
-         reader, writer, or copier, so the caller can free them after that."
+         options reads every member{inactive}."
     )));
     c_doc.extend([
         String::new(),
@@ -1889,7 +1895,7 @@ mod tests {
             ("CopyOptions", Lang::C) => &[
                 (
                     "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
-                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, a value below the source length makes the copy succeed with only that many bytes at the destination, and a value above it fails the copy. A service that does not split copies, such as `fs`, ignores this value.",
+                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, a value of at least the part size, which is `chunk` clamped to `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size`, makes the copy plan multipart parts from this value. Then a value below the source length makes the copy succeed with only that many bytes at the destination, and a value above it fails the copy. A smaller value makes `s3` copy the whole object in one request. A service that does not split copies, such as `fs`, ignores this value.",
                 ),
                 (
                     "Sets concurrent copy operations for this copier.",
@@ -1899,7 +1905,7 @@ mod tests {
             ("CopyOptions", Lang::Go) => &[
                 (
                     "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
-                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, a value below the source length makes the copy succeed with only that many bytes at the destination, and a value above it fails the copy. A service that does not split copies, such as `fs`, ignores this value.",
+                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, a value of at least the part size, which is `chunk` clamped to `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size`, makes the copy plan multipart parts from this value. Then a value below the source length makes the copy succeed with only that many bytes at the destination, and a value above it fails the copy. A smaller value makes `s3` copy the whole object in one request. A service that does not split copies, such as `fs`, ignores this value.",
                 ),
                 (
                     "Sets concurrent copy operations for this copier.",
@@ -3007,8 +3013,8 @@ mod tests {
     }
 
     /// The conversion reads every member, so each struct doc tells a caller
-    /// that declares the struct to initialize all of them, and that the
-    /// options are read only during the call that takes them.
+    /// that declares the struct to initialize all of them. Ownership and
+    /// lifetime differ per member, so only member and setter docs state them.
     #[test]
     fn test_c_struct_docs_state_initialization() {
         let (c, _) = render(&core_options());
@@ -3018,9 +3024,7 @@ mod tests {
             format!(
                 "A caller that declares the struct itself must initialize every member, for \
                  example with `{name} opts = {{0}};`, because a function that takes these options \
-                 reads every member{inactive}. That function reads the options and the strings \
-                 they point to only until it returns, also when it returns a lister, reader, \
-                 writer, or copier, so the caller can free them after that."
+                 reads every member{inactive}."
             )
         };
         for (name, inactive) in [

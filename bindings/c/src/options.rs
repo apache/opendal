@@ -41,9 +41,7 @@ use crate::types::optional_timestamp;
 ///
 /// A caller that declares the struct itself must initialize every member, for
 /// example with `opendal_list_options opts = {0};`, because a function that takes
-/// these options reads every member. That function reads the options and the
-/// strings they point to only until it returns, also when it returns a lister,
-/// reader, writer, or copier, so the caller can free them after that.
+/// these options reads every member.
 ///
 /// @see opendal_operator_list_with
 /// @see opendal_list_options_new
@@ -258,10 +256,7 @@ impl opendal_list_options {
 ///
 /// A caller that declares the struct itself must initialize every member, for
 /// example with `opendal_stat_options opts = {0};`, because a function that takes
-/// these options reads every member, also one whose `has_*` member is false. That
-/// function reads the options and the strings they point to only until it returns,
-/// also when it returns a lister, reader, writer, or copier, so the caller can free
-/// them after that.
+/// these options reads every member, also one whose `has_*` member is false.
 ///
 /// @see opendal_operator_stat_with
 /// @see opendal_stat_options_new
@@ -722,9 +717,7 @@ impl opendal_stat_options {
 ///
 /// A caller that declares the struct itself must initialize every member, for
 /// example with `opendal_delete_options opts = {0};`, because a function that takes
-/// these options reads every member. That function reads the options and the
-/// strings they point to only until it returns, also when it returns a lister,
-/// reader, writer, or copier, so the caller can free them after that.
+/// these options reads every member.
 ///
 /// @see opendal_operator_delete_with
 /// @see opendal_delete_options_new
@@ -895,10 +888,7 @@ impl opendal_delete_options {
 ///
 /// A caller that declares the struct itself must initialize every member, for
 /// example with `opendal_read_options opts = {0};`, because a function that takes
-/// these options reads every member, also one whose `has_*` member is false. That
-/// function reads the options and the strings they point to only until it returns,
-/// also when it returns a lister, reader, writer, or copier, so the caller can free
-/// them after that.
+/// these options reads every member, also one whose `has_*` member is false.
 ///
 /// @see opendal_operator_read_with
 /// @see opendal_read_options_new
@@ -1600,10 +1590,7 @@ impl opendal_read_options {
 ///
 /// A caller that declares the struct itself must initialize every member, for
 /// example with `opendal_reader_options opts = {0};`, because a function that takes
-/// these options reads every member, also one whose `has_*` member is false. That
-/// function reads the options and the strings they point to only until it returns,
-/// also when it returns a lister, reader, writer, or copier, so the caller can free
-/// them after that.
+/// these options reads every member, also one whose `has_*` member is false.
 ///
 /// @see opendal_operator_reader_with
 /// @see opendal_reader_options_new
@@ -2147,10 +2134,7 @@ impl opendal_reader_options {
 ///
 /// A caller that declares the struct itself must initialize every member, for
 /// example with `opendal_write_options opts = {0};`, because a function that takes
-/// these options reads every member, also one whose `has_*` member is false. That
-/// function reads the options and the strings they point to only until it returns,
-/// also when it returns a lister, reader, writer, or copier, so the caller can free
-/// them after that.
+/// these options reads every member, also one whose `has_*` member is false.
 ///
 /// @see opendal_operator_write_with
 /// @see opendal_write_options_new
@@ -2982,10 +2966,7 @@ impl opendal_write_options {
 ///
 /// A caller that declares the struct itself must initialize every member, for
 /// example with `opendal_copy_options opts = {0};`, because a function that takes
-/// these options reads every member, also one whose `has_*` member is false. That
-/// function reads the options and the strings they point to only until it returns,
-/// also when it returns a lister, reader, writer, or copier, so the caller can free
-/// them after that.
+/// these options reads every member, also one whose `has_*` member is false.
 ///
 /// @see opendal_operator_copy_with
 /// @see opendal_copy_options_new
@@ -3046,9 +3027,13 @@ pub struct opendal_copy_options {
     /// OpenDAL may trust this value without reading source metadata. It can use
     /// the value to plan copied ranges. An incorrect value can therefore cause
     /// incomplete copy planning or failed requests. For example, on `s3` with `chunk`
-    /// set, a value below the source length makes the copy succeed with only that many
-    /// bytes at the destination, and a value above it fails the copy. A service that
-    /// does not split copies, such as `fs`, ignores this value.
+    /// set, a value of at least the part size, which is `chunk` clamped to
+    /// `opendal_capability.copy_multi_min_size` and `opendal_capability.copy_multi_max_size`, makes
+    /// the copy plan multipart parts from this value. Then a value below the source
+    /// length makes the copy succeed with only that many bytes at the destination,
+    /// and a value above it fails the copy. A smaller value makes `s3` copy the whole
+    /// object in one request. A service that does not split copies, such as `fs`,
+    /// ignores this value.
     ///
     /// This option does not pin the source object or protect the copy from a
     /// concurrent source change. Set it only when the caller can guarantee that
@@ -3184,9 +3169,13 @@ impl opendal_copy_options {
     /// OpenDAL may trust this value without reading source metadata. It can use
     /// the value to plan copied ranges. An incorrect value can therefore cause
     /// incomplete copy planning or failed requests. For example, on `s3` with `chunk`
-    /// set, a value below the source length makes the copy succeed with only that many
-    /// bytes at the destination, and a value above it fails the copy. A service that
-    /// does not split copies, such as `fs`, ignores this value.
+    /// set, a value of at least the part size, which is `chunk` clamped to
+    /// `opendal_capability.copy_multi_min_size` and `opendal_capability.copy_multi_max_size`, makes
+    /// the copy plan multipart parts from this value. Then a value below the source
+    /// length makes the copy succeed with only that many bytes at the destination,
+    /// and a value above it fails the copy. A smaller value makes `s3` copy the whole
+    /// object in one request. A service that does not split copies, such as `fs`,
+    /// ignores this value.
     ///
     /// This option does not pin the source object or protect the copy from a
     /// concurrent source change. Set it only when the caller can guarantee that

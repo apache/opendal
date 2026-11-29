@@ -33,5 +33,6 @@ ffi::options::FfiDeleteOptions ToFfiOptions(const DeleteOptions &options);
 ffi::options::FfiReadOptions ToFfiOptions(const ReadOptions &options);
 ffi::options::FfiReaderOptions ToFfiOptions(const ReaderOptions &options);
 ffi::options::FfiWriteOptions ToFfiOptions(const WriteOptions &options);
+ffi::options::FfiCopyOptions ToFfiOptions(const CopyOptions &options);
 
 }  // namespace opendal::utils

@@ -565,8 +565,8 @@ struct OptionsSpec {
     cpp_rewrites: &'static [(&'static str, &'static str)],
 }
 
-/// Options structs generated into `include/options.hpp`. `CopyOptions` and
-/// `RenameOptions` are still hand-written in `include/data_structure.hpp`.
+/// Options structs generated into `include/options.hpp`. `RenameOptions` is
+/// still hand-written in `include/data_structure.hpp`.
 const OPTIONS: &[OptionsSpec] = {
     use OptionKind::*;
 
@@ -819,6 +819,34 @@ const OPTIONS: &[OptionsSpec] = {
                      without `chunk` pass the whole buffer to the service writer as one write.",
                     "`opendal::Operator::Write` without `chunk` passes the whole buffer to the \
                      service writer as one write.",
+                ),
+            ],
+        },
+        OptionsSpec {
+            name: "CopyOptions",
+            brief: "Options for copy operations.",
+            fields: &[
+                ("if_not_exists", Bool),
+                ("if_match", OptionString),
+                ("source_version", OptionString),
+                ("source_content_length_hint", OptionU64),
+                ("concurrent", Usize),
+                ("chunk", OptionUsize),
+            ],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            // C++ has no copier, and `Operator::Copy` returns no metadata.
+            cpp_rewrites: &[
+                (
+                    "It can use the value to plan copied ranges and to construct the returned \
+                     metadata. An incorrect value can therefore cause incomplete copy planning, \
+                     failed requests, or incorrect result metadata.",
+                    "It can use the value to plan copied ranges. An incorrect value can \
+                     therefore cause incomplete copy planning or failed requests.",
+                ),
+                (
+                    "Sets concurrent copy operations for this copier.",
+                    "Sets concurrent copy operations for `opendal::Operator::Copy`.",
                 ),
             ],
         },
@@ -1188,10 +1216,14 @@ fn strip_crate_reference_links(line: &str) -> String {
 ///   name that begins the `what()` of the exception that C++ callers catch.
 ///
 /// Option members keep their core names in C++, so a span such as
-/// `start_after` stays as written.
+/// `start_after` stays as written, and `Self::source_version` reads
+/// `source_version`.
 fn cpp_code_span(code: &str, names: &CppNames) -> Option<String> {
     if let Some(kind) = error_kind_name(code, names) {
         return Some(kind.to_string());
+    }
+    if let Some(member) = code.strip_prefix("Self::") {
+        return Some(member.to_string());
     }
     let name = code
         .strip_prefix("crate::")
@@ -1538,7 +1570,7 @@ mod tests {
     }
 
     /// `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadRange`,
-    /// `ReadOptions`, `ReaderOptions`, and `WriteOptions` as
+    /// `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions` as
     /// `bindings/cpp/include/data_structure.hpp` declared them on `main`
     /// before they were generated, copied verbatim.
     /// Callers depend on each member's name, type, default member initializer,
@@ -1666,6 +1698,19 @@ struct WriteOptions {
   std::optional<std::size_t> chunk;
 };"#;
 
+    const MAIN_COPY_OPTIONS: &str = r#"/**
+ * @struct CopyOptions
+ * @brief Options for copy operations.
+ */
+struct CopyOptions {
+  bool if_not_exists{false};
+  std::optional<std::string> if_match;
+  std::optional<std::string> source_version;
+  std::optional<std::uint64_t> source_content_length_hint;
+  std::size_t concurrent{0};
+  std::optional<std::size_t> chunk;
+};"#;
+
     fn core_names() -> CppNames {
         CppNames::parse(&workspace_dir()).expect("parse core names")
     }
@@ -1709,6 +1754,7 @@ struct WriteOptions {
             MAIN_READ_OPTIONS,
             MAIN_READER_OPTIONS,
             MAIN_WRITE_OPTIONS,
+            MAIN_COPY_OPTIONS,
         ] {
             assert!(
                 code.contains(&code_lines(main)),
@@ -1718,7 +1764,7 @@ struct WriteOptions {
             let head: String = main.lines().take(3).map(|l| format!("{l}\n")).collect();
             assert!(header.contains(&head), "header lacks:\n{head}");
         }
-        assert_eq!(header.matches("\nstruct ").count(), 7);
+        assert_eq!(header.matches("\nstruct ").count(), 8);
         // `ReadOptions` needs `ReadRange` declared before it.
         let position = |name: &str| header.find(&format!("\nstruct {name} {{\n")).unwrap();
         assert!(position("ReadRange") < position("ReadOptions"));
@@ -1769,6 +1815,7 @@ struct WriteOptions {
             .replace("`Capability::", "`opendal::Capability::")
             .replace("`crate::ErrorKind::", "`")
             .replace("`ErrorKind::", "`")
+            .replace("`Self::", "`")
             .replace(
                 "`Some(0)` has the same behavior as `None`",
                 "`0` has the same behavior as `std::nullopt`",
@@ -1952,6 +1999,16 @@ single byte range, so `gap` has no effect.",
             "[`crate::Operator::write_with`] and [`crate::Operator::write_options`] without `chunk` pass the whole buffer to the service writer as one write.",
             "`opendal::Operator::Write` without `chunk` passes the whole buffer to the service writer as one write.",
         ),
+        (
+            "CopyOptions",
+            "It can use the value to plan copied ranges and to construct the returned metadata. An incorrect value can therefore cause incomplete copy planning, failed requests, or incorrect result metadata.",
+            "It can use the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests.",
+        ),
+        (
+            "CopyOptions",
+            "Sets concurrent copy operations for this copier.",
+            "Sets concurrent copy operations for `opendal::Operator::Copy`.",
+        ),
     ];
 
     #[test]
@@ -2059,6 +2116,12 @@ single byte range, so `gap` has no effect.",
         let reader = &header[header.find(" * @struct ReaderOptions\n").unwrap()..];
         let reader = &reader[..reader.find("\n};\n").unwrap()];
         assert!(!reader.contains("::fetch"), "{reader}");
+        // C++ has no copier, and `Operator::Copy` returns no metadata.
+        let copy = &header[header.find(" * @struct CopyOptions\n").unwrap()..];
+        let copy = &copy[..copy.find("\n};\n").unwrap()];
+        for rust in ["copier", "returned metadata", "result metadata"] {
+            assert!(!copy.contains(rust), "{copy}");
+        }
         // The rules for `Some(0)` and the performance guide match exact core
         // text, so a reworded one must not slip through.
         for rust in [
@@ -2066,6 +2129,7 @@ single byte range, so `gap` has no effect.",
             "crate::",
             "ErrorKind::",
             "`Capability::",
+            "Self::",
             "Some(",
             "`None`",
             "performance guide",
@@ -2107,6 +2171,7 @@ single byte range, so `gap` has no effect.",
             "  Reader GetReader(std::string_view path, const ReaderOptions &options);\n",
             "  void Write(std::string_view path, std::string_view data,\n             const WriteOptions &options);\n",
             "  Writer GetWriter(std::string_view path, const WriteOptions &options);\n",
+            "  void Copy(std::string_view src, std::string_view dst,\n            const CopyOptions &options);\n",
         ] {
             assert!(
                 operator.contains(declaration),
@@ -2163,7 +2228,7 @@ single byte range, so `gap` has no effect.",
             [
                 "Requires `opendal::Capability::list_with_limit`.",
                 "",
-                "Rely on `crate::layers::SimulateLayer` and `Self::recursive`. A",
+                "Rely on `crate::layers::SimulateLayer` and `recursive`. A",
                 "[plain](https://opendal.apache.org) link and `code` stay.",
             ]
         );
@@ -2471,6 +2536,19 @@ single byte range, so `gap` has no effect.",
                 "checksum",
             ]
         );
+        let copy = models.iter().find(|m| m.name == "CopyOptions").unwrap();
+        assert_eq!(
+            copy.unexposed,
+            [
+                "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_changed",
+                "user_metadata",
+                "content_type",
+                "content_language",
+            ]
+        );
     }
 
     #[test]
@@ -2486,6 +2564,7 @@ single byte range, so `gap` has no effect.",
                 ("ReadOptions", true),
                 ("ReaderOptions", true),
                 ("WriteOptions", false),
+                ("CopyOptions", false),
             ]
         );
 
@@ -2510,6 +2589,9 @@ single byte range, so `gap` has no effect.",
         ));
         assert!(
             rust.contains("impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {")
+        );
+        assert!(
+            rust.contains("impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {")
         );
     }
 
@@ -2662,6 +2744,42 @@ single byte range, so `gap` has no effect.",
                 OptionU64,
                 "core `WriteOptions::chunk` has kind OptionU64, but OPTIONS lists OptionUsize",
             ),
+            (
+                "CopyOptions",
+                "if_not_exists",
+                OptionString,
+                "core `CopyOptions::if_not_exists` has kind OptionString, but OPTIONS lists Bool",
+            ),
+            (
+                "CopyOptions",
+                "if_match",
+                Bool,
+                "core `CopyOptions::if_match` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "CopyOptions",
+                "source_version",
+                Bool,
+                "core `CopyOptions::source_version` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "CopyOptions",
+                "source_content_length_hint",
+                OptionUsize,
+                "core `CopyOptions::source_content_length_hint` has kind OptionUsize, but OPTIONS lists OptionU64",
+            ),
+            (
+                "CopyOptions",
+                "concurrent",
+                OptionUsize,
+                "core `CopyOptions::concurrent` has kind OptionUsize, but OPTIONS lists Usize",
+            ),
+            (
+                "CopyOptions",
+                "chunk",
+                OptionU64,
+                "core `CopyOptions::chunk` has kind OptionU64, but OPTIONS lists OptionUsize",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2731,6 +2849,19 @@ single byte range, so `gap` has no effect.",
                 .unwrap_err()
                 .to_string(),
             "OPTIONS member `WriteOptions::user_metadata` is missing from core"
+        );
+        let mut without_source_version = parsed.clone();
+        without_source_version
+            .iter_mut()
+            .find(|s| s.name == "CopyOptions")
+            .unwrap()
+            .fields
+            .retain(|f| f.name != "source_version");
+        assert_eq!(
+            options_models(&without_source_version, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "OPTIONS member `CopyOptions::source_version` is missing from core"
         );
         assert_eq!(
             error("WriteOptions", &[("expires", OptionDuration)]),
@@ -2913,6 +3044,45 @@ single byte range, so `gap` has no effect.",
                     .to_string(),
                 format!(
                     "core `WriteOptions` docs no longer contain `{from}`; review its C++ rewrite"
+                )
+            );
+        }
+
+        let copy = OPTIONS.iter().find(|s| s.name == "CopyOptions").unwrap();
+        let rewordings = [
+            (
+                "source_content_length_hint",
+                "construct the returned metadata",
+                "build the returned metadata",
+            ),
+            ("concurrent", "for this copier", "for the copier"),
+        ];
+        assert_eq!(rewordings.len(), copy.cpp_rewrites.len());
+        for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
+            let (from, _) = copy.cpp_rewrites[i];
+            let mut reworded = parsed_options();
+            let doc = &mut reworded
+                .iter_mut()
+                .find(|s| s.name == "CopyOptions")
+                .unwrap()
+                .fields
+                .iter_mut()
+                .find(|f| f.name == field)
+                .unwrap()
+                .doc;
+            assert!(
+                doc.iter().any(|line| line.contains(core_text)),
+                "{core_text}"
+            );
+            for line in doc.iter_mut() {
+                *line = line.replace(core_text, reworded_text);
+            }
+            assert_eq!(
+                options_models(&reworded, OPTIONS, &core_names())
+                    .unwrap_err()
+                    .to_string(),
+                format!(
+                    "core `CopyOptions` docs no longer contain `{from}`; review its C++ rewrite"
                 )
             );
         }

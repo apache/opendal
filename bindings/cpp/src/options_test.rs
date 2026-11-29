@@ -16,13 +16,14 @@
 // under the License.
 
 //! The generated `ListOptions`, `StatOptions`, `DeleteOptions`,
-//! `ReadOptions`, `ReaderOptions`, and `WriteOptions` conversions in
-//! `options.rs` carry every bridge field to the core field of the same name,
-//! and absent values stay absent.
+//! `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions`
+//! conversions in `options.rs` carry every bridge field to the core field of
+//! the same name, and absent values stay absent.
 
 use std::collections::HashMap;
 
 use opendal::BytesRange;
+use opendal::options::CopyOptions;
 use opendal::options::DeleteOptions;
 use opendal::options::ListOptions;
 use opendal::options::ReadOptions;
@@ -532,5 +533,63 @@ fn test_write_options_keep_absent_values_absent() {
     assert_eq!(
         WriteOptions::from(absent_write_options()),
         WriteOptions::default()
+    );
+}
+
+fn absent_copy_options() -> ffi::FfiCopyOptions {
+    ffi::FfiCopyOptions {
+        if_not_exists: false,
+        if_match: bridge_string(None),
+        source_version: bridge_string(None),
+        source_content_length_hint: bridge_u64(None),
+        concurrent: 0,
+        chunk: bridge_usize(None),
+    }
+}
+
+#[test]
+fn test_copy_options_carry_every_field() {
+    let opts = ffi::FfiCopyOptions {
+        if_not_exists: true,
+        if_match: bridge_string(Some("if_match")),
+        source_version: bridge_string(Some("source_version")),
+        source_content_length_hint: bridge_u64(Some(1024)),
+        concurrent: 4,
+        chunk: bridge_usize(Some(16)),
+    };
+
+    // The options that C++ does not expose keep their core defaults, as on
+    // `main`.
+    let expected = CopyOptions {
+        if_not_exists: true,
+        if_match: Some("if_match".to_string()),
+        source_version: Some("source_version".to_string()),
+        source_content_length_hint: Some(1024),
+        concurrent: 4,
+        chunk: Some(16),
+        ..Default::default()
+    };
+    assert_eq!(CopyOptions::from(opts), expected);
+}
+
+#[test]
+fn test_copy_options_keep_explicit_zeros() {
+    let opts = ffi::FfiCopyOptions {
+        source_content_length_hint: bridge_u64(Some(0)),
+        chunk: bridge_usize(Some(0)),
+        ..absent_copy_options()
+    };
+
+    let options = CopyOptions::from(opts);
+    assert_eq!(options.source_content_length_hint, Some(0));
+    assert_eq!(options.chunk, Some(0));
+}
+
+#[test]
+fn test_copy_options_keep_absent_values_absent() {
+    // C++ sends a value behind `has_value == false`; it must not reach core.
+    assert_eq!(
+        CopyOptions::from(absent_copy_options()),
+        CopyOptions::default()
     );
 }

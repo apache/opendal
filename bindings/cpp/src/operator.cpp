@@ -32,39 +32,6 @@ namespace opendal {
 
 namespace {
 
-ffi::OptionalString ToFfiOptionalString(
-    const std::optional<std::string> &value) {
-  if (value.has_value()) {
-    return ffi::OptionalString{true, utils::rust_string(*value)};
-  }
-  return ffi::OptionalString{false, rust::String()};
-}
-
-ffi::OptionalU64 ToFfiOptionalU64(const std::optional<std::uint64_t> &value) {
-  if (value.has_value()) {
-    return ffi::OptionalU64{true, *value};
-  }
-  return ffi::OptionalU64{false, 0};
-}
-
-ffi::OptionalUsize ToFfiOptionalUsize(const std::optional<std::size_t> &value) {
-  if (value.has_value()) {
-    return ffi::OptionalUsize{true, *value};
-  }
-  return ffi::OptionalUsize{false, 0};
-}
-
-ffi::FfiCopyOptions ToFfiOptions(const CopyOptions &options) {
-  return ffi::FfiCopyOptions{
-      options.if_not_exists,
-      ToFfiOptionalString(options.if_match),
-      ToFfiOptionalString(options.source_version),
-      ToFfiOptionalU64(options.source_content_length_hint),
-      options.concurrent,
-      ToFfiOptionalUsize(options.chunk),
-  };
-}
-
 ffi::FfiRenameOptions ToFfiOptions(const RenameOptions &options) {
   return ffi::FfiRenameOptions{options.if_not_exists};
 }
@@ -171,7 +138,7 @@ void Operator::Copy(std::string_view src, std::string_view dst) {
 void Operator::Copy(std::string_view src, std::string_view dst,
                     const CopyOptions &options) {
   CheckedOperator(operator_).copy_options(
-      utils::rust_str(src), utils::rust_str(dst), ToFfiOptions(options));
+      utils::rust_str(src), utils::rust_str(dst), utils::ToFfiOptions(options));
 }
 
 void Operator::Rename(std::string_view src, std::string_view dst) {

@@ -734,4 +734,90 @@ struct WriteOptions {
   std::optional<std::size_t> chunk;
 };
 
+/**
+ * @struct CopyOptions
+ * @brief Options for copy operations.
+ */
+/// Each condition checks the destination file, never the source, and every
+/// condition must hold for the copy to proceed:
+///
+/// - A false condition fails the copy with `ConditionNotMatch`.
+/// - A condition the service does not advertise through its capability fails
+/// the copy with `Unsupported`; OpenDAL never silently drops a condition.
+/// - A missing source fails the copy with `NotFound`; when a condition error
+/// applies at the same time, which error the copy returns is unspecified.
+/// - A service-side conflict unrelated to these conditions surfaces as
+/// `Conflict`.
+///
+/// See the conditional operation specification for the complete cross-operation
+/// contract.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with
+/// that kind.
+struct CopyOptions {
+  /// Copy only when no file exists at the destination path.
+  ///
+  /// The condition succeeds when the destination path is empty, so the copy
+  /// creates the destination file. An existing destination file fails the copy
+  /// with `ConditionNotMatch`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::copy_with_if_not_exists`.
+  bool if_not_exists{false};
+  /// Copy only when the destination file has this exact ETag.
+  ///
+  /// The condition succeeds when the destination file exists and its ETag
+  /// equals this value. A destination file with a different ETag, or a missing
+  /// destination file, fails the copy with `ConditionNotMatch`. Only concrete
+  /// ETag values are portable; a wildcard such as `"*"` has no portable meaning
+  /// here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::copy_with_if_match`.
+  std::optional<std::string> if_match;
+  /// Copy from a specific source file version.
+  ///
+  /// This selects which stored version of the source the copy reads; it is not
+  /// a condition on the destination file. Destination behavior follows normal
+  /// copy semantics.
+  ///
+  /// Check `opendal::Capability::copy_with_source_version` before using this
+  /// option.
+  std::optional<std::string> source_version;
+  /// Asserted complete content length of the source object.
+  ///
+  /// OpenDAL may trust this value without reading source metadata. It can use
+  /// the value to plan copied ranges. An incorrect value can therefore cause
+  /// incomplete copy planning or failed requests.
+  ///
+  /// A service can ignore this value when its copy operation already reports an
+  /// authoritative copied size.
+  ///
+  /// This option does not pin the source object or protect the copy from a
+  /// concurrent source change. Set it only when the caller can guarantee that
+  /// the value describes the object that the service will copy, for example by
+  /// selecting an immutable `source_version`. Otherwise omit it if the source
+  /// can change.
+  std::optional<std::uint64_t> source_content_length_hint;
+  /// Sets concurrent copy operations for `opendal::Operator::Copy`.
+  ///
+  /// This is a best-effort execution option. Services that cannot split copy
+  /// into concurrent server-side tasks can ignore it.
+  std::size_t concurrent{0};
+  /// Sets chunk size for segmented copy operations.
+  ///
+  /// ### Capability
+  ///
+  /// Check `opendal::Capability::copy_can_multi`,
+  /// `opendal::Capability::copy_multi_min_size` and
+  /// `opendal::Capability::copy_multi_max_size` before using this feature.
+  ///
+  /// This is a best-effort execution option. Services that support server-side
+  /// segmented copy can use it as the target size for each copy step. Services
+  /// that cannot split copy operations can ignore it. `0` has the same behavior
+  /// as `std::nullopt`.
+  std::optional<std::size_t> chunk;
+};
+
 }  // namespace opendal

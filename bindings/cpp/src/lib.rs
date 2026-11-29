@@ -57,25 +57,6 @@ mod ffi {
         value: String,
     }
 
-    struct OptionalU64 {
-        has_value: bool,
-        value: u64,
-    }
-
-    struct OptionalUsize {
-        has_value: bool,
-        value: usize,
-    }
-
-    struct FfiCopyOptions {
-        if_not_exists: bool,
-        if_match: OptionalString,
-        source_version: OptionalString,
-        source_content_length_hint: OptionalU64,
-        concurrent: usize,
-        chunk: OptionalUsize,
-    }
-
     struct FfiRenameOptions {
         if_not_exists: bool,
     }
@@ -85,11 +66,6 @@ mod ffi {
         Start = 0,
         Current = 1,
         End = 2,
-    }
-
-    struct OptionalString {
-        has_value: bool,
-        value: String,
     }
 
     struct OptionalEntry {
@@ -129,6 +105,8 @@ mod ffi {
         type FfiReaderOptions = crate::options::ffi::FfiReaderOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiWriteOptions = crate::options::ffi::FfiWriteOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiCopyOptions = crate::options::ffi::FfiCopyOptions;
     }
 
     extern "Rust" {
@@ -314,30 +292,6 @@ unsafe fn delete_lister(lister: *mut Lister) {
     }
 }
 
-fn optional_string(v: ffi::OptionalString) -> Option<String> {
-    v.has_value.then_some(v.value)
-}
-
-fn optional_u64(v: ffi::OptionalU64) -> Option<u64> {
-    v.has_value.then_some(v.value)
-}
-
-fn optional_usize(v: ffi::OptionalUsize) -> Option<usize> {
-    v.has_value.then_some(v.value)
-}
-
-fn copy_options(opts: ffi::FfiCopyOptions) -> od::options::CopyOptions {
-    od::options::CopyOptions {
-        if_not_exists: opts.if_not_exists,
-        if_match: optional_string(opts.if_match),
-        source_version: optional_string(opts.source_version),
-        source_content_length_hint: optional_u64(opts.source_content_length_hint),
-        concurrent: opts.concurrent,
-        chunk: optional_usize(opts.chunk),
-        ..Default::default()
-    }
-}
-
 fn rename_options(opts: ffi::FfiRenameOptions) -> od::options::RenameOptions {
     od::options::RenameOptions {
         if_not_exists: opts.if_not_exists,
@@ -378,7 +332,7 @@ impl Operator {
     }
 
     fn copy_options(&self, src: &str, dst: &str, opts: ffi::FfiCopyOptions) -> Result<()> {
-        self.0.copy_options(src, dst, copy_options(opts))?;
+        self.0.copy_options(src, dst, opts.into())?;
         Ok(())
     }
 

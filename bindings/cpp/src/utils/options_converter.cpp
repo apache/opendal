@@ -181,4 +181,15 @@ ffi::options::FfiWriteOptions ToFfiOptions(const WriteOptions &options) {
   };
 }
 
+ffi::options::FfiCopyOptions ToFfiOptions(const CopyOptions &options) {
+  return ffi::options::FfiCopyOptions{
+      options.if_not_exists,
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.source_version),
+      ToFfiOptionalU64(options.source_content_length_hint),
+      options.concurrent,
+      ToFfiOptionalUsize(options.chunk),
+  };
+}
+
 }  // namespace opendal::utils

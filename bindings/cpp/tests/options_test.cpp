@@ -1155,3 +1155,130 @@ TEST(OptionsTest, WriteOptionsAppendAndConditionOnFs) {
       ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
   EXPECT_EQ(op.Read("append"), "hello world");
 }
+
+TEST(OptionsTest, CopyOptionsPositionalInitializerReachesBridge) {
+  // Every member in its released order.
+  const opendal::CopyOptions options{
+      /*if_not_exists=*/true,
+      /*if_match=*/"if_match",
+      /*source_version=*/"source_version",
+      /*source_content_length_hint=*/1024,
+      /*concurrent=*/4,
+      /*chunk=*/16,
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.if_not_exists);
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "if_match");
+  EXPECT_TRUE(ffi.source_version.has_value);
+  EXPECT_EQ(std::string(ffi.source_version.value), "source_version");
+  EXPECT_TRUE(ffi.source_content_length_hint.has_value);
+  EXPECT_EQ(ffi.source_content_length_hint.value, std::uint64_t{1024});
+  EXPECT_EQ(ffi.concurrent, std::size_t{4});
+  EXPECT_TRUE(ffi.chunk.has_value);
+  EXPECT_EQ(ffi.chunk.value, std::size_t{16});
+}
+
+TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::CopyOptions options;
+  auto &[if_not_exists, if_match, source_version, source_content_length_hint,
+         concurrent, chunk] = options;
+
+  EXPECT_EQ(&if_not_exists, &options.if_not_exists);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&source_version, &options.source_version);
+  EXPECT_EQ(&source_content_length_hint, &options.source_content_length_hint);
+  EXPECT_EQ(&concurrent, &options.concurrent);
+  EXPECT_EQ(&chunk, &options.chunk);
+}
+
+TEST(OptionsTest, DefaultCopyOptionsReachBridgeAbsent) {
+  const opendal::CopyOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.if_not_exists);
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.source_version.has_value);
+  EXPECT_FALSE(ffi.source_content_length_hint.has_value);
+  EXPECT_EQ(ffi.concurrent, std::size_t{0});
+  EXPECT_FALSE(ffi.chunk.has_value);
+}
+
+TEST(OptionsTest, CopyOptionsSucceedOnFs) {
+  // `memory` cannot copy, and `fs` copies in one step, so it ignores the
+  // execution options.
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  ASSERT_TRUE(op.Info().copy);
+  ASSERT_FALSE(op.Info().copy_can_multi);
+  op.Write("source", "0123456789");
+
+  opendal::CopyOptions hint;
+  hint.source_content_length_hint = 10;
+  opendal::CopyOptions chunked;
+  chunked.concurrent = 2;
+  chunked.chunk = 3;
+  opendal::CopyOptions no_chunk;
+  no_chunk.concurrent = 2;
+  no_chunk.chunk = 0;
+  const std::pair<std::string, opendal::CopyOptions> cases[] = {
+      {"default", opendal::CopyOptions{}},
+      {"hint", hint},
+      {"chunked", chunked},
+      {"no_chunk", no_chunk},
+  };
+  for (const auto &item : cases) {
+    op.Copy("source", "copy_" + item.first, item.second);
+    EXPECT_EQ(op.Read("copy_" + item.first), "0123456789") << item.first;
+  }
+  EXPECT_EQ(op.Read("source"), "0123456789");
+}
+
+TEST(OptionsTest, CopyOptionsErrorsStartWithErrorKind) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  op.Write("source", "hello");
+  op.Write("destination", "world");
+
+  // `fs` supports none of these, so each one fails before the copy reaches
+  // storage, even when the source is missing.
+  const auto info = op.Info();
+  ASSERT_FALSE(info.copy_with_if_not_exists);
+  ASSERT_FALSE(info.copy_with_if_match);
+  ASSERT_FALSE(info.copy_with_source_version);
+  opendal::CopyOptions if_not_exists;
+  if_not_exists.if_not_exists = true;
+  opendal::CopyOptions if_match;
+  if_match.if_match = "\"etag\"";
+  opendal::CopyOptions source_version;
+  source_version.source_version = "version";
+  const std::pair<std::string, opendal::CopyOptions> cases[] = {
+      {"if_not_exists", if_not_exists},
+      {"if_match", if_match},
+      {"source_version", source_version},
+  };
+  for (const auto &item : cases) {
+    for (const char *source : {"source", "missing"}) {
+      EXPECT_THAT([&] { op.Copy(source, "destination", item.second); },
+                  ThrowsMessage<std::exception>(AllOf(
+                      StartsWith("Unsupported"),
+                      HasSubstr("with the arguments " + item.first + "."))))
+          << item.first << " from " << source;
+    }
+  }
+  EXPECT_EQ(op.Read("destination"), "world");
+
+  // A missing source fails the copy.
+  EXPECT_THAT(
+      [&] { op.Copy("missing", "destination", opendal::CopyOptions{}); },
+      ThrowsMessage<std::exception>(StartsWith("NotFound")));
+  EXPECT_EQ(op.Read("destination"), "world");
+}

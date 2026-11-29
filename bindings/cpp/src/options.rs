@@ -128,6 +128,15 @@ pub mod ffi {
         concurrent: usize,
         chunk: OptionalUsize,
     }
+
+    struct FfiCopyOptions {
+        if_not_exists: bool,
+        if_match: OptionalString,
+        source_version: OptionalString,
+        source_content_length_hint: OptionalU64,
+        concurrent: usize,
+        chunk: OptionalUsize,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -301,6 +310,28 @@ impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
             // - `if_version_not_match`
             // - `if_not_changed`
             // - `checksum`
+            ..Default::default()
+        }
+    }
+}
+
+impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
+    fn from(opts: ffi::FfiCopyOptions) -> Self {
+        Self {
+            if_not_exists: opts.if_not_exists,
+            if_match: optional_string(opts.if_match),
+            source_version: optional_string(opts.source_version),
+            source_content_length_hint: optional_u64(opts.source_content_length_hint),
+            concurrent: opts.concurrent,
+            chunk: optional_usize(opts.chunk),
+            // Not exposed in C++ yet:
+            // - `if_none_match`
+            // - `if_version_match`
+            // - `if_version_not_match`
+            // - `if_not_changed`
+            // - `user_metadata`
+            // - `content_type`
+            // - `content_language`
             ..Default::default()
         }
     }

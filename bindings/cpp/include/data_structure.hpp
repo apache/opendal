@@ -42,19 +42,6 @@ class Entry {
 };
 
 /**
- * @struct CopyOptions
- * @brief Options for copy operations.
- */
-struct CopyOptions {
-  bool if_not_exists{false};
-  std::optional<std::string> if_match;
-  std::optional<std::string> source_version;
-  std::optional<std::uint64_t> source_content_length_hint;
-  std::size_t concurrent{0};
-  std::optional<std::size_t> chunk;
-};
-
-/**
  * @struct RenameOptions
  * @brief Options for rename operations.
  */

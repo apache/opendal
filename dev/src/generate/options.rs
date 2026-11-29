@@ -236,5 +236,22 @@ mod tests {
                 option.name
             );
         }
+
+        // A field doc keeps its paragraphs, which `options.py` renders as
+        // separate docstring paragraphs.
+        let options = parse_struct(&syn::parse_quote! {
+            pub struct FakeOptions {
+                /// First paragraph,
+                /// continued.
+                ///
+                /// Second paragraph.
+                pub flag: Option<bool>,
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            options.fields[0].doc,
+            "First paragraph,\ncontinued.\n\nSecond paragraph."
+        );
     }
 }

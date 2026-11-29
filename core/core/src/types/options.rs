@@ -59,6 +59,10 @@ pub struct DeleteOptions {
     /// descendants across services. Prefix matching for paths without a
     /// trailing slash is service-specific. On prefix-based services such as
     /// `memory`, `"a"` also matches entries under `"ab/"`.
+    ///
+    /// With `true`, the operation returns [`crate::ErrorKind::Unsupported`]
+    /// when the service does not advertise
+    /// [`crate::Capability::delete_with_recursive`].
     pub recursive: bool,
     /// Delete only when the file at the delete path has this exact ETag.
     ///

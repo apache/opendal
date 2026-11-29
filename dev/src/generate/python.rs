@@ -1582,9 +1582,10 @@ print(json.dumps(docs))
 
     /// The `DeleteOptions` surface on main (501c5d96f), copied from
     /// `bindings/python/src/options.rs`, and the Python checks and exceptions
-    /// its docs name, copied from the capability and error kinds of each
-    /// field in `core/core/src/types/options.rs`. The doc wording itself is
-    /// core's, so a core reword passes.
+    /// its docs name: each field's capability is the one `OpDelete::check`
+    /// in `core/core/src/raw/ops.rs` enforces for it, and the exceptions are
+    /// the error kinds of each field in `core/core/src/types/options.rs`.
+    /// The doc wording itself is core's, so a core reword passes.
     fn assert_delete_surface(class: &PyClass) {
         let fields: Vec<String> = class
             .fields
@@ -1629,7 +1630,7 @@ print(json.dumps(docs))
             references,
             [
                 "version: delete_with_version / ",
-                "recursive:  / ",
+                "recursive: delete_with_recursive / Unsupported",
                 "if_match: delete_with_if_match / ConditionNotMatch Unsupported",
             ]
         );
@@ -2980,7 +2981,11 @@ print(json.dumps(docs))
             ),
             (
                 "DeleteOptions",
-                &["delete_with_version", "delete_with_if_match"][..],
+                &[
+                    "delete_with_version",
+                    "delete_with_recursive",
+                    "delete_with_if_match",
+                ][..],
                 &["ConditionNotMatch", "Conflict", "Unsupported"][..],
             ),
         ] {

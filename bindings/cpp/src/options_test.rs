@@ -15,10 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! The generated `ListOptions` and `StatOptions` conversions in `options.rs`
-//! carry every bridge field to the core field of the same name, and absent
-//! values stay absent.
+//! The generated `ListOptions`, `StatOptions`, and `DeleteOptions`
+//! conversions in `options.rs` carry every bridge field to the core field of
+//! the same name, and absent values stay absent.
 
+use opendal::options::DeleteOptions;
 use opendal::options::ListOptions;
 use opendal::options::StatOptions;
 use opendal::raw::Timestamp;
@@ -162,4 +163,31 @@ fn test_stat_options_reject_out_of_range_timestamps() {
             "{err}"
         );
     }
+}
+
+#[test]
+fn test_delete_options_carry_every_field() {
+    let opts = ffi::FfiDeleteOptions {
+        version: bridge_string(Some("version")),
+        recursive: true,
+    };
+
+    // The conditions that C++ does not expose stay unset, as on `main`.
+    let expected = DeleteOptions {
+        version: Some("version".to_string()),
+        recursive: true,
+        ..Default::default()
+    };
+    assert_eq!(DeleteOptions::from(opts), expected);
+}
+
+#[test]
+fn test_delete_options_keep_absent_values_absent() {
+    // C++ sends a value behind `has_value == false`; it must not reach core.
+    let opts = ffi::FfiDeleteOptions {
+        version: bridge_string(None),
+        recursive: false,
+    };
+
+    assert_eq!(DeleteOptions::from(opts), DeleteOptions::default());
 }

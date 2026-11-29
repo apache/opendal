@@ -16,113 +16,13 @@
 // under the License.
 
 use std::collections::HashMap;
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{c_void, CStr};
 use std::os::raw::c_char;
 
 use opendal::options;
 use opendal::raw::Timestamp;
 use opendal::BytesRange;
 use opendal::{Error, ErrorKind};
-
-/// \brief The options for the delete operation.
-///
-/// This struct carries the options for the delete operation, including an optional
-/// version string and whether to delete recursively.
-/// Use `opendal_delete_options_new()` to construct and `opendal_delete_options_free()` to free.
-///
-/// @see opendal_operator_delete_with
-/// @see opendal_delete_options_new
-/// @see opendal_delete_options_free
-/// @see opendal_delete_options_set_version
-/// @see opendal_delete_options_set_recursive
-#[repr(C)]
-pub struct opendal_delete_options {
-    /// Optional version string to delete a specific version; NULL means unset.
-    pub version: *mut c_char,
-    /// Whether to delete recursively; default false.
-    pub recursive: bool,
-}
-
-impl opendal_delete_options {
-    /// \brief Construct a heap-allocated opendal_delete_options with default values.
-    ///
-    /// @return A new opendal_delete_options with all options set to their defaults.
-    ///
-    /// @see opendal_delete_options_free
-    #[no_mangle]
-    pub extern "C" fn opendal_delete_options_new() -> *mut Self {
-        Box::into_raw(Box::new(Self {
-            version: std::ptr::null_mut(),
-            recursive: false,
-        }))
-    }
-
-    /// \brief Set the version option.
-    ///
-    /// @param opts The opendal_delete_options to modify.
-    /// @param version The version string to delete; NULL to unset.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_delete_options_set_version(
-        opts: *mut opendal_delete_options,
-        version: *const c_char,
-    ) {
-        if opts.is_null() {
-            return;
-        }
-        // Allocate before freeing the old value so self-aliasing or substring
-        // pointers into `opts->version` remain valid while reading.
-        let new_ptr = if version.is_null() {
-            std::ptr::null_mut()
-        } else {
-            let s = CStr::from_ptr(version).to_str().expect("malformed version");
-            CString::new(s).unwrap().into_raw()
-        };
-        let o = &mut *opts;
-        let old_ptr = std::mem::replace(&mut o.version, new_ptr);
-        if !old_ptr.is_null() {
-            drop(CString::from_raw(old_ptr));
-        }
-    }
-
-    /// \brief Set the recursive option.
-    ///
-    /// @param opts The opendal_delete_options to modify.
-    /// @param recursive Whether to delete recursively.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_delete_options_set_recursive(
-        opts: *mut opendal_delete_options,
-        recursive: bool,
-    ) {
-        if !opts.is_null() {
-            (*opts).recursive = recursive;
-        }
-    }
-
-    /// \brief Free the heap memory used by opendal_delete_options.
-    ///
-    /// @param opts The opendal_delete_options to free.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_delete_options_free(opts: *mut opendal_delete_options) {
-        if !opts.is_null() {
-            let o = &mut *opts;
-            if !o.version.is_null() {
-                drop(CString::from_raw(o.version));
-                o.version = std::ptr::null_mut();
-            }
-            drop(Box::from_raw(opts));
-        }
-    }
-}
-
-impl From<&opendal_delete_options> for options::DeleteOptions {
-    fn from(value: &opendal_delete_options) -> Self {
-        Self {
-            version: unsafe { optional_cstr(value.version) },
-            recursive: value.recursive,
-            ..Default::default()
-        }
-    }
-}
 
 /// \brief A key-value pair for write user metadata.
 #[repr(C)]
@@ -1168,13 +1068,17 @@ impl opendal_operator_options {
 
 #[cfg(test)]
 mod option_tests {
+    use std::ffi::CString;
+
     use super::*;
     use crate::error::{opendal_code, opendal_error};
     use crate::operator::{
         opendal_operator, opendal_operator_read_with, opendal_operator_reader_with,
         opendal_operator_stat_with,
     };
-    use crate::{opendal_bytes, opendal_list_options, opendal_stat_options};
+    use crate::{
+        opendal_bytes, opendal_delete_options, opendal_list_options, opendal_stat_options,
+    };
 
     #[test]
     fn test_list_options_set_start_after_self_alias_and_substring() {
@@ -1313,6 +1217,39 @@ mod option_tests {
             opendal_stat_options::opendal_stat_options_free(opts);
             assert_eq!(version.to_str().unwrap(), "v1");
             assert_eq!(content_disposition.to_str().unwrap(), "attachment");
+        }
+    }
+
+    #[test]
+    fn test_delete_options_to_core() {
+        unsafe {
+            let opts = opendal_delete_options::opendal_delete_options_new();
+            assert_eq!((*opts).to_core(), options::DeleteOptions::default());
+
+            // The setter stores its own copy, so the caller's string may go
+            // away before the conversion.
+            let version = CString::new("v1").unwrap();
+            opendal_delete_options::opendal_delete_options_set_version(opts, version.as_ptr());
+            assert_ne!((*opts).version.cast_const(), version.as_ptr());
+            drop(version);
+            opendal_delete_options::opendal_delete_options_set_recursive(opts, true);
+            assert_eq!(
+                (*opts).to_core(),
+                options::DeleteOptions {
+                    version: Some("v1".to_string()),
+                    recursive: true,
+                    if_match: None,
+                    if_none_match: None,
+                    if_version_match: None,
+                    if_version_not_match: None,
+                    if_not_changed: None,
+                }
+            );
+
+            opendal_delete_options::opendal_delete_options_set_recursive(opts, false);
+            assert!(!(*opts).to_core().recursive);
+
+            opendal_delete_options::opendal_delete_options_free(opts);
         }
     }
 

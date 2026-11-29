@@ -597,10 +597,31 @@ typedef struct opendal_writer {
 } opendal_writer;
 
 /**
- * \brief The options for the delete operation.
+ * \brief Options for delete operations.
  *
- * This struct carries the options for the delete operation, including an optional
- * version string and whether to delete recursively.
+ * C exposes only `version` and `recursive`, and neither is a condition, so the
+ * conditions below cannot be used from C yet. Selecting a version with `version`
+ * fails with `OPENDAL_UNSUPPORTED` when `opendal_capability.delete_with_version`
+ * is false, even if the path is missing.
+ *
+ * Each condition checks the file currently stored at the delete path, and
+ * every condition must hold for the delete to proceed:
+ *
+ * - A false condition fails the delete with
+ *   `OPENDAL_CONDITION_NOT_MATCH`.
+ * - A condition the service does not advertise through its capability fails
+ *   the delete with `OPENDAL_UNSUPPORTED`; OpenDAL never
+ *   silently drops a condition. A service that cannot preserve a
+ *   combination of conditions also returns `OPENDAL_UNSUPPORTED`.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ *   `OPENDAL_CONFLICT`.
+ *
+ * With valid, supported options, deleting a missing file remains a
+ * successful no-op once every condition holds.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
  * Use `opendal_delete_options_new()` to construct and `opendal_delete_options_free()` to free.
  *
  * @see opendal_operator_delete_with
@@ -611,11 +632,30 @@ typedef struct opendal_writer {
  */
 typedef struct opendal_delete_options {
   /**
-   * Optional version string to delete a specific version; NULL means unset.
+   * Delete the given version of the file instead of the current one.
+   *
+   * This selects which stored version the delete removes; it is not a
+   * condition on the file.
+   *
+   * Check `opendal_capability.delete_with_version` before using this
+   * option.
+   *
+   * NULL means unset. `opendal_delete_options_set_version()` stores a copy of the
+   * string, and `opendal_delete_options_free()` frees it.
    */
   char *version;
   /**
-   * Whether to delete recursively; default false.
+   * Whether to delete the target recursively.
+   *
+   * The default, `false`, deletes a single object. With `true`, a trailing
+   * slash (for example, `"a/"`) scopes deletion to a directory and its
+   * descendants across services. Prefix matching for paths without a
+   * trailing slash is service-specific. On prefix-based services such as
+   * `memory`, `"a"` also matches entries under `"ab/"`.
+   *
+   * With `true`, the operation returns `OPENDAL_UNSUPPORTED`
+   * when the service does not advertise
+   * `opendal_capability.delete_with_recursive`.
    */
   bool recursive;
 } opendal_delete_options;
@@ -2148,6 +2188,10 @@ struct opendal_error *opendal_operator_delete(const struct opendal_operator *op,
  *
  * * The memory pointed to by `path` must contain a valid nul terminator at the end of
  *   the string.
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+ *   a copy of its string, which meets this.
  *
  * # Panic
  *
@@ -2161,6 +2205,13 @@ struct opendal_error *opendal_operator_delete_with(const struct opendal_operator
  * \brief Blocking delete the object in `path` with options and optional cancellation.
  *
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+ *   a copy of its string, which meets this.
  */
 struct opendal_error *opendal_operator_delete_with_cancel(const struct opendal_operator *op,
                                                           const char *path,
@@ -2326,6 +2377,10 @@ struct opendal_error *opendal_operator_stat(const struct opendal_operator *op,
  * * The memory pointed to by `path` must contain a valid nul terminator at the end of
  *   the string.
  * * `meta` must be a valid, aligned, writable pointer.
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+ *   store the caller's pointer, not a copy.
  *
  * # Panic
  *
@@ -2342,6 +2397,13 @@ struct opendal_error *opendal_operator_stat_with(const struct opendal_operator *
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
  * On cancellation or failure, writes NULL to `*meta` and returns an `opendal_error *`
  * (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+ *   store the caller's pointer, not a copy.
  */
 struct opendal_error *opendal_operator_stat_with_cancel(const struct opendal_operator *op,
                                                         const char *path,
@@ -2424,6 +2486,10 @@ struct opendal_error *opendal_operator_list(const struct opendal_operator *op,
  * * The memory pointed to by `path` must contain a valid null terminator at the end of
  *   the string.
  * * `lister` must be a valid, aligned, writable pointer.
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. `opendal_list_options_set_start_after`
+ *   stores a copy of its string, which meets this.
  *
  * # Panic
  *
@@ -2440,6 +2506,13 @@ struct opendal_error *opendal_operator_list_with(const struct opendal_operator *
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
  * On cancellation or failure, writes NULL to `*lister` and returns an `opendal_error *`
  * (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. `opendal_list_options_set_start_after`
+ *   stores a copy of its string, which meets this.
  */
 struct opendal_error *opendal_operator_list_with_cancel(const struct opendal_operator *op,
                                                         const char *path,
@@ -2929,6 +3002,13 @@ struct opendal_error *opendal_operator_presign_delete(const struct opendal_opera
  * writes the request to `*req` and returns NULL; free the request with
  * `opendal_presigned_request_free()`. On failure, writes NULL to `*req` and
  * returns an error that must be freed with `opendal_error_free()`.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+ *   a copy of its string, which meets this.
  */
 struct opendal_error *opendal_operator_presign_delete_with(const struct opendal_operator *op,
                                                            const char *path,
@@ -2942,6 +3022,13 @@ struct opendal_error *opendal_operator_presign_delete_with(const struct opendal_
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
  * On cancellation or failure, writes NULL to `*req` and returns an `opendal_error *`
  * (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+ *   a copy of its string, which meets this.
  */
 struct opendal_error *opendal_operator_presign_delete_with_cancel(const struct opendal_operator *op,
                                                                   const char *path,
@@ -2970,6 +3057,13 @@ struct opendal_error *opendal_operator_presign_stat(const struct opendal_operato
  * writes the request to `*req` and returns NULL; free the request with
  * `opendal_presigned_request_free()`. On failure, writes NULL to `*req` and
  * returns an error that must be freed with `opendal_error_free()`.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+ *   store the caller's pointer, not a copy.
  */
 struct opendal_error *opendal_operator_presign_stat_with(const struct opendal_operator *op,
                                                          const char *path,
@@ -2983,6 +3077,13 @@ struct opendal_error *opendal_operator_presign_stat_with(const struct opendal_op
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
  * On cancellation or failure, writes NULL to `*req` and returns an `opendal_error *`
  * (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is not
+ *   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+ *   store the caller's pointer, not a copy.
  */
 struct opendal_error *opendal_operator_presign_stat_with_cancel(const struct opendal_operator *op,
                                                                 const char *path,
@@ -3287,18 +3388,38 @@ void opendal_stat_options_free(struct opendal_stat_options *opts);
 struct opendal_delete_options *opendal_delete_options_new(void);
 
 /**
- * \brief Set the version option.
+ * \brief Set `version`.
+ *
+ * Delete the given version of the file instead of the current one.
+ *
+ * This selects which stored version the delete removes; it is not a
+ * condition on the file.
+ *
+ * Check `opendal_capability.delete_with_version` before using this
+ * option.
  *
  * @param opts The opendal_delete_options to modify.
- * @param version The version string to delete; NULL to unset.
+ * @param version The string to copy; NULL unsets it.
  */
 void opendal_delete_options_set_version(struct opendal_delete_options *opts, const char *version);
 
 /**
- * \brief Set the recursive option.
+ * \brief Set `recursive`.
+ *
+ * Whether to delete the target recursively.
+ *
+ * The default, `false`, deletes a single object. With `true`, a trailing
+ * slash (for example, `"a/"`) scopes deletion to a directory and its
+ * descendants across services. Prefix matching for paths without a
+ * trailing slash is service-specific. On prefix-based services such as
+ * `memory`, `"a"` also matches entries under `"ab/"`.
+ *
+ * With `true`, the operation returns `OPENDAL_UNSUPPORTED`
+ * when the service does not advertise
+ * `opendal_capability.delete_with_recursive`.
  *
  * @param opts The opendal_delete_options to modify.
- * @param recursive Whether to delete recursively.
+ * @param recursive The value to set.
  */
 void opendal_delete_options_set_recursive(struct opendal_delete_options *opts, bool recursive);
 
@@ -3910,6 +4031,10 @@ struct opendal_error *opendal_deleter_delete_many_with_cancel(struct opendal_del
  *
  * * The memory pointed to by `path` must contain a valid nul terminator at the
  *   end of the string.
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is
+ *   not valid UTF-8 makes this function panic. `opendal_delete_options_set_version`
+ *   stores a copy of its string, which meets this.
  *
  * # Panic
  *
@@ -3928,6 +4053,13 @@ struct opendal_error *opendal_deleter_delete_with(struct opendal_deleter *self,
  * @param opts The options for this path, or NULL to use defaults
  * @param cancel Optional cancel token, or NULL
  * @return NULL on success, or an `opendal_error *` on cancellation or failure.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A string that is
+ *   not valid UTF-8 makes this function panic. `opendal_delete_options_set_version`
+ *   stores a copy of its string, which meets this.
  */
 struct opendal_error *opendal_deleter_delete_with_cancel(struct opendal_deleter *self,
                                                          const char *path,

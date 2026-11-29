@@ -58,6 +58,11 @@ pub mod ffi {
         override_cache_control: OptionalString,
         override_content_disposition: OptionalString,
     }
+
+    struct FfiDeleteOptions {
+        version: OptionalString,
+        recursive: bool,
+    }
 }
 
 fn optional_string(v: ffi::OptionalString) -> Option<String> {
@@ -115,5 +120,21 @@ impl TryFrom<ffi::FfiStatOptions> for opendal::options::StatOptions {
             // - `checksum`
             ..Default::default()
         })
+    }
+}
+
+impl From<ffi::FfiDeleteOptions> for opendal::options::DeleteOptions {
+    fn from(opts: ffi::FfiDeleteOptions) -> Self {
+        Self {
+            version: optional_string(opts.version),
+            recursive: opts.recursive,
+            // Not exposed in C++ yet:
+            // - `if_match`
+            // - `if_none_match`
+            // - `if_version_match`
+            // - `if_version_not_match`
+            // - `if_not_changed`
+            ..Default::default()
+        }
     }
 }

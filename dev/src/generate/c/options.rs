@@ -24,9 +24,9 @@
 //! Core fields it does not list keep their core default in the conversion and
 //! stay out of C and Go.
 //!
-//! Only `ListOptions` and `StatOptions` are generated so far. The other option
-//! structs are still written by hand in `bindings/c/src/types.rs` and the Go
-//! operation files.
+//! Only `ListOptions`, `StatOptions`, and `DeleteOptions` are generated so
+//! far. The other option structs are still written by hand in
+//! `bindings/c/src/types.rs` and the Go operation files.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -51,6 +51,10 @@ enum Repr {
     /// `Option<String>` as a `char *` that the setter copies and `_free`
     /// releases. Go passes any string the caller set, including an empty one.
     OwnedString,
+    /// `Option<String>` stored in C as for `OwnedString`. Go also passes any
+    /// string the caller set, and returns the bytes it passed so that the
+    /// caller keeps them alive until the operation returns.
+    OwnedStringKeepAlive,
     /// `Option<String>` as a `const char *` that the setter stores without
     /// copying, so the string must outlive the operation, and `_free` leaves
     /// it alone. Go skips an empty string and returns the bytes it passed so
@@ -69,7 +73,9 @@ impl Repr {
         match self {
             Repr::Bool => OptionKind::Bool,
             Repr::UsizeZeroUnset => OptionKind::OptionUsize,
-            Repr::OwnedString | Repr::BorrowedString => OptionKind::OptionString,
+            Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString => {
+                OptionKind::OptionString
+            }
             Repr::FlaggedMillis => OptionKind::OptionTimestamp,
         }
     }
@@ -82,6 +88,12 @@ struct OptionsSpec {
     /// Released core fields in C member order, each with its representation
     /// and the parameter name of its released Go option.
     fields: &'static [(&'static str, Repr, &'static str)],
+    /// A binding-specific paragraph, in core's doc syntax, that follows the
+    /// summary paragraph of the C struct doc and the Go function type doc.
+    /// `{binding}` becomes `C` or `Go`. It tells callers when core's struct
+    /// doc describes options that the bindings do not expose, and it names
+    /// every field in `fields`.
+    binding_note: Option<&'static str>,
 }
 
 /// The released C option structs. cbindgen writes their functions in this
@@ -97,6 +109,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
             ("versions", Repr::Bool, "versions"),
             ("deleted", Repr::Bool, "deleted"),
         ],
+        binding_note: None,
     },
     OptionsSpec {
         core: "StatOptions",
@@ -118,6 +131,22 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 "contentDisposition",
             ),
         ],
+        binding_note: None,
+    },
+    OptionsSpec {
+        core: "DeleteOptions",
+        fields: &[
+            ("version", Repr::OwnedStringKeepAlive, "version"),
+            ("recursive", Repr::Bool, "recursive"),
+        ],
+        // Core's struct doc is about delete conditions, which C and Go do not
+        // expose yet.
+        binding_note: Some(
+            "{binding} exposes only `version` and `recursive`, and neither is a condition, \
+             so the conditions below cannot be used from {binding} yet. Selecting a version \
+             with `version` fails with [`crate::ErrorKind::Unsupported`] when \
+             [`crate::Capability::delete_with_version`] is false, even if the path is missing.",
+        ),
     },
 ];
 
@@ -140,7 +169,10 @@ struct OptionsModel {
     go_fn_doc: Vec<String>,
     /// Go private options struct, e.g. `listOptions`.
     go_private: String,
-    /// Whether the C options borrow Go bytes that the caller keeps alive.
+    /// Whether Go returns the bytes it passed to C so that the caller keeps
+    /// them alive.
+    go_keep_alive: bool,
+    /// Whether the C options borrow those bytes.
     go_borrows: bool,
     fields: Vec<FieldModel>,
     /// Conversion struct literal lines in core order, defaults included,
@@ -344,6 +376,17 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     let go_prefix = spec.core.strip_suffix("Options").unwrap_or(spec.core);
     let base = heck::AsSnakeCase(go_prefix).to_string();
     let c_name = format!("opendal_{base}_options");
+    if let Some(note) = spec.binding_note
+        && let Some(&(name, _, _)) = spec
+            .fields
+            .iter()
+            .find(|&&(name, _, _)| !note.contains(&format!("`{name}`")))
+    {
+        bail!(
+            "the binding note of `{}` does not name its field `{name}`",
+            spec.core
+        );
+    }
 
     let mut fields = Vec::new();
     for &(name, repr, go_param) in spec.fields {
@@ -362,7 +405,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 None,
                 "The value to set; `0` unsets it.",
             ),
-            Repr::OwnedString => (
+            Repr::OwnedString | Repr::OwnedStringKeepAlive => (
                 "*mut c_char",
                 "std::ptr::null_mut()",
                 Some(format!(
@@ -402,7 +445,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             ),
         };
         let go_note = match repr {
-            Repr::Bool | Repr::OwnedString => None,
+            Repr::Bool | Repr::OwnedString | Repr::OwnedStringKeepAlive => None,
             Repr::UsizeZeroUnset => Some("A value of 0 leaves it unset.".to_owned()),
             Repr::BorrowedString => Some("An empty string leaves it unset.".to_owned()),
             Repr::FlaggedMillis => Some(format!(
@@ -431,7 +474,9 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         let (c_param_type, go_param_type, go_type, go_ffi_type) = match repr {
             Repr::Bool => ("bool", "bool", "bool", "bool"),
             Repr::UsizeZeroUnset => ("usize", "uint", "uint", "uint"),
-            Repr::OwnedString => ("*const c_char", "string", "*string", ""),
+            Repr::OwnedString | Repr::OwnedStringKeepAlive => {
+                ("*const c_char", "string", "*string", "")
+            }
             Repr::BorrowedString => ("*const c_char", "string", "string", ""),
             Repr::FlaggedMillis => ("i64", "time.Time", "*time.Time", "int64"),
         };
@@ -480,7 +525,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         field.go_field_padded = format!("{:<width$} ", field.go_field);
     }
 
-    let mut c_doc = binding_doc(&core.doc, spec, names, Lang::C);
+    let mut c_doc = struct_doc(core, spec, names, Lang::C);
     if let Some(first) = c_doc.first_mut() {
         *first = format!("\\brief {first}");
     }
@@ -498,7 +543,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             .map(|f| format!("@see {c_name}_set_{}", f.name)),
     );
 
-    let mut go_fn_doc = binding_doc(&core.doc, spec, names, Lang::Go);
+    let mut go_fn_doc = struct_doc(core, spec, names, Lang::Go);
     if let Some(first) = go_fn_doc.first_mut() {
         let purpose = first.strip_prefix("Options for ").unwrap_or(first);
         *first = format!("With{go_prefix}Fn is a functional option for {purpose}");
@@ -519,13 +564,18 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             String::new(),
             format!("@param opts The {c_name} to free."),
         ],
-        owns_strings: fields.iter().any(|f| f.repr == Repr::OwnedString),
+        owns_strings: fields
+            .iter()
+            .any(|f| matches!(f.repr, Repr::OwnedString | Repr::OwnedStringKeepAlive)),
         fallible: fields.iter().any(|f| f.repr == Repr::FlaggedMillis),
         c_name,
         c_doc,
         go_prefix,
         go_fn_doc,
         go_private: format!("{}Options", super::lower_first(go_prefix)),
+        go_keep_alive: fields
+            .iter()
+            .any(|f| matches!(f.repr, Repr::OwnedStringKeepAlive | Repr::BorrowedString)),
         go_borrows: fields.iter().any(|f| f.repr == Repr::BorrowedString),
         fields,
     };
@@ -578,6 +628,24 @@ enum Lang {
     Go,
 }
 
+/// Core's struct doc as `lang` shows it, with `spec`'s binding note as the
+/// second paragraph, wrapped at 80 columns.
+fn struct_doc(core: &OptionsStruct, spec: &OptionsSpec, names: &Names, lang: Lang) -> Vec<String> {
+    let mut doc = binding_doc(&core.doc, spec, names, lang);
+    let Some(note) = spec.binding_note else {
+        return doc;
+    };
+    let binding = match lang {
+        Lang::C => "C",
+        Lang::Go => "Go",
+    };
+    let note = binding_doc(&[note.replace("{binding}", binding)], spec, names, lang);
+    let summary_end = doc.iter().position(String::is_empty).unwrap_or(doc.len());
+    let note = with_note(&[], Some(&note[0]));
+    doc.splice(summary_end..summary_end, note);
+    doc
+}
+
 /// The core doc comment as `lang` shows it, one entry per line.
 ///
 /// Rustdoc links become plain code spans, as in the Node.js generator,
@@ -589,9 +657,10 @@ enum Lang {
 /// capability, or an error kind then use their binding name (see
 /// [`code_span`]); other code spans stay as written. Go callers check an
 /// error kind through `(*Error).Code()`, so Go names it as "an `*Error`
-/// whose `Code()` is `CodeNotFound`".
+/// whose `Code()` is `CodeNotFound`". Core names an error kind as
+/// `ErrorKind::NotFound`, or as `NotFound` once the sentence has named it.
 fn binding_doc(lines: &[String], spec: &OptionsSpec, names: &Names, lang: Lang) -> Vec<String> {
-    lines
+    let lines = lines
         .iter()
         .map(|line| {
             let mut line = rewrite_code_spans(line, |code| code_span(code, spec, names, lang));
@@ -601,12 +670,44 @@ fn binding_doc(lines: &[String], spec: &OptionsSpec, names: &Names, lang: Lang) 
                     for span in [
                         format!("`crate::ErrorKind::{kind}`"),
                         format!("`ErrorKind::{kind}`"),
+                        format!("`{kind}`"),
                     ] {
                         line = line.replace(&span, &error);
                     }
                 }
             }
             line
+        })
+        .collect();
+    indent_lists(lines, lang)
+}
+
+/// Core indents the wrapped lines of a list item under the item, and the core
+/// options parser trims that indent away. Put it back so that each item stays
+/// one item: C keeps the Markdown list, whose unindented wrapped lines
+/// clippy's `doc_lazy_continuation` lint rejects in the generated Rust, and Go
+/// writes the list as gofmt formats a Go doc list.
+fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
+    let mut in_item = false;
+    lines
+        .into_iter()
+        .map(|line| {
+            if line.is_empty() {
+                in_item = false;
+                return line;
+            }
+            if let Some(item) = line.strip_prefix("- ") {
+                in_item = true;
+                return match lang {
+                    Lang::C => line,
+                    Lang::Go => format!("  - {item}"),
+                };
+            }
+            match (in_item, lang) {
+                (false, _) => line,
+                (true, Lang::C) => format!("  {line}"),
+                (true, Lang::Go) => format!("    {line}"),
+            }
         })
         .collect()
 }
@@ -618,7 +719,7 @@ fn binding_doc(lines: &[String], spec: &OptionsSpec, names: &Names, lang: Lang) 
 /// - C: a released field is the struct member of the same name, such as
 ///   `start_after`, `Capability::list_with_start_after` is the
 ///   `opendal_capability.list_with_start_after` member, and
-///   `ErrorKind::NotFound` is the `OPENDAL_NOT_FOUND` code.
+///   `ErrorKind::NotFound` or `NotFound` is the `OPENDAL_NOT_FOUND` code.
 /// - Go: a released field is its option function, such as
 ///   `ListWithStartAfter`, and `Capability::list_with_start_after` is the
 ///   `Capability.ListWithStartAfter` method that `generate_capability`
@@ -635,7 +736,8 @@ fn code_span(code: &str, spec: &OptionsSpec, names: &Names, lang: Lang) -> Optio
         });
     }
     let path = code.strip_prefix("crate::").unwrap_or(code);
-    if let Some(kind) = path.strip_prefix("ErrorKind::") {
+    let kind = path.strip_prefix("ErrorKind::").unwrap_or(path);
+    if kind != path || names.c_codes.contains_key(kind) {
         return match lang {
             Lang::C => names.c_codes.get(kind).cloned(),
             Lang::Go => None,
@@ -697,7 +799,7 @@ fn conversion(core: &OptionsStruct, fields: &[FieldModel]) -> Result<Vec<String>
                 }
                 vec![format!("{name}: {chain},")]
             }
-            Some(Repr::OwnedString | Repr::BorrowedString) => {
+            Some(Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString) => {
                 let args = [format!("self.{name}"), format!("\"{name}\"")];
                 unsafe_call_field(name, "optional_string", &args)?
             }
@@ -870,6 +972,106 @@ mod tests {
             .collect()
     }
 
+    /// The `pub struct name { ... }` block of the rendered C options.
+    fn c_struct<'a>(rendered: &'a str, name: &str) -> &'a str {
+        let start = rendered
+            .find(&format!("\npub struct {name} {{\n"))
+            .unwrap_or_else(|| panic!("`{name}` must be rendered"));
+        let body = &rendered[start + 1..];
+        &body[..body.find("\n}\n").unwrap()]
+    }
+
+    /// Split doc lines into paragraphs, each joined into one line of words.
+    fn paragraphs<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        let mut paragraphs = vec![Vec::new()];
+        for line in lines {
+            match line.trim() {
+                "" => paragraphs.push(Vec::new()),
+                text => paragraphs.last_mut().unwrap().push(text),
+            }
+        }
+        paragraphs
+            .into_iter()
+            .filter(|words| !words.is_empty())
+            .map(|words| words.join(" "))
+            .collect()
+    }
+
+    /// Core doc text as C or Go must read it, one entry per paragraph,
+    /// written from the rules that [`binding_doc`] documents rather than with
+    /// it.
+    ///
+    /// Rustdoc links to code keep their code span, and reference links to
+    /// crate items keep their text. C names a capability as its
+    /// `opendal_capability` member and an error kind as its `opendal_code`;
+    /// Go names a capability as its `Capability` method, an error kind as the
+    /// `*Error` whose `Code()` is the `ErrorCode`, and a released field as
+    /// its option function.
+    fn expected_paragraphs(core_doc: &[String], spec: &OptionsSpec, lang: Lang) -> Vec<String> {
+        use regex::{Captures, Regex};
+
+        // The `opendal_code` and Go `ErrorCode` names of core error kinds, as
+        // `opendal.h` and `error.go` spell them.
+        const KINDS: &[(&str, &str, &str)] = &[
+            ("Unsupported", "OPENDAL_UNSUPPORTED", "CodeUnsupported"),
+            (
+                "ConfigInvalid",
+                "OPENDAL_CONFIG_INVALID",
+                "CodeConfigInvalid",
+            ),
+            ("NotFound", "OPENDAL_NOT_FOUND", "CodeNotFound"),
+            (
+                "PermissionDenied",
+                "OPENDAL_PERMISSION_DENIED",
+                "CodePermissioDenied",
+            ),
+            (
+                "ConditionNotMatch",
+                "OPENDAL_CONDITION_NOT_MATCH",
+                "CodeConditionNotMatch",
+            ),
+            ("Conflict", "OPENDAL_CONFLICT", "CodeConflict"),
+        ];
+        let text = core_doc.join("\n");
+        let text = Regex::new(r"\[(`[^`]*`)\](\([^)]*\))?")
+            .unwrap()
+            .replace_all(&text, "$1");
+        let text = Regex::new(r"\[([^\]]*)\]\[crate::[^\]]*\]")
+            .unwrap()
+            .replace_all(&text, "$1");
+        let text = Regex::new(r"`(?:crate::)?Capability::(\w+)`")
+            .unwrap()
+            .replace_all(&text, |c: &Captures| match lang {
+                Lang::C => format!("`opendal_capability.{}`", &c[1]),
+                Lang::Go => format!("`Capability.{}`", heck::AsUpperCamelCase(&c[1])),
+            });
+        let text = Regex::new(r"`(?:crate::)?(?:ErrorKind::)?(\w+)`")
+            .unwrap()
+            .replace_all(&text, |c: &Captures| {
+                match KINDS.iter().find(|(kind, _, _)| *kind == &c[1]) {
+                    Some((_, code, _)) if matches!(lang, Lang::C) => format!("`{code}`"),
+                    Some((_, _, code)) => format!("an `*Error` whose `Code()` is `{code}`"),
+                    None => c[0].to_owned(),
+                }
+            });
+        let prefix = spec.core.strip_suffix("Options").unwrap();
+        let text = Regex::new(r"`(\w+)`")
+            .unwrap()
+            .replace_all(&text, |c: &Captures| {
+                let released = spec.fields.iter().any(|&(name, _, _)| name == &c[1]);
+                match lang {
+                    Lang::Go if released => {
+                        format!("`{prefix}With{}`", heck::AsUpperCamelCase(&c[1]))
+                    }
+                    _ => c[0].to_owned(),
+                }
+            });
+        paragraphs(text.lines())
+    }
+
+    /// Every C member, C setter, and Go option documents its core field with
+    /// the field's full core doc, and the C struct and Go function type with
+    /// the struct's, before what the binding adds.
     #[test]
     fn test_docs_come_from_core() {
         let parsed = core_options();
@@ -877,29 +1079,174 @@ mod tests {
         for spec in RELEASED_OPTIONS {
             let core = parsed.iter().find(|o| o.name == spec.core).unwrap();
             let go_prefix = spec.core.strip_suffix("Options").unwrap();
+            let c_name = format!("opendal_{}_options", heck::AsSnakeCase(go_prefix));
             for &(name, _, _) in spec.fields {
                 let core_field = core.fields.iter().find(|f| f.name == name).unwrap();
+                let at = format!("{}.{name}", spec.core);
 
-                let doc = binding_doc(&core_field.doc, spec, &names(), Lang::C);
-                let doc: Vec<&str> = doc.iter().map(String::as_str).collect();
-                let member = doc_above(&c, "    ///", &format!("    pub {name}: "));
+                let expected = expected_paragraphs(&core_field.doc, spec, Lang::C);
+                let members = format!("\n{}", c_struct(&c, &c_name));
+                let member =
+                    paragraphs(doc_above(&members, "    ///", &format!("    pub {name}: ")));
+                assert_eq!(member[..expected.len()], expected, "C member `{at}`");
                 assert!(
-                    member.starts_with(&doc),
-                    "C member docs of `{}.{name}`: {member:?}",
-                    spec.core
+                    member.len() <= expected.len() + 1,
+                    "C member `{at}`: {member:?}"
                 );
 
-                let doc = binding_doc(&core_field.doc, spec, &names(), Lang::Go);
-                let doc: Vec<&str> = doc.iter().map(String::as_str).collect();
-                let option = format!("func {go_prefix}With{}(", super::super::to_pascal(name));
-                let option_doc = doc_above(&go, "//", &option);
+                let setter = format!("    pub unsafe extern \"C\" fn {c_name}_set_{name}(");
+                let setter = paragraphs(doc_above(&c, "    ///", &setter));
+                assert_eq!(
+                    setter[0],
+                    format!("\\brief Set `{name}`."),
+                    "C setter `{at}`"
+                );
+                assert_eq!(setter[1..=expected.len()], expected, "C setter `{at}`");
+
+                let expected = expected_paragraphs(&core_field.doc, spec, Lang::Go);
+                let option = format!("{go_prefix}With{}", super::super::to_pascal(name));
+                let option_doc = paragraphs(doc_above(&go, "//", &format!("func {option}(")));
+                assert_eq!(option_doc[0], format!("{option} sets the {name} option."));
+                assert_eq!(option_doc[1..=expected.len()], expected, "Go option `{at}`");
                 assert!(
-                    option_doc.windows(doc.len()).any(|lines| lines == doc),
-                    "Go docs of `{}.{name}`: {option_doc:?}",
-                    spec.core
+                    option_doc.len() <= expected.len() + 2,
+                    "Go option `{at}`: {option_doc:?}"
                 );
             }
+
+            // The binding note follows the summary paragraph.
+            let (c_note, go_note) = match binding_notes(spec.core) {
+                Some((c, go)) => (vec![c.to_owned()], vec![go.to_owned()]),
+                None => (vec![], vec![]),
+            };
+
+            let expected = expected_paragraphs(&core.doc, spec, Lang::C);
+            let struct_doc = paragraphs(doc_above(&c, "///", &format!("pub struct {c_name} {{")));
+            let (summary, rest) = struct_doc.split_first().unwrap();
+            assert_eq!(*summary, format!("\\brief {}", expected[0]));
+            let (note, rest) = rest.split_at(c_note.len());
+            assert_eq!(note, c_note, "C `{c_name}` note");
+            assert_eq!(rest[..expected.len() - 1], expected[1..], "C `{c_name}`");
+            assert_eq!(
+                rest[expected.len() - 1],
+                format!("Use `{c_name}_new()` to construct and `{c_name}_free()` to free.")
+            );
+
+            let expected = expected_paragraphs(&core.doc, spec, Lang::Go);
+            let go_fn = format!("With{go_prefix}Fn");
+            let fn_doc = paragraphs(doc_above(&go, "//", &format!("type {go_fn} ")));
+            let purpose = expected[0].strip_prefix("Options for ").unwrap();
+            let (summary, rest) = fn_doc.split_first().unwrap();
+            assert_eq!(
+                *summary,
+                format!("{go_fn} is a functional option for {purpose}")
+            );
+            let (note, rest) = rest.split_at(go_note.len());
+            assert_eq!(note, go_note, "Go `{go_fn}` note");
+            assert_eq!(rest, &expected[1..], "Go `{go_fn}`");
         }
+    }
+
+    /// The binding notes that C and Go callers must read, one paragraph per
+    /// binding, as written for review.
+    fn binding_notes(core: &str) -> Option<(&'static str, &'static str)> {
+        match core {
+            "DeleteOptions" => Some((
+                "C exposes only `version` and `recursive`, and neither is a condition, so \
+                 the conditions below cannot be used from C yet. Selecting a version with \
+                 `version` fails with `OPENDAL_UNSUPPORTED` when \
+                 `opendal_capability.delete_with_version` is false, even if the path is \
+                 missing.",
+                "Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither \
+                 is a condition, so the conditions below cannot be used from Go yet. \
+                 Selecting a version with `DeleteWithVersion` fails with an `*Error` whose \
+                 `Code()` is `CodeUnsupported` when `Capability.DeleteWithVersion` is \
+                 false, even if the path is missing.",
+            )),
+            _ => None,
+        }
+    }
+
+    /// A binding note must name every field of its struct, so that adding a
+    /// field forces the note to be revisited.
+    #[test]
+    fn test_binding_note_names_every_field() {
+        let parsed = core_options();
+        let spec = OptionsSpec {
+            core: "DeleteOptions",
+            fields: spec("DeleteOptions").fields,
+            binding_note: Some("{binding} exposes only `version`."),
+        };
+        let core = parsed.iter().find(|o| o.name == "DeleteOptions").unwrap();
+        let err = options_model(core, &spec, &names()).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "the binding note of `DeleteOptions` does not name its field `recursive`"
+        );
+    }
+
+    /// The rules in [`expected_paragraphs`] at work on examples, so that a
+    /// rule that rewrites nothing in today's core docs still has to hold.
+    #[test]
+    fn test_expected_paragraphs_rules() {
+        let lines = [
+            "Requires [`crate::Capability::delete_with_version`] and `recursive`.",
+            "",
+            "- Fails with [`crate::ErrorKind::ConditionNotMatch`]",
+            "  or `Unsupported`; see the [spec][crate::docs::specs::x].",
+        ]
+        .map(String::from);
+        let spec = spec("DeleteOptions");
+        assert_eq!(
+            expected_paragraphs(&lines, spec, Lang::C),
+            [
+                "Requires `opendal_capability.delete_with_version` and `recursive`.",
+                "- Fails with `OPENDAL_CONDITION_NOT_MATCH` or `OPENDAL_UNSUPPORTED`; see the spec.",
+            ]
+        );
+        assert_eq!(
+            expected_paragraphs(&lines, spec, Lang::Go),
+            [
+                "Requires `Capability.DeleteWithVersion` and `DeleteWithRecursive`.",
+                "- Fails with an `*Error` whose `Code()` is `CodeConditionNotMatch` or an `*Error` whose `Code()` is `CodeUnsupported`; see the spec.",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_binding_doc_indents_list_items() {
+        let lines = [
+            "# Groups",
+            "- Traversal: `recursive`.",
+            "- Fails with",
+            "[`crate::ErrorKind::Conflict`].",
+            "",
+            "A paragraph stays.",
+        ]
+        .map(String::from);
+        let spec = spec("DeleteOptions");
+        assert_eq!(
+            binding_doc(&lines, spec, &names(), Lang::C),
+            [
+                "# Groups",
+                "- Traversal: `recursive`.",
+                "- Fails with",
+                "  `OPENDAL_CONFLICT`.",
+                "",
+                "A paragraph stays.",
+            ]
+        );
+        assert_eq!(
+            binding_doc(&lines, spec, &names(), Lang::Go),
+            [
+                "# Groups",
+                "  - Traversal: `DeleteWithRecursive`.",
+                "  - Fails with",
+                "    an `*Error` whose `Code()` is `CodeConflict`.",
+                "",
+                "A paragraph stays.",
+            ]
+        );
     }
 
     #[test]
@@ -925,9 +1272,11 @@ mod tests {
     fn test_binding_doc_uses_binding_names() {
         let lines = [
             "- Pagination: `limit`, `start_after`.",
+            "",
             "Requires [`Capability::list_with_limit`](crate::Capability::list_with_limit).",
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
             "Fails with [`crate::ErrorKind::NotFound`] or `ErrorKind::PermissionDenied`.",
+            "Also returns `Unsupported`, not `Unsupported_` or `ErrorKind`.",
             "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `glob`, and prose start_after stay.",
         ]
         .map(String::from);
@@ -936,9 +1285,11 @@ mod tests {
             binding_doc(&lines, spec, &names(), Lang::C),
             [
                 "- Pagination: `limit`, `start_after`.",
+                "",
                 "Requires `opendal_capability.list_with_limit`.",
                 "Requires `opendal_capability.list_with_versions` and `opendal_capability.list_with_deleted`.",
                 "Fails with `OPENDAL_NOT_FOUND` or `OPENDAL_PERMISSION_DENIED`.",
+                "Also returns `OPENDAL_UNSUPPORTED`, not `Unsupported_` or `ErrorKind`.",
                 "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `glob`, and prose start_after stay.",
             ]
         );
@@ -946,10 +1297,12 @@ mod tests {
         assert_eq!(
             binding_doc(&lines, spec, &names(), Lang::Go),
             [
-                "- Pagination: `ListWithLimit`, `ListWithStartAfter`.",
+                "  - Pagination: `ListWithLimit`, `ListWithStartAfter`.",
+                "",
                 "Requires `Capability.ListWithLimit`.",
                 "Requires `Capability.ListWithVersions` and `Capability.ListWithDeleted`.",
                 "Fails with an `*Error` whose `Code()` is `CodeNotFound` or an `*Error` whose `Code()` is `CodePermissioDenied`.",
+                "Also returns an `*Error` whose `Code()` is `CodeUnsupported`, not `Unsupported_` or `ErrorKind`.",
                 "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `start_after_key`, `glob`, and prose start_after stay.",
             ]
         );
@@ -985,16 +1338,20 @@ mod tests {
             "    /// Check `opendal_capability.stat_with_version` before using this\n",
             "    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns\n",
             "/// See the conditional operation specification\n",
+            "    /// Check `opendal_capability.delete_with_version` before using this\n",
+            "///   combination of conditions also returns `OPENDAL_UNSUPPORTED`.\n",
         ] {
             assert!(c.contains(expected), "C docs must contain {expected:?}");
         }
         for expected in [
-            "// - Pagination: `ListWithLimit`, `ListWithStartAfter`.\n",
+            "//   - Pagination: `ListWithLimit`, `ListWithStartAfter`.\n",
             "// Setting this requires `Capability.ListWithStartAfter`.\n",
             "// The operation fails with an `*Error` whose `Code()` is `CodeUnsupported` when an option\n",
             "// Check `Capability.StatWithVersion` before using this\n",
             "// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns\n",
             "// See the conditional operation specification\n",
+            "// Check `Capability.DeleteWithVersion` before using this\n",
+            "//     combination of conditions also returns an `*Error` whose `Code()` is `CodeUnsupported`.\n",
         ] {
             assert!(go.contains(expected), "Go docs must contain {expected:?}");
         }
@@ -1057,7 +1414,10 @@ mod tests {
                         || error_go.contains(&format!("\n\t{code} ErrorCode")),
                     "{code}"
                 );
-            } else if code.starts_with("ListWith") || code.starts_with("StatWith") {
+            } else if ["ListWith", "StatWith", "DeleteWith"]
+                .iter()
+                .any(|prefix| code.starts_with(prefix))
+            {
                 assert!(go.contains(&format!("\nfunc {code}(")), "{code}");
             }
         }
@@ -1069,7 +1429,8 @@ mod tests {
         let doc =
             |rendered: &str, prefix: &str, item: &str| doc_above(rendered, prefix, item).join(" ");
 
-        let member = doc(&c, "    ///", "    pub start_after: ");
+        let list = format!("\n{}", c_struct(&c, "opendal_list_options"));
+        let member = doc(&list, "    ///", "    pub start_after: ");
         assert!(
             member.contains("`opendal_list_options_set_start_after()` stores a copy"),
             "{member}"
@@ -1088,8 +1449,9 @@ mod tests {
             "{setter}"
         );
 
+        let stat = format!("\n{}", c_struct(&c, "opendal_stat_options"));
         for name in ["version", "if_match", "override_content_disposition"] {
-            let member = doc(&c, "    ///", &format!("    pub {name}: "));
+            let member = doc(&stat, "    ///", &format!("    pub {name}: "));
             assert!(
                 member.contains(&format!(
                     "`opendal_stat_options_set_{name}()` stores this pointer without copying"
@@ -1116,6 +1478,24 @@ mod tests {
                 "{setter}"
             );
         }
+
+        // Delete `version` is copied as list `start_after` is.
+        let delete = format!("\n{}", c_struct(&c, "opendal_delete_options"));
+        let member = doc(&delete, "    ///", "    pub version: ");
+        assert!(
+            member.contains("`opendal_delete_options_set_version()` stores a copy")
+                && member.contains("`opendal_delete_options_free()` frees it"),
+            "{member}"
+        );
+        let setter = doc(
+            &c,
+            "    ///",
+            "    pub unsafe extern \"C\" fn opendal_delete_options_set_version(",
+        );
+        assert!(
+            setter.contains("@param version The string to copy; NULL unsets it."),
+            "{setter}"
+        );
 
         let setter = doc(
             &c,
@@ -1178,12 +1558,25 @@ mod tests {
         assert!(rendered.contains(
             "pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::StatOptions> {"
         ));
-        // `glob`, the version conditions, and `checksum` are the core options
-        // that C and Go do not expose (#9323).
+        assert!(
+            rendered.contains("pub(crate) unsafe fn to_core(&self) -> options::DeleteOptions {")
+        );
+        // `glob`, the conditions, and `checksum` are the core options that C
+        // and Go do not expose (#9323).
         assert_eq!(defaulted_fields(&rendered, "ListOptions"), ["glob"]);
         assert_eq!(
             defaulted_fields(&rendered, "StatOptions"),
             ["if_version_match", "if_version_not_match", "checksum"]
+        );
+        assert_eq!(
+            defaulted_fields(&rendered, "DeleteOptions"),
+            [
+                "if_match",
+                "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_changed"
+            ]
         );
     }
 
@@ -1192,6 +1585,7 @@ mod tests {
         for (core, name) in [
             ("ListOptions", "start_after"),
             ("StatOptions", "if_modified_since"),
+            ("DeleteOptions", "recursive"),
         ] {
             let mut parsed = core_options();
             let options = parsed.iter_mut().find(|o| o.name == core).unwrap();
@@ -1229,6 +1623,18 @@ mod tests {
                 "if_unmodified_since",
                 OptionKind::OptionString,
                 "`if_unmodified_since` has kind OptionString",
+            ),
+            (
+                "DeleteOptions",
+                "version",
+                OptionKind::OptionUsize,
+                "`version` has kind OptionUsize",
+            ),
+            (
+                "DeleteOptions",
+                "recursive",
+                OptionKind::OptionString,
+                "`recursive` has kind OptionString",
             ),
         ] {
             let mut parsed = core_options();

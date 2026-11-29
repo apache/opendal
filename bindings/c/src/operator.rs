@@ -875,6 +875,10 @@ pub unsafe extern "C" fn opendal_operator_delete(
 ///
 /// * The memory pointed to by `path` must contain a valid nul terminator at the end of
 ///   the string.
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+///   a copy of its string, which meets this.
 ///
 /// # Panic
 ///
@@ -891,6 +895,13 @@ pub unsafe extern "C" fn opendal_operator_delete_with(
 /// \brief Blocking delete the object in `path` with options and optional cancellation.
 ///
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
+///   a copy of its string, which meets this.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_delete_with_cancel(
     op: &opendal_operator,
@@ -905,7 +916,11 @@ pub unsafe extern "C" fn opendal_operator_delete_with_cancel(
     let delete_opts = if opts.is_null() {
         core::options::DeleteOptions::default()
     } else {
-        (&*opts).into()
+        // SAFETY: `opts` is non-null, and the caller of this function passes
+        // options whose non-null `version` is a readable, nul-terminated C
+        // string, such as the copy that `opendal_delete_options_set_version`
+        // makes.
+        (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
     match block_on_cancellable(
@@ -1102,6 +1117,10 @@ pub unsafe extern "C" fn opendal_operator_stat(
 /// * The memory pointed to by `path` must contain a valid nul terminator at the end of
 ///   the string.
 /// * `meta` must be a valid, aligned, writable pointer.
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+///   store the caller's pointer, not a copy.
 ///
 /// # Panic
 ///
@@ -1121,6 +1140,13 @@ pub unsafe extern "C" fn opendal_operator_stat_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*meta` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
+///   store the caller's pointer, not a copy.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_stat_with_cancel(
     op: &opendal_operator,
@@ -1237,6 +1263,10 @@ pub unsafe extern "C" fn opendal_operator_list(
 /// * The memory pointed to by `path` must contain a valid null terminator at the end of
 ///   the string.
 /// * `lister` must be a valid, aligned, writable pointer.
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. `opendal_list_options_set_start_after`
+///   stores a copy of its string, which meets this.
 ///
 /// # Panic
 ///
@@ -1256,6 +1286,13 @@ pub unsafe extern "C" fn opendal_operator_list_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*lister` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. `opendal_list_options_set_start_after`
+///   stores a copy of its string, which meets this.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_list_with_cancel(
     op: &opendal_operator,

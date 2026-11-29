@@ -1203,13 +1203,59 @@ export declare class Writer {
   abort(): Promise<void>
 }
 
+/**
+ * Options for delete operations.
+ *
+ * Each condition checks the file currently stored at the delete path, and
+ * every condition must hold for the delete to proceed:
+ *
+ * - A false condition fails the delete with
+ * `crate::ErrorKind::ConditionNotMatch`.
+ * - A condition the service does not advertise through its capability fails
+ * the delete with an error whose message includes `Unsupported`; OpenDAL never
+ * silently drops a condition. A service that cannot preserve a
+ * combination of conditions also returns `Unsupported`.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ * `crate::ErrorKind::Conflict`.
+ *
+ * With valid, supported options, deleting a missing file remains a
+ * successful no-op once every condition holds.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ */
 export interface DeleteOptions {
+  /**
+   * Delete the given version of the file instead of the current one.
+   *
+   * This selects which stored version the delete removes; it is not a
+   * condition on the file.
+   *
+   * Check `Capability.deleteWithVersion` before using this
+   * option.
+   */
   version?: string
-  /** Whether to delete recursively. */
+  /**
+   * Whether to delete the target recursively.
+   *
+   * The default, `false`, deletes a single object. With `true`, a trailing
+   * slash (for example, `"a/"`) scopes deletion to a directory and its
+   * descendants across services. Prefix matching for paths without a
+   * trailing slash is service-specific. On prefix-based services such as
+   * `memory`, `"a"` also matches entries under `"ab/"`.
+   */
   recursive?: boolean
-  /** * Sets if-match condition for this operation.
-   * If file exists and its etag does not match, an error of kind
-   * `ConditionNotMatch` will be returned.
+  /**
+   * Delete only when the file at the delete path has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag, or a missing file, fails the
+   * delete with `crate::ErrorKind::ConditionNotMatch`. Only concrete
+   * ETag values are portable; a wildcard such as `"*"` has no portable
+   * meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.deleteWithIfMatch`.
    */
   ifMatch?: string
 }
@@ -1415,7 +1461,7 @@ export interface ReadOptions {
  * file that fails a condition returns
  * `crate::ErrorKind::ConditionNotMatch`, and a condition the service does
  * not advertise through its capability returns
- * `crate::ErrorKind::Unsupported`; OpenDAL never silently drops a
+ * an error whose message includes `Unsupported`; OpenDAL never silently drops a
  * condition.
  *
  * See the conditional operation specification
@@ -1442,7 +1488,7 @@ export interface StatOptions {
    * `crate::ErrorKind::NotFound`. Only concrete ETag values are
    * portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns `crate::ErrorKind::Unsupported` when the
+   * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise `Capability.statWithIfMatch`.
    */
   ifMatch?: string
@@ -1455,7 +1501,7 @@ export interface StatOptions {
    * returns `crate::ErrorKind::NotFound`. Only concrete ETag values
    * are portable; a wildcard such as `"*"` has no portable meaning here.
    *
-   * The operation returns `crate::ErrorKind::Unsupported` when the
+   * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise
    * `Capability.statWithIfNoneMatch`.
    */
@@ -1468,7 +1514,7 @@ export interface StatOptions {
    * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
    * `crate::ErrorKind::NotFound`.
    *
-   * The operation returns `crate::ErrorKind::Unsupported` when the
+   * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise
    * `Capability.statWithIfModifiedSince`.
    *
@@ -1485,7 +1531,7 @@ export interface StatOptions {
    * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
    * `crate::ErrorKind::NotFound`.
    *
-   * The operation returns `crate::ErrorKind::Unsupported` when the
+   * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise
    * `Capability.statWithIfUnmodifiedSince`.
    *

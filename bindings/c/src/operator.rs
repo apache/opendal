@@ -672,6 +672,10 @@ pub unsafe extern "C" fn opendal_operator_reader(
 /// * The memory pointed to by `path` must contain a valid nul terminator at the end of
 ///   the string.
 /// * `reader` must be a valid, aligned, writable pointer.
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_reader_options` string setters
+///   store the caller's pointer, not a copy.
 ///
 /// # Panic
 ///
@@ -691,6 +695,13 @@ pub unsafe extern "C" fn opendal_operator_reader_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*reader` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_reader_options` string setters
+///   store the caller's pointer, not a copy.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_reader_with_cancel(
     op: &opendal_operator,
@@ -708,7 +719,10 @@ pub unsafe extern "C" fn opendal_operator_reader_with_cancel(
     let opts = if opts.is_null() {
         core::options::ReaderOptions::default()
     } else {
-        match core::options::ReaderOptions::try_from(&*opts) {
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string in it readable and nul-terminated until this
+        // call returns, as the `opendal_reader_options_set_*` setters document.
+        match (*opts).to_core() {
             Ok(opts) => opts,
             Err(e) => return opendal_error::new(e),
         }

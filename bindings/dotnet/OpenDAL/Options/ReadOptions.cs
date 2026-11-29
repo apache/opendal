@@ -113,17 +113,17 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
     public long? Gap { get; init; }
 
     /// <summary>
-    /// Specify the content-type header that should be sent back by the operation.
+    /// Request a <c>content-type</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
     public string? OverrideContentType { get; init; }
 
     /// <summary>
-    /// Specify the <c>cache-control</c> header that should be sent back by the operation.
+    /// Request a <c>cache-control</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
     public string? OverrideCacheControl { get; init; }
 
     /// <summary>
-    /// Specify the <c>content-disposition</c> header that should be sent back by the operation.
+    /// Request a <c>content-disposition</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
     public string? OverrideContentDisposition { get; init; }
 

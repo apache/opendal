@@ -1382,72 +1382,150 @@ export interface ReaderOptions {
   ifUnmodifiedSince?: string
 }
 
+/**
+ * Options for read operations.
+ *
+ * Each condition checks the file being read, and every condition must hold
+ * for the read to proceed. With valid, supported options, a missing file
+ * fails the read with `crate::ErrorKind::NotFound` no matter which
+ * conditions are set. An existing file that fails a condition returns
+ * `crate::ErrorKind::ConditionNotMatch`, and a condition the service does
+ * not advertise through its capability returns
+ * an error whose message includes `Unsupported`; OpenDAL never silently drops a
+ * condition. A read with a zero limit or an empty range validates the read
+ * options and capabilities, then returns an empty buffer without accessing
+ * storage or evaluating conditions against the file.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ */
 export interface ReadOptions {
-  /** * Set `version` for this operation.
+  /**
+   * Read the given version of the file instead of the current one.
    *
-   * This option can be used to retrieve the data of a specified version of the given path.
+   * This selects which stored version the read returns; it is not a
+   * condition on the file. A version that does not exist returns
+   * `crate::ErrorKind::NotFound`.
+   *
+   * Check `Capability.readWithVersion` before using this
+   * option.
    */
   version?: string
-  /** * Set `concurrent` for the operation.
+  /**
+   * Set `concurrent` for the operation.
    *
    * OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-   * read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-   * on support storage services.
+   * read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+   * files concurrently on support storage services.
    *
    * By setting `concurrent`, opendal will fetch chunks concurrently with
-   * the give chunk size.
+   * the give chunk size. Without `chunk`, `concurrent` has no effect.
    *
    * The value must be an integer between 0 and 4294967295.
    */
   concurrent?: number
-  /** * Sets the chunk size for this operation.
+  /**
+   * Set `chunk` for the operation.
    *
-   * OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+   * By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+   * based on their own needs.
+   * `0` has the same behavior as omitting it.
    */
   chunk?: number
   /** Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect. */
   gap?: bigint
-  /** * Sets the offset (starting position) for range read operations.
-   * The read will start from this position in the file.
+  /**
+   * Read from this byte offset instead of from the start of the file.
+   *
+   * Whether an offset at or beyond the end of the file returns an empty buffer
+   * or fails the read depends on the service. A negative value, or one above
+   * `2^64 - 1`, fails the operation.
    */
   offset?: bigint
-  /** * Sets the size (length) for range read operations.
-   * The read will continue for this many bytes after the offset.
+  /**
+   * Read this many bytes from `offset`. Without `size`, the read continues to
+   * the end of the file.
+   *
+   * A `size` of `0n` validates the other options, then returns an empty buffer
+   * without accessing storage. A file that ends before `offset` plus `size`
+   * fails the read. A negative value, or one above `2^64 - 1`, fails the
+   * operation.
    */
   size?: bigint
-  /** * Sets if-match condition for this operation.
-   * If file exists and its etag doesn't match, an error will be returned.
+  /**
+   * Read only when the file has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag returns
+   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
+   * `crate::ErrorKind::NotFound`. Only concrete ETag values are
+   * portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.readWithIfMatch`.
    */
   ifMatch?: string
-  /** * Sets if-none-match condition for this operation.
-   * If file exists and its etag matches, an error will be returned.
+  /**
+   * Read only when the file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file
+   * exists with a different ETag. A file whose ETag equals this value
+   * returns `crate::ErrorKind::ConditionNotMatch`; a missing file
+   * returns `crate::ErrorKind::NotFound`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfNoneMatch`.
    */
   ifNoneMatch?: string
-  /** * Sets if-modified-since condition for this operation.
-   * If file exists and hasn't been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Read only when the file was modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was modified after
+   * this time. A file not modified since this time returns
+   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
+   * `crate::ErrorKind::NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfModifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifModifiedSince?: string
-  /** * Sets if-unmodified-since condition for this operation.
-   * If file exists and has been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Read only when the file was not modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was not modified
+   * after this time. A file modified after this time returns
+   * `crate::ErrorKind::ConditionNotMatch`; a missing file returns
+   * `crate::ErrorKind::NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfUnmodifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifUnmodifiedSince?: string
-  /** * Specify the `content-type` header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+  /**
+   * Request a `content-type` response header override from services that
+   * support it, including for presigned read requests.
    */
   contentType?: string
-  /** * Specify the `cache-control` header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+  /**
+   * Request a `cache-control` response header override from services that
+   * support it, including for presigned read requests.
    */
   cacheControl?: string
-  /** * Specify the `content-disposition` header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+  /**
+   * Request a `content-disposition` response header override from services
+   * that support it, including for presigned read requests.
    */
   contentDisposition?: string
 }

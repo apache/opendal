@@ -25,9 +25,11 @@ use crate::validate::parse_count;
 
 mod delete;
 mod list;
+mod read;
 mod stat;
 pub use delete::DeleteOptions;
 pub use list::ListOptions;
+pub use read::ReadOptions;
 pub use stat::StatOptions;
 
 /// Convert a JavaScript `BigInt` into a `u64` offset or size.
@@ -55,6 +57,20 @@ fn bigint_to_u64(value: &BigInt, field: &str) -> napi::Result<u64> {
     Ok(word)
 }
 
+/// Convert the JavaScript `offset` and `size` of a read into a byte range.
+///
+/// An omitted `offset` reads from the start, and an omitted `size` reads to
+/// the end.
+fn bytes_range(offset: Option<BigInt>, size: Option<BigInt>) -> napi::Result<BytesRange> {
+    let offset = offset
+        .map(|offset| bigint_to_u64(&offset, "offset"))
+        .transpose()?
+        .unwrap_or_default();
+    let size = size.map(|size| bigint_to_u64(&size, "size")).transpose()?;
+
+    Ok(BytesRange::new(offset, size))
+}
+
 /// Parse a conditional request timestamp received from JavaScript.
 ///
 /// Dropping an unparsable value would silently turn a conditional read or stat
@@ -66,158 +82,6 @@ fn parse_timestamp(value: &str, field: &str) -> napi::Result<Timestamp> {
             format!("{field} must be an ISO 8601 timestamp, for example 2024-01-01T00:00:00Z"),
         )
     })
-}
-
-#[napi(object)]
-#[derive(Default, Debug)]
-pub struct ReadOptions {
-    /**
-     * Set `version` for this operation.
-     *
-     * This option can be used to retrieve the data of a specified version of the given path.
-     */
-    pub version: Option<String>,
-
-    /**
-     * Set `concurrent` for the operation.
-     *
-     * OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-     * read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-     * on support storage services.
-     *
-     * By setting `concurrent`, opendal will fetch chunks concurrently with
-     * the give chunk size.
-     *
-     * The value must be an integer between 0 and 4294967295.
-     */
-    pub concurrent: Option<f64>,
-
-    /**
-     * Sets the chunk size for this operation.
-     *
-     * OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
-     */
-    pub chunk: Option<u32>,
-
-    /// Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.
-    pub gap: Option<BigInt>,
-
-    /**
-     * Sets the offset (starting position) for range read operations.
-     * The read will start from this position in the file.
-     */
-    pub offset: Option<BigInt>,
-
-    /**
-     * Sets the size (length) for range read operations.
-     * The read will continue for this many bytes after the offset.
-     */
-    pub size: Option<BigInt>,
-
-    /**
-     * Sets if-match condition for this operation.
-     * If file exists and its etag doesn't match, an error will be returned.
-     */
-    pub if_match: Option<String>,
-
-    /**
-     * Sets if-none-match condition for this operation.
-     * If file exists and its etag matches, an error will be returned.
-     */
-    pub if_none_match: Option<String>,
-
-    /**
-     * Sets if-modified-since condition for this operation.
-     * If file exists and hasn't been modified since the specified time, an error will be returned.
-     * ISO 8601 formatted date string
-     * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
-     */
-    pub if_modified_since: Option<String>,
-
-    /**
-     * Sets if-unmodified-since condition for this operation.
-     * If file exists and has been modified since the specified time, an error will be returned.
-     * ISO 8601 formatted date string
-     * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
-     */
-    pub if_unmodified_since: Option<String>,
-
-    /**
-     * Specify the `content-type` header that should be sent back by the operation.
-     *
-     * This option is only meaningful when used along with presign.
-     */
-    pub content_type: Option<String>,
-
-    /**
-     * Specify the `cache-control` header that should be sent back by the operation.
-     *
-     * This option is only meaningful when used along with presign.
-     */
-    pub cache_control: Option<String>,
-
-    /**
-     * Specify the `content-disposition` header that should be sent back by the operation.
-     *
-     * This option is only meaningful when used along with presign.
-     */
-    pub content_disposition: Option<String>,
-}
-
-impl ReadOptions {
-    fn make_range(&self) -> napi::Result<BytesRange> {
-        let offset = self
-            .offset
-            .as_ref()
-            .map(|offset| bigint_to_u64(offset, "offset"))
-            .transpose()?
-            .unwrap_or_default();
-        let size = self
-            .size
-            .as_ref()
-            .map(|size| bigint_to_u64(size, "size"))
-            .transpose()?;
-
-        Ok(BytesRange::new(offset, size))
-    }
-}
-
-impl TryFrom<ReadOptions> for opendal::options::ReadOptions {
-    type Error = napi::Error;
-
-    fn try_from(value: ReadOptions) -> napi::Result<Self> {
-        let range = value.make_range()?;
-        let if_modified_since = value
-            .if_modified_since
-            .map(|v| parse_timestamp(&v, "ifModifiedSince"))
-            .transpose()?;
-        let if_unmodified_since = value
-            .if_unmodified_since
-            .map(|v| parse_timestamp(&v, "ifUnmodifiedSince"))
-            .transpose()?;
-
-        let concurrent = value
-            .concurrent
-            .map(|v| parse_count(v, "concurrent", 0))
-            .transpose()?
-            .unwrap_or_default();
-        Ok(Self {
-            version: value.version,
-            concurrent,
-            chunk: value.chunk.map(|chunk| chunk as usize),
-            gap: value.gap.map(|gap| gap.get_u64().1 as usize),
-            range,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_modified_since,
-            if_unmodified_since,
-            content_length_hint: None,
-            override_content_type: value.content_type,
-            override_cache_control: value.cache_control,
-            override_content_disposition: value.content_disposition,
-            ..Default::default()
-        })
-    }
 }
 
 #[napi(object)]

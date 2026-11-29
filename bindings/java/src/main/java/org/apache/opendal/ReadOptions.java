@@ -155,23 +155,17 @@ public class ReadOptions {
     public final long contentLengthHint = -1L;
 
     /**
-     * Specify the content-type header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code content-type} response header override from services that support it, including for presigned read requests.
      */
     public final String overrideContentType;
 
     /**
-     * Specify the {@code cache-control} header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code cache-control} response header override from services that support it, including for presigned read requests.
      */
     public final String overrideCacheControl;
 
     /**
-     * Specify the {@code content-disposition} header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code content-disposition} response header override from services that support it, including for presigned read requests.
      */
     public final String overrideContentDisposition;
 

@@ -119,7 +119,9 @@ impl GhacWriter {
                     sign_ctx: Context::new(),
                     credential_provider: Arc::new(StaticCredentialProvider::new_sas_token(query)),
                     request_signer: Arc::new(RequestSigner::new()),
+                    user_delegation_account: None,
                     signers: HttpTransportCache::new(),
+                    user_delegation_granters: HttpTransportCache::new(),
                 });
                 let w = AzblobWriter::new(
                     azure_core,

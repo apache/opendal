@@ -8119,6 +8119,7 @@ dependencies = [
  "asyncband 0.8.0",
  "bytes",
  "futures",
+ "hadoop-native",
  "hdfs-native",
  "log",
  "opendal-core",

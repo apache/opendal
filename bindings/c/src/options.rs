@@ -713,6 +713,10 @@ pub struct opendal_delete_options {
     /// descendants across services. Prefix matching for paths without a
     /// trailing slash is service-specific. On prefix-based services such as
     /// `memory`, `"a"` also matches entries under `"ab/"`.
+    ///
+    /// With `true`, the operation returns `OPENDAL_UNSUPPORTED`
+    /// when the service does not advertise
+    /// `opendal_capability.delete_with_recursive`.
     pub recursive: bool,
 }
 
@@ -770,6 +774,10 @@ impl opendal_delete_options {
     /// descendants across services. Prefix matching for paths without a
     /// trailing slash is service-specific. On prefix-based services such as
     /// `memory`, `"a"` also matches entries under `"ab/"`.
+    ///
+    /// With `true`, the operation returns `OPENDAL_UNSUPPORTED`
+    /// when the service does not advertise
+    /// `opendal_capability.delete_with_recursive`.
     ///
     /// @param opts The opendal_delete_options to modify.
     /// @param recursive The value to set.

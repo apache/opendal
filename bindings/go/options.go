@@ -550,6 +550,10 @@ func DeleteWithVersion(version string) WithDeleteFn {
 // descendants across services. Prefix matching for paths without a
 // trailing slash is service-specific. On prefix-based services such as
 // `memory`, `"a"` also matches entries under `"ab/"`.
+//
+// With `true`, the operation returns an `*Error` whose `Code()` is `CodeUnsupported`
+// when the service does not advertise
+// `Capability.DeleteWithRecursive`.
 func DeleteWithRecursive(recursive bool) WithDeleteFn {
 	return func(o *deleteOptions) {
 		o.recursive = recursive

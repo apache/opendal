@@ -746,6 +746,10 @@ TEST(OptionsTest, ReaderOptionsContentLengthHintSetsReaderLength) {
   EXPECT_EQ(reader.Seek(0, std::ios_base::end), std::streampos{4});
   EXPECT_EQ(reader.Seek(-2, std::ios_base::end), std::streampos{2});
   EXPECT_EQ(ReadToEnd(reader), "23");
+  // `ReadAt` ignores the hint and reads the range it is given.
+  char range[6];
+  EXPECT_EQ(reader.ReadAt(range, sizeof(range), 4), 6);
+  EXPECT_EQ(std::string(range, sizeof(range)), "456789");
 
   // A larger hint fails the read that reaches past the end of the file.
   opendal::ReaderOptions longer;
@@ -783,6 +787,17 @@ TEST(OptionsTest, ReaderOptionsErrorsStartWithErrorKind) {
   hint.content_length_hint = 5;
   auto missing = op.GetReader("reader_errors_missing", hint);
   EXPECT_THAT([&] { ReadToEnd(missing); },
+              ThrowsMessage<std::exception>(StartsWith("NotFound")));
+  // A `Read` at the hint does not reach storage, so it returns 0 instead,
+  // while `ReadAt` still fails.
+  char buf[4];
+  missing.Seek(5, std::ios_base::beg);
+  EXPECT_EQ(missing.Read(buf, sizeof(buf)), 0);
+  opendal::ReaderOptions zero;
+  zero.content_length_hint = 0;
+  auto empty = op.GetReader("reader_errors_missing", zero);
+  EXPECT_EQ(empty.Read(buf, sizeof(buf)), 0);
+  EXPECT_THAT([&] { empty.ReadAt(buf, sizeof(buf), 0); },
               ThrowsMessage<std::exception>(StartsWith("NotFound")));
 
   // The memory service advertises none of these conditions for stat or read.

@@ -363,7 +363,7 @@ struct ReadOptions {
 /// `if_modified_since`; otherwise `GetReader` fails with `Unsupported`. With
 /// `content_length_hint` set, `GetReader` checks the options and capabilities
 /// without accessing storage, so a missing file or a failed condition surfaces
-/// when reading from the reader.
+/// when a read from the reader reaches storage.
 ///
 /// See the conditional operation specification for the complete cross-operation
 /// contract.
@@ -377,7 +377,9 @@ struct ReaderOptions {
   /// This selects which stored version the reader returns; it is not a
   /// condition on the file. A version that does not exist returns `NotFound`.
   ///
-  /// Check `opendal::Capability::read_with_version` before using this option.
+  /// Check `opendal::Capability::read_with_version` before using this option,
+  /// and also `opendal::Capability::stat_with_version` unless
+  /// `content_length_hint` is set.
   std::optional<std::string> version;
   /// Read only when the file has this exact ETag.
   ///
@@ -387,7 +389,8 @@ struct ReaderOptions {
   /// wildcard such as `"*"` has no portable meaning here.
   ///
   /// The operation returns `Unsupported` when the service does not advertise
-  /// `opendal::Capability::read_with_if_match`.
+  /// `opendal::Capability::read_with_if_match`, or, unless
+  /// `content_length_hint` is set, `opendal::Capability::stat_with_if_match`.
   std::optional<std::string> if_match;
   /// Read only when the file does not have this ETag.
   ///
@@ -398,7 +401,9 @@ struct ReaderOptions {
   /// here.
   ///
   /// The operation returns `Unsupported` when the service does not advertise
-  /// `opendal::Capability::read_with_if_none_match`.
+  /// `opendal::Capability::read_with_if_none_match`, or, unless
+  /// `content_length_hint` is set,
+  /// `opendal::Capability::stat_with_if_none_match`.
   std::optional<std::string> if_none_match;
   /// Read only when the file was modified after this timestamp.
   ///
@@ -407,7 +412,9 @@ struct ReaderOptions {
   /// missing file returns `NotFound`.
   ///
   /// The operation returns `Unsupported` when the service does not advertise
-  /// `opendal::Capability::read_with_if_modified_since`.
+  /// `opendal::Capability::read_with_if_modified_since`, or, unless
+  /// `content_length_hint` is set,
+  /// `opendal::Capability::stat_with_if_modified_since`.
   std::optional<std::chrono::system_clock::time_point> if_modified_since;
   /// Read only when the file was not modified after this timestamp.
   ///
@@ -416,17 +423,22 @@ struct ReaderOptions {
   /// missing file returns `NotFound`.
   ///
   /// The operation returns `Unsupported` when the service does not advertise
-  /// `opendal::Capability::read_with_if_unmodified_since`.
+  /// `opendal::Capability::read_with_if_unmodified_since`, or, unless
+  /// `content_length_hint` is set,
+  /// `opendal::Capability::stat_with_if_unmodified_since`.
   std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
   /// Known content length of the object.
   ///
   /// This is an execution hint that allows OpenDAL to avoid extra metadata
   /// requests while planning reads. It must not be used as an object identity
   /// or consistency condition. When it is set, `opendal::Operator::GetReader`
-  /// does not stat the file, and the reader takes this value as the file
-  /// length: `opendal::Reader::Read` stops there, and seeking relative to the
-  /// end starts there. With a value larger than the file, a `Read` that reaches
-  /// past the end of the file fails.
+  /// does not stat the file, and `opendal::Reader::Read` and
+  /// `opendal::Reader::Seek` take this value as the file length: `Read` returns
+  /// 0 once the position reaches it, without accessing storage, and seeking
+  /// relative to the end starts there. With a value larger than the file, a
+  /// `Read` that reaches past the end of the file fails.
+  /// `opendal::Reader::ReadAt` ignores this value and reads the range it is
+  /// given.
   std::optional<std::uint64_t> content_length_hint;
   /// Set `concurrent` for the operation.
   ///

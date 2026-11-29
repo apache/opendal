@@ -697,10 +697,11 @@ const OPTIONS: &[OptionsSpec] = {
                 ],
             )],
             // `Operator::GetReader` stats the file before it creates the
-            // reader, unless `content_length_hint` is set, and its reader
-            // takes the length from that stat or the hint. `Reader::Read`
-            // and `Reader::ReadAt` read ranges with an end, so `chunk` adds
-            // no stat, and C++ has no `Reader::fetch`.
+            // reader, unless `content_length_hint` is set, so each condition
+            // also needs its stat capability. `Reader::Read` and `Seek` take
+            // the length from that stat or the hint, and `Reader::Read` and
+            // `Reader::ReadAt` read ranges with an end, so `chunk` adds no
+            // stat. C++ has no `Reader::fetch`.
             cpp_rewrites: &[
                 (
                     "Creating the reader checks the options and capabilities without \
@@ -714,17 +715,48 @@ const OPTIONS: &[OptionsSpec] = {
                      `if_modified_since`; otherwise `GetReader` fails with \
                      [`crate::ErrorKind::Unsupported`]. With `content_length_hint` set, \
                      `GetReader` checks the options and capabilities without accessing \
-                     storage, so a missing file or a failed condition surfaces when \
-                     reading from the reader.",
+                     storage, so a missing file or a failed condition surfaces when a read \
+                     from the reader reaches storage.",
+                ),
+                (
+                    "Check [`crate::Capability::read_with_version`] before using this option.",
+                    "Check [`crate::Capability::read_with_version`] before using this option, \
+                     and also [`crate::Capability::stat_with_version`] unless \
+                     `content_length_hint` is set.",
+                ),
+                (
+                    "[`crate::Capability::read_with_if_match`].",
+                    "[`crate::Capability::read_with_if_match`], or, unless \
+                     `content_length_hint` is set, [`crate::Capability::stat_with_if_match`].",
+                ),
+                (
+                    "[`crate::Capability::read_with_if_none_match`].",
+                    "[`crate::Capability::read_with_if_none_match`], or, unless \
+                     `content_length_hint` is set, \
+                     [`crate::Capability::stat_with_if_none_match`].",
+                ),
+                (
+                    "[`crate::Capability::read_with_if_modified_since`].",
+                    "[`crate::Capability::read_with_if_modified_since`], or, unless \
+                     `content_length_hint` is set, \
+                     [`crate::Capability::stat_with_if_modified_since`].",
+                ),
+                (
+                    "[`crate::Capability::read_with_if_unmodified_since`].",
+                    "[`crate::Capability::read_with_if_unmodified_since`], or, unless \
+                     `content_length_hint` is set, \
+                     [`crate::Capability::stat_with_if_unmodified_since`].",
                 ),
                 (
                     "It must not be used as an object identity or consistency condition.",
                     "It must not be used as an object identity or consistency condition. \
                      When it is set, `opendal::Operator::GetReader` does not stat the file, \
-                     and the reader takes this value as the file length: \
-                     `opendal::Reader::Read` stops there, and seeking relative to the end \
-                     starts there. With a value larger than the file, a `Read` that reaches \
-                     past the end of the file fails.",
+                     and `opendal::Reader::Read` and `opendal::Reader::Seek` take this value \
+                     as the file length: `Read` returns 0 once the position reaches it, \
+                     without accessing storage, and seeking relative to the end starts \
+                     there. With a value larger than the file, a `Read` that reaches past \
+                     the end of the file fails. `opendal::Reader::ReadAt` ignores this value \
+                     and reads the range it is given.",
                 ),
                 (
                     "Without `chunk`, only [`crate::Reader::fetch`] reads concurrently, with \
@@ -1769,12 +1801,37 @@ single byte range, so `gap` has no effect.",
         (
             "ReaderOptions",
             "Creating the reader checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from it.",
-            "Unless `content_length_hint` is set, `opendal::Operator::GetReader` first stats the file to learn its length. That stat carries `version` and the conditions, so a missing file or a failed condition fails `GetReader`, and each of them also needs its stat capability, such as [`crate::Capability::stat_with_if_modified_since`] for `if_modified_since`; otherwise `GetReader` fails with [`crate::ErrorKind::Unsupported`]. With `content_length_hint` set, `GetReader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when reading from the reader.",
+            "Unless `content_length_hint` is set, `opendal::Operator::GetReader` first stats the file to learn its length. That stat carries `version` and the conditions, so a missing file or a failed condition fails `GetReader`, and each of them also needs its stat capability, such as [`crate::Capability::stat_with_if_modified_since`] for `if_modified_since`; otherwise `GetReader` fails with [`crate::ErrorKind::Unsupported`]. With `content_length_hint` set, `GetReader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when a read from the reader reaches storage.",
+        ),
+        (
+            "ReaderOptions",
+            "Check [`crate::Capability::read_with_version`] before using this option.",
+            "Check [`crate::Capability::read_with_version`] before using this option, and also [`crate::Capability::stat_with_version`] unless `content_length_hint` is set.",
+        ),
+        (
+            "ReaderOptions",
+            "[`crate::Capability::read_with_if_match`].",
+            "[`crate::Capability::read_with_if_match`], or, unless `content_length_hint` is set, [`crate::Capability::stat_with_if_match`].",
+        ),
+        (
+            "ReaderOptions",
+            "[`crate::Capability::read_with_if_none_match`].",
+            "[`crate::Capability::read_with_if_none_match`], or, unless `content_length_hint` is set, [`crate::Capability::stat_with_if_none_match`].",
+        ),
+        (
+            "ReaderOptions",
+            "[`crate::Capability::read_with_if_modified_since`].",
+            "[`crate::Capability::read_with_if_modified_since`], or, unless `content_length_hint` is set, [`crate::Capability::stat_with_if_modified_since`].",
+        ),
+        (
+            "ReaderOptions",
+            "[`crate::Capability::read_with_if_unmodified_since`].",
+            "[`crate::Capability::read_with_if_unmodified_since`], or, unless `content_length_hint` is set, [`crate::Capability::stat_with_if_unmodified_since`].",
         ),
         (
             "ReaderOptions",
             "It must not be used as an object identity or consistency condition.",
-            "It must not be used as an object identity or consistency condition. When it is set, `opendal::Operator::GetReader` does not stat the file, and the reader takes this value as the file length: `opendal::Reader::Read` stops there, and seeking relative to the end starts there. With a value larger than the file, a `Read` that reaches past the end of the file fails.",
+            "It must not be used as an object identity or consistency condition. When it is set, `opendal::Operator::GetReader` does not stat the file, and `opendal::Reader::Read` and `opendal::Reader::Seek` take this value as the file length: `Read` returns 0 once the position reaches it, without accessing storage, and seeking relative to the end starts there. With a value larger than the file, a `Read` that reaches past the end of the file fails. `opendal::Reader::ReadAt` ignores this value and reads the range it is given.",
         ),
         (
             "ReaderOptions",
@@ -1944,7 +2001,16 @@ single byte range, so `gap` has no effect.",
         // in its class.
         let class = |name: &str| {
             let body = &operator[operator.find(&format!("\nclass {name} {{\n")).unwrap()..];
-            body[..body.find("\n};\n").unwrap()].to_string()
+            body[..body.find("\n};\n").unwrap()]
+                .lines()
+                .filter(|line| {
+                    let line = line.trim_start();
+                    !["//", "/*", "*"]
+                        .iter()
+                        .any(|start| line.starts_with(start))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
         };
         let methods = Regex::new(r"`opendal::(Operator|Reader)::(\w+)`").unwrap();
         let named: Vec<_> = methods.captures_iter(&header).collect();
@@ -2507,6 +2573,27 @@ single byte range, so `gap` has no effect.",
         let reader = OPTIONS.iter().find(|s| s.name == "ReaderOptions").unwrap();
         let rewordings = [
             (None, "surfaces when reading from it.", "surfaces later."),
+            (Some("version"), "before using this", "before you use this"),
+            (
+                Some("if_match"),
+                "read_with_if_match`].",
+                "read_with_if_match`] first.",
+            ),
+            (
+                Some("if_none_match"),
+                "read_with_if_none_match`].",
+                "read_with_if_none_match`] first.",
+            ),
+            (
+                Some("if_modified_since"),
+                "read_with_if_modified_since`].",
+                "read_with_if_modified_since`] first.",
+            ),
+            (
+                Some("if_unmodified_since"),
+                "read_with_if_unmodified_since`].",
+                "read_with_if_unmodified_since`] first.",
+            ),
             (
                 Some("content_length_hint"),
                 "or consistency condition.",

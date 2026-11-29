@@ -264,17 +264,61 @@ class RenameKwargs(TypedDict, total=False):
 
 
 class DeleteKwargs(TypedDict, total=False):
-    """Options for `delete` operations."""
+    """Options for delete operations.
+
+    Each condition checks the file currently stored at the delete path, and
+    every condition must hold for the delete to proceed:
+
+    - A false condition fails the delete with
+    `opendal.exceptions.ConditionNotMatch`.
+    - A condition the service does not advertise through its capability fails
+    the delete with `opendal.exceptions.Unsupported`; OpenDAL never
+    silently drops a condition. A service that cannot preserve a
+    combination of conditions also raises `opendal.exceptions.Unsupported`.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`.
+
+    With valid, supported options, deleting a missing file remains a
+    successful no-op once every condition holds.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     version: str
-    """The version of the file to delete. Only supported on version-aware backends."""
-    recursive: bool
-    """If True, delete the path recursively.
+    """Delete the given version of the file instead of the current one.
 
-    Only supported on backends that support recursive delete.
+    This selects which stored version the delete removes; it is not a
+    condition on the file.
+
+    Check `op.capability().delete_with_version` before using this
+    option.
+    """
+    recursive: bool
+    """Whether to delete the target recursively.
+
+    The default, `false`, deletes a single object. With `true`, a trailing
+    slash (for example, `"a/"`) scopes deletion to a directory and its
+    descendants across services. Prefix matching for paths without a
+    trailing slash is service-specific. On prefix-based services such as
+    `memory`, `"a"` also matches entries under `"ab/"`.
+
+    With `true`, the operation raises `opendal.exceptions.Unsupported`
+    when the service does not advertise
+    `op.capability().delete_with_recursive`.
     """
     if_match: str
-    """The ETag that the object must match before deletion."""
+    """Delete only when the file at the delete path has this exact ETag.
+
+    The condition succeeds when the file exists and its ETag equals this
+    value. A file with a different ETag, or a missing file, fails the
+    delete with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    ETag values are portable; a wildcard such as `"*"` has no portable
+    meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise `op.capability().delete_with_if_match`.
+    """
 
 
 class OpenKwargs(ReadKwargs, WriteKwargs, total=False):

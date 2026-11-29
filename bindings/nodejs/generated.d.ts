@@ -1243,6 +1243,10 @@ export interface DeleteOptions {
    * descendants across services. Prefix matching for paths without a
    * trailing slash is service-specific. On prefix-based services such as
    * `memory`, `"a"` also matches entries under `"ab/"`.
+   *
+   * With `true`, the operation returns an error whose message includes `Unsupported`
+   * when the service does not advertise
+   * `Capability.deleteWithRecursive`.
    */
   recursive?: boolean
   /**

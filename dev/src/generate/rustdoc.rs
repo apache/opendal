@@ -15,6 +15,27 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use syn::{Expr, ExprLit, Lit, Meta};
+
+/// Collect the doc comment of a struct or field as trimmed lines.
+pub(super) fn doc_lines(attrs: &[syn::Attribute]) -> Vec<String> {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("doc"))
+        .filter_map(|attr| {
+            if let Meta::NameValue(meta) = &attr.meta
+                && let Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
+                }) = &meta.value
+            {
+                return Some(s.value().trim().to_string());
+            }
+
+            None
+        })
+        .collect()
+}
+
 /// Rewrite the contents of code spans on one doc line.
 ///
 /// Normalize ``[`name`]`` and ``[`name`](target)`` to plain code spans and

@@ -848,3 +848,47 @@ impl From<CopyOptions> for ocore::options::CopyOptions {
         }
     }
 }
+
+/// Options for rename operations.
+///
+/// The condition checks the destination file, never the source. A missing
+/// source fails the rename with `opendal.exceptions.NotFound`; when a
+/// condition error applies at the same time, which exception the rename raises
+/// is unspecified.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct RenameOptions {
+    /// Rename only when no file exists at the destination path.
+    ///
+    /// The condition succeeds when the destination path is empty. An
+    /// existing destination file fails the rename with
+    /// `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().rename_with_if_not_exists`.
+    pub if_not_exists: Option<bool>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for RenameOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            if_not_exists: extract_optional(&dict, "if_not_exists")?,
+        })
+    }
+}
+
+impl From<RenameOptions> for ocore::options::RenameOptions {
+    fn from(opts: RenameOptions) -> Self {
+        Self {
+            if_not_exists: opts.if_not_exists.unwrap_or(false),
+        }
+    }
+}

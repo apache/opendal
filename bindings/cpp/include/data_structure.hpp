@@ -41,12 +41,4 @@ class Entry {
   std::string path;
 };
 
-/**
- * @struct RenameOptions
- * @brief Options for rename operations.
- */
-struct RenameOptions {
-  bool if_not_exists{false};
-};
-
 }  // namespace opendal

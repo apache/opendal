@@ -57,10 +57,6 @@ mod ffi {
         value: String,
     }
 
-    struct FfiRenameOptions {
-        if_not_exists: bool,
-    }
-
     #[cxx_name = "SeekDir"]
     enum SeekFrom {
         Start = 0,
@@ -107,6 +103,8 @@ mod ffi {
         type FfiWriteOptions = crate::options::ffi::FfiWriteOptions;
         #[namespace = "opendal::ffi::options"]
         type FfiCopyOptions = crate::options::ffi::FfiCopyOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiRenameOptions = crate::options::ffi::FfiRenameOptions;
     }
 
     extern "Rust" {
@@ -292,12 +290,6 @@ unsafe fn delete_lister(lister: *mut Lister) {
     }
 }
 
-fn rename_options(opts: ffi::FfiRenameOptions) -> od::options::RenameOptions {
-    od::options::RenameOptions {
-        if_not_exists: opts.if_not_exists,
-    }
-}
-
 impl Operator {
     fn read(&self, path: &str) -> Result<Vec<u8>> {
         Ok(self.0.read(path)?.to_vec())
@@ -341,7 +333,7 @@ impl Operator {
     }
 
     fn rename_options(&self, src: &str, dst: &str, opts: ffi::FfiRenameOptions) -> Result<()> {
-        Ok(self.0.rename_options(src, dst, rename_options(opts))?)
+        Ok(self.0.rename_options(src, dst, opts.into())?)
     }
 
     // We can't name it to delete because it's a keyword in C++

@@ -27,7 +27,7 @@ use std::fs;
 use std::path::Path;
 use syn::{GenericArgument, Item, ItemStruct, PathArguments, Type, TypePath};
 
-use super::options::doc_lines;
+use super::rustdoc::doc_lines;
 
 /// A single field of the core `Capability` struct.
 ///

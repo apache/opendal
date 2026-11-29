@@ -27,7 +27,6 @@ mod java;
 mod metadata;
 mod nodejs;
 mod ocaml;
-mod options;
 mod parser;
 mod python;
 mod ruby;

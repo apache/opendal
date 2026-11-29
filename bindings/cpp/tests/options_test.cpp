@@ -17,9 +17,14 @@
  * under the License.
  */
 
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <string>
+#include <utility>
 
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "opendal.hpp"
 #include "utils/options_converter.hpp"
@@ -79,4 +84,132 @@ TEST(OptionsTest, DefaultListOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.recursive);
   EXPECT_FALSE(ffi.versions);
   EXPECT_FALSE(ffi.deleted);
+}
+
+TEST(OptionsTest, StatOptionsPositionalInitializerReachesBridge) {
+  const std::chrono::system_clock::time_point modified{
+      std::chrono::seconds{1700000000} + std::chrono::microseconds{250}};
+  const std::chrono::system_clock::time_point unmodified{
+      std::chrono::microseconds{-1}};
+  // Every member in the order `data_structure.hpp` declared them before
+  // `StatOptions` was generated.
+  const opendal::StatOptions options{
+      /*version=*/"version",
+      /*if_match=*/"if_match",
+      /*if_none_match=*/"if_none_match",
+      /*if_modified_since=*/modified,
+      /*if_unmodified_since=*/unmodified,
+      /*override_content_type=*/"override_content_type",
+      /*override_cache_control=*/"override_cache_control",
+      /*override_content_disposition=*/"override_content_disposition",
+  };
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.version.has_value);
+  EXPECT_EQ(std::string(ffi.version.value), "version");
+  EXPECT_TRUE(ffi.if_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_match.value), "if_match");
+  EXPECT_TRUE(ffi.if_none_match.has_value);
+  EXPECT_EQ(std::string(ffi.if_none_match.value), "if_none_match");
+  EXPECT_TRUE(ffi.if_modified_since.has_value);
+  EXPECT_EQ(ffi.if_modified_since.seconds, std::int64_t{1700000000});
+  EXPECT_EQ(ffi.if_modified_since.nanoseconds, std::uint32_t{250000});
+  // A time before the epoch keeps a non-negative nanosecond part.
+  EXPECT_TRUE(ffi.if_unmodified_since.has_value);
+  EXPECT_EQ(ffi.if_unmodified_since.seconds, std::int64_t{-1});
+  EXPECT_EQ(ffi.if_unmodified_since.nanoseconds, std::uint32_t{999999000});
+  EXPECT_TRUE(ffi.override_content_type.has_value);
+  EXPECT_EQ(std::string(ffi.override_content_type.value),
+            "override_content_type");
+  EXPECT_TRUE(ffi.override_cache_control.has_value);
+  EXPECT_EQ(std::string(ffi.override_cache_control.value),
+            "override_cache_control");
+  EXPECT_TRUE(ffi.override_content_disposition.has_value);
+  EXPECT_EQ(std::string(ffi.override_content_disposition.value),
+            "override_content_disposition");
+}
+
+TEST(OptionsTest, StatOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::StatOptions options;
+  auto &[version, if_match, if_none_match, if_modified_since,
+         if_unmodified_since, override_content_type, override_cache_control,
+         override_content_disposition] = options;
+
+  EXPECT_EQ(&version, &options.version);
+  EXPECT_EQ(&if_match, &options.if_match);
+  EXPECT_EQ(&if_none_match, &options.if_none_match);
+  EXPECT_EQ(&if_modified_since, &options.if_modified_since);
+  EXPECT_EQ(&if_unmodified_since, &options.if_unmodified_since);
+  EXPECT_EQ(&override_content_type, &options.override_content_type);
+  EXPECT_EQ(&override_cache_control, &options.override_cache_control);
+  EXPECT_EQ(&override_content_disposition,
+            &options.override_content_disposition);
+}
+
+TEST(OptionsTest, DefaultStatOptionsReachBridgeAbsent) {
+  const opendal::StatOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.version.has_value);
+  EXPECT_FALSE(ffi.if_match.has_value);
+  EXPECT_FALSE(ffi.if_none_match.has_value);
+  EXPECT_FALSE(ffi.if_modified_since.has_value);
+  EXPECT_FALSE(ffi.if_unmodified_since.has_value);
+  EXPECT_FALSE(ffi.override_content_type.has_value);
+  EXPECT_FALSE(ffi.override_cache_control.has_value);
+  EXPECT_FALSE(ffi.override_content_disposition.has_value);
+}
+
+TEST(OptionsTest, StatOptionsOverridesSucceedOnMemory) {
+  opendal::Operator op("memory");
+  op.Write("stat_overrides", "hello");
+
+  opendal::StatOptions options;
+  options.override_content_type = "text/plain";
+  options.override_cache_control = "no-cache";
+  options.override_content_disposition = "attachment";
+
+  EXPECT_EQ(op.Stat("stat_overrides", options).content_length, 5);
+}
+
+TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  opendal::Operator op("memory");
+  op.Write("stat_errors", "hello");
+
+  EXPECT_THAT([&] { op.Stat("stat_errors_missing", opendal::StatOptions{}); },
+              ThrowsMessage<std::exception>(StartsWith("NotFound")));
+
+  // The memory service advertises none of these conditions, so core rejects
+  // each one once it arrives.
+  opendal::StatOptions version;
+  version.version = "version";
+  opendal::StatOptions if_match;
+  if_match.if_match = "etag";
+  opendal::StatOptions if_none_match;
+  if_none_match.if_none_match = "etag";
+  opendal::StatOptions if_modified_since;
+  if_modified_since.if_modified_since = std::chrono::system_clock::now();
+  opendal::StatOptions if_unmodified_since;
+  if_unmodified_since.if_unmodified_since = std::chrono::system_clock::now();
+  const std::pair<std::string, opendal::StatOptions> cases[] = {
+      {"version", version},
+      {"if_match", if_match},
+      {"if_none_match", if_none_match},
+      {"if_modified_since", if_modified_since},
+      {"if_unmodified_since", if_unmodified_since},
+  };
+  for (const auto &item : cases) {
+    EXPECT_THAT([&] { op.Stat("stat_errors", item.second); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("Unsupported"),
+                          HasSubstr("with the arguments " + item.first + "."))))
+        << item.first;
+  }
 }

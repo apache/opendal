@@ -35,6 +35,8 @@ use anyhow::{Context, Result, bail};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -61,18 +63,32 @@ const HPP_DOC_PREFIX: &str = "  /// ";
 
 /// Greedily wrap `text` at word boundaries so each line fits after `prefix`
 /// within `limit` columns, matching clang-format's comment reflow.
+///
+/// A `//` comment line that ends with a backslash continues on the next
+/// source line, so a word that ends with a backslash stays on one line with
+/// the word after it, as clang-format keeps them.
 fn wrap_doc(text: &str, prefix: &str, limit: usize) -> Vec<String> {
     let width = limit - prefix.len();
+    let mut units: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match units.last_mut() {
+            Some(unit) if unit.ends_with('\\') => {
+                unit.push(' ');
+                unit.push_str(word);
+            }
+            _ => units.push(word.to_string()),
+        }
+    }
     let mut lines = Vec::new();
     let mut line = String::new();
-    for word in text.split_whitespace() {
-        if !line.is_empty() && line.len() + 1 + word.len() > width {
+    for unit in units {
+        if !line.is_empty() && line.len() + 1 + unit.len() > width {
             lines.push(std::mem::take(&mut line));
         }
         if !line.is_empty() {
             line.push(' ');
         }
-        line.push_str(word);
+        line.push_str(&unit);
     }
     if !line.is_empty() {
         lines.push(line);
@@ -536,17 +552,33 @@ struct OptionsSpec {
 const OPTIONS: &[OptionsSpec] = {
     use OptionKind::*;
 
-    &[OptionsSpec {
-        name: "ListOptions",
-        brief: "Options for list and lister operations.",
-        fields: &[
-            ("limit", OptionUsize),
-            ("start_after", OptionString),
-            ("recursive", Bool),
-            ("versions", Bool),
-            ("deleted", Bool),
-        ],
-    }]
+    &[
+        OptionsSpec {
+            name: "ListOptions",
+            brief: "Options for list and lister operations.",
+            fields: &[
+                ("limit", OptionUsize),
+                ("start_after", OptionString),
+                ("recursive", Bool),
+                ("versions", Bool),
+                ("deleted", Bool),
+            ],
+        },
+        OptionsSpec {
+            name: "StatOptions",
+            brief: "Options for stat operations.",
+            fields: &[
+                ("version", OptionString),
+                ("if_match", OptionString),
+                ("if_none_match", OptionString),
+                ("if_modified_since", OptionTimestamp),
+                ("if_unmodified_since", OptionTimestamp),
+                ("override_content_type", OptionString),
+                ("override_cache_control", OptionString),
+                ("override_content_disposition", OptionString),
+            ],
+        },
+    ]
 };
 
 /// Render model of one options struct. Every per-kind decision is made in
@@ -565,16 +597,23 @@ struct OptionsModel {
     unexposed: Vec<String>,
     /// Whether the Rust conversion leaves core fields to `Default::default()`.
     fills_defaults: bool,
+    /// Whether a member conversion can fail, so the Rust conversion into core
+    /// is a `TryFrom` instead of a `From`.
+    fallible: bool,
+    /// Whether a member doc names an error kind, so the struct doc tells C++
+    /// callers how such an error reaches them.
+    names_error_kinds: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
 struct OptionMember {
     /// Field name in core, the bridge struct, and the public C++ struct.
     name: String,
-    /// Core field doc with rustdoc links rendered as code spans, each
-    /// paragraph wrapped for the header's `///` comments. An empty line
-    /// separates paragraphs.
+    /// Core field doc as `option_doc_lines` renders it for the header's `///`
+    /// comments. An empty line separates paragraphs.
     hpp_doc_lines: Vec<String>,
+    /// Whether the core field doc names an error kind.
+    names_error_kinds: bool,
     /// Declaration of the public C++ member.
     hpp_member: String,
     /// Field type in the cxx bridge struct.
@@ -583,6 +622,46 @@ struct OptionMember {
     cpp_value: String,
     /// Expression converting the bridge field into the core field.
     rust_value: String,
+    /// Whether `rust_value` can fail and ends with `?`.
+    fallible: bool,
+}
+
+/// Core names that option docs refer to, with their C++ spellings.
+struct CppNames {
+    /// Core capabilities; each is a member of the generated
+    /// `opendal::Capability`.
+    capabilities: Vec<capability::CapabilityField>,
+    /// Each core `ErrorKind` variant and its name in an error message, which
+    /// begins the `what()` of the exception that C++ callers catch.
+    error_kinds: BTreeMap<String, String>,
+}
+
+impl CppNames {
+    fn parse(workspace_dir: &Path) -> Result<Self> {
+        let capabilities =
+            capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+        let errors = workspace_dir.join("core/core/src/types/error.rs");
+        // `From<ErrorKind> for &'static str`, which `Display` uses, names each
+        // kind with a line such as `ErrorKind::NotFound => "NotFound",`.
+        let error_kinds: BTreeMap<String, String> = fs::read_to_string(&errors)
+            .with_context(|| format!("failed to read {}", errors.display()))?
+            .lines()
+            .filter_map(|line| {
+                let (kind, name) = line
+                    .trim()
+                    .strip_prefix("ErrorKind::")?
+                    .split_once(" => \"")?;
+                Some((kind.to_string(), name.strip_suffix("\",")?.to_string()))
+            })
+            .collect();
+        if error_kinds.get("Unsupported").map(String::as_str) != Some("Unsupported") {
+            bail!("no ErrorKind names parsed from {}", errors.display());
+        }
+        Ok(Self {
+            capabilities,
+            error_kinds,
+        })
+    }
 }
 
 /// Map one core option field to its public C++ member, bridge field, and
@@ -594,7 +673,7 @@ fn option_member(
     options: &str,
     field: &core_options::OptionField,
     kind: OptionKind,
-    capabilities: &[capability::CapabilityField],
+    names: &CppNames,
 ) -> Result<OptionMember> {
     let name = field.name.as_str();
     let member = format!("options.{name}");
@@ -617,13 +696,32 @@ fn option_member(
             format!("ToFfiOptionalString({member})"),
             format!("optional_string({bridge_field})"),
         ),
+        // Core rejects a time outside its range.
+        OptionKind::OptionTimestamp => (
+            "std::optional<std::chrono::system_clock::time_point>",
+            "",
+            "OptionalTimestamp",
+            format!("ToFfiOptionalTimestamp({member})"),
+            format!("optional_timestamp({bridge_field})?"),
+        ),
         _ => bail!("the C++ bridge cannot carry `{options}::{name}` of kind {kind:?} yet"),
     };
+    let names_error_kinds = Cell::new(false);
+    for line in &field.doc {
+        rewrite_code_spans(line, |code| {
+            if error_kind_name(code, names).is_some() {
+                names_error_kinds.set(true);
+            }
+            None
+        });
+    }
     Ok(OptionMember {
         name: name.to_string(),
-        hpp_doc_lines: option_doc_lines(&field.doc, capabilities),
+        hpp_doc_lines: option_doc_lines(&field.doc, names),
+        names_error_kinds: names_error_kinds.get(),
         hpp_member: format!("{cpp_type} {name}{cpp_init};"),
         bridge_type,
+        fallible: rust_value.ends_with('?'),
         cpp_value,
         rust_value,
     })
@@ -631,14 +729,20 @@ fn option_member(
 
 /// The core doc comment of an option field as it reads in the C++ header.
 ///
-/// Each paragraph is wrapped to fit the header's `///` comments, and an empty
-/// line separates paragraphs. Rustdoc links become plain code spans, because
-/// Doxygen cannot resolve Rust paths:
-/// ``[`Capability::list_with_limit`](crate::Capability::list_with_limit)``
-/// and ``[`crate::layers::SimulateLayer`]`` keep only their code span. Code
-/// spans that name a C++ member then use its C++ name (see `cpp_code_span`);
-/// other code spans stay as written.
-fn option_doc_lines(doc: &[String], capabilities: &[capability::CapabilityField]) -> Vec<String> {
+/// - Each paragraph is wrapped to fit the header's `///` comments, and an
+///   empty line separates paragraphs.
+/// - Rustdoc links become plain code spans, because Doxygen cannot resolve
+///   Rust paths:
+///   ``[`Capability::list_with_limit`](crate::Capability::list_with_limit)``
+///   and ``[`crate::layers::SimulateLayer`]`` keep only their code span.
+/// - Code spans that name a core capability or error kind use their C++
+///   spelling (see `cpp_code_span`); other code spans stay as written.
+/// - Outside code spans, `\` becomes `\\` and `@` becomes `\@`, so Doxygen
+///   shows them instead of reading a command. Code spans stay verbatim.
+/// - A paragraph that ends with a backslash gets an empty HTML comment,
+///   which Doxygen drops, so the comment line does not end with a backslash
+///   and continue onto the member declaration.
+fn option_doc_lines(doc: &[String], names: &CppNames) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in doc.split(|line| line.trim().is_empty()) {
         if paragraph.is_empty() {
@@ -649,31 +753,78 @@ fn option_doc_lines(doc: &[String], capabilities: &[capability::CapabilityField]
         }
         let text = paragraph
             .iter()
-            .map(|line| rewrite_code_spans(line.trim(), |code| cpp_code_span(code, capabilities)))
+            .map(|line| rewrite_code_spans(line.trim(), |code| cpp_code_span(code, names)))
             .collect::<Vec<_>>()
             .join(" ");
+        let mut text = doxygen_text(&text);
+        if text.ends_with('\\') {
+            text.push_str("<!---->");
+        }
         lines.extend(wrap_doc(&text, HPP_DOC_PREFIX, HPP_COLUMN_LIMIT));
     }
     lines
 }
 
-/// The C++ name of a code span that names a member of the C++ surface, or
-/// `None` to keep the code span as written.
+/// The C++ spelling of a code span that names a core capability or error
+/// kind, or `None` to keep the code span as written.
 ///
-/// A core capability such as `Capability::list_with_start_after` reads
-/// `opendal::Capability::list_with_start_after`, the member of the
-/// `opendal::Capability` that `Operator::Info()` returns, spelled by
-/// `cpp_name`. Option members keep their core names in C++, so a span such as
+/// - A core capability such as `Capability::list_with_start_after` reads
+///   `opendal::Capability::list_with_start_after`, the member of the
+///   `opendal::Capability` that `Operator::Info()` returns, spelled by
+///   `cpp_name`.
+/// - A core error kind such as `ErrorKind::NotFound` reads `NotFound`, the
+///   name that begins the `what()` of the exception that C++ callers catch.
+///
+/// Option members keep their core names in C++, so a span such as
 /// `start_after` stays as written.
-fn cpp_code_span(code: &str, capabilities: &[capability::CapabilityField]) -> Option<String> {
+fn cpp_code_span(code: &str, names: &CppNames) -> Option<String> {
+    if let Some(kind) = error_kind_name(code, names) {
+        return Some(kind.to_string());
+    }
     let name = code
         .strip_prefix("crate::")
         .unwrap_or(code)
         .strip_prefix("Capability::")?;
-    capabilities
+    names
+        .capabilities
         .iter()
         .any(|f| f.name == name)
         .then(|| format!("opendal::Capability::{}", cpp_name(name)))
+}
+
+/// The error message name of a code span that names a core error kind, such
+/// as `crate::ErrorKind::NotFound`.
+fn error_kind_name<'a>(code: &str, names: &'a CppNames) -> Option<&'a str> {
+    let kind = code
+        .strip_prefix("crate::")
+        .unwrap_or(code)
+        .strip_prefix("ErrorKind::")?;
+    names.error_kinds.get(kind).map(String::as_str)
+}
+
+/// Escape `text` for a Doxygen comment: outside code spans, `\` becomes `\\`
+/// and `@` becomes `\@`, so Doxygen shows them instead of reading a command.
+/// Code spans, which Doxygen shows verbatim, stay as written.
+fn doxygen_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let span = rest
+            .find('`')
+            .and_then(|start| Some(start..start + 2 + rest[start + 1..].find('`')?));
+        let plain = span.as_ref().map_or(rest, |span| &rest[..span.start]);
+        for c in plain.chars() {
+            if matches!(c, '\\' | '@') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        let Some(span) = span else {
+            return out;
+        };
+        out.push_str(&rest[span.clone()]);
+        rest = &rest[span.end..];
+    }
 }
 
 /// Check `specs` against the parsed core structs and build their render
@@ -686,7 +837,7 @@ fn cpp_code_span(code: &str, capabilities: &[capability::CapabilityField]) -> Op
 fn options_models(
     parsed: &[core_options::OptionsStruct],
     specs: &[OptionsSpec],
-    capabilities: &[capability::CapabilityField],
+    names: &CppNames,
 ) -> Result<Vec<OptionsModel>> {
     let mut models = Vec::with_capacity(specs.len());
     for spec in specs {
@@ -716,7 +867,7 @@ fn options_models(
                     field.kind
                 );
             }
-            members.push(option_member(spec.name, field, kind, capabilities)?);
+            members.push(option_member(spec.name, field, kind, names)?);
         }
         let unexposed: Vec<String> = core
             .fields
@@ -729,6 +880,8 @@ fn options_models(
             bridge_name: format!("Ffi{}", spec.name),
             brief: spec.brief,
             fills_defaults: !unexposed.is_empty() || core.has_unmirrored_fields,
+            fallible: members.iter().any(|m| m.fallible),
+            names_error_kinds: members.iter().any(|m| m.names_error_kinds),
             members,
             unexposed,
         });
@@ -738,7 +891,11 @@ fn options_models(
 
 fn generate_options(workspace_dir: &Path) -> Result<()> {
     for (relative, rendered) in render_options(workspace_dir)? {
-        fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
+        let path = workspace_dir.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, format!("{rendered}\n"))?;
     }
     Ok(())
 }
@@ -746,8 +903,8 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 /// Render every options output as `(path relative to workspace, content)`.
 fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     let parsed = core_options::parse(&workspace_dir.join("core/core/src/types/options.rs"))?;
-    let capabilities = capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
-    let options = options_models(&parsed, OPTIONS, &capabilities)?;
+    let names = CppNames::parse(workspace_dir)?;
+    let options = options_models(&parsed, OPTIONS, &names)?;
 
     let mut env = Environment::new();
     env.add_template("options_hpp", include_str!("cpp/options_hpp.j2"))?;
@@ -911,10 +1068,11 @@ mod tests {
         assert!(err.contains("`cache_control` is missing from core"));
     }
 
-    /// `ListOptions` as `bindings/cpp/include/data_structure.hpp` declared it on
-    /// `main` before it was generated, copied verbatim. Callers depend on each
-    /// member's name, type, default member initializer, and position. The
-    /// generated header adds member doc comments, which this text omits.
+    /// `ListOptions` and `StatOptions` as `bindings/cpp/include/data_structure.hpp`
+    /// declared them on `main` before they were generated, copied verbatim.
+    /// Callers depend on each member's name, type, default member initializer,
+    /// and position. The generated header adds doc comments, which these texts
+    /// omit.
     const MAIN_LIST_OPTIONS: &str = r#"/**
  * @struct ListOptions
  * @brief Options for list and lister operations.
@@ -926,6 +1084,70 @@ struct ListOptions {
   bool versions{false};
   bool deleted{false};
 };"#;
+
+    const MAIN_STAT_OPTIONS: &str = r#"/**
+ * @struct StatOptions
+ * @brief Options for stat operations.
+ */
+struct StatOptions {
+  std::optional<std::string> version;
+  std::optional<std::string> if_match;
+  std::optional<std::string> if_none_match;
+  std::optional<std::chrono::system_clock::time_point> if_modified_since;
+  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
+  std::optional<std::string> override_content_type;
+  std::optional<std::string> override_cache_control;
+  std::optional<std::string> override_content_disposition;
+};"#;
+
+    /// The capabilities and error kinds that the doc of each generated member
+    /// names, spelled as in C++, with every member in declaration order.
+    #[allow(clippy::type_complexity)]
+    const MEMBER_REFERENCES: &[(&str, &[(&str, &[&str], &[&str])])] = &[
+        (
+            "ListOptions",
+            &[
+                ("limit", &[], &[]),
+                ("start_after", &["list_with_start_after"], &[]),
+                ("recursive", &["list_with_recursive"], &[]),
+                ("versions", &["list_with_versions"], &[]),
+                ("deleted", &["list_with_deleted"], &[]),
+            ],
+        ),
+        (
+            "StatOptions",
+            &[
+                ("version", &["stat_with_version"], &["NotFound"]),
+                (
+                    "if_match",
+                    &["stat_with_if_match"],
+                    &["ConditionNotMatch", "NotFound", "Unsupported"],
+                ),
+                (
+                    "if_none_match",
+                    &["stat_with_if_none_match"],
+                    &["ConditionNotMatch", "NotFound", "Unsupported"],
+                ),
+                (
+                    "if_modified_since",
+                    &["stat_with_if_modified_since"],
+                    &["ConditionNotMatch", "NotFound", "Unsupported"],
+                ),
+                (
+                    "if_unmodified_since",
+                    &["stat_with_if_unmodified_since"],
+                    &["ConditionNotMatch", "NotFound", "Unsupported"],
+                ),
+                ("override_content_type", &[], &[]),
+                ("override_cache_control", &[], &[]),
+                ("override_content_disposition", &[], &[]),
+            ],
+        ),
+    ];
+
+    fn core_names() -> CppNames {
+        CppNames::parse(&workspace_dir()).expect("parse core names")
+    }
 
     fn parsed_options() -> Vec<core_options::OptionsStruct> {
         core_options::parse(&workspace_dir().join("core/core/src/types/options.rs"))
@@ -941,19 +1163,34 @@ struct ListOptions {
             .expect("rendered output")
     }
 
-    #[test]
-    fn test_rendered_options_header_keeps_main_list_options() {
-        let header = rendered_options("bindings/cpp/include/options.hpp");
-        let declarations: String = header
-            .lines()
-            .filter(|line| !line.starts_with("  ///"))
+    /// `text` without its comment lines.
+    fn code_lines(text: &str) -> String {
+        text.lines()
+            .filter(|line| {
+                let line = line.trim_start();
+                !["///", "/**", "*"]
+                    .iter()
+                    .any(|start| line.starts_with(start))
+            })
             .map(|line| format!("{line}\n"))
-            .collect();
-        assert!(
-            declarations.contains(MAIN_LIST_OPTIONS),
-            "header no longer declares:\n{MAIN_LIST_OPTIONS}\n\nheader:\n{header}"
-        );
-        assert_eq!(header.matches("\nstruct ").count(), 1);
+            .collect()
+    }
+
+    #[test]
+    fn test_rendered_options_header_keeps_main_declarations() {
+        let header = rendered_options("bindings/cpp/include/options.hpp");
+        let code = code_lines(&header);
+        for main in [MAIN_LIST_OPTIONS, MAIN_STAT_OPTIONS] {
+            assert!(
+                code.contains(&code_lines(main)),
+                "header no longer declares:\n{main}\n\nheader:\n{header}"
+            );
+            // The `@struct` and `@brief` lines stay too.
+            let head: String = main.lines().take(3).map(|l| format!("{l}\n")).collect();
+            assert!(header.contains(&head), "header lacks:\n{head}");
+        }
+        assert_eq!(header.matches("\nstruct ").count(), 2);
+        assert!(header.contains("\n#include <chrono>\n"));
     }
 
     /// Split doc text into paragraphs, each joined into one line of words.
@@ -976,80 +1213,96 @@ struct ListOptions {
     fn test_rendered_options_header_documents_members_with_core_docs() {
         let header = rendered_options("bindings/cpp/include/options.hpp");
         let lines: Vec<&str> = header.lines().collect();
-        let list = parsed_options()
-            .into_iter()
-            .find(|s| s.name == "ListOptions")
-            .unwrap();
-        for (name, _) in OPTIONS[0].fields {
-            // Core's full doc, with `[`code`](target)` and `[`code`]` links
-            // reduced to their code span.
-            let core_doc = list
-                .fields
-                .iter()
-                .find(|f| f.name == *name)
-                .unwrap()
-                .doc
-                .join("\n");
-            let mut plain = String::new();
-            let mut rest = core_doc.as_str();
-            while let Some(at) = rest.find("](") {
-                let close = rest[at..].find(')').unwrap();
-                plain.push_str(&rest[..at + 1]);
-                rest = &rest[at + close + 1..];
-            }
-            plain.push_str(rest);
-            // C++ callers read capabilities from the `opendal::Capability`
-            // that `Operator::Info()` returns.
-            let plain = plain
-                .replace("[`", "`")
-                .replace("`]", "`")
-                .replace("`Capability::", "`opendal::Capability::");
-            let expected = paragraphs(plain.lines());
-            assert!(
-                !expected.is_empty(),
-                "core `ListOptions::{name}` has no doc"
-            );
-
-            let decl = lines
-                .iter()
-                .position(|line| {
-                    !line.starts_with("  ///")
-                        && (line.ends_with(&format!(" {name};"))
-                            || line.ends_with(&format!(" {name}{{false}};")))
-                })
-                .unwrap_or_else(|| panic!("header lacks `{name}`"));
-            let mut comment: Vec<&str> = lines[..decl]
-                .iter()
-                .rev()
-                .map_while(|line| line.strip_prefix("  ///"))
-                .collect();
-            comment.reverse();
-            assert_eq!(
-                paragraphs(comment),
-                expected,
-                "doc of `ListOptions::{name}`"
-            );
-        }
-        // A rendered intra-doc link, copied from core's `start_after` doc.
-        assert!(header.contains(
-            "  ///\n  /// Setting this requires `opendal::Capability::list_with_start_after`.\n"
-        ));
-        assert!(!header.contains("[`"));
-        assert!(!header.contains("](crate::"));
-        assert!(!header.contains(" `Capability::"));
-
-        // Each referenced capability is a member of the generated C++ class.
+        let parsed = parsed_options();
+        let error_kinds: Vec<String> = core_names().error_kinds.into_values().collect();
         let capability_header = rendered("bindings/cpp/include/capability.hpp");
-        let mut referenced = 0;
-        for reference in header.split("`opendal::Capability::").skip(1) {
-            let member = &reference[..reference.find('`').unwrap()];
-            assert!(
-                capability_header.contains(&format!("  bool {member}{{false}};\n")),
-                "capability.hpp lacks `{member}`"
+
+        assert_eq!(
+            MEMBER_REFERENCES
+                .iter()
+                .map(|(s, _)| *s)
+                .collect::<Vec<_>>(),
+            OPTIONS.iter().map(|s| s.name).collect::<Vec<_>>()
+        );
+        for ((struct_name, members), spec) in MEMBER_REFERENCES.iter().zip(OPTIONS) {
+            assert_eq!(
+                members.iter().map(|(m, ..)| *m).collect::<Vec<_>>(),
+                spec.fields.iter().map(|(f, _)| *f).collect::<Vec<_>>(),
+                "members of `{struct_name}`"
             );
-            referenced += 1;
+            let core = parsed.iter().find(|s| s.name == *struct_name).unwrap();
+            for (name, capabilities, kinds) in *members {
+                let decl = lines
+                    .iter()
+                    .position(|line| {
+                        !line.starts_with("  ///")
+                            && (line.ends_with(&format!(" {name};"))
+                                || line.ends_with(&format!(" {name}{{false}};")))
+                    })
+                    .unwrap_or_else(|| panic!("header lacks `{name}`"));
+                let mut comment: Vec<&str> = lines[..decl]
+                    .iter()
+                    .rev()
+                    .map_while(|line| line.strip_prefix("  ///"))
+                    .collect();
+                comment.reverse();
+                let text = comment.join(" ");
+                let item = format!("{struct_name}::{name}");
+
+                // Every paragraph of core's doc, not only the first.
+                let core_doc = &core.fields.iter().find(|f| f.name == *name).unwrap().doc;
+                assert_eq!(
+                    paragraphs(comment.iter().copied()).len(),
+                    paragraphs(core_doc.iter().map(String::as_str)).len(),
+                    "paragraphs of `{item}`"
+                );
+
+                let spans: Vec<&str> = text.split('`').skip(1).step_by(2).collect();
+                let named: Vec<&str> = spans
+                    .iter()
+                    .filter_map(|span| span.strip_prefix("opendal::Capability::"))
+                    .collect();
+                let mut named_set = named.clone();
+                named_set.sort_unstable();
+                named_set.dedup();
+                assert_eq!(named_set, *capabilities, "capabilities of `{item}`");
+                for member in named {
+                    assert!(
+                        capability_header.contains(&format!("  bool {member}{{false}};\n")),
+                        "capability.hpp lacks `{member}`"
+                    );
+                }
+                let mut named_kinds: Vec<&str> = spans
+                    .iter()
+                    .copied()
+                    .filter(|span| error_kinds.iter().any(|kind| kind == span))
+                    .collect();
+                named_kinds.sort_unstable();
+                named_kinds.dedup();
+                assert_eq!(named_kinds, *kinds, "error kinds of `{item}`");
+            }
         }
-        assert_eq!(referenced, 4);
+        for rust in ["[`", "](", "crate::", "ErrorKind::", "`Capability::"] {
+            assert!(!header.contains(rust), "header contains `{rust}`");
+        }
+
+        // Only a struct whose members name an error kind explains how C++
+        // callers see one.
+        let note = " * `NotFound`, it throws a `std::exception` whose `what()` starts with that\n";
+        let list = &header[header.find("@struct ListOptions").unwrap()..];
+        let list = &list[..list.find("*/").unwrap()];
+        let stat = &header[header.find("@struct StatOptions").unwrap()..];
+        let stat = &stat[..stat.find("*/").unwrap()];
+        assert!(!list.contains("what()"), "ListOptions doc:\n{list}");
+        assert!(stat.contains(note), "StatOptions doc:\n{stat}");
+    }
+
+    #[test]
+    fn test_cpp_names_parse_error_kinds_as_messages_name_them() {
+        let names = core_names();
+        for kind in ["NotFound", "ConditionNotMatch", "Unsupported"] {
+            assert_eq!(names.error_kinds.get(kind).map(String::as_str), Some(kind));
+        }
     }
 
     #[test]
@@ -1062,7 +1315,7 @@ struct ListOptions {
         ]
         .map(String::from);
         assert_eq!(
-            option_doc_lines(&doc, &core_fields()),
+            option_doc_lines(&doc, &core_names()),
             [
                 "Requires `opendal::Capability::list_with_limit`.",
                 "",
@@ -1081,11 +1334,13 @@ struct ListOptions {
             "",
             "Requires [`crate::Capability::list_with_versions`] and `Capability::delete`.",
             "",
-            "Unknown `Capability::no_such_flag`, [`crate::ErrorKind::Unsupported`], `glob`, and prose Capability::list stay.",
+            "Fails with [`crate::ErrorKind::Unsupported`] or `ErrorKind::ConditionNotMatch`.",
+            "",
+            "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `glob`, and prose Capability::list stay.",
         ]
         .map(String::from);
         assert_eq!(
-            option_doc_lines(&doc, &core_fields()),
+            option_doc_lines(&doc, &core_names()),
             [
                 "- Pagination: `limit`, `start_after`.",
                 "",
@@ -1094,16 +1349,50 @@ struct ListOptions {
                 "Requires `opendal::Capability::list_with_versions` and",
                 "`opendal::Capability::delete_feature`.",
                 "",
-                "Unknown `Capability::no_such_flag`, `crate::ErrorKind::Unsupported`,",
-                "`glob`, and prose Capability::list stay.",
+                "Fails with `Unsupported` or `ConditionNotMatch`.",
+                "",
+                "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `glob`, and",
+                "prose Capability::list stay.",
             ]
         );
     }
 
     #[test]
+    fn test_option_doc_lines_escape_for_doxygen() {
+        let doc = [
+            r#"Match "quoted" text and an @tag in `C:\x` or `a@b` code, keep C:\dir\ paths together."#,
+            "",
+            r"Ends with C:\",
+        ]
+        .map(String::from);
+        let lines = option_doc_lines(&doc, &core_names());
+        assert_eq!(
+            lines,
+            [
+                r#"Match "quoted" text and an \@tag in `C:\x` or `a@b` code, keep"#,
+                r"C:\\dir\\ paths together.",
+                "",
+                r"Ends with C:\\<!---->",
+            ]
+        );
+        // A comment line that ends with a backslash would continue onto the
+        // next source line.
+        assert!(lines.iter().all(|line| !line.ends_with('\\')));
+    }
+
+    #[test]
+    fn test_wrap_doc_keeps_backslash_with_next_word() {
+        assert_eq!(
+            wrap_doc(r"aaa b\ ccc ddd", "// ", 10),
+            ["aaa", r"b\ ccc", "ddd"]
+        );
+        assert_eq!(wrap_doc(r"aaa b\\ c", "// ", 10), ["aaa", r"b\\ c"]);
+    }
+
+    #[test]
     fn test_new_core_field_stays_unexposed() {
         let mut parsed = parsed_options();
-        let before = options_models(&parsed, OPTIONS, &core_fields()).unwrap();
+        let before = options_models(&parsed, OPTIONS, &core_names()).unwrap();
         let list = parsed.iter_mut().find(|s| s.name == "ListOptions").unwrap();
         list.fields.insert(
             1,
@@ -1114,12 +1403,30 @@ struct ListOptions {
             },
         );
 
-        let after = options_models(&parsed, OPTIONS, &core_fields()).unwrap();
+        let after = options_models(&parsed, OPTIONS, &core_names()).unwrap();
 
         assert_eq!(before[0].members, after[0].members);
         assert_eq!(after[0].unexposed[0], "new_mid");
         assert_eq!(after[0].unexposed[1..], before[0].unexposed[..]);
         assert!(after[0].fills_defaults);
+    }
+
+    #[test]
+    fn test_stat_options_convert_with_try_from() {
+        let models = options_models(&parsed_options(), OPTIONS, &core_names()).unwrap();
+        let fallible: Vec<(&str, bool)> = models.iter().map(|m| (m.name, m.fallible)).collect();
+        assert_eq!(fallible, [("ListOptions", false), ("StatOptions", true)]);
+
+        let rust = rendered_options("bindings/cpp/src/options.rs");
+        assert!(
+            rust.contains("impl From<ffi::FfiListOptions> for opendal::options::ListOptions {")
+        );
+        assert!(rust.contains(
+            "impl TryFrom<ffi::FfiStatOptions> for opendal::options::StatOptions {\n    type Error = opendal::Error;\n"
+        ));
+        assert!(rust.contains(
+            "            if_modified_since: optional_timestamp(opts.if_modified_since)?,\n"
+        ));
     }
 
     #[test]
@@ -1133,7 +1440,7 @@ struct ListOptions {
                 brief: "",
                 fields,
             };
-            options_models(&parsed, &[spec], &core_fields())
+            options_models(&parsed, &[spec], &core_names())
                 .unwrap_err()
                 .to_string()
         };
@@ -1158,26 +1465,41 @@ struct ListOptions {
             "core `ListOptions::limit` has kind OptionUsize, but OPTIONS lists OptionU64"
         );
         // Core changing a listed field to another kind the bridge carries must
-        // fail too, instead of silently turning `start_after` into a `bool`.
-        let mut changed = parsed.clone();
-        let list = changed
-            .iter_mut()
-            .find(|s| s.name == "ListOptions")
-            .unwrap();
-        list.fields
-            .iter_mut()
-            .find(|f| f.name == "start_after")
-            .unwrap()
-            .kind = Bool;
+        // fail too, instead of silently changing the public member type.
+        for (options, field, kind, expected) in [
+            (
+                "ListOptions",
+                "start_after",
+                Bool,
+                "core `ListOptions::start_after` has kind Bool, but OPTIONS lists OptionString",
+            ),
+            (
+                "StatOptions",
+                "if_modified_since",
+                OptionString,
+                "core `StatOptions::if_modified_since` has kind OptionString, but OPTIONS lists OptionTimestamp",
+            ),
+        ] {
+            let mut changed = parsed.clone();
+            changed
+                .iter_mut()
+                .find(|s| s.name == options)
+                .unwrap()
+                .fields
+                .iter_mut()
+                .find(|f| f.name == field)
+                .unwrap()
+                .kind = kind;
+            assert_eq!(
+                options_models(&changed, OPTIONS, &core_names())
+                    .unwrap_err()
+                    .to_string(),
+                expected
+            );
+        }
         assert_eq!(
-            options_models(&changed, OPTIONS, &core_fields())
-                .unwrap_err()
-                .to_string(),
-            "core `ListOptions::start_after` has kind Bool, but OPTIONS lists OptionString"
-        );
-        assert_eq!(
-            error("ReadOptions", &[("if_modified_since", OptionTimestamp)]),
-            "the C++ bridge cannot carry `ReadOptions::if_modified_since` of kind OptionTimestamp yet"
+            error("ReadOptions", &[("range", BytesRange)]),
+            "the C++ bridge cannot carry `ReadOptions::range` of kind BytesRange yet"
         );
     }
 

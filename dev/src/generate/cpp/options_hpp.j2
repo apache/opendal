@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -32,6 +33,12 @@ namespace opendal {
 /**
  * @struct {{ s.name }}
  * @brief {{ s.brief }}
+{%- if s.names_error_kinds %}
+ *
+ * When the operation fails with an error kind that a member names, such as
+ * `NotFound`, it throws a `std::exception` whose `what()` starts with that
+ * kind.
+{%- endif %}
  */
 struct {{ s.name }} {
 {%- for m in s.members %}

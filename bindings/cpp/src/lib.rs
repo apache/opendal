@@ -80,17 +80,6 @@ mod ffi {
         end: u64,
     }
 
-    struct FfiStatOptions {
-        version: OptionalString,
-        if_match: OptionalString,
-        if_none_match: OptionalString,
-        if_modified_since: OptionalTimestamp,
-        if_unmodified_since: OptionalTimestamp,
-        override_content_type: OptionalString,
-        override_cache_control: OptionalString,
-        override_content_disposition: OptionalString,
-    }
-
     struct FfiReadOptions {
         range: FfiBytesRange,
         version: OptionalString,
@@ -192,6 +181,8 @@ mod ffi {
         include!("opendal-cpp/src/options.rs.h");
         #[namespace = "opendal::ffi::options"]
         type FfiListOptions = crate::options::ffi::FfiListOptions;
+        #[namespace = "opendal::ffi::options"]
+        type FfiStatOptions = crate::options::ffi::FfiStatOptions;
     }
 
     extern "Rust" {
@@ -418,20 +409,6 @@ fn user_metadata(
     })
 }
 
-fn stat_options(opts: ffi::FfiStatOptions) -> Result<od::options::StatOptions> {
-    Ok(od::options::StatOptions {
-        version: optional_string(opts.version),
-        if_match: optional_string(opts.if_match),
-        if_none_match: optional_string(opts.if_none_match),
-        if_modified_since: optional_timestamp(opts.if_modified_since)?,
-        if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
-        override_content_type: optional_string(opts.override_content_type),
-        override_cache_control: optional_string(opts.override_cache_control),
-        override_content_disposition: optional_string(opts.override_content_disposition),
-        ..Default::default()
-    })
-}
-
 fn read_options(opts: ffi::FfiReadOptions) -> Result<od::options::ReadOptions> {
     Ok(od::options::ReadOptions {
         range: bytes_range(opts.range),
@@ -575,7 +552,7 @@ impl Operator {
     }
 
     fn stat_options(&self, path: &str, opts: ffi::FfiStatOptions) -> Result<ffi::Metadata> {
-        Ok(self.0.stat_options(path, stat_options(opts)?)?.into())
+        Ok(self.0.stat_options(path, opts.try_into()?)?.into())
     }
 
     fn list(&self, path: &str) -> Result<Vec<ffi::Entry>> {

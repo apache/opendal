@@ -22,7 +22,9 @@
 
 #include "utils/options_converter.hpp"
 
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -48,6 +50,29 @@ ffi::options::OptionalUsize ToFfiOptionalUsize(
   return ffi::options::OptionalUsize{false, 0};
 }
 
+ffi::options::OptionalTimestamp ToFfiOptionalTimestamp(
+    const std::optional<std::chrono::system_clock::time_point> &value) {
+  if (!value.has_value()) {
+    return ffi::options::OptionalTimestamp{false, 0, 0};
+  }
+
+  auto duration = value->time_since_epoch();
+  auto seconds_duration =
+      std::chrono::duration_cast<std::chrono::seconds>(duration);
+  auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         duration - seconds_duration)
+                         .count();
+  auto seconds = seconds_duration.count();
+  if (nanoseconds < 0) {
+    --seconds;
+    nanoseconds += 1000000000;
+  }
+
+  return ffi::options::OptionalTimestamp{
+      true, static_cast<std::int64_t>(seconds),
+      static_cast<std::uint32_t>(nanoseconds)};
+}
+
 }  // namespace
 
 ffi::options::FfiListOptions ToFfiOptions(const ListOptions &options) {
@@ -57,6 +82,19 @@ ffi::options::FfiListOptions ToFfiOptions(const ListOptions &options) {
       options.recursive,
       options.versions,
       options.deleted,
+  };
+}
+
+ffi::options::FfiStatOptions ToFfiOptions(const StatOptions &options) {
+  return ffi::options::FfiStatOptions{
+      ToFfiOptionalString(options.version),
+      ToFfiOptionalString(options.if_match),
+      ToFfiOptionalString(options.if_none_match),
+      ToFfiOptionalTimestamp(options.if_modified_since),
+      ToFfiOptionalTimestamp(options.if_unmodified_since),
+      ToFfiOptionalString(options.override_content_type),
+      ToFfiOptionalString(options.override_cache_control),
+      ToFfiOptionalString(options.override_content_disposition),
   };
 }
 

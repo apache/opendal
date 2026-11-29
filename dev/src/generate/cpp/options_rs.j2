@@ -33,6 +33,12 @@ pub mod ffi {
         has_value: bool,
         value: usize,
     }
+
+    struct OptionalTimestamp {
+        has_value: bool,
+        seconds: i64,
+        nanoseconds: u32,
+    }
 {%- for s in options %}
 
     struct {{ s.bridge_name }} {
@@ -50,11 +56,31 @@ fn optional_string(v: ffi::OptionalString) -> Option<String> {
 fn optional_usize(v: ffi::OptionalUsize) -> Option<usize> {
     v.has_value.then_some(v.value)
 }
-{%- for s in options %}
 
+fn optional_timestamp(
+    v: ffi::OptionalTimestamp,
+) -> opendal::Result<Option<opendal::raw::Timestamp>> {
+    if v.has_value {
+        Ok(Some(opendal::raw::Timestamp::new(
+            v.seconds,
+            v.nanoseconds as i32,
+        )?))
+    } else {
+        Ok(None)
+    }
+}
+{%- for s in options %}
+{% if s.fallible %}
+impl TryFrom<ffi::{{ s.bridge_name }}> for opendal::options::{{ s.name }} {
+    type Error = opendal::Error;
+
+    fn try_from(opts: ffi::{{ s.bridge_name }}) -> Result<Self, Self::Error> {
+        Ok(Self {
+{%- else %}
 impl From<ffi::{{ s.bridge_name }}> for opendal::options::{{ s.name }} {
     fn from(opts: ffi::{{ s.bridge_name }}) -> Self {
         Self {
+{%- endif %}
 {%- for m in s.members %}
             {{ m.name }}: {{ m.rust_value }},
 {%- endfor %}
@@ -67,7 +93,11 @@ impl From<ffi::{{ s.bridge_name }}> for opendal::options::{{ s.name }} {
 {%- if s.fills_defaults %}
             ..Default::default()
 {%- endif %}
+{%- if s.fallible %}
+        })
+{%- else %}
         }
+{%- endif %}
     }
 }
 {%- endfor %}

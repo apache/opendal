@@ -706,6 +706,12 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                             .to_string(),
                     );
                 }
+                if ident == "azblob_can_presign_read" {
+                    return Ok(
+                        "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled"
+                            .to_string(),
+                    );
+                }
                 if ident == "azblob_can_presign" {
                     return Ok(
                         "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled"
@@ -1301,13 +1307,20 @@ mod tests {
         );
 
         let azblob = out.services.iter().find(|s| s.scheme == "azblob").unwrap();
-        assert_eq!(
-            azblob.native.get("presign"),
-            Some(&NativeBoolDoc::Conditional(
-                "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled"
-                    .to_string()
-            ))
+        let delegation = azblob.native.get("presign_read").unwrap();
+        assert_eq!(azblob.native.get("presign"), Some(delegation));
+        assert!(
+            matches!(delegation, NativeBoolDoc::Conditional(value) if value.contains("service principal"))
         );
+        for operation in ["presign_stat", "presign_write"] {
+            assert_eq!(
+                azblob.native.get(operation),
+                Some(&NativeBoolDoc::Conditional(
+                    "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled"
+                        .to_string()
+                ))
+            );
+        }
     }
 
     #[test]

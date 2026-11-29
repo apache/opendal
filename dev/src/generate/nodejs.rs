@@ -307,11 +307,21 @@ fn render_options(
         });
     }
 
+    let mut doc = js_doc(&core.doc, options, capabilities);
+    if struct_name == LIST_OPTIONS.name {
+        for line in &mut doc {
+            *line = line.replace(
+                "`crate::ErrorKind::Unsupported`",
+                "an error whose message includes `Unsupported`",
+            );
+        }
+    }
+
     let mut env = Environment::new();
     env.add_template("options_rs", include_str!("nodejs/options_rs.j2"))?;
     Ok(env.get_template("options_rs")?.render(context! {
         name => struct_name,
-        doc => js_doc(&core.doc, options, capabilities),
+        doc => doc,
         fields => Serde(&fields),
         conversions => Serde(&conversions),
         fallible => fallible,
@@ -771,6 +781,11 @@ mod tests {
         // Core writes `start_after` as a plain code span in the struct doc and
         // the capability as a rustdoc link in the field doc.
         assert!(rendered.contains("/// - Pagination: `limit`, `startAfter`.\n"));
+        assert!(rendered.contains(concat!(
+            "/// The operation fails with an error whose message includes `Unsupported` when an option\n",
+            "/// requires a capability that the operator lacks.\n",
+            "#[napi(object)]",
+        )));
         assert!(rendered.contains(
             "    /// Setting this requires `Capability.listWithStartAfter`.\n    pub start_after: Option<String>,"
         ));

@@ -46,7 +46,27 @@ __version__: Final[str]
 
 @final
 class DeleteOptions:
-    """Options for `delete` operations."""
+    """
+    Options for delete operations.
+
+    Each condition checks the file currently stored at the delete path, and
+    every condition must hold for the delete to proceed:
+
+    - A false condition fails the delete with
+    `opendal.exceptions.ConditionNotMatch`.
+    - A condition the service does not advertise through its capability fails
+    the delete with `opendal.exceptions.Unsupported`; OpenDAL never
+    silently drops a condition. A service that cannot preserve a
+    combination of conditions also raises `opendal.exceptions.Unsupported`.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`.
+
+    With valid, supported options, deleting a missing file remains a
+    successful no-op once every condition holds.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
 @final
 class ListOptions:

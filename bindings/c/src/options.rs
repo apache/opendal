@@ -22,6 +22,8 @@ use std::os::raw::c_char;
 
 use opendal::options;
 
+use crate::types::optional_timestamp;
+
 /// \brief Options for list operations.
 ///
 /// # Groups
@@ -29,7 +31,7 @@ use opendal::options;
 /// - Pagination: `limit`, `start_after`.
 /// - Versioning: `versions`, `deleted`.
 ///
-/// The operation fails with `crate::ErrorKind::Unsupported` when an option
+/// The operation fails with `OPENDAL_UNSUPPORTED` when an option
 /// requires a capability that the operator lacks.
 ///
 /// Use `opendal_list_options_new()` to construct and `opendal_list_options_free()` to free.
@@ -57,7 +59,8 @@ pub struct opendal_list_options {
     ///
     /// Setting this requires `opendal_capability.list_with_start_after`.
     ///
-    /// NULL means unset.
+    /// NULL means unset. `opendal_list_options_set_start_after()` stores a copy of the
+    /// string, and `opendal_list_options_free()` frees it.
     pub start_after: *mut c_char,
     /// Include object versions; default `false`.
     ///
@@ -225,6 +228,436 @@ impl opendal_list_options {
             deleted: self.deleted,
             glob: None,
         }
+    }
+}
+
+/// \brief Options for stat operations.
+///
+/// Each condition checks the file being observed, and every condition must
+/// hold for the stat to return metadata. With valid, supported options, stat
+/// returns `OPENDAL_NOT_FOUND` for a missing file. An existing
+/// file that fails a condition returns
+/// `OPENDAL_CONDITION_NOT_MATCH`, and a condition the service does
+/// not advertise through its capability returns
+/// `OPENDAL_UNSUPPORTED`; OpenDAL never silently drops a
+/// condition.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+///
+/// Use `opendal_stat_options_new()` to construct and `opendal_stat_options_free()` to free.
+///
+/// @see opendal_operator_stat_with
+/// @see opendal_stat_options_new
+/// @see opendal_stat_options_free
+/// @see opendal_stat_options_set_version
+/// @see opendal_stat_options_set_if_match
+/// @see opendal_stat_options_set_if_none_match
+/// @see opendal_stat_options_set_if_modified_since
+/// @see opendal_stat_options_set_if_unmodified_since
+/// @see opendal_stat_options_set_override_content_type
+/// @see opendal_stat_options_set_override_cache_control
+/// @see opendal_stat_options_set_override_content_disposition
+#[repr(C)]
+pub struct opendal_stat_options {
+    /// Stat the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the stat describes; it is not a
+    /// condition on the file. A version that does not exist returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// Check `opendal_capability.stat_with_version` before using this
+    /// option.
+    ///
+    /// NULL means unset. `opendal_stat_options_set_version()` stores this pointer
+    /// without copying the string, and `opendal_stat_options_free()` does not free it,
+    /// so the string must stay valid until the operation that uses these options
+    /// returns.
+    pub version: *const c_char,
+    /// Stat only when the file has this exact ETag.
+    ///
+    /// The condition succeeds when the file exists and its ETag equals this
+    /// value. A file with a different ETag returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`. Only concrete ETag values are
+    /// portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise `opendal_capability.stat_with_if_match`.
+    ///
+    /// NULL means unset. `opendal_stat_options_set_if_match()` stores this pointer
+    /// without copying the string, and `opendal_stat_options_free()` does not free it,
+    /// so the string must stay valid until the operation that uses these options
+    /// returns.
+    pub if_match: *const c_char,
+    /// Stat only when the file does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file
+    /// exists with a different ETag. A file whose ETag equals this value
+    /// returns `OPENDAL_CONDITION_NOT_MATCH`; a missing file
+    /// returns `OPENDAL_NOT_FOUND`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.stat_with_if_none_match`.
+    ///
+    /// NULL means unset. `opendal_stat_options_set_if_none_match()` stores this pointer
+    /// without copying the string, and `opendal_stat_options_free()` does not free it,
+    /// so the string must stay valid until the operation that uses these options
+    /// returns.
+    pub if_none_match: *const c_char,
+    /// Whether `if_modified_since` has been set.
+    pub has_if_modified_since: bool,
+    /// Stat only when the file was modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was modified after
+    /// this time. A file not modified since this time returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.stat_with_if_modified_since`.
+    ///
+    /// Milliseconds since the Unix epoch, read only when `has_if_modified_since` is
+    /// true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+    pub if_modified_since: i64,
+    /// Whether `if_unmodified_since` has been set.
+    pub has_if_unmodified_since: bool,
+    /// Stat only when the file was not modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was not modified
+    /// after this time. A file modified after this time returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.stat_with_if_unmodified_since`.
+    ///
+    /// Milliseconds since the Unix epoch, read only when `has_if_unmodified_since` is
+    /// true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
+    pub if_unmodified_since: i64,
+    /// Request a `content-type` response header override from services that
+    /// support it, including for presigned stat requests.
+    ///
+    /// NULL means unset. `opendal_stat_options_set_override_content_type()` stores this
+    /// pointer without copying the string, and `opendal_stat_options_free()` does not
+    /// free it, so the string must stay valid until the operation that uses these
+    /// options returns.
+    pub override_content_type: *const c_char,
+    /// Request a `cache-control` response header override from services that
+    /// support it, including for presigned stat requests.
+    ///
+    /// NULL means unset. `opendal_stat_options_set_override_cache_control()` stores
+    /// this pointer without copying the string, and `opendal_stat_options_free()` does
+    /// not free it, so the string must stay valid until the operation that uses these
+    /// options returns.
+    pub override_cache_control: *const c_char,
+    /// Request a `content-disposition` response header override from services
+    /// that support it, including for presigned stat requests.
+    ///
+    /// NULL means unset. `opendal_stat_options_set_override_content_disposition()`
+    /// stores this pointer without copying the string, and
+    /// `opendal_stat_options_free()` does not free it, so the string must stay valid
+    /// until the operation that uses these options returns.
+    pub override_content_disposition: *const c_char,
+}
+
+impl opendal_stat_options {
+    /// \brief Construct a heap-allocated opendal_stat_options with default values.
+    ///
+    /// @return A new opendal_stat_options with all options set to their defaults.
+    ///
+    /// @see opendal_stat_options_free
+    #[no_mangle]
+    pub extern "C" fn opendal_stat_options_new() -> *mut Self {
+        Box::into_raw(Box::new(Self::default()))
+    }
+
+    /// \brief Set `version`.
+    ///
+    /// Stat the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the stat describes; it is not a
+    /// condition on the file. A version that does not exist returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// Check `opendal_capability.stat_with_version` before using this
+    /// option.
+    ///
+    /// The setter stores `version` without copying it, so the string must stay valid
+    /// until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_stat_options to modify.
+    /// @param version The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_version(
+        opts: *mut opendal_stat_options,
+        version: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).version = version;
+        }
+    }
+
+    /// \brief Set `if_match`.
+    ///
+    /// Stat only when the file has this exact ETag.
+    ///
+    /// The condition succeeds when the file exists and its ETag equals this
+    /// value. A file with a different ETag returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`. Only concrete ETag values are
+    /// portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise `opendal_capability.stat_with_if_match`.
+    ///
+    /// The setter stores `if_match` without copying it, so the string must stay valid
+    /// until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_stat_options to modify.
+    /// @param if_match The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_if_match(
+        opts: *mut opendal_stat_options,
+        if_match: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).if_match = if_match;
+        }
+    }
+
+    /// \brief Set `if_none_match`.
+    ///
+    /// Stat only when the file does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file
+    /// exists with a different ETag. A file whose ETag equals this value
+    /// returns `OPENDAL_CONDITION_NOT_MATCH`; a missing file
+    /// returns `OPENDAL_NOT_FOUND`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.stat_with_if_none_match`.
+    ///
+    /// The setter stores `if_none_match` without copying it, so the string must stay
+    /// valid until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_stat_options to modify.
+    /// @param if_none_match The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_if_none_match(
+        opts: *mut opendal_stat_options,
+        if_none_match: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).if_none_match = if_none_match;
+        }
+    }
+
+    /// \brief Set `if_modified_since`.
+    ///
+    /// Stat only when the file was modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was modified after
+    /// this time. A file not modified since this time returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.stat_with_if_modified_since`.
+    ///
+    /// The setter also sets `has_if_modified_since`. A value out of range fails the
+    /// operation with `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// @param opts The opendal_stat_options to modify.
+    /// @param if_modified_since Milliseconds since the Unix epoch.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_if_modified_since(
+        opts: *mut opendal_stat_options,
+        if_modified_since: i64,
+    ) {
+        if !opts.is_null() {
+            (*opts).has_if_modified_since = true;
+            (*opts).if_modified_since = if_modified_since;
+        }
+    }
+
+    /// \brief Set `if_unmodified_since`.
+    ///
+    /// Stat only when the file was not modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was not modified
+    /// after this time. A file modified after this time returns
+    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+    /// `OPENDAL_NOT_FOUND`.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when the
+    /// service does not advertise
+    /// `opendal_capability.stat_with_if_unmodified_since`.
+    ///
+    /// The setter also sets `has_if_unmodified_since`. A value out of range fails the
+    /// operation with `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// @param opts The opendal_stat_options to modify.
+    /// @param if_unmodified_since Milliseconds since the Unix epoch.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_if_unmodified_since(
+        opts: *mut opendal_stat_options,
+        if_unmodified_since: i64,
+    ) {
+        if !opts.is_null() {
+            (*opts).has_if_unmodified_since = true;
+            (*opts).if_unmodified_since = if_unmodified_since;
+        }
+    }
+
+    /// \brief Set `override_content_type`.
+    ///
+    /// Request a `content-type` response header override from services that
+    /// support it, including for presigned stat requests.
+    ///
+    /// The setter stores `override_content_type` without copying it, so the string must
+    /// stay valid until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_stat_options to modify.
+    /// @param override_content_type The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_override_content_type(
+        opts: *mut opendal_stat_options,
+        override_content_type: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).override_content_type = override_content_type;
+        }
+    }
+
+    /// \brief Set `override_cache_control`.
+    ///
+    /// Request a `cache-control` response header override from services that
+    /// support it, including for presigned stat requests.
+    ///
+    /// The setter stores `override_cache_control` without copying it, so the string
+    /// must stay valid until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_stat_options to modify.
+    /// @param override_cache_control The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_override_cache_control(
+        opts: *mut opendal_stat_options,
+        override_cache_control: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).override_cache_control = override_cache_control;
+        }
+    }
+
+    /// \brief Set `override_content_disposition`.
+    ///
+    /// Request a `content-disposition` response header override from services
+    /// that support it, including for presigned stat requests.
+    ///
+    /// The setter stores `override_content_disposition` without copying it, so the
+    /// string must stay valid until the operation that uses `opts` returns.
+    ///
+    /// @param opts The opendal_stat_options to modify.
+    /// @param override_content_disposition The string to borrow; NULL unsets it.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_set_override_content_disposition(
+        opts: *mut opendal_stat_options,
+        override_content_disposition: *const c_char,
+    ) {
+        if !opts.is_null() {
+            (*opts).override_content_disposition = override_content_disposition;
+        }
+    }
+
+    /// \brief Free the heap memory used by opendal_stat_options.
+    ///
+    /// @param opts The opendal_stat_options to free.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_stat_options_free(opts: *mut opendal_stat_options) {
+        if !opts.is_null() {
+            drop(Box::from_raw(opts));
+        }
+    }
+}
+
+impl Default for opendal_stat_options {
+    fn default() -> Self {
+        Self {
+            version: std::ptr::null(),
+            if_match: std::ptr::null(),
+            if_none_match: std::ptr::null(),
+            has_if_modified_since: false,
+            if_modified_since: 0,
+            has_if_unmodified_since: false,
+            if_unmodified_since: 0,
+            override_content_type: std::ptr::null(),
+            override_cache_control: std::ptr::null(),
+            override_content_disposition: std::ptr::null(),
+        }
+    }
+}
+
+impl opendal_stat_options {
+    /// Copy these options into core `StatOptions`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a timestamp is out of range, which C reports as
+    /// `OPENDAL_CONFIG_INVALID`.
+    ///
+    /// # Safety
+    ///
+    /// * A non-null `version` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    /// * A non-null `if_match` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    /// * A non-null `if_none_match` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    /// * A non-null `override_content_type` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    /// * A non-null `override_cache_control` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    /// * A non-null `override_content_disposition` must point to a readable, nul-terminated C string
+    ///   for the duration of the copy.
+    pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::StatOptions> {
+        Ok(options::StatOptions {
+            version: unsafe { optional_string(self.version, "version") },
+            if_match: unsafe { optional_string(self.if_match, "if_match") },
+            if_none_match: unsafe { optional_string(self.if_none_match, "if_none_match") },
+            if_version_match: None,
+            if_version_not_match: None,
+            if_modified_since: optional_timestamp(
+                self.has_if_modified_since,
+                self.if_modified_since,
+                "if_modified_since",
+            )?,
+            if_unmodified_since: optional_timestamp(
+                self.has_if_unmodified_since,
+                self.if_unmodified_since,
+                "if_unmodified_since",
+            )?,
+            override_content_type: unsafe {
+                optional_string(self.override_content_type, "override_content_type")
+            },
+            override_cache_control: unsafe {
+                optional_string(self.override_cache_control, "override_cache_control")
+            },
+            override_content_disposition: unsafe {
+                optional_string(
+                    self.override_content_disposition,
+                    "override_content_disposition",
+                )
+            },
+            checksum: false,
+        })
     }
 }
 

@@ -20,7 +20,7 @@ use crate::generate::core_options::{self, OptionKind, OptionsStruct};
 use crate::generate::metadata::{self, MetadataKind};
 use crate::generate::options;
 use crate::generate::parser::{Config, ConfigType, Services, service_feature, sorted_services};
-use crate::generate::rustdoc::{rewrite_code_spans, strip_rust_path_links};
+use crate::generate::rustdoc::rewrite_code_spans;
 use anyhow::{Context, Result, bail};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
@@ -903,11 +903,7 @@ fn py_doc(
     }
     let lines: Vec<String> = core_doc
         .iter()
-        .map(|line| {
-            rewrite_code_spans(&strip_rust_path_links(line), |code| {
-                py_code_span(code, names, renames)
-            })
-        })
+        .map(|line| rewrite_code_spans(line, |code| py_code_span(code, names, renames)))
         .collect();
 
     let mut out = Vec::with_capacity(lines.len());

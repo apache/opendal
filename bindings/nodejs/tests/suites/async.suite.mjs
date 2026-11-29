@@ -654,6 +654,64 @@ export function run(op) {
       }
     })
 
+    test.each([
+      ['read', 'http', ['object']],
+      ['stat', 'http', ['object']],
+      ['exists', 'http', ['object']],
+      ['check', 'webdav', []],
+      ['createDir', 'webdav', ['dir/']],
+      ['write', 'webdav', ['object', 'hello']],
+      ['copy', 'webdav', ['from', 'to']],
+      ['rename', 'webdav', ['from', 'to']],
+      ['delete', 'webdav', ['object']],
+      ['remove', 'webdav', [['object']]],
+      ['removeAll', 'webdav', ['dir/']],
+      ['list', 'webdav', ['dir/']],
+    ])(
+      'op.%s releases its pending request when its worker terminates',
+      async (method, scheme, args) => {
+        const server = createServer()
+        server.listen(0, '127.0.0.1')
+        onTestFinished(() => {
+          server.closeAllConnections()
+          server.close()
+        })
+        await once(server, 'listening')
+        const requested = once(server, 'request')
+        const worker = new Worker(
+          `
+            const { workerData } = require('node:worker_threads')
+            import(workerData.entry).then(({ Operator }) => {
+              const op = new Operator(workerData.scheme, { endpoint: workerData.endpoint })
+              op[workerData.method](...workerData.args)
+            })
+          `,
+          {
+            eval: true,
+            workerData: {
+              entry: new URL('../../index.mjs', import.meta.url).href,
+              endpoint: `http://127.0.0.1:${server.address().port}`,
+              scheme,
+              method,
+              args,
+            },
+          },
+        )
+        onTestFinished(() => worker.terminate())
+
+        const [, response] = await Promise.race([
+          requested,
+          once(worker, 'exit').then(([code]) => {
+            throw new Error(`Worker exited before starting its request (${code})`)
+          }),
+        ])
+        const disconnected = once(response, 'close')
+        expect(await worker.terminate()).toBe(1)
+        await disconnected
+      },
+      10000,
+    )
+
     test.runIf(op.capability().read && op.capability().write)('write with behavior', async () => {
       let c = Buffer.from('hello world')
       const filename = `random_file_${randomUUID()}`

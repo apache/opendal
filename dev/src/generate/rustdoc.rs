@@ -17,11 +17,12 @@
 
 /// Rewrite the contents of code spans on one doc line.
 ///
-/// Normalize ``[`name`]`` and ``[`name`](target)`` to plain code spans before
-/// rewriting them so the callback only sees the visible text. Returning
+/// Normalize ``[`name`]`` and ``[`name`](target)`` to plain code spans and
+/// links to Rust paths to their text (see [`strip_rust_path_links`]) before
+/// rewriting code spans, so the callback only sees the visible text. Returning
 /// `None` keeps the original span contents.
 pub(super) fn rewrite_code_spans(line: &str, rewrite: impl Fn(&str) -> Option<String>) -> String {
-    let line = strip_rustdoc_links(line);
+    let line = strip_rustdoc_links(&strip_rust_path_links(line));
     let mut out = String::with_capacity(line.len());
     let mut rest = line.as_str();
     while let Some(start) = rest.find('`') {
@@ -105,6 +106,28 @@ mod tests {
             (
                 "Use `start_after` or `start_after",
                 "Use `startAfter` or `start_after",
+            ),
+        ] {
+            assert_eq!(rewrite_code_spans(line, rewrite), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn test_rewrite_code_spans_keeps_reference_link_labels() {
+        let rewrite = |code: &str| (code == "start_after").then(|| "startAfter".to_string());
+        for (line, expected) in [
+            (
+                "See the [conditional operation specification][crate::docs::specs::conditional_operations] for more.",
+                "See the conditional operation specification for more.",
+            ),
+            (
+                "Use [`start_after`][crate::ListOptions::start_after] and [`start_after`].",
+                "Use `startAfter` and `startAfter`.",
+            ),
+            ("Use [Widget][crate::Widget].", "Use Widget."),
+            (
+                "Not Rust paths: [a][b], [label][target with space], [a] b][c], and a][b stay.",
+                "Not Rust paths: [a][b], [label][target with space], [a] b][c], and a][b stay.",
             ),
         ] {
             assert_eq!(rewrite_code_spans(line, rewrite), expected, "{line}");

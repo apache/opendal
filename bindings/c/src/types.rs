@@ -382,160 +382,11 @@ impl From<&opendal_write_options> for options::WriteOptions {
     }
 }
 
-/// \brief The options for stat operations.
-///
-/// Use `opendal_stat_options_new()` to construct and
-/// `opendal_stat_options_free()` to free.
-///
-/// @see opendal_operator_stat_with
-#[repr(C)]
-pub struct opendal_stat_options {
-    /// The version of the object to stat; NULL means unset.
-    pub version: *const c_char,
-    /// If-Match header value; NULL means unset.
-    pub if_match: *const c_char,
-    /// If-None-Match header value; NULL means unset.
-    pub if_none_match: *const c_char,
-    /// Whether `if_modified_since` has been set.
-    pub has_if_modified_since: bool,
-    /// If-Modified-Since timestamp in milliseconds since the Unix epoch.
-    pub if_modified_since: i64,
-    /// Whether `if_unmodified_since` has been set.
-    pub has_if_unmodified_since: bool,
-    /// If-Unmodified-Since timestamp in milliseconds since the Unix epoch.
-    pub if_unmodified_since: i64,
-    /// Override the response Content-Type header; NULL means unset.
-    pub override_content_type: *const c_char,
-    /// Override the response Cache-Control header; NULL means unset.
-    pub override_cache_control: *const c_char,
-    /// Override the response Content-Disposition header; NULL means unset.
-    pub override_content_disposition: *const c_char,
-}
-
-impl opendal_stat_options {
-    /// \brief Construct a heap-allocated opendal_stat_options with default values.
-    #[no_mangle]
-    pub extern "C" fn opendal_stat_options_new() -> *mut Self {
-        Box::into_raw(Box::new(Self::default()))
-    }
-
-    /// \brief Free the heap memory used by opendal_stat_options.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_free(opts: *mut opendal_stat_options) {
-        if !opts.is_null() {
-            drop(Box::from_raw(opts));
-        }
-    }
-
-    /// \brief Set the version.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_set_version(
-        opts: *mut opendal_stat_options,
-        version: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).version = version;
-        }
-    }
-
-    /// \brief Set If-Match.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_set_if_match(
-        opts: *mut opendal_stat_options,
-        if_match: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).if_match = if_match;
-        }
-    }
-
-    /// \brief Set If-None-Match.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_set_if_none_match(
-        opts: *mut opendal_stat_options,
-        if_none_match: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).if_none_match = if_none_match;
-        }
-    }
-
-    /// \brief Set If-Modified-Since in milliseconds since the Unix epoch.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_set_if_modified_since(
-        opts: *mut opendal_stat_options,
-        if_modified_since: i64,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_if_modified_since = true;
-            (*opts).if_modified_since = if_modified_since;
-        }
-    }
-
-    /// \brief Set If-Unmodified-Since in milliseconds since the Unix epoch.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_set_if_unmodified_since(
-        opts: *mut opendal_stat_options,
-        if_unmodified_since: i64,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_if_unmodified_since = true;
-            (*opts).if_unmodified_since = if_unmodified_since;
-        }
-    }
-
-    /// \brief Set the override Content-Type.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_set_override_content_type(
-        opts: *mut opendal_stat_options,
-        override_content_type: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).override_content_type = override_content_type;
-        }
-    }
-
-    /// \brief Set the override Cache-Control.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_set_override_cache_control(
-        opts: *mut opendal_stat_options,
-        override_cache_control: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).override_cache_control = override_cache_control;
-        }
-    }
-
-    /// \brief Set the override Content-Disposition.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_stat_options_set_override_content_disposition(
-        opts: *mut opendal_stat_options,
-        override_content_disposition: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).override_content_disposition = override_content_disposition;
-        }
-    }
-}
-
-impl Default for opendal_stat_options {
-    fn default() -> Self {
-        Self {
-            version: std::ptr::null(),
-            if_match: std::ptr::null(),
-            if_none_match: std::ptr::null(),
-            has_if_modified_since: false,
-            if_modified_since: 0,
-            has_if_unmodified_since: false,
-            if_unmodified_since: 0,
-            override_content_type: std::ptr::null(),
-            override_cache_control: std::ptr::null(),
-            override_content_disposition: std::ptr::null(),
-        }
-    }
-}
-
-fn optional_timestamp(has: bool, millis: i64, field: &str) -> opendal::Result<Option<Timestamp>> {
+pub(crate) fn optional_timestamp(
+    has: bool,
+    millis: i64,
+    field: &str,
+) -> opendal::Result<Option<Timestamp>> {
     if !has {
         return Ok(None);
     }
@@ -548,34 +399,6 @@ fn optional_timestamp(has: bool, millis: i64, field: &str) -> opendal::Result<Op
             )
             .set_source(err)
         })
-}
-
-impl TryFrom<&opendal_stat_options> for options::StatOptions {
-    type Error = Error;
-
-    fn try_from(value: &opendal_stat_options) -> Result<Self, Self::Error> {
-        Ok(Self {
-            version: unsafe { optional_cstr(value.version) },
-            if_match: unsafe { optional_cstr(value.if_match) },
-            if_none_match: unsafe { optional_cstr(value.if_none_match) },
-            if_modified_since: optional_timestamp(
-                value.has_if_modified_since,
-                value.if_modified_since,
-                "if_modified_since",
-            )?,
-            if_unmodified_since: optional_timestamp(
-                value.has_if_unmodified_since,
-                value.if_unmodified_since,
-                "if_unmodified_since",
-            )?,
-            override_content_type: unsafe { optional_cstr(value.override_content_type) },
-            override_cache_control: unsafe { optional_cstr(value.override_cache_control) },
-            override_content_disposition: unsafe {
-                optional_cstr(value.override_content_disposition)
-            },
-            ..Default::default()
-        })
-    }
 }
 
 /// \brief The options for read operations.
@@ -1351,7 +1174,7 @@ mod option_tests {
         opendal_operator, opendal_operator_read_with, opendal_operator_reader_with,
         opendal_operator_stat_with,
     };
-    use crate::{opendal_bytes, opendal_list_options};
+    use crate::{opendal_bytes, opendal_list_options, opendal_stat_options};
 
     #[test]
     fn test_list_options_set_start_after_self_alias_and_substring() {
@@ -1423,6 +1246,73 @@ mod option_tests {
             );
 
             opendal_list_options::opendal_list_options_free(opts);
+        }
+    }
+
+    #[test]
+    fn test_stat_options_to_core() {
+        unsafe {
+            let opts = opendal_stat_options::opendal_stat_options_new();
+            assert_eq!((*opts).to_core().unwrap(), options::StatOptions::default());
+
+            let version = CString::new("v1").unwrap();
+            let if_match = CString::new("\"m\"").unwrap();
+            let if_none_match = CString::new("\"n\"").unwrap();
+            let content_type = CString::new("text/plain").unwrap();
+            let cache_control = CString::new("no-cache").unwrap();
+            let content_disposition = CString::new("attachment").unwrap();
+            opendal_stat_options::opendal_stat_options_set_version(opts, version.as_ptr());
+            opendal_stat_options::opendal_stat_options_set_if_match(opts, if_match.as_ptr());
+            opendal_stat_options::opendal_stat_options_set_if_none_match(
+                opts,
+                if_none_match.as_ptr(),
+            );
+            opendal_stat_options::opendal_stat_options_set_if_modified_since(
+                opts,
+                1_700_000_000_123,
+            );
+            opendal_stat_options::opendal_stat_options_set_if_unmodified_since(opts, -1);
+            opendal_stat_options::opendal_stat_options_set_override_content_type(
+                opts,
+                content_type.as_ptr(),
+            );
+            opendal_stat_options::opendal_stat_options_set_override_cache_control(
+                opts,
+                cache_control.as_ptr(),
+            );
+            opendal_stat_options::opendal_stat_options_set_override_content_disposition(
+                opts,
+                content_disposition.as_ptr(),
+            );
+            // The string setters borrow the caller's strings.
+            assert_eq!((*opts).version, version.as_ptr());
+            assert_eq!(
+                (*opts).override_content_disposition,
+                content_disposition.as_ptr()
+            );
+            assert_eq!(
+                (*opts).to_core().unwrap(),
+                options::StatOptions {
+                    version: Some("v1".to_string()),
+                    if_match: Some("\"m\"".to_string()),
+                    if_none_match: Some("\"n\"".to_string()),
+                    if_version_match: None,
+                    if_version_not_match: None,
+                    if_modified_since: Some(
+                        Timestamp::from_millisecond(1_700_000_000_123).unwrap()
+                    ),
+                    if_unmodified_since: Some(Timestamp::from_millisecond(-1).unwrap()),
+                    override_content_type: Some("text/plain".to_string()),
+                    override_cache_control: Some("no-cache".to_string()),
+                    override_content_disposition: Some("attachment".to_string()),
+                    checksum: false,
+                }
+            );
+
+            // `_free` leaves the borrowed strings to their owner.
+            opendal_stat_options::opendal_stat_options_free(opts);
+            assert_eq!(version.to_str().unwrap(), "v1");
+            assert_eq!(content_disposition.to_str().unwrap(), "attachment");
         }
     }
 
@@ -1523,14 +1413,14 @@ mod option_tests {
             if_modified_since: i64::MAX,
             ..Default::default()
         };
-        assert!(options::StatOptions::try_from(&stat)
+        assert!(unsafe { stat.to_core() }
             .unwrap()
             .if_modified_since
             .is_none());
 
         stat.has_if_modified_since = true;
         assert_eq!(
-            options::StatOptions::try_from(&stat).unwrap_err().kind(),
+            unsafe { stat.to_core() }.unwrap_err().kind(),
             ErrorKind::ConfigInvalid
         );
 
@@ -1538,12 +1428,12 @@ mod option_tests {
         stat.has_if_unmodified_since = true;
         stat.if_unmodified_since = i64::MIN;
         assert_eq!(
-            options::StatOptions::try_from(&stat).unwrap_err().kind(),
+            unsafe { stat.to_core() }.unwrap_err().kind(),
             ErrorKind::ConfigInvalid
         );
 
         stat.if_unmodified_since = valid_ms;
-        let parsed = options::StatOptions::try_from(&stat).unwrap();
+        let parsed = unsafe { stat.to_core() }.unwrap();
         assert_eq!(
             parsed.if_modified_since,
             Some(Timestamp::from_millisecond(valid_ms).unwrap())

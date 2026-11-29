@@ -21,6 +21,10 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 use opendal::options;
+{%- if uses_optional_timestamp %}
+
+use crate::types::optional_timestamp;
+{%- endif %}
 {%- for o in options %}
 {% for line in o.c_doc %}
 ///{{ " " ~ line if line else "" }}
@@ -28,10 +32,12 @@ use opendal::options;
 #[repr(C)]
 pub struct {{ o.c_name }} {
 {%- for f in o.fields %}
-{%- for line in f.c_doc %}
+{%- for m in f.members %}
+{%- for line in m.doc %}
     ///{{ " " ~ line if line else "" }}
 {%- endfor %}
-    pub {{ f.name }}: {{ f.c_type }},
+    pub {{ m.name }}: {{ m.c_type }},
+{%- endfor %}
 {%- endfor %}
 }
 
@@ -50,9 +56,9 @@ impl {{ o.c_name }} {
     #[no_mangle]
     pub unsafe extern "C" fn {{ o.c_name }}_set_{{ f.name }}(
         opts: *mut {{ o.c_name }},
-{%- if f.repr == "owned_string" %}
-        {{ f.name }}: *const c_char,
+        {{ f.name }}: {{ f.c_param_type }},
     ) {
+{%- if f.repr == "owned_string" %}
         if opts.is_null() {
             return;
         }
@@ -68,15 +74,15 @@ impl {{ o.c_name }} {
         if !old_ptr.is_null() {
             drop(CString::from_raw(old_ptr));
         }
-    }
 {%- else %}
-        {{ f.name }}: {{ f.c_type }},
-    ) {
         if !opts.is_null() {
+{%- if f.repr == "flagged_millis" %}
+            (*opts).has_{{ f.name }} = true;
+{%- endif %}
             (*opts).{{ f.name }} = {{ f.name }};
         }
-    }
 {%- endif %}
+    }
 {%- endfor %}
 {% for line in o.free_doc %}
     ///{{ " " ~ line if line else "" }}
@@ -84,6 +90,7 @@ impl {{ o.c_name }} {
     #[no_mangle]
     pub unsafe extern "C" fn {{ o.c_name }}_free(opts: *mut {{ o.c_name }}) {
         if !opts.is_null() {
+{%- if o.owns_strings %}
             let o = &mut *opts;
 {%- for f in o.fields if f.repr == "owned_string" %}
             if !o.{{ f.name }}.is_null() {
@@ -91,6 +98,7 @@ impl {{ o.c_name }} {
                 o.{{ f.name }} = std::ptr::null_mut();
             }
 {%- endfor %}
+{%- endif %}
             drop(Box::from_raw(opts));
         }
     }
@@ -100,7 +108,9 @@ impl Default for {{ o.c_name }} {
     fn default() -> Self {
         Self {
 {%- for f in o.fields %}
-            {{ f.name }}: {{ f.c_default }},
+{%- for m in f.members %}
+            {{ m.name }}: {{ m.c_default }},
+{%- endfor %}
 {%- endfor %}
         }
     }
@@ -108,13 +118,29 @@ impl Default for {{ o.c_name }} {
 
 impl {{ o.c_name }} {
     /// Copy these options into core `{{ o.core }}`.
+{%- if o.fallible %}
+    ///
+    /// # Errors
+    ///
+    /// Fails when a timestamp is out of range, which C reports as
+    /// `OPENDAL_CONFIG_INVALID`.
+{%- endif %}
     ///
     /// # Safety
     ///
-{%- for f in o.fields if f.repr == "owned_string" %}
+{%- for f in o.fields if f.repr in ["owned_string", "borrowed_string"] %}
     /// * A non-null `{{ f.name }}` must point to a readable, nul-terminated C string
     ///   for the duration of the copy.
 {%- endfor %}
+{%- if o.fallible %}
+    pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::{{ o.core }}> {
+        Ok(options::{{ o.core }} {
+{%- for line in o.conversion %}
+            {{ line }}
+{%- endfor %}
+        })
+    }
+{%- else %}
     pub(crate) unsafe fn to_core(&self) -> options::{{ o.core }} {
         options::{{ o.core }} {
 {%- for line in o.conversion %}
@@ -122,6 +148,7 @@ impl {{ o.c_name }} {
 {%- endfor %}
         }
     }
+{%- endif %}
 }
 {%- endfor %}
 

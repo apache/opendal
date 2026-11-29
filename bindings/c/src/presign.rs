@@ -24,9 +24,8 @@ use opendal::raw::PresignedRequest as ocorePresignedRequest;
 use crate::cancel::{block_on_cancellable, opendal_cancel_token, CancellableError};
 use crate::error::opendal_error;
 use crate::operator::opendal_operator;
-use crate::types::{
-    opendal_delete_options, opendal_read_options, opendal_stat_options, opendal_write_options,
-};
+use crate::options::opendal_stat_options;
+use crate::types::{opendal_delete_options, opendal_read_options, opendal_write_options};
 
 /// \brief The key-value pair for the headers of the presigned request.
 #[repr(C)]
@@ -417,7 +416,10 @@ pub unsafe extern "C" fn opendal_operator_presign_stat_with_cancel(
     let opts = if opts.is_null() {
         core::options::StatOptions::default()
     } else {
-        match core::options::StatOptions::try_from(&*opts) {
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string in it readable and nul-terminated until this
+        // call returns, as the `opendal_stat_options_set_*` setters document.
+        match (*opts).to_core() {
             Ok(opts) => opts,
             Err(e) => return opendal_error::new(e),
         }

@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -32,6 +33,17 @@ namespace opendal {
  * @struct ListOptions
  * @brief Options for list and lister operations.
  */
+/// # Groups
+/// - Traversal: `recursive`.
+/// - Pagination: `limit`, `start_after`.
+/// - Versioning: `versions`, `deleted`.
+///
+/// The operation fails with `Unsupported` when an option requires a capability
+/// that the operator lacks.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
 struct ListOptions {
   /// Maximum results per request (backend hint) to control memory and
   /// throttling.
@@ -53,6 +65,81 @@ struct ListOptions {
   ///
   /// Requires `opendal::Capability::list_with_deleted`.
   bool deleted{false};
+};
+
+/**
+ * @struct StatOptions
+ * @brief Options for stat operations.
+ */
+/// Each condition checks the file being observed, and every condition must hold
+/// for the stat to return metadata. With valid, supported options, stat returns
+/// `NotFound` for a missing file. An existing file that fails a condition
+/// returns `ConditionNotMatch`, and a condition the service does not advertise
+/// through its capability returns `Unsupported`; OpenDAL never silently drops a
+/// condition.
+///
+/// See the conditional operation specification for the complete cross-operation
+/// contract.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `NotFound`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
+struct StatOptions {
+  /// Stat the given version of the file instead of the current one.
+  ///
+  /// This selects which stored version the stat describes; it is not a
+  /// condition on the file. A version that does not exist returns `NotFound`.
+  ///
+  /// Check `opendal::Capability::stat_with_version` before using this option.
+  std::optional<std::string> version;
+  /// Stat only when the file has this exact ETag.
+  ///
+  /// The condition succeeds when the file exists and its ETag equals this
+  /// value. A file with a different ETag returns `ConditionNotMatch`; a missing
+  /// file returns `NotFound`. Only concrete ETag values are portable; a
+  /// wildcard such as `"*"` has no portable meaning here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::stat_with_if_match`.
+  std::optional<std::string> if_match;
+  /// Stat only when the file does not have this ETag.
+  ///
+  /// With a concrete ETag value, the condition succeeds when the file exists
+  /// with a different ETag. A file whose ETag equals this value returns
+  /// `ConditionNotMatch`; a missing file returns `NotFound`. Only concrete ETag
+  /// values are portable; a wildcard such as `"*"` has no portable meaning
+  /// here.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::stat_with_if_none_match`.
+  std::optional<std::string> if_none_match;
+  /// Stat only when the file was modified after this timestamp.
+  ///
+  /// The condition succeeds when the file exists and was modified after this
+  /// time. A file not modified since this time returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::stat_with_if_modified_since`.
+  std::optional<std::chrono::system_clock::time_point> if_modified_since;
+  /// Stat only when the file was not modified after this timestamp.
+  ///
+  /// The condition succeeds when the file exists and was not modified after
+  /// this time. A file modified after this time returns `ConditionNotMatch`; a
+  /// missing file returns `NotFound`.
+  ///
+  /// The operation returns `Unsupported` when the service does not advertise
+  /// `opendal::Capability::stat_with_if_unmodified_since`.
+  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
+  /// Request a `content-type` response header override from services that
+  /// support it, including for presigned stat requests.
+  std::optional<std::string> override_content_type;
+  /// Request a `cache-control` response header override from services that
+  /// support it, including for presigned stat requests.
+  std::optional<std::string> override_cache_control;
+  /// Request a `content-disposition` response header override from services
+  /// that support it, including for presigned stat requests.
+  std::optional<std::string> override_content_disposition;
 };
 
 }  // namespace opendal

@@ -1138,7 +1138,10 @@ pub unsafe extern "C" fn opendal_operator_stat_with_cancel(
     let opts = if opts.is_null() {
         core::options::StatOptions::default()
     } else {
-        match core::options::StatOptions::try_from(&*opts) {
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string in it readable and nul-terminated until this
+        // call returns, as the `opendal_stat_options_set_*` setters document.
+        match (*opts).to_core() {
             Ok(opts) => opts,
             Err(e) => return opendal_error::new(e),
         }

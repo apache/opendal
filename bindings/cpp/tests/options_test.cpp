@@ -1282,3 +1282,94 @@ TEST(OptionsTest, CopyOptionsErrorsStartWithErrorKind) {
       ThrowsMessage<std::exception>(StartsWith("NotFound")));
   EXPECT_EQ(op.Read("destination"), "world");
 }
+
+TEST(OptionsTest, RenameOptionsPositionalInitializerReachesBridge) {
+  // Every member in its released order.
+  const opendal::RenameOptions options{/*if_not_exists=*/true};
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_TRUE(ffi.if_not_exists);
+}
+
+TEST(OptionsTest, RenameOptionsStructuredBindingsKeepMemberOrder) {
+  opendal::RenameOptions options;
+  auto &[if_not_exists] = options;
+
+  EXPECT_EQ(&if_not_exists, &options.if_not_exists);
+}
+
+TEST(OptionsTest, DefaultRenameOptionsReachBridgeAbsent) {
+  const opendal::RenameOptions options;
+
+  const auto ffi = opendal::utils::ToFfiOptions(options);
+
+  EXPECT_FALSE(ffi.if_not_exists);
+}
+
+TEST(OptionsTest, RenameOptionsSucceedOnFs) {
+  // `memory` cannot rename.
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  ASSERT_TRUE(op.Info().rename);
+  op.Write("source", "hello");
+
+  op.Rename("source", "destination", opendal::RenameOptions{});
+
+  EXPECT_EQ(op.Read("destination"), "hello");
+  EXPECT_FALSE(op.Exists("source"));
+}
+
+TEST(OptionsTest, RenameOptionsIfNotExistsOnFs) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  op.Write("source", "hello");
+  op.Write("destination", "world");
+  opendal::RenameOptions if_not_exists;
+  if_not_exists.if_not_exists = true;
+
+#ifdef __linux__
+  // `fs` renames with `RENAME_NOREPLACE` on Linux.
+  ASSERT_TRUE(op.Info().rename_with_if_not_exists);
+  EXPECT_THAT([&] { op.Rename("source", "destination", if_not_exists); },
+              ThrowsMessage<std::exception>(StartsWith("ConditionNotMatch")));
+  EXPECT_EQ(op.Read("source"), "hello");
+  EXPECT_EQ(op.Read("destination"), "world");
+
+  op.Rename("source", "empty", if_not_exists);
+  EXPECT_EQ(op.Read("empty"), "hello");
+  EXPECT_FALSE(op.Exists("source"));
+#else
+  // Elsewhere `fs` does not support `if_not_exists`, so it fails before the
+  // rename reaches storage, even when the source is missing.
+  ASSERT_FALSE(op.Info().rename_with_if_not_exists);
+  for (const char *source : {"source", "missing"}) {
+    EXPECT_THAT([&] { op.Rename(source, "empty", if_not_exists); },
+                ThrowsMessage<std::exception>(
+                    AllOf(StartsWith("Unsupported"),
+                          HasSubstr("with the arguments if_not_exists."))))
+        << source;
+  }
+  EXPECT_EQ(op.Read("source"), "hello");
+  EXPECT_FALSE(op.Exists("empty"));
+#endif
+}
+
+TEST(OptionsTest, RenameOptionsMissingSourceFailsWithNotFound) {
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
+
+  ReaderOptionsTempDir dir;
+  opendal::Operator op("fs", {{"root", dir.path()}});
+  op.Write("destination", "world");
+
+  EXPECT_THAT(
+      [&] { op.Rename("missing", "destination", opendal::RenameOptions{}); },
+      ThrowsMessage<std::exception>(StartsWith("NotFound")));
+  EXPECT_EQ(op.Read("destination"), "world");
+}

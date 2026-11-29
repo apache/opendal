@@ -32,10 +32,6 @@ namespace opendal {
 
 namespace {
 
-ffi::FfiRenameOptions ToFfiOptions(const RenameOptions &options) {
-  return ffi::FfiRenameOptions{options.if_not_exists};
-}
-
 const ffi::Operator &CheckedOperator(const ffi::Operator *op) {
   if (op == nullptr) {
     throw std::logic_error(
@@ -148,7 +144,7 @@ void Operator::Rename(std::string_view src, std::string_view dst) {
 void Operator::Rename(std::string_view src, std::string_view dst,
                       const RenameOptions &options) {
   CheckedOperator(operator_).rename_options(
-      utils::rust_str(src), utils::rust_str(dst), ToFfiOptions(options));
+      utils::rust_str(src), utils::rust_str(dst), utils::ToFfiOptions(options));
 }
 
 void Operator::Remove(std::string_view path) {

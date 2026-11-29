@@ -565,8 +565,7 @@ struct OptionsSpec {
     cpp_rewrites: &'static [(&'static str, &'static str)],
 }
 
-/// Options structs generated into `include/options.hpp`. `RenameOptions` is
-/// still hand-written in `include/data_structure.hpp`.
+/// Options structs generated into `include/options.hpp`.
 const OPTIONS: &[OptionsSpec] = {
     use OptionKind::*;
 
@@ -855,6 +854,14 @@ const OPTIONS: &[OptionsSpec] = {
                     "Sets concurrent copy operations for `opendal::Operator::Copy`.",
                 ),
             ],
+        },
+        OptionsSpec {
+            name: "RenameOptions",
+            brief: "Options for rename operations.",
+            fields: &[("if_not_exists", Bool)],
+            cpp_doc: &[],
+            cpp_member_docs: &[],
+            cpp_rewrites: &[],
         },
     ]
 };
@@ -1589,9 +1596,9 @@ mod tests {
     }
 
     /// `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadRange`,
-    /// `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions` as
-    /// `bindings/cpp/include/data_structure.hpp` declared them on `main`
-    /// before they were generated, copied verbatim.
+    /// `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`, and
+    /// `RenameOptions` as `bindings/cpp/include/data_structure.hpp` declared
+    /// them on `main` before they were generated, copied verbatim.
     /// Callers depend on each member's name, type, default member initializer,
     /// and position. The generated header adds doc comments, which these texts
     /// omit.
@@ -1730,6 +1737,14 @@ struct CopyOptions {
   std::optional<std::size_t> chunk;
 };"#;
 
+    const MAIN_RENAME_OPTIONS: &str = r#"/**
+ * @struct RenameOptions
+ * @brief Options for rename operations.
+ */
+struct RenameOptions {
+  bool if_not_exists{false};
+};"#;
+
     fn core_names() -> CppNames {
         CppNames::parse(&workspace_dir()).expect("parse core names")
     }
@@ -1774,6 +1789,7 @@ struct CopyOptions {
             MAIN_READER_OPTIONS,
             MAIN_WRITE_OPTIONS,
             MAIN_COPY_OPTIONS,
+            MAIN_RENAME_OPTIONS,
         ] {
             assert!(
                 code.contains(&code_lines(main)),
@@ -1783,7 +1799,7 @@ struct CopyOptions {
             let head: String = main.lines().take(3).map(|l| format!("{l}\n")).collect();
             assert!(header.contains(&head), "header lacks:\n{head}");
         }
-        assert_eq!(header.matches("\nstruct ").count(), 8);
+        assert_eq!(header.matches("\nstruct ").count(), 9);
         // `ReadOptions` needs `ReadRange` declared before it.
         let position = |name: &str| header.find(&format!("\nstruct {name} {{\n")).unwrap();
         assert!(position("ReadRange") < position("ReadOptions"));
@@ -2196,6 +2212,7 @@ single byte range, so `gap` has no effect.",
             "  void Write(std::string_view path, std::string_view data,\n             const WriteOptions &options);\n",
             "  Writer GetWriter(std::string_view path, const WriteOptions &options);\n",
             "  void Copy(std::string_view src, std::string_view dst,\n            const CopyOptions &options);\n",
+            "  void Rename(std::string_view src, std::string_view dst,\n              const RenameOptions &options);\n",
         ] {
             assert!(
                 operator.contains(declaration),
@@ -2589,6 +2606,7 @@ single byte range, so `gap` has no effect.",
                 ("ReaderOptions", true),
                 ("WriteOptions", false),
                 ("CopyOptions", false),
+                ("RenameOptions", false),
             ]
         );
 
@@ -2616,6 +2634,9 @@ single byte range, so `gap` has no effect.",
         );
         assert!(
             rust.contains("impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {")
+        );
+        assert!(
+            rust.contains("impl From<ffi::FfiRenameOptions> for opendal::options::RenameOptions {")
         );
     }
 
@@ -2804,6 +2825,12 @@ single byte range, so `gap` has no effect.",
                 OptionU64,
                 "core `CopyOptions::chunk` has kind OptionU64, but OPTIONS lists OptionUsize",
             ),
+            (
+                "RenameOptions",
+                "if_not_exists",
+                OptionString,
+                "core `RenameOptions::if_not_exists` has kind OptionString, but OPTIONS lists Bool",
+            ),
         ] {
             let mut changed = parsed.clone();
             changed
@@ -2886,6 +2913,19 @@ single byte range, so `gap` has no effect.",
                 .unwrap_err()
                 .to_string(),
             "OPTIONS member `CopyOptions::source_version` is missing from core"
+        );
+        let mut without_if_not_exists = parsed.clone();
+        without_if_not_exists
+            .iter_mut()
+            .find(|s| s.name == "RenameOptions")
+            .unwrap()
+            .fields
+            .retain(|f| f.name != "if_not_exists");
+        assert_eq!(
+            options_models(&without_if_not_exists, OPTIONS, &core_names())
+                .unwrap_err()
+                .to_string(),
+            "OPTIONS member `RenameOptions::if_not_exists` is missing from core"
         );
         // In C++, `Self::source_version` names a member that this spec does
         // not expose.

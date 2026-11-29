@@ -72,9 +72,9 @@ class StatOptions:
     Options for stat operations.
 
     Each condition checks the file being observed, and every condition must
-    hold for the stat to return metadata. A missing file fails the stat with
-    `opendal.exceptions.NotFound` no matter which conditions are set. An
-    existing file that fails a condition raises
+    hold for the stat to return metadata. With valid, supported options, stat
+    raises `opendal.exceptions.NotFound` for a missing file. An existing
+    file that fails a condition raises
     `opendal.exceptions.ConditionNotMatch`, and a condition the service does
     not advertise through its capability raises
     `opendal.exceptions.Unsupported`; OpenDAL never silently drops a

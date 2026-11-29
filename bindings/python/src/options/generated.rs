@@ -91,9 +91,9 @@ impl From<ListOptions> for ocore::options::ListOptions {
 /// Options for stat operations.
 ///
 /// Each condition checks the file being observed, and every condition must
-/// hold for the stat to return metadata. A missing file fails the stat with
-/// `opendal.exceptions.NotFound` no matter which conditions are set. An
-/// existing file that fails a condition raises
+/// hold for the stat to return metadata. With valid, supported options, stat
+/// raises `opendal.exceptions.NotFound` for a missing file. An existing
+/// file that fails a condition raises
 /// `opendal.exceptions.ConditionNotMatch`, and a condition the service does
 /// not advertise through its capability raises
 /// `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
@@ -158,17 +158,14 @@ pub struct StatOptions {
     /// service does not advertise
     /// `op.capability().stat_with_if_unmodified_since`.
     pub if_unmodified_since: Option<jiff::Timestamp>,
-    /// Specify the content-type header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-type` response header override from services that
+    /// support it, including for presigned stat requests.
     pub content_type: Option<String>,
-    /// Specify the `cache-control` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `cache-control` response header override from services that
+    /// support it, including for presigned stat requests.
     pub cache_control: Option<String>,
-    /// Specify the `content-disposition` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-disposition` response header override from services
+    /// that support it, including for presigned stat requests.
     pub content_disposition: Option<String>,
     /// Request full-file checksum metadata when the service can provide it.
     ///

@@ -22,6 +22,7 @@ package opendal
 import (
 	"context"
 	"runtime"
+	"time"
 )
 
 // WithListFn is a functional option for list operations.
@@ -31,7 +32,7 @@ import (
 // - Pagination: `ListWithLimit`, `ListWithStartAfter`.
 // - Versioning: `ListWithVersions`, `ListWithDeleted`.
 //
-// The operation fails with `crate::ErrorKind::Unsupported` when an option
+// The operation fails with an `*Error` whose `Code()` is `CodeUnsupported` when an option
 // requires a capability that the operator lacks.
 type WithListFn func(*listOptions)
 
@@ -155,3 +156,348 @@ var ffiListOptionsSetVersions = newDirectFFI[func(opts *opendalListOptions, vers
 var ffiListOptionsSetDeleted = newDirectFFI[func(opts *opendalListOptions, deleted bool)]("opendal_list_options_set_deleted")
 
 var ffiListOptionsFree = newDirectFFI[func(opts *opendalListOptions)]("opendal_list_options_free")
+
+// WithStatFn is a functional option for stat operations.
+//
+// Each condition checks the file being observed, and every condition must
+// hold for the stat to return metadata. A missing file fails the stat with
+// an `*Error` whose `Code()` is `CodeNotFound` no matter which conditions are set. An
+// existing file that fails a condition returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`, and a condition the service does
+// not advertise through its capability returns
+// an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never silently drops a
+// condition.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithStatFn func(*statOptions)
+
+// StatWithVersion sets the version option.
+//
+// Stat the given version of the file instead of the current one.
+//
+// This selects which stored version the stat describes; it is not a
+// condition on the file. A version that does not exist returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// Check `Capability.StatWithVersion` before using this
+// option.
+//
+// An empty string leaves it unset.
+func StatWithVersion(version string) WithStatFn {
+	return func(o *statOptions) {
+		o.version = version
+	}
+}
+
+// StatWithIfMatch sets the if_match option.
+//
+// Stat only when the file has this exact ETag.
+//
+// The condition succeeds when the file exists and its ETag equals this
+// value. A file with a different ETag returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`. Only concrete ETag values are
+// portable; a wildcard such as `"*"` has no portable meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise `Capability.StatWithIfMatch`.
+//
+// An empty string leaves it unset.
+func StatWithIfMatch(ifMatch string) WithStatFn {
+	return func(o *statOptions) {
+		o.ifMatch = ifMatch
+	}
+}
+
+// StatWithIfNoneMatch sets the if_none_match option.
+//
+// Stat only when the file does not have this ETag.
+//
+// With a concrete ETag value, the condition succeeds when the file
+// exists with a different ETag. A file whose ETag equals this value
+// returns an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file
+// returns an `*Error` whose `Code()` is `CodeNotFound`. Only concrete ETag values
+// are portable; a wildcard such as `"*"` has no portable meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfNoneMatch`.
+//
+// An empty string leaves it unset.
+func StatWithIfNoneMatch(ifNoneMatch string) WithStatFn {
+	return func(o *statOptions) {
+		o.ifNoneMatch = ifNoneMatch
+	}
+}
+
+// StatWithIfModifiedSince sets the if_modified_since option.
+//
+// Stat only when the file was modified after this timestamp.
+//
+// The condition succeeds when the file exists and was modified after
+// this time. A file not modified since this time returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfModifiedSince`.
+//
+// Go passes `t.UnixMilli()`. A time out of range fails the operation with an
+// `*Error` whose `Code()` is `CodeConfigInvalid`.
+func StatWithIfModifiedSince(t time.Time) WithStatFn {
+	return func(o *statOptions) {
+		o.ifModifiedSince = &t
+	}
+}
+
+// StatWithIfUnmodifiedSince sets the if_unmodified_since option.
+//
+// Stat only when the file was not modified after this timestamp.
+//
+// The condition succeeds when the file exists and was not modified
+// after this time. A file modified after this time returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.StatWithIfUnmodifiedSince`.
+//
+// Go passes `t.UnixMilli()`. A time out of range fails the operation with an
+// `*Error` whose `Code()` is `CodeConfigInvalid`.
+func StatWithIfUnmodifiedSince(t time.Time) WithStatFn {
+	return func(o *statOptions) {
+		o.ifUnmodifiedSince = &t
+	}
+}
+
+// StatWithOverrideContentType sets the override_content_type option.
+//
+// Specify the content-type header that should be sent back by the operation.
+//
+// This option is only meaningful when used along with presign.
+//
+// An empty string leaves it unset.
+func StatWithOverrideContentType(contentType string) WithStatFn {
+	return func(o *statOptions) {
+		o.overrideContentType = contentType
+	}
+}
+
+// StatWithOverrideCacheControl sets the override_cache_control option.
+//
+// Specify the `cache-control` header that should be sent back by the operation.
+//
+// This option is only meaningful when used along with presign.
+//
+// An empty string leaves it unset.
+func StatWithOverrideCacheControl(cacheControl string) WithStatFn {
+	return func(o *statOptions) {
+		o.overrideCacheControl = cacheControl
+	}
+}
+
+// StatWithOverrideContentDisposition sets the override_content_disposition option.
+//
+// Specify the `content-disposition` header that should be sent back by the operation.
+//
+// This option is only meaningful when used along with presign.
+//
+// An empty string leaves it unset.
+func StatWithOverrideContentDisposition(contentDisposition string) WithStatFn {
+	return func(o *statOptions) {
+		o.overrideContentDisposition = contentDisposition
+	}
+}
+
+type statOptions struct {
+	version                    string
+	ifMatch                    string
+	ifNoneMatch                string
+	ifModifiedSince            *time.Time
+	ifUnmodifiedSince          *time.Time
+	overrideContentType        string
+	overrideCacheControl       string
+	overrideContentDisposition string
+}
+
+func parseStatOptions(opts ...WithStatFn) *statOptions {
+	o := &statOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalStatOptions builds the C options from o. On error it frees
+// them; otherwise the caller frees them. The C options borrow the returned
+// bytes, so the caller keeps them alive until the C call that uses the
+// options returns.
+func newOpendalStatOptions(ctx context.Context, o *statOptions) (*opendalStatOptions, [][]byte, error) {
+	cOpts := ffiStatOptionsNew.symbol(ctx)()
+	var keepAlive [][]byte
+	if o.version != "" {
+		data, err := ffiStatOptionsSetVersion.symbol(ctx)(cOpts, o.version)
+		if err != nil {
+			ffiStatOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.ifMatch != "" {
+		data, err := ffiStatOptionsSetIfMatch.symbol(ctx)(cOpts, o.ifMatch)
+		if err != nil {
+			ffiStatOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.ifNoneMatch != "" {
+		data, err := ffiStatOptionsSetIfNoneMatch.symbol(ctx)(cOpts, o.ifNoneMatch)
+		if err != nil {
+			ffiStatOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.ifModifiedSince != nil {
+		ffiStatOptionsSetIfModifiedSince.symbol(ctx)(cOpts, o.ifModifiedSince.UnixMilli())
+	}
+	if o.ifUnmodifiedSince != nil {
+		ffiStatOptionsSetIfUnmodifiedSince.symbol(ctx)(cOpts, o.ifUnmodifiedSince.UnixMilli())
+	}
+	if o.overrideContentType != "" {
+		data, err := ffiStatOptionsSetOverrideContentType.symbol(ctx)(cOpts, o.overrideContentType)
+		if err != nil {
+			ffiStatOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.overrideCacheControl != "" {
+		data, err := ffiStatOptionsSetOverrideCacheControl.symbol(ctx)(cOpts, o.overrideCacheControl)
+		if err != nil {
+			ffiStatOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.overrideContentDisposition != "" {
+		data, err := ffiStatOptionsSetOverrideContentDisposition.symbol(ctx)(cOpts, o.overrideContentDisposition)
+		if err != nil {
+			ffiStatOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	return cOpts, keepAlive, nil
+}
+
+var ffiStatOptionsNew = newDirectFFI[func() *opendalStatOptions]("opendal_stat_options_new")
+
+// ffiStatOptionsSetVersion returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiStatOptionsSetVersion = newFFI(
+	"opendal_stat_options_set_version",
+	func(_ context.Context, cFunc func(opts *opendalStatOptions, version *byte)) func(opts *opendalStatOptions, version string) ([]byte, error) {
+		return func(opts *opendalStatOptions, version string) ([]byte, error) {
+			data, err := byteSliceFromString(version)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiStatOptionsSetIfMatch returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiStatOptionsSetIfMatch = newFFI(
+	"opendal_stat_options_set_if_match",
+	func(_ context.Context, cFunc func(opts *opendalStatOptions, ifMatch *byte)) func(opts *opendalStatOptions, ifMatch string) ([]byte, error) {
+		return func(opts *opendalStatOptions, ifMatch string) ([]byte, error) {
+			data, err := byteSliceFromString(ifMatch)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiStatOptionsSetIfNoneMatch returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiStatOptionsSetIfNoneMatch = newFFI(
+	"opendal_stat_options_set_if_none_match",
+	func(_ context.Context, cFunc func(opts *opendalStatOptions, ifNoneMatch *byte)) func(opts *opendalStatOptions, ifNoneMatch string) ([]byte, error) {
+		return func(opts *opendalStatOptions, ifNoneMatch string) ([]byte, error) {
+			data, err := byteSliceFromString(ifNoneMatch)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+var ffiStatOptionsSetIfModifiedSince = newDirectFFI[func(opts *opendalStatOptions, ifModifiedSince int64)]("opendal_stat_options_set_if_modified_since")
+
+var ffiStatOptionsSetIfUnmodifiedSince = newDirectFFI[func(opts *opendalStatOptions, ifUnmodifiedSince int64)]("opendal_stat_options_set_if_unmodified_since")
+
+// ffiStatOptionsSetOverrideContentType returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiStatOptionsSetOverrideContentType = newFFI(
+	"opendal_stat_options_set_override_content_type",
+	func(_ context.Context, cFunc func(opts *opendalStatOptions, overrideContentType *byte)) func(opts *opendalStatOptions, overrideContentType string) ([]byte, error) {
+		return func(opts *opendalStatOptions, overrideContentType string) ([]byte, error) {
+			data, err := byteSliceFromString(overrideContentType)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiStatOptionsSetOverrideCacheControl returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiStatOptionsSetOverrideCacheControl = newFFI(
+	"opendal_stat_options_set_override_cache_control",
+	func(_ context.Context, cFunc func(opts *opendalStatOptions, overrideCacheControl *byte)) func(opts *opendalStatOptions, overrideCacheControl string) ([]byte, error) {
+		return func(opts *opendalStatOptions, overrideCacheControl string) ([]byte, error) {
+			data, err := byteSliceFromString(overrideCacheControl)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiStatOptionsSetOverrideContentDisposition returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiStatOptionsSetOverrideContentDisposition = newFFI(
+	"opendal_stat_options_set_override_content_disposition",
+	func(_ context.Context, cFunc func(opts *opendalStatOptions, overrideContentDisposition *byte)) func(opts *opendalStatOptions, overrideContentDisposition string) ([]byte, error) {
+		return func(opts *opendalStatOptions, overrideContentDisposition string) ([]byte, error) {
+			data, err := byteSliceFromString(overrideContentDisposition)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+var ffiStatOptionsFree = newDirectFFI[func(opts *opendalStatOptions)]("opendal_stat_options_free")

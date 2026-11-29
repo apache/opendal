@@ -621,24 +621,86 @@ typedef struct opendal_delete_options {
 } opendal_delete_options;
 
 /**
- * \brief The options for stat operations.
+ * \brief Options for stat operations.
  *
- * Use `opendal_stat_options_new()` to construct and
- * `opendal_stat_options_free()` to free.
+ * Each condition checks the file being observed, and every condition must
+ * hold for the stat to return metadata. A missing file fails the stat with
+ * `OPENDAL_NOT_FOUND` no matter which conditions are set. An
+ * existing file that fails a condition returns
+ * `OPENDAL_CONDITION_NOT_MATCH`, and a condition the service does
+ * not advertise through its capability returns
+ * `OPENDAL_UNSUPPORTED`; OpenDAL never silently drops a
+ * condition.
+ *
+ * See the conditional operation specification
+ * for the complete cross-operation contract.
+ *
+ * Use `opendal_stat_options_new()` to construct and `opendal_stat_options_free()` to free.
  *
  * @see opendal_operator_stat_with
+ * @see opendal_stat_options_new
+ * @see opendal_stat_options_free
+ * @see opendal_stat_options_set_version
+ * @see opendal_stat_options_set_if_match
+ * @see opendal_stat_options_set_if_none_match
+ * @see opendal_stat_options_set_if_modified_since
+ * @see opendal_stat_options_set_if_unmodified_since
+ * @see opendal_stat_options_set_override_content_type
+ * @see opendal_stat_options_set_override_cache_control
+ * @see opendal_stat_options_set_override_content_disposition
  */
 typedef struct opendal_stat_options {
   /**
-   * The version of the object to stat; NULL means unset.
+   * Stat the given version of the file instead of the current one.
+   *
+   * This selects which stored version the stat describes; it is not a
+   * condition on the file. A version that does not exist returns
+   * `OPENDAL_NOT_FOUND`.
+   *
+   * Check `opendal_capability.stat_with_version` before using this
+   * option.
+   *
+   * NULL means unset. `opendal_stat_options_set_version()` stores this pointer
+   * without copying the string, and `opendal_stat_options_free()` does not free it,
+   * so the string must stay valid until the operation that uses these options
+   * returns.
    */
   const char *version;
   /**
-   * If-Match header value; NULL means unset.
+   * Stat only when the file has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag returns
+   * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+   * `OPENDAL_NOT_FOUND`. Only concrete ETag values are
+   * portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise `opendal_capability.stat_with_if_match`.
+   *
+   * NULL means unset. `opendal_stat_options_set_if_match()` stores this pointer
+   * without copying the string, and `opendal_stat_options_free()` does not free it,
+   * so the string must stay valid until the operation that uses these options
+   * returns.
    */
   const char *if_match;
   /**
-   * If-None-Match header value; NULL means unset.
+   * Stat only when the file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file
+   * exists with a different ETag. A file whose ETag equals this value
+   * returns `OPENDAL_CONDITION_NOT_MATCH`; a missing file
+   * returns `OPENDAL_NOT_FOUND`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.stat_with_if_none_match`.
+   *
+   * NULL means unset. `opendal_stat_options_set_if_none_match()` stores this pointer
+   * without copying the string, and `opendal_stat_options_free()` does not free it,
+   * so the string must stay valid until the operation that uses these options
+   * returns.
    */
   const char *if_none_match;
   /**
@@ -646,7 +708,19 @@ typedef struct opendal_stat_options {
    */
   bool has_if_modified_since;
   /**
-   * If-Modified-Since timestamp in milliseconds since the Unix epoch.
+   * Stat only when the file was modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was modified after
+   * this time. A file not modified since this time returns
+   * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+   * `OPENDAL_NOT_FOUND`.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.stat_with_if_modified_since`.
+   *
+   * Milliseconds since the Unix epoch, read only when `has_if_modified_since` is
+   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_modified_since;
   /**
@@ -654,19 +728,52 @@ typedef struct opendal_stat_options {
    */
   bool has_if_unmodified_since;
   /**
-   * If-Unmodified-Since timestamp in milliseconds since the Unix epoch.
+   * Stat only when the file was not modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was not modified
+   * after this time. A file modified after this time returns
+   * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+   * `OPENDAL_NOT_FOUND`.
+   *
+   * The operation returns `OPENDAL_UNSUPPORTED` when the
+   * service does not advertise
+   * `opendal_capability.stat_with_if_unmodified_since`.
+   *
+   * Milliseconds since the Unix epoch, read only when `has_if_unmodified_since` is
+   * true. A value out of range fails the operation with `OPENDAL_CONFIG_INVALID`.
    */
   int64_t if_unmodified_since;
   /**
-   * Override the response Content-Type header; NULL means unset.
+   * Specify the content-type header that should be sent back by the operation.
+   *
+   * This option is only meaningful when used along with presign.
+   *
+   * NULL means unset. `opendal_stat_options_set_override_content_type()` stores this
+   * pointer without copying the string, and `opendal_stat_options_free()` does not
+   * free it, so the string must stay valid until the operation that uses these
+   * options returns.
    */
   const char *override_content_type;
   /**
-   * Override the response Cache-Control header; NULL means unset.
+   * Specify the `cache-control` header that should be sent back by the operation.
+   *
+   * This option is only meaningful when used along with presign.
+   *
+   * NULL means unset. `opendal_stat_options_set_override_cache_control()` stores
+   * this pointer without copying the string, and `opendal_stat_options_free()` does
+   * not free it, so the string must stay valid until the operation that uses these
+   * options returns.
    */
   const char *override_cache_control;
   /**
-   * Override the response Content-Disposition header; NULL means unset.
+   * Specify the `content-disposition` header that should be sent back by the operation.
+   *
+   * This option is only meaningful when used along with presign.
+   *
+   * NULL means unset. `opendal_stat_options_set_override_content_disposition()`
+   * stores this pointer without copying the string, and
+   * `opendal_stat_options_free()` does not free it, so the string must stay valid
+   * until the operation that uses these options returns.
    */
   const char *override_content_disposition;
 } opendal_stat_options;
@@ -679,7 +786,7 @@ typedef struct opendal_stat_options {
  * - Pagination: `limit`, `start_after`.
  * - Versioning: `versions`, `deleted`.
  *
- * The operation fails with `crate::ErrorKind::Unsupported` when an option
+ * The operation fails with `OPENDAL_UNSUPPORTED` when an option
  * requires a capability that the operator lacks.
  *
  * Use `opendal_list_options_new()` to construct and `opendal_list_options_free()` to free.
@@ -712,7 +819,8 @@ typedef struct opendal_list_options {
    *
    * Setting this requires `opendal_capability.list_with_start_after`.
    *
-   * NULL means unset.
+   * NULL means unset. `opendal_list_options_set_start_after()` stores a copy of the
+   * string, and `opendal_list_options_free()` frees it.
    */
   char *start_after;
   /**
@@ -3000,6 +3108,182 @@ void opendal_list_options_set_deleted(struct opendal_list_options *opts, bool de
 void opendal_list_options_free(struct opendal_list_options *opts);
 
 /**
+ * \brief Construct a heap-allocated opendal_stat_options with default values.
+ *
+ * @return A new opendal_stat_options with all options set to their defaults.
+ *
+ * @see opendal_stat_options_free
+ */
+struct opendal_stat_options *opendal_stat_options_new(void);
+
+/**
+ * \brief Set `version`.
+ *
+ * Stat the given version of the file instead of the current one.
+ *
+ * This selects which stored version the stat describes; it is not a
+ * condition on the file. A version that does not exist returns
+ * `OPENDAL_NOT_FOUND`.
+ *
+ * Check `opendal_capability.stat_with_version` before using this
+ * option.
+ *
+ * The setter stores `version` without copying it, so the string must stay valid
+ * until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_stat_options to modify.
+ * @param version The string to borrow; NULL unsets it.
+ */
+void opendal_stat_options_set_version(struct opendal_stat_options *opts, const char *version);
+
+/**
+ * \brief Set `if_match`.
+ *
+ * Stat only when the file has this exact ETag.
+ *
+ * The condition succeeds when the file exists and its ETag equals this
+ * value. A file with a different ETag returns
+ * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+ * `OPENDAL_NOT_FOUND`. Only concrete ETag values are
+ * portable; a wildcard such as `"*"` has no portable meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise `opendal_capability.stat_with_if_match`.
+ *
+ * The setter stores `if_match` without copying it, so the string must stay valid
+ * until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_stat_options to modify.
+ * @param if_match The string to borrow; NULL unsets it.
+ */
+void opendal_stat_options_set_if_match(struct opendal_stat_options *opts, const char *if_match);
+
+/**
+ * \brief Set `if_none_match`.
+ *
+ * Stat only when the file does not have this ETag.
+ *
+ * With a concrete ETag value, the condition succeeds when the file
+ * exists with a different ETag. A file whose ETag equals this value
+ * returns `OPENDAL_CONDITION_NOT_MATCH`; a missing file
+ * returns `OPENDAL_NOT_FOUND`. Only concrete ETag values
+ * are portable; a wildcard such as `"*"` has no portable meaning here.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.stat_with_if_none_match`.
+ *
+ * The setter stores `if_none_match` without copying it, so the string must stay
+ * valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_stat_options to modify.
+ * @param if_none_match The string to borrow; NULL unsets it.
+ */
+void opendal_stat_options_set_if_none_match(struct opendal_stat_options *opts,
+                                            const char *if_none_match);
+
+/**
+ * \brief Set `if_modified_since`.
+ *
+ * Stat only when the file was modified after this timestamp.
+ *
+ * The condition succeeds when the file exists and was modified after
+ * this time. A file not modified since this time returns
+ * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+ * `OPENDAL_NOT_FOUND`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.stat_with_if_modified_since`.
+ *
+ * The setter also sets `has_if_modified_since`. A value out of range fails the
+ * operation with `OPENDAL_CONFIG_INVALID`.
+ *
+ * @param opts The opendal_stat_options to modify.
+ * @param if_modified_since Milliseconds since the Unix epoch.
+ */
+void opendal_stat_options_set_if_modified_since(struct opendal_stat_options *opts,
+                                                int64_t if_modified_since);
+
+/**
+ * \brief Set `if_unmodified_since`.
+ *
+ * Stat only when the file was not modified after this timestamp.
+ *
+ * The condition succeeds when the file exists and was not modified
+ * after this time. A file modified after this time returns
+ * `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns
+ * `OPENDAL_NOT_FOUND`.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when the
+ * service does not advertise
+ * `opendal_capability.stat_with_if_unmodified_since`.
+ *
+ * The setter also sets `has_if_unmodified_since`. A value out of range fails the
+ * operation with `OPENDAL_CONFIG_INVALID`.
+ *
+ * @param opts The opendal_stat_options to modify.
+ * @param if_unmodified_since Milliseconds since the Unix epoch.
+ */
+void opendal_stat_options_set_if_unmodified_since(struct opendal_stat_options *opts,
+                                                  int64_t if_unmodified_since);
+
+/**
+ * \brief Set `override_content_type`.
+ *
+ * Specify the content-type header that should be sent back by the operation.
+ *
+ * This option is only meaningful when used along with presign.
+ *
+ * The setter stores `override_content_type` without copying it, so the string must
+ * stay valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_stat_options to modify.
+ * @param override_content_type The string to borrow; NULL unsets it.
+ */
+void opendal_stat_options_set_override_content_type(struct opendal_stat_options *opts,
+                                                    const char *override_content_type);
+
+/**
+ * \brief Set `override_cache_control`.
+ *
+ * Specify the `cache-control` header that should be sent back by the operation.
+ *
+ * This option is only meaningful when used along with presign.
+ *
+ * The setter stores `override_cache_control` without copying it, so the string
+ * must stay valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_stat_options to modify.
+ * @param override_cache_control The string to borrow; NULL unsets it.
+ */
+void opendal_stat_options_set_override_cache_control(struct opendal_stat_options *opts,
+                                                     const char *override_cache_control);
+
+/**
+ * \brief Set `override_content_disposition`.
+ *
+ * Specify the `content-disposition` header that should be sent back by the operation.
+ *
+ * This option is only meaningful when used along with presign.
+ *
+ * The setter stores `override_content_disposition` without copying it, so the
+ * string must stay valid until the operation that uses `opts` returns.
+ *
+ * @param opts The opendal_stat_options to modify.
+ * @param override_content_disposition The string to borrow; NULL unsets it.
+ */
+void opendal_stat_options_set_override_content_disposition(struct opendal_stat_options *opts,
+                                                           const char *override_content_disposition);
+
+/**
+ * \brief Free the heap memory used by opendal_stat_options.
+ *
+ * @param opts The opendal_stat_options to free.
+ */
+void opendal_stat_options_free(struct opendal_stat_options *opts);
+
+/**
  * \brief Construct a heap-allocated opendal_delete_options with default values.
  *
  * @return A new opendal_delete_options with all options set to their defaults.
@@ -3103,62 +3387,6 @@ void opendal_write_options_set_chunk(struct opendal_write_options *opts, uintptr
 void opendal_write_options_set_user_metadata(struct opendal_write_options *opts,
                                              const struct opendal_write_user_metadata_pair *pairs,
                                              uintptr_t len);
-
-/**
- * \brief Construct a heap-allocated opendal_stat_options with default values.
- */
-struct opendal_stat_options *opendal_stat_options_new(void);
-
-/**
- * \brief Free the heap memory used by opendal_stat_options.
- */
-void opendal_stat_options_free(struct opendal_stat_options *opts);
-
-/**
- * \brief Set the version.
- */
-void opendal_stat_options_set_version(struct opendal_stat_options *opts, const char *version);
-
-/**
- * \brief Set If-Match.
- */
-void opendal_stat_options_set_if_match(struct opendal_stat_options *opts, const char *if_match);
-
-/**
- * \brief Set If-None-Match.
- */
-void opendal_stat_options_set_if_none_match(struct opendal_stat_options *opts,
-                                            const char *if_none_match);
-
-/**
- * \brief Set If-Modified-Since in milliseconds since the Unix epoch.
- */
-void opendal_stat_options_set_if_modified_since(struct opendal_stat_options *opts,
-                                                int64_t if_modified_since);
-
-/**
- * \brief Set If-Unmodified-Since in milliseconds since the Unix epoch.
- */
-void opendal_stat_options_set_if_unmodified_since(struct opendal_stat_options *opts,
-                                                  int64_t if_unmodified_since);
-
-/**
- * \brief Set the override Content-Type.
- */
-void opendal_stat_options_set_override_content_type(struct opendal_stat_options *opts,
-                                                    const char *override_content_type);
-
-/**
- * \brief Set the override Cache-Control.
- */
-void opendal_stat_options_set_override_cache_control(struct opendal_stat_options *opts,
-                                                     const char *override_cache_control);
-
-/**
- * \brief Set the override Content-Disposition.
- */
-void opendal_stat_options_set_override_content_disposition(struct opendal_stat_options *opts,
-                                                           const char *override_content_disposition);
 
 /**
  * \brief Construct a heap-allocated opendal_read_options with default values.

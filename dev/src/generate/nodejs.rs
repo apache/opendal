@@ -193,8 +193,9 @@ struct JsOptions {
     /// `offset` and `size` members of a `range` need one.
     docs: &'static [(&'static str, &'static [&'static str])],
     /// Node.js wording for rendered core doc text that does not hold for the
-    /// JS methods, as `(rendered text, JS text)`. Generation fails when one
-    /// matches nothing, so a reworded core doc gets reviewed again.
+    /// JS methods, as `(rendered text, JS text)`, with core's line breaks as
+    /// `\n`. Generation fails when one matches nothing, so a reworded core doc
+    /// gets reviewed again.
     rewrites: &'static [(&'static str, &'static str)],
 }
 
@@ -212,6 +213,8 @@ enum Js {
     /// A `usize` count as a `number` that `parse_count` checks. An omitted
     /// value is `0`.
     Count,
+    /// A `usize` as a `number` read as `u32`. An omitted value is `0`.
+    U32OrZero,
     /// An `Option<usize>` as a `bigint` read with `BigInt::get_u64`, which
     /// ignores the sign and the bits above 64.
     LossyBigInt,
@@ -229,7 +232,7 @@ impl Js {
             Js::String => OptionKind::OptionString,
             Js::Bool => OptionKind::Bool,
             Js::U32 | Js::LossyBigInt => OptionKind::OptionUsize,
-            Js::Count => OptionKind::Usize,
+            Js::Count | Js::U32OrZero => OptionKind::Usize,
             Js::Timestamp => OptionKind::OptionTimestamp,
             Js::OffsetSize => OptionKind::BytesRange,
         }
@@ -356,6 +359,64 @@ const READ_OPTIONS: JsOptions = JsOptions {
     ],
 };
 
+const READER_OPTIONS: JsOptions = JsOptions {
+    name: "ReaderOptions",
+    module: "reader",
+    fields: &[
+        ("version", Js::String),
+        ("concurrent", Js::Count),
+        ("chunk", Js::U32),
+        ("prefetch", Js::U32OrZero),
+        ("gap", Js::LossyBigInt),
+        ("if_match", Js::String),
+        ("if_none_match", Js::String),
+        ("if_modified_since", Js::Timestamp),
+        ("if_unmodified_since", Js::Timestamp),
+    ],
+    renamed: &[],
+    // Core documents how `Reader::fetch` merges ranges, which JS does not
+    // expose.
+    docs: &[(
+        "gap",
+        &[
+            "Readers returned by `reader()` and `readerSync()` read sequentially, so `gap` has no effect.",
+        ],
+    )],
+    // `reader()` and `readerSync()` read the whole file, without a suffix
+    // range or `content_length_hint`, so a positive `chunk` makes them stat
+    // the file before they return.
+    rewrites: &[
+        (
+            concat!(
+                "Creating the reader checks the options and capabilities\n",
+                "without accessing storage, so a missing file or a failed condition\n",
+                "surfaces when reading from it.",
+            ),
+            concat!(
+                "Without a positive `chunk`, `reader()` and `readerSync()` check the\n",
+                "options and capabilities without accessing storage, so a missing file or a\n",
+                "failed condition surfaces when reading from the returned reader. With a\n",
+                "positive `chunk`, they first stat the file, so either can fail `reader()`\n",
+                "and `readerSync()` instead.",
+            ),
+        ),
+        (
+            concat!(
+                "A read with a positive `chunk` and an open-ended or suffix range first\n",
+                "stats the file to learn its length, unless `content_length_hint` is set\n",
+                "or an earlier read from this reader observed the length. Unlike with\n",
+                "`ReadOptions::chunk`, an empty suffix range also stats the file.",
+            ),
+            "`reader()` and `readerSync()` with a positive `chunk` first stat the file\n\
+             to learn its length.",
+        ),
+        (
+            "otherwise the read returns",
+            "otherwise creating the reader fails with",
+        ),
+    ],
+};
+
 /// Render model for one field of a napi options object.
 #[derive(Serialize)]
 struct OptionsField {
@@ -386,7 +447,13 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 
     let dir = workspace_dir.join("bindings/nodejs/src/options");
     fs::create_dir_all(&dir)?;
-    for options in [&LIST_OPTIONS, &STAT_OPTIONS, &DELETE_OPTIONS, &READ_OPTIONS] {
+    for options in [
+        &LIST_OPTIONS,
+        &STAT_OPTIONS,
+        &DELETE_OPTIONS,
+        &READ_OPTIONS,
+        &READER_OPTIONS,
+    ] {
         let rendered = render_options(&parsed, options, &capabilities)?;
         fs::write(
             dir.join(format!("{}.rs", options.module)),
@@ -562,6 +629,10 @@ fn js_type(name: &str, form: Js) -> JsType {
             fallible: true,
             note: &["The value must be an integer between 0 and 4294967295."],
         },
+        Js::U32OrZero => infallible(
+            "Option<u32>",
+            format!("value.{name}.unwrap_or_default() as usize"),
+        ),
         Js::LossyBigInt => infallible(
             "Option<napi::bindgen_prelude::BigInt>",
             format!("value.{name}.map(|v| v.get_u64().1 as usize)"),
@@ -827,8 +898,13 @@ mod tests {
         doc
     }
 
-    const ALL_OPTIONS: [&JsOptions; 4] =
-        [&LIST_OPTIONS, &STAT_OPTIONS, &DELETE_OPTIONS, &READ_OPTIONS];
+    const ALL_OPTIONS: [&JsOptions; 5] = [
+        &LIST_OPTIONS,
+        &STAT_OPTIONS,
+        &DELETE_OPTIONS,
+        &READ_OPTIONS,
+        &READER_OPTIONS,
+    ];
 
     #[test]
     fn test_options_new_core_field_is_not_exposed() {
@@ -890,6 +966,14 @@ mod tests {
                 "{err}"
             );
         }
+
+        let mut missing = core_options("ReaderOptions");
+        missing.fields.retain(|field| field.name != "prefetch");
+        let err = render(missing, &READER_OPTIONS).unwrap_err().to_string();
+        assert!(
+            err.contains("ReaderOptions has no field `prefetch`"),
+            "{err}"
+        );
 
         // A kind change must fail, whether or not JS supports the new kind:
         // `limit` must not change its JS type, `startAfter` must not turn
@@ -960,6 +1044,38 @@ mod tests {
                 OptionKind::Bool,
                 "ReadOptions::override_cache_control is Bool",
             ),
+            // The reader `prefetch` must stay a `number` that defaults to
+            // `0`, and the other reader fields keep their read types.
+            (
+                &READER_OPTIONS,
+                "prefetch",
+                OptionKind::OptionUsize,
+                "ReaderOptions::prefetch is OptionUsize",
+            ),
+            (
+                &READER_OPTIONS,
+                "concurrent",
+                OptionKind::OptionUsize,
+                "ReaderOptions::concurrent is OptionUsize",
+            ),
+            (
+                &READER_OPTIONS,
+                "chunk",
+                OptionKind::Usize,
+                "ReaderOptions::chunk is Usize",
+            ),
+            (
+                &READER_OPTIONS,
+                "gap",
+                OptionKind::OptionU64,
+                "ReaderOptions::gap is OptionU64",
+            ),
+            (
+                &READER_OPTIONS,
+                "if_unmodified_since",
+                OptionKind::OptionString,
+                "ReaderOptions::if_unmodified_since is OptionString",
+            ),
         ] {
             let mut changed = core_options(options.name);
             let field = changed.fields.iter_mut().find(|f| f.name == name).unwrap();
@@ -993,6 +1109,70 @@ mod tests {
             ),
             "{err}"
         );
+
+        let mut reworded = core_options("ReaderOptions");
+        let chunk = reworded
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "chunk")
+            .unwrap();
+        for line in &mut chunk.doc {
+            *line = line.replace(
+                "otherwise the read returns",
+                "otherwise the read fails with",
+            );
+        }
+        let err = render(reworded, &READER_OPTIONS).unwrap_err().to_string();
+        assert!(
+            err.contains("ReaderOptions docs no longer contain `otherwise the read returns`"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn test_reader_options_docs_use_node_wording() {
+        let rendered = render(core_options("ReaderOptions"), &READER_OPTIONS).unwrap();
+        let struct_text = rendered[..rendered.find("#[napi(object)]").unwrap()]
+            .lines()
+            .filter_map(|line| line.strip_prefix("///"))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        // Without a positive `chunk`, `reader()` and `readerSync()` do not
+        // access storage; with one, they stat the file first.
+        for expected in [
+            "Once the option and capability checks pass, a read that reaches storage fails with \
+             an error whose message includes `NotFound` for a missing file",
+            "condition. Without a positive `chunk`, `reader()` and `readerSync()` check the \
+             options and capabilities without accessing storage, so a missing file or a failed \
+             condition surfaces when reading from the returned reader. With a positive `chunk`, \
+             they first stat the file, so either can fail `reader()` and `readerSync()` instead.",
+        ] {
+            assert!(struct_text.contains(expected), "{struct_text}");
+        }
+        let chunk = field_doc(&rendered, "chunk").join(" ");
+        for expected in [
+            "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn \
+             its length.",
+            "such as `Capability.statWithIfModifiedSince` for `ifModifiedSince`; otherwise \
+             creating the reader fails with an error whose message includes `Unsupported`.",
+        ] {
+            assert!(chunk.contains(expected), "{chunk}");
+        }
+        let docs: String = rendered
+            .lines()
+            .filter(|line| line.trim_start().starts_with("///"))
+            .collect();
+        for rust in [
+            "suffix",
+            "content_length_hint",
+            "ReadOptions::chunk",
+            "earlier read",
+            "Creating the reader",
+            "the read returns",
+        ] {
+            assert!(!docs.contains(rust), "ReaderOptions docs contain `{rust}`");
+        }
     }
 
     #[test]
@@ -1125,6 +1305,26 @@ mod tests {
                     "checksum",
                 ][..],
             ),
+            (
+                &READER_OPTIONS,
+                &[
+                    "version: Option<String>,",
+                    "concurrent: Option<f64>,",
+                    "chunk: Option<u32>,",
+                    "prefetch: Option<u32>,",
+                    "gap: Option<napi::bindgen_prelude::BigInt>,",
+                    "if_match: Option<String>,",
+                    "if_none_match: Option<String>,",
+                    "if_modified_since: Option<String>,",
+                    "if_unmodified_since: Option<String>,",
+                ][..],
+                &[
+                    "if_version_match",
+                    "if_version_not_match",
+                    "content_length_hint",
+                    "checksum",
+                ][..],
+            ),
         ] {
             let name = options.name;
             let rendered = render(core_options(name), options).unwrap();
@@ -1199,6 +1399,53 @@ mod tests {
         .iter()
         .map(|field| rendered.find(&format!("            {field} ")).unwrap())
         .collect();
+        assert!(order.is_sorted(), "{order:?}");
+    }
+
+    #[test]
+    fn test_reader_options_conversion() {
+        let rendered = render(core_options("ReaderOptions"), &READER_OPTIONS).unwrap();
+        assert!(
+            rendered.contains("impl TryFrom<ReaderOptions> for opendal::options::ReaderOptions {")
+        );
+        // The conversion on main: the timestamps must parse, `concurrent`
+        // must be a count, `chunk` and `prefetch` are read as `u32`, an
+        // omitted `prefetch` is `0`, and `gap` drops its sign and high bits.
+        for line in [
+            "            version: value.version,\n",
+            "            if_match: value.if_match,\n",
+            "            if_none_match: value.if_none_match,\n",
+            concat!(
+                "            if_modified_since: value\n",
+                "                .if_modified_since\n",
+                "                .map(|v| super::parse_timestamp(&v, \"ifModifiedSince\"))\n",
+                "                .transpose()?,\n",
+            ),
+            concat!(
+                "            if_unmodified_since: value\n",
+                "                .if_unmodified_since\n",
+                "                .map(|v| super::parse_timestamp(&v, \"ifUnmodifiedSince\"))\n",
+                "                .transpose()?,\n",
+            ),
+            concat!(
+                "            concurrent: value\n",
+                "                .concurrent\n",
+                "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
+                "                .transpose()?\n",
+                "                .unwrap_or_default(),\n",
+            ),
+            "            chunk: value.chunk.map(|v| v as usize),\n",
+            "            gap: value.gap.map(|v| v.get_u64().1 as usize),\n",
+            "            prefetch: value.prefetch.unwrap_or_default() as usize,\n",
+        ] {
+            assert!(rendered.contains(line), "{line}");
+        }
+        // Main converts the timestamps first, then `concurrent`, so a call
+        // with several invalid values reports the same one.
+        let order: Vec<usize> = ["if_modified_since:", "if_unmodified_since:", "concurrent:"]
+            .iter()
+            .map(|field| rendered.find(&format!("            {field} ")).unwrap())
+            .collect();
         assert!(order.is_sorted(), "{order:?}");
     }
 
@@ -1495,6 +1742,20 @@ mod tests {
                     ),
                 ][..],
             ),
+            (
+                &READER_OPTIONS,
+                &[
+                    ("version", "`Capability.readWithVersion`"),
+                    ("if_match", "`Capability.readWithIfMatch`"),
+                    ("if_none_match", "`Capability.readWithIfNoneMatch`"),
+                    ("if_modified_since", "`Capability.readWithIfModifiedSince`"),
+                    (
+                        "if_unmodified_since",
+                        "`Capability.readWithIfUnmodifiedSince`",
+                    ),
+                    ("chunk", "`Capability.statWithIfModifiedSince`"),
+                ][..],
+            ),
         ] {
             let rendered = render(core_options(options.name), options).unwrap();
             for (name, capability) in expected {
@@ -1620,6 +1881,28 @@ mod tests {
                      cannot request one.",
                 ),
             ],
+            "ReaderOptions" => &[
+                (
+                    "Creating the reader checks the options and capabilities without accessing \
+                     storage, so a missing file or a failed condition surfaces when reading from it.",
+                    "Without a positive `chunk`, `reader()` and `readerSync()` check the options and \
+                     capabilities without accessing storage, so a missing file or a failed condition \
+                     surfaces when reading from the returned reader. With a positive `chunk`, they \
+                     first stat the file, so either can fail `reader()` and `readerSync()` instead.",
+                ),
+                (
+                    "A read with a positive `chunk` and an open-ended or suffix range first stats \
+                     the file to learn its length, unless `content_length_hint` is set or an \
+                     earlier read from this reader observed the length. Unlike with \
+                     `ReadOptions::chunk`, an empty suffix range also stats the file.",
+                    "`reader()` and `readerSync()` with a positive `chunk` first stat the file to \
+                     learn its length.",
+                ),
+                (
+                    "otherwise the read returns",
+                    "otherwise creating the reader fails with",
+                ),
+            ],
             _ => &[],
         };
         paragraphs
@@ -1646,6 +1929,14 @@ mod tests {
                 "gap",
                 &[
                     "Each call to `read()` or `readSync()` reads a single byte range, so `gap` \
+                   has no effect.",
+                ],
+            ),
+            (
+                "ReaderOptions",
+                "gap",
+                &[
+                    "Readers returned by `reader()` and `readerSync()` read sequentially, so `gap` \
                    has no effect.",
                 ],
             ),

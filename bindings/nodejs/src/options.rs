@@ -26,10 +26,12 @@ use crate::validate::parse_count;
 mod delete;
 mod list;
 mod read;
+mod reader;
 mod stat;
 pub use delete::DeleteOptions;
 pub use list::ListOptions;
 pub use read::ReadOptions;
+pub use reader::ReaderOptions;
 pub use stat::StatOptions;
 
 /// Convert a JavaScript `BigInt` into a `u64` offset or size.
@@ -82,118 +84,6 @@ fn parse_timestamp(value: &str, field: &str) -> napi::Result<Timestamp> {
             format!("{field} must be an ISO 8601 timestamp, for example 2024-01-01T00:00:00Z"),
         )
     })
-}
-
-#[napi(object)]
-#[derive(Default)]
-pub struct ReaderOptions {
-    /**
-     * Set `version` for this operation.
-     *
-     * This option can be used to retrieve the data of a specified version of the given path.
-     */
-    pub version: Option<String>,
-
-    /**
-     * Set `concurrent` for the operation.
-     *
-     * OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-     * read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-     * on support storage services.
-     *
-     * By setting `concurrent`, opendal will fetch chunks concurrently with
-     * the give chunk size.
-     *
-     * The value must be an integer between 0 and 4294967295.
-     */
-    pub concurrent: Option<f64>,
-
-    /**
-     * Sets the chunk size for this operation.
-     *
-     * OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
-     */
-    pub chunk: Option<u32>,
-
-    /** Controls the number of prefetched bytes ranges that can be buffered in memory
-     * during concurrent reading.
-     *
-     * When performing concurrent reads with `Reader`, this option limits how many
-     * completed-but-not-yet-read chunks can be buffered. Once the number of buffered
-     * chunks reaches this limit, no new read tasks will be spawned until some of the
-     * buffered chunks are consumed.
-     *
-     * - Default value: 0 (no prefetching, strict back-pressure control)
-     * - Set to a higher value to allow more aggressive prefetching at the cost of memory
-     *
-     * This option helps prevent memory exhaustion when reading large files with high
-     * concurrency settings.
-     */
-    pub prefetch: Option<u32>,
-
-    /// Readers returned by `reader()` and `readerSync()` read sequentially, so `gap` has no effect.
-    pub gap: Option<BigInt>,
-
-    /**
-     * Sets if-match condition for this operation.
-     * If file exists and its etag doesn't match, an error will be returned.
-     */
-    pub if_match: Option<String>,
-
-    /**
-     * Sets if-none-match condition for this operation.
-     * If file exists and its etag matches, an error will be returned.
-     */
-    pub if_none_match: Option<String>,
-
-    /**
-     * Sets if-modified-since condition for this operation.
-     * If file exists and hasn't been modified since the specified time, an error will be returned.
-     * ISO 8601 formatted date string
-     * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
-     */
-    pub if_modified_since: Option<String>,
-
-    /**
-     * Sets if-unmodified-since condition for this operation.
-     * If file exists and has been modified since the specified time, an error will be returned.
-     * ISO 8601 formatted date string
-     * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
-     */
-    pub if_unmodified_since: Option<String>,
-}
-
-impl TryFrom<ReaderOptions> for opendal::options::ReaderOptions {
-    type Error = napi::Error;
-
-    fn try_from(value: ReaderOptions) -> napi::Result<Self> {
-        let if_modified_since = value
-            .if_modified_since
-            .map(|v| parse_timestamp(&v, "ifModifiedSince"))
-            .transpose()?;
-        let if_unmodified_since = value
-            .if_unmodified_since
-            .map(|v| parse_timestamp(&v, "ifUnmodifiedSince"))
-            .transpose()?;
-        let concurrent = value
-            .concurrent
-            .map(|v| parse_count(v, "concurrent", 0))
-            .transpose()?
-            .unwrap_or_default();
-        Ok(Self {
-            version: value.version,
-            concurrent,
-            chunk: value.chunk.map(|chunk| chunk as usize),
-            gap: value.gap.map(|gap| gap.get_u64().1 as usize),
-            prefetch: value.prefetch.unwrap_or_default() as usize,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_modified_since,
-            if_unmodified_since,
-            content_length_hint: None,
-            ..Default::default()
-        })
-    }
 }
 
 #[napi(object)]

@@ -21,6 +21,9 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 use opendal::options;
+{%- if uses_bytes_range %}
+use opendal::BytesRange;
+{%- endif %}
 {%- if uses_optional_timestamp %}
 
 use crate::types::optional_timestamp;
@@ -53,6 +56,34 @@ impl {{ o.c_name }} {
 {% for line in f.setter_doc %}
     ///{{ " " ~ line if line else "" }}
 {%- endfor %}
+{%- if f.repr == "range" %}
+    #[no_mangle]
+    pub unsafe extern "C" fn {{ o.c_name }}_set_range(
+        opts: *mut {{ o.c_name }},
+        offset: u64,
+        length: u64,
+    ) {
+        if !opts.is_null() {
+            (*opts).offset = offset;
+            (*opts).has_length = true;
+            (*opts).length = length;
+        }
+    }
+{% for line in f.range_from_setter_doc %}
+    ///{{ " " ~ line if line else "" }}
+{%- endfor %}
+    #[no_mangle]
+    pub unsafe extern "C" fn {{ o.c_name }}_set_range_from(
+        opts: *mut {{ o.c_name }},
+        offset: u64,
+    ) {
+        if !opts.is_null() {
+            (*opts).offset = offset;
+            (*opts).has_length = false;
+            (*opts).length = 0;
+        }
+    }
+{%- else %}
     #[no_mangle]
     pub unsafe extern "C" fn {{ o.c_name }}_set_{{ f.name }}(
         opts: *mut {{ o.c_name }},
@@ -76,13 +107,14 @@ impl {{ o.c_name }} {
         }
 {%- else %}
         if !opts.is_null() {
-{%- if f.repr == "flagged_millis" %}
+{%- if f.repr in ["flagged_millis", "flagged_usize", "flagged_u64"] %}
             (*opts).has_{{ f.name }} = true;
 {%- endif %}
             (*opts).{{ f.name }} = {{ f.name }};
         }
 {%- endif %}
     }
+{%- endif %}
 {%- endfor %}
 {% for line in o.free_doc %}
     ///{{ " " ~ line if line else "" }}

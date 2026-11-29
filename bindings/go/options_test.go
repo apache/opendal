@@ -65,6 +65,26 @@ var (
 	_ func(recursive bool) WithDeleteFn = DeleteWithRecursive
 )
 
+// The read options released before options.go was generated from core.
+// The generator must keep each of them with this exact signature.
+var (
+	_ func(*readOptions)                         = WithReadFn(nil)
+	_ func(offset, length uint64) WithReadFn     = ReadWithRange
+	_ func(offset uint64) WithReadFn             = ReadWithRangeFrom
+	_ func(version string) WithReadFn            = ReadWithVersion
+	_ func(ifMatch string) WithReadFn            = ReadWithIfMatch
+	_ func(ifNoneMatch string) WithReadFn        = ReadWithIfNoneMatch
+	_ func(t time.Time) WithReadFn               = ReadWithIfModifiedSince
+	_ func(t time.Time) WithReadFn               = ReadWithIfUnmodifiedSince
+	_ func(concurrent uint) WithReadFn           = ReadWithConcurrent
+	_ func(chunk uint) WithReadFn                = ReadWithChunk
+	_ func(gap uint) WithReadFn                  = ReadWithGap
+	_ func(length uint64) WithReadFn             = ReadWithContentLengthHint
+	_ func(contentType string) WithReadFn        = ReadWithOverrideContentType
+	_ func(cacheControl string) WithReadFn       = ReadWithOverrideCacheControl
+	_ func(contentDisposition string) WithReadFn = ReadWithOverrideContentDisposition
+)
+
 // exportedFuncs returns the sorted package-level functions whose names start
 // with prefix.
 func exportedFuncs(t *testing.T, prefix string) []string {
@@ -123,6 +143,21 @@ func TestDeleteOptionsExportedSet(t *testing.T) {
 	want := []string{"DeleteWithRecursive", "DeleteWithVersion"}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported delete options = %v, want %v", options, want)
+	}
+}
+
+// TestReadOptionsExportedSet fails when the generator adds or drops a read
+// option, such as exposing `limit` as ReadWithLimit.
+func TestReadOptionsExportedSet(t *testing.T) {
+	options := exportedFuncs(t, "ReadWith")
+	want := []string{
+		"ReadWithChunk", "ReadWithConcurrent", "ReadWithContentLengthHint", "ReadWithGap",
+		"ReadWithIfMatch", "ReadWithIfModifiedSince", "ReadWithIfNoneMatch", "ReadWithIfUnmodifiedSince",
+		"ReadWithOverrideCacheControl", "ReadWithOverrideContentDisposition", "ReadWithOverrideContentType",
+		"ReadWithRange", "ReadWithRangeFrom", "ReadWithVersion",
+	}
+	if !slices.Equal(options, want) {
+		t.Fatalf("exported read options = %v, want %v", options, want)
 	}
 }
 
@@ -461,5 +496,202 @@ func TestDeleteOptionsReachC(t *testing.T) {
 		if len(keepAlive) != len(tc.versions) {
 			t.Fatalf("kept %d strings alive, want %d", len(keepAlive), len(tc.versions))
 		}
+	}
+}
+
+// TestReadOptionsOnMemory reads from a memory operator with each read option
+// through the live C library.
+func TestReadOptionsOnMemory(t *testing.T) {
+	ctx := context.Background()
+	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/read-options"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	if _, err := op.Write(ctx, "file", []byte("0123456789abcdef")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Memory ignores gap and the response overrides outside presign, an
+	// empty string or a zero count leaves an option unset, and a chunked
+	// read of an open-ended range trusts the content length hint.
+	for _, tc := range []struct {
+		name string
+		path string
+		opts []WithReadFn
+		want string
+	}{
+		{"none", "file", nil, "0123456789abcdef"},
+		{"range", "file", []WithReadFn{ReadWithRange(2, 3)}, "234"},
+		{"range_from", "file", []WithReadFn{ReadWithRangeFrom(12)}, "cdef"},
+		{"last_range_wins", "file", []WithReadFn{ReadWithRangeFrom(12), ReadWithRange(2, 3)}, "234"},
+		{"last_range_from_wins", "file", []WithReadFn{ReadWithRange(2, 3), ReadWithRangeFrom(12)}, "cdef"},
+		{"offset_at_end", "file", []WithReadFn{ReadWithRangeFrom(16)}, ""},
+		{"offset_past_end", "file", []WithReadFn{ReadWithRangeFrom(100)}, ""},
+		{"empty_range_on_missing", "missing", []WithReadFn{ReadWithRange(0, 0)}, ""},
+		{"chunk_concurrent_gap", "file", []WithReadFn{ReadWithChunk(3), ReadWithConcurrent(4), ReadWithGap(1)}, "0123456789abcdef"},
+		{"content_length_hint", "file", []WithReadFn{ReadWithChunk(4), ReadWithContentLengthHint(8)}, "01234567"},
+		{"overrides", "file", []WithReadFn{
+			ReadWithOverrideContentType("text/plain"),
+			ReadWithOverrideCacheControl("no-cache"),
+			ReadWithOverrideContentDisposition("attachment"),
+		}, "0123456789abcdef"},
+		{"zero_values", "file", []WithReadFn{
+			ReadWithVersion(""), ReadWithIfMatch(""), ReadWithIfNoneMatch(""),
+			ReadWithConcurrent(0), ReadWithChunk(0), ReadWithGap(0),
+		}, "0123456789abcdef"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := op.Read(ctx, tc.path, tc.opts...)
+			if err != nil || string(data) != tc.want {
+				t.Fatalf("Read(%s) = %q, %v, want %q", tc.path, data, err, tc.want)
+			}
+		})
+	}
+
+	// Memory advertises none of the read version and condition capabilities,
+	// so each fails before the missing file is found.
+	now := time.Now()
+	for _, tc := range []struct {
+		name string
+		path string
+		opts []WithReadFn
+		code ErrorCode
+	}{
+		{"missing", "missing", nil, CodeNotFound},
+		{"version", "file", []WithReadFn{ReadWithVersion("v1")}, CodeUnsupported},
+		{"version_missing", "missing", []WithReadFn{ReadWithVersion("v1")}, CodeUnsupported},
+		{"if_match", "file", []WithReadFn{ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
+		{"if_none_match", "file", []WithReadFn{ReadWithIfNoneMatch(`"etag"`)}, CodeUnsupported},
+		{"if_modified_since", "file", []WithReadFn{ReadWithIfModifiedSince(now)}, CodeUnsupported},
+		{"if_unmodified_since", "file", []WithReadFn{ReadWithIfUnmodifiedSince(now)}, CodeUnsupported},
+		{"empty_range_if_match", "missing", []WithReadFn{ReadWithRange(0, 0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
+		{"out_of_range_time", "file", []WithReadFn{ReadWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC))}, CodeConfigInvalid},
+		{"length_past_end", "file", []WithReadFn{ReadWithRange(10, 100)}, CodeUnexpected},
+		{"offset_past_end_bounded", "file", []WithReadFn{ReadWithRange(100, 4)}, CodeRangeNotSatisfied},
+		{"offset_past_end_chunk", "file", []WithReadFn{ReadWithRangeFrom(100), ReadWithChunk(4)}, CodeRangeNotSatisfied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := op.Read(ctx, tc.path, tc.opts...)
+			var opendalErr *Error
+			if !errors.As(err, &opendalErr) || opendalErr.Code() != tc.code {
+				t.Fatalf("Read(%s) = %q, %v, want error code %d", tc.path, data, err, tc.code)
+			}
+		})
+	}
+}
+
+// TestReadOptionsReachC covers the options that memory ignores or rejects
+// alike: each set option reaches its C setter with its value, times arrive
+// in Unix milliseconds, the last range option wins, and empty strings and
+// zero counts reach no setter, while a zero content length hint does.
+func TestReadOptionsReachC(t *testing.T) {
+	got := map[string]any{}
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, ffiReadOptionsNew.sym, func() *opendalReadOptions { return &opendalReadOptions{} })
+	ctx = context.WithValue(ctx, ffiReadOptionsSetRange.sym, func(_ *opendalReadOptions, offset, length uint64) {
+		got["range"] = [2]uint64{offset, length}
+	})
+	ctx = context.WithValue(ctx, ffiReadOptionsSetRangeFrom.sym, func(_ *opendalReadOptions, offset uint64) {
+		got["range_from"] = offset
+	})
+	for name, ffi := range map[string]*FFI[func(*opendalReadOptions, string) ([]byte, error), func(*opendalReadOptions, *byte)]{
+		"version":                      ffiReadOptionsSetVersion,
+		"if_match":                     ffiReadOptionsSetIfMatch,
+		"if_none_match":                ffiReadOptionsSetIfNoneMatch,
+		"override_content_type":        ffiReadOptionsSetOverrideContentType,
+		"override_cache_control":       ffiReadOptionsSetOverrideCacheControl,
+		"override_content_disposition": ffiReadOptionsSetOverrideContentDisposition,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReadOptions, value string) ([]byte, error) {
+			got[name] = value
+			return append([]byte(value), 0), nil
+		})
+	}
+	for name, ffi := range map[string]*FFI[func(*opendalReadOptions, int64), func(*opendalReadOptions, int64)]{
+		"if_modified_since":   ffiReadOptionsSetIfModifiedSince,
+		"if_unmodified_since": ffiReadOptionsSetIfUnmodifiedSince,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReadOptions, ms int64) {
+			got[name] = ms
+		})
+	}
+	for name, ffi := range map[string]*FFI[func(*opendalReadOptions, uint), func(*opendalReadOptions, uint)]{
+		"concurrent": ffiReadOptionsSetConcurrent,
+		"chunk":      ffiReadOptionsSetChunk,
+		"gap":        ffiReadOptionsSetGap,
+	} {
+		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReadOptions, value uint) {
+			got[name] = value
+		})
+	}
+	ctx = context.WithValue(ctx, ffiReadOptionsSetContentLengthHint.sym, func(_ *opendalReadOptions, value uint64) {
+		got["content_length_hint"] = value
+	})
+
+	_, keepAlive, err := newOpendalReadOptions(ctx, parseReadOptions(
+		ReadWithRangeFrom(5),
+		ReadWithRange(1, 2),
+		ReadWithVersion("v1"),
+		ReadWithIfMatch(`"m"`),
+		ReadWithIfNoneMatch(`"n"`),
+		ReadWithIfModifiedSince(time.UnixMilli(1700000000123)),
+		ReadWithIfUnmodifiedSince(time.UnixMilli(1700000000456).Add(999*time.Microsecond)),
+		ReadWithConcurrent(4),
+		ReadWithChunk(1024),
+		ReadWithGap(512),
+		ReadWithContentLengthHint(4096),
+		ReadWithOverrideContentType("text/plain"),
+		ReadWithOverrideCacheControl("no-cache"),
+		ReadWithOverrideContentDisposition("attachment"),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"range":                        [2]uint64{1, 2},
+		"version":                      "v1",
+		"if_match":                     `"m"`,
+		"if_none_match":                `"n"`,
+		"if_modified_since":            int64(1700000000123),
+		"if_unmodified_since":          int64(1700000000456),
+		"concurrent":                   uint(4),
+		"chunk":                        uint(1024),
+		"gap":                          uint(512),
+		"content_length_hint":          uint64(4096),
+		"override_content_type":        "text/plain",
+		"override_cache_control":       "no-cache",
+		"override_content_disposition": "attachment",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("C setters got %v, want %v", got, want)
+	}
+	if len(keepAlive) != 6 {
+		t.Fatalf("kept %d strings alive, want 6", len(keepAlive))
+	}
+
+	clear(got)
+	_, keepAlive, err = newOpendalReadOptions(ctx, parseReadOptions(
+		ReadWithRange(1, 2),
+		ReadWithRangeFrom(0),
+		ReadWithVersion(""),
+		ReadWithIfMatch(""),
+		ReadWithIfNoneMatch(""),
+		ReadWithConcurrent(0),
+		ReadWithChunk(0),
+		ReadWithGap(0),
+		ReadWithContentLengthHint(0),
+		ReadWithOverrideContentType(""),
+		ReadWithOverrideCacheControl(""),
+		ReadWithOverrideContentDisposition(""),
+	))
+	want = map[string]any{"range_from": uint64(0), "content_length_hint": uint64(0)}
+	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 0 {
+		t.Fatalf("zero options reached C setters %v, kept %d strings, err %v; want %v", got, len(keepAlive), err, want)
+	}
+
+	clear(got)
+	if _, _, err := newOpendalReadOptions(ctx, parseReadOptions()); err != nil || len(got) != 0 {
+		t.Fatalf("no options reached C setters %v, err %v", got, err)
 	}
 }

@@ -53,7 +53,7 @@ func (op *Operator) PresignRead(ctx context.Context, path string, expire time.Du
 	}
 
 	var cOpts *opendalReadOptions
-	var keepAlive readOptionsKeepAlive
+	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseReadOptions(opts...)
 		cOpts, keepAlive, err = newOpendalReadOptions(op.ctx, o)

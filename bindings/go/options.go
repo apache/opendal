@@ -616,3 +616,491 @@ var ffiDeleteOptionsSetVersion = newFFI(
 var ffiDeleteOptionsSetRecursive = newDirectFFI[func(opts *opendalDeleteOptions, recursive bool)]("opendal_delete_options_set_recursive")
 
 var ffiDeleteOptionsFree = newDirectFFI[func(opts *opendalDeleteOptions)]("opendal_delete_options_free")
+
+// WithReadFn is a functional option for read operations.
+//
+// Each condition checks the file being read, and every condition must hold
+// for the read to proceed. Once the option and capability checks pass, a
+// read that reaches storage fails with an `*Error` whose `Code()` is `CodeNotFound` for a
+// missing file, no matter which conditions are set. An existing file that
+// fails a condition returns an `*Error` whose `Code()` is `CodeConditionNotMatch`, and a
+// condition the service does not advertise through its capability returns
+// an `*Error` whose `Code()` is `CodeUnsupported`; OpenDAL never silently drops a
+// condition. A read with an empty range, such as one that
+// `ReadWithRange(offset, 0)` sets, validates the read
+// options and capabilities, then returns an empty buffer without accessing
+// storage or evaluating conditions against the file.
+//
+// See the conditional operation specification
+// for the complete cross-operation contract.
+type WithReadFn func(*readOptions)
+
+// ReadWithRange sets the range option to length bytes from offset.
+//
+// Read from this byte offset instead of from the start of the file.
+//
+// An offset at or beyond the end of the file can return an empty buffer or
+// fail the read, depending on the service and on `ReadWithChunk`.
+//
+// Read this many bytes from `offset`.
+//
+// A `length` of `0` validates the other options, then returns an empty
+// buffer without accessing storage. A file that ends before `offset` plus
+// `length` fails the read.
+func ReadWithRange(offset, length uint64) WithReadFn {
+	return func(o *readOptions) {
+		o.hasRange = true
+		o.hasRangeLength = true
+		o.rangeOffset = offset
+		o.rangeLength = length
+	}
+}
+
+// ReadWithRangeFrom sets the range option to start at offset and
+// continue to the end of the file.
+//
+// Read from this byte offset instead of from the start of the file.
+//
+// An offset at or beyond the end of the file can return an empty buffer or
+// fail the read, depending on the service and on `ReadWithChunk`.
+func ReadWithRangeFrom(offset uint64) WithReadFn {
+	return func(o *readOptions) {
+		o.hasRange = true
+		o.hasRangeLength = false
+		o.rangeOffset = offset
+		o.rangeLength = 0
+	}
+}
+
+// ReadWithVersion sets the version option.
+//
+// Read the given version of the file instead of the current one.
+//
+// This selects which stored version the read returns; it is not a
+// condition on the file. A version that does not exist returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// Check `Capability.ReadWithVersion` before using this
+// option.
+//
+// An empty string leaves it unset.
+func ReadWithVersion(version string) WithReadFn {
+	return func(o *readOptions) {
+		o.version = version
+	}
+}
+
+// ReadWithIfMatch sets the if_match option.
+//
+// Read only when the file has this exact ETag.
+//
+// The condition succeeds when the file exists and its ETag equals this
+// value. A file with a different ETag returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`. Only concrete ETag values are
+// portable; a wildcard such as `"*"` has no portable meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise `Capability.ReadWithIfMatch`.
+//
+// An empty string leaves it unset.
+func ReadWithIfMatch(ifMatch string) WithReadFn {
+	return func(o *readOptions) {
+		o.ifMatch = ifMatch
+	}
+}
+
+// ReadWithIfNoneMatch sets the if_none_match option.
+//
+// Read only when the file does not have this ETag.
+//
+// With a concrete ETag value, the condition succeeds when the file
+// exists with a different ETag. A file whose ETag equals this value
+// returns an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file
+// returns an `*Error` whose `Code()` is `CodeNotFound`. Only concrete ETag values
+// are portable; a wildcard such as `"*"` has no portable meaning here.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfNoneMatch`.
+//
+// An empty string leaves it unset.
+func ReadWithIfNoneMatch(ifNoneMatch string) WithReadFn {
+	return func(o *readOptions) {
+		o.ifNoneMatch = ifNoneMatch
+	}
+}
+
+// ReadWithIfModifiedSince sets the if_modified_since option.
+//
+// Read only when the file was modified after this timestamp.
+//
+// The condition succeeds when the file exists and was modified after
+// this time. A file not modified since this time returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfModifiedSince`.
+//
+// Go passes `t.UnixMilli()`. A time out of range fails the operation with an
+// `*Error` whose `Code()` is `CodeConfigInvalid`.
+func ReadWithIfModifiedSince(t time.Time) WithReadFn {
+	return func(o *readOptions) {
+		o.ifModifiedSince = &t
+	}
+}
+
+// ReadWithIfUnmodifiedSince sets the if_unmodified_since option.
+//
+// Read only when the file was not modified after this timestamp.
+//
+// The condition succeeds when the file exists and was not modified
+// after this time. A file modified after this time returns
+// an `*Error` whose `Code()` is `CodeConditionNotMatch`; a missing file returns
+// an `*Error` whose `Code()` is `CodeNotFound`.
+//
+// The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
+// service does not advertise
+// `Capability.ReadWithIfUnmodifiedSince`.
+//
+// Go passes `t.UnixMilli()`. A time out of range fails the operation with an
+// `*Error` whose `Code()` is `CodeConfigInvalid`.
+func ReadWithIfUnmodifiedSince(t time.Time) WithReadFn {
+	return func(o *readOptions) {
+		o.ifUnmodifiedSince = &t
+	}
+}
+
+// ReadWithConcurrent sets the concurrent option.
+//
+// Set `ReadWithConcurrent` for the operation.
+//
+// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+// read large chunks of data. By setting `ReadWithConcurrent` together with `ReadWithChunk`, opendal will read
+// files concurrently on supported storage services.
+//
+// By setting `ReadWithConcurrent`, opendal will fetch chunks concurrently with
+// the given chunk size. Without `ReadWithChunk`, OpenDAL does not read concurrently.
+//
+// A value of 0 leaves it unset.
+func ReadWithConcurrent(concurrent uint) WithReadFn {
+	return func(o *readOptions) {
+		o.concurrent = concurrent
+	}
+}
+
+// ReadWithChunk sets the chunk option.
+//
+// Set `ReadWithChunk` for the operation.
+//
+// By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+// based on their own needs.
+// `0` has the same behavior as leaving it unset.
+//
+// A read with a positive `ReadWithChunk` and an open-ended range, such as no range or one that
+// `ReadWithRangeFrom` sets, first
+// stats the file to learn its length, unless `ReadWithContentLengthHint` is set.
+// That stat carries the read's version and conditions, so each of them
+// also needs its stat capability, such as
+// `Capability.StatWithIfModifiedSince` for
+// `ReadWithIfModifiedSince`; otherwise the read returns
+// an `*Error` whose `Code()` is `CodeUnsupported`.
+//
+// A value of 0 leaves it unset.
+func ReadWithChunk(chunk uint) WithReadFn {
+	return func(o *readOptions) {
+		o.chunk = chunk
+	}
+}
+
+// ReadWithGap sets the gap option.
+//
+// A read selects one byte range, so `ReadWithGap`, which merges nearby ranges, has
+// no effect.
+//
+// A value of 0 leaves it unset.
+func ReadWithGap(gap uint) WithReadFn {
+	return func(o *readOptions) {
+		o.gap = gap
+	}
+}
+
+// ReadWithContentLengthHint sets the content_length_hint option.
+//
+// Known content length of the object.
+//
+// This is an execution hint that allows OpenDAL to avoid extra metadata
+// requests while planning reads. It must not be used as an object identity
+// or consistency condition.
+func ReadWithContentLengthHint(length uint64) WithReadFn {
+	return func(o *readOptions) {
+		o.contentLengthHint = &length
+	}
+}
+
+// ReadWithOverrideContentType sets the override_content_type option.
+//
+// Request a `content-type` response header override from services that
+// support it, including for presigned read requests.
+//
+// An empty string leaves it unset.
+func ReadWithOverrideContentType(contentType string) WithReadFn {
+	return func(o *readOptions) {
+		o.overrideContentType = contentType
+	}
+}
+
+// ReadWithOverrideCacheControl sets the override_cache_control option.
+//
+// Request a `cache-control` response header override from services that
+// support it, including for presigned read requests.
+//
+// An empty string leaves it unset.
+func ReadWithOverrideCacheControl(cacheControl string) WithReadFn {
+	return func(o *readOptions) {
+		o.overrideCacheControl = cacheControl
+	}
+}
+
+// ReadWithOverrideContentDisposition sets the override_content_disposition option.
+//
+// Request a `content-disposition` response header override from services
+// that support it, including for presigned read requests.
+//
+// An empty string leaves it unset.
+func ReadWithOverrideContentDisposition(contentDisposition string) WithReadFn {
+	return func(o *readOptions) {
+		o.overrideContentDisposition = contentDisposition
+	}
+}
+
+type readOptions struct {
+	hasRange                   bool
+	hasRangeLength             bool
+	rangeOffset                uint64
+	rangeLength                uint64
+	version                    string
+	ifMatch                    string
+	ifNoneMatch                string
+	ifModifiedSince            *time.Time
+	ifUnmodifiedSince          *time.Time
+	concurrent                 uint
+	chunk                      uint
+	gap                        uint
+	contentLengthHint          *uint64
+	overrideContentType        string
+	overrideCacheControl       string
+	overrideContentDisposition string
+}
+
+func parseReadOptions(opts ...WithReadFn) *readOptions {
+	o := &readOptions{}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		opt(o)
+	}
+	return o
+}
+
+// newOpendalReadOptions builds the C options from o. On error it frees
+// them; otherwise the caller frees them. The C options borrow the returned
+// bytes, so the caller keeps them alive until the C call that uses the
+// options returns.
+func newOpendalReadOptions(ctx context.Context, o *readOptions) (*opendalReadOptions, [][]byte, error) {
+	cOpts := ffiReadOptionsNew.symbol(ctx)()
+	var keepAlive [][]byte
+	if o.hasRange {
+		if o.hasRangeLength {
+			ffiReadOptionsSetRange.symbol(ctx)(cOpts, o.rangeOffset, o.rangeLength)
+		} else {
+			ffiReadOptionsSetRangeFrom.symbol(ctx)(cOpts, o.rangeOffset)
+		}
+	}
+	if o.version != "" {
+		data, err := ffiReadOptionsSetVersion.symbol(ctx)(cOpts, o.version)
+		if err != nil {
+			ffiReadOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.ifMatch != "" {
+		data, err := ffiReadOptionsSetIfMatch.symbol(ctx)(cOpts, o.ifMatch)
+		if err != nil {
+			ffiReadOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.ifNoneMatch != "" {
+		data, err := ffiReadOptionsSetIfNoneMatch.symbol(ctx)(cOpts, o.ifNoneMatch)
+		if err != nil {
+			ffiReadOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.ifModifiedSince != nil {
+		ffiReadOptionsSetIfModifiedSince.symbol(ctx)(cOpts, o.ifModifiedSince.UnixMilli())
+	}
+	if o.ifUnmodifiedSince != nil {
+		ffiReadOptionsSetIfUnmodifiedSince.symbol(ctx)(cOpts, o.ifUnmodifiedSince.UnixMilli())
+	}
+	if o.concurrent != 0 {
+		ffiReadOptionsSetConcurrent.symbol(ctx)(cOpts, o.concurrent)
+	}
+	if o.chunk != 0 {
+		ffiReadOptionsSetChunk.symbol(ctx)(cOpts, o.chunk)
+	}
+	if o.gap != 0 {
+		ffiReadOptionsSetGap.symbol(ctx)(cOpts, o.gap)
+	}
+	if o.contentLengthHint != nil {
+		ffiReadOptionsSetContentLengthHint.symbol(ctx)(cOpts, *o.contentLengthHint)
+	}
+	if o.overrideContentType != "" {
+		data, err := ffiReadOptionsSetOverrideContentType.symbol(ctx)(cOpts, o.overrideContentType)
+		if err != nil {
+			ffiReadOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.overrideCacheControl != "" {
+		data, err := ffiReadOptionsSetOverrideCacheControl.symbol(ctx)(cOpts, o.overrideCacheControl)
+		if err != nil {
+			ffiReadOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	if o.overrideContentDisposition != "" {
+		data, err := ffiReadOptionsSetOverrideContentDisposition.symbol(ctx)(cOpts, o.overrideContentDisposition)
+		if err != nil {
+			ffiReadOptionsFree.symbol(ctx)(cOpts)
+			return nil, nil, err
+		}
+		keepAlive = append(keepAlive, data)
+	}
+	return cOpts, keepAlive, nil
+}
+
+var ffiReadOptionsNew = newDirectFFI[func() *opendalReadOptions]("opendal_read_options_new")
+
+var ffiReadOptionsSetRange = newDirectFFI[func(opts *opendalReadOptions, offset, length uint64)]("opendal_read_options_set_range")
+
+var ffiReadOptionsSetRangeFrom = newDirectFFI[func(opts *opendalReadOptions, offset uint64)]("opendal_read_options_set_range_from")
+
+// ffiReadOptionsSetVersion returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiReadOptionsSetVersion = newFFI(
+	"opendal_read_options_set_version",
+	func(_ context.Context, cFunc func(opts *opendalReadOptions, version *byte)) func(opts *opendalReadOptions, version string) ([]byte, error) {
+		return func(opts *opendalReadOptions, version string) ([]byte, error) {
+			data, err := byteSliceFromString(version)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiReadOptionsSetIfMatch returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiReadOptionsSetIfMatch = newFFI(
+	"opendal_read_options_set_if_match",
+	func(_ context.Context, cFunc func(opts *opendalReadOptions, ifMatch *byte)) func(opts *opendalReadOptions, ifMatch string) ([]byte, error) {
+		return func(opts *opendalReadOptions, ifMatch string) ([]byte, error) {
+			data, err := byteSliceFromString(ifMatch)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiReadOptionsSetIfNoneMatch returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiReadOptionsSetIfNoneMatch = newFFI(
+	"opendal_read_options_set_if_none_match",
+	func(_ context.Context, cFunc func(opts *opendalReadOptions, ifNoneMatch *byte)) func(opts *opendalReadOptions, ifNoneMatch string) ([]byte, error) {
+		return func(opts *opendalReadOptions, ifNoneMatch string) ([]byte, error) {
+			data, err := byteSliceFromString(ifNoneMatch)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+var ffiReadOptionsSetIfModifiedSince = newDirectFFI[func(opts *opendalReadOptions, ifModifiedSince int64)]("opendal_read_options_set_if_modified_since")
+
+var ffiReadOptionsSetIfUnmodifiedSince = newDirectFFI[func(opts *opendalReadOptions, ifUnmodifiedSince int64)]("opendal_read_options_set_if_unmodified_since")
+
+var ffiReadOptionsSetConcurrent = newDirectFFI[func(opts *opendalReadOptions, concurrent uint)]("opendal_read_options_set_concurrent")
+
+var ffiReadOptionsSetChunk = newDirectFFI[func(opts *opendalReadOptions, chunk uint)]("opendal_read_options_set_chunk")
+
+var ffiReadOptionsSetGap = newDirectFFI[func(opts *opendalReadOptions, gap uint)]("opendal_read_options_set_gap")
+
+var ffiReadOptionsSetContentLengthHint = newDirectFFI[func(opts *opendalReadOptions, contentLengthHint uint64)]("opendal_read_options_set_content_length_hint")
+
+// ffiReadOptionsSetOverrideContentType returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiReadOptionsSetOverrideContentType = newFFI(
+	"opendal_read_options_set_override_content_type",
+	func(_ context.Context, cFunc func(opts *opendalReadOptions, overrideContentType *byte)) func(opts *opendalReadOptions, overrideContentType string) ([]byte, error) {
+		return func(opts *opendalReadOptions, overrideContentType string) ([]byte, error) {
+			data, err := byteSliceFromString(overrideContentType)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiReadOptionsSetOverrideCacheControl returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiReadOptionsSetOverrideCacheControl = newFFI(
+	"opendal_read_options_set_override_cache_control",
+	func(_ context.Context, cFunc func(opts *opendalReadOptions, overrideCacheControl *byte)) func(opts *opendalReadOptions, overrideCacheControl string) ([]byte, error) {
+		return func(opts *opendalReadOptions, overrideCacheControl string) ([]byte, error) {
+			data, err := byteSliceFromString(overrideCacheControl)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+// ffiReadOptionsSetOverrideContentDisposition returns the nul-terminated bytes that the C options keep a
+// pointer to.
+var ffiReadOptionsSetOverrideContentDisposition = newFFI(
+	"opendal_read_options_set_override_content_disposition",
+	func(_ context.Context, cFunc func(opts *opendalReadOptions, overrideContentDisposition *byte)) func(opts *opendalReadOptions, overrideContentDisposition string) ([]byte, error) {
+		return func(opts *opendalReadOptions, overrideContentDisposition string) ([]byte, error) {
+			data, err := byteSliceFromString(overrideContentDisposition)
+			if err != nil {
+				return nil, err
+			}
+			cFunc(opts, &data[0])
+			return data, nil
+		}
+	},
+)
+
+var ffiReadOptionsFree = newDirectFFI[func(opts *opendalReadOptions)]("opendal_read_options_free")

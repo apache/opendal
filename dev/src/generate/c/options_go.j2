@@ -33,16 +33,38 @@ type With{{ o.go_prefix }}Fn func(*{{ o.go_private }})
 {% for line in f.go_doc %}
 //{{ " " ~ line if line else "" }}
 {%- endfor %}
-func {{ f.go_option }}({{ f.go_param }} {{ f.go_param_type }}) With{{ o.go_prefix }}Fn {
+{%- if f.repr == "range" %}
+func {{ f.go_option }}(offset, length uint64) With{{ o.go_prefix }}Fn {
 	return func(o *{{ o.go_private }}) {
-		o.{{ f.go_field }} = {{ "&" if f.repr in ["owned_string", "owned_string_keep_alive", "flagged_millis"] else "" }}{{ f.go_param }}
+		o.hasRange = true
+		o.hasRangeLength = true
+		o.rangeOffset = offset
+		o.rangeLength = length
 	}
 }
+{% for line in f.range_from_go_doc %}
+//{{ " " ~ line if line else "" }}
+{%- endfor %}
+func {{ f.go_option }}From(offset uint64) With{{ o.go_prefix }}Fn {
+	return func(o *{{ o.go_private }}) {
+		o.hasRange = true
+		o.hasRangeLength = false
+		o.rangeOffset = offset
+		o.rangeLength = 0
+	}
+}
+{%- else %}
+func {{ f.go_option }}({{ f.go_param }} {{ f.go_param_type }}) With{{ o.go_prefix }}Fn {
+	return func(o *{{ o.go_private }}) {
+		o.{{ f.go_field }} = {{ "&" if f.repr in ["owned_string", "owned_string_keep_alive", "flagged_millis", "flagged_u64"] else "" }}{{ f.go_param }}
+	}
+}
+{%- endif %}
 {%- endfor %}
 
 type {{ o.go_private }} struct {
-{%- for f in o.fields %}
-	{{ f.go_field_padded }}{{ f.go_type }}
+{%- for line in o.go_struct %}
+	{{ line }}
 {%- endfor %}
 }
 
@@ -77,9 +99,17 @@ func newOpendal{{ o.go_prefix }}Options(ctx context.Context, o *{{ o.go_private 
 	cOpts := ffi{{ o.go_prefix }}OptionsNew.symbol(ctx)()
 {%- endif %}
 {%- for f in o.fields %}
-{%- if f.repr == "bool" %}
+{%- if f.repr == "range" %}
+	if o.hasRange {
+		if o.hasRangeLength {
+			{{ f.go_ffi }}.symbol(ctx)(cOpts, o.rangeOffset, o.rangeLength)
+		} else {
+			{{ f.go_ffi }}From.symbol(ctx)(cOpts, o.rangeOffset)
+		}
+	}
+{%- elif f.repr == "bool" %}
 	{{ f.go_ffi }}.symbol(ctx)(cOpts, o.{{ f.go_field }})
-{%- elif f.repr == "usize_zero_unset" %}
+{%- elif f.repr in ["usize_zero_unset", "usize", "flagged_usize"] %}
 	if o.{{ f.go_field }} != 0 {
 		{{ f.go_ffi }}.symbol(ctx)(cOpts, o.{{ f.go_field }})
 	}
@@ -107,6 +137,10 @@ func newOpendal{{ o.go_prefix }}Options(ctx context.Context, o *{{ o.go_private 
 {%- elif f.repr == "flagged_millis" %}
 	if o.{{ f.go_field }} != nil {
 		{{ f.go_ffi }}.symbol(ctx)(cOpts, o.{{ f.go_field }}.UnixMilli())
+	}
+{%- elif f.repr == "flagged_u64" %}
+	if o.{{ f.go_field }} != nil {
+		{{ f.go_ffi }}.symbol(ctx)(cOpts, *o.{{ f.go_field }})
 	}
 {%- endif %}
 {%- endfor %}
@@ -151,6 +185,10 @@ var {{ f.go_ffi }} = newFFI(
 		}
 	},
 )
+{%- elif f.repr == "range" %}
+var {{ f.go_ffi }} = newDirectFFI[func(opts *opendal{{ o.go_prefix }}Options, offset, length uint64)]("{{ o.c_name }}_set_range")
+
+var {{ f.go_ffi }}From = newDirectFFI[func(opts *opendal{{ o.go_prefix }}Options, offset uint64)]("{{ o.c_name }}_set_range_from")
 {%- else %}
 var {{ f.go_ffi }} = newDirectFFI[func(opts *opendal{{ o.go_prefix }}Options, {{ f.go_field }} {{ f.go_ffi_type }})]("{{ o.c_name }}_set_{{ f.name }}")
 {%- endif %}

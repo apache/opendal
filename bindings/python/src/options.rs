@@ -211,23 +211,6 @@ impl From<ReadOptions> for ocore::options::ReaderOptions {
     }
 }
 
-/// Options for `copy` operations.
-#[pyclass(module = "opendal")]
-#[derive(Default, Debug)]
-pub struct CopyOptions {
-    /// Whether to fail if a file already exists at the target path.
-    pub if_not_exists: Option<bool>,
-}
-
-impl From<CopyOptions> for ocore::options::CopyOptions {
-    fn from(opts: CopyOptions) -> Self {
-        Self {
-            if_not_exists: opts.if_not_exists.unwrap_or(false),
-            ..Default::default()
-        }
-    }
-}
-
 /// Options for `rename` operations.
 #[pyclass(module = "opendal")]
 #[derive(Default, Debug)]

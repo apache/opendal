@@ -783,3 +783,68 @@ impl From<WriteOptions> for ocore::options::WriteOptions {
         }
     }
 }
+
+/// Options for copy operations.
+///
+/// Each condition checks the destination file, never the source, and every
+/// condition must hold for the copy to proceed:
+///
+/// - A false condition fails the copy with
+/// `opendal.exceptions.ConditionNotMatch`.
+/// - A condition the service does not advertise through its capability fails
+/// the copy with `opendal.exceptions.Unsupported`; OpenDAL never silently
+/// drops a condition.
+/// - A missing source fails the copy with `opendal.exceptions.NotFound`;
+/// when a condition error applies at the same time, which exception the copy
+/// raises is unspecified.
+/// - A service-side conflict unrelated to these conditions surfaces as
+/// `opendal.exceptions.Conflict`.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct CopyOptions {
+    /// Copy only when no file exists at the destination path.
+    ///
+    /// The condition succeeds when the destination path is empty, so the
+    /// copy creates the destination file. An existing destination file fails
+    /// the copy with `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_if_not_exists`.
+    pub if_not_exists: Option<bool>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            if_not_exists: extract_optional(&dict, "if_not_exists")?,
+        })
+    }
+}
+
+impl From<CopyOptions> for ocore::options::CopyOptions {
+    fn from(opts: CopyOptions) -> Self {
+        Self {
+            if_not_exists: opts.if_not_exists.unwrap_or(false),
+            if_match: None,
+            if_none_match: None,
+            if_version_match: None,
+            if_version_not_match: None,
+            if_not_changed: None,
+            source_version: None,
+            user_metadata: None,
+            content_type: None,
+            content_language: None,
+            source_content_length_hint: None,
+            concurrent: 0,
+            chunk: None,
+        }
+    }
+}

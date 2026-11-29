@@ -194,7 +194,7 @@ mod tests {
         let options = parse(&path).unwrap();
 
         let names: Vec<&str> = options.iter().map(|o| o.name.as_str()).collect();
-        assert_eq!(names, ["CopyOptions", "RenameOptions"]);
+        assert_eq!(names, ["RenameOptions"]);
 
         for option in &options {
             assert!(
@@ -208,8 +208,8 @@ mod tests {
         }
 
         // A field doc keeps its paragraphs, which `options.py` renders as
-        // separate docstring paragraphs. The hand-written structs only have
-        // `Option<bool>` fields now, so a sample covers the other types.
+        // separate docstring paragraphs. The hand-written struct only has an
+        // `Option<bool>` field now, so a sample covers the other types.
         let options = parse_struct(&syn::parse_quote! {
             pub struct FakeOptions {
                 /// First paragraph,

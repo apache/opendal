@@ -593,10 +593,37 @@ class StatKwargs(TypedDict, total=False):
 
 
 class CopyKwargs(TypedDict, total=False):
-    """Options for `copy` operations."""
+    """Options for copy operations.
+
+    Each condition checks the destination file, never the source, and every
+    condition must hold for the copy to proceed:
+
+    - A false condition fails the copy with
+    `opendal.exceptions.ConditionNotMatch`.
+    - A condition the service does not advertise through its capability fails
+    the copy with `opendal.exceptions.Unsupported`; OpenDAL never silently
+    drops a condition.
+    - A missing source fails the copy with `opendal.exceptions.NotFound`;
+    when a condition error applies at the same time, which exception the copy
+    raises is unspecified.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     if_not_exists: bool
-    """Whether to fail if a file already exists at the target path."""
+    """Copy only when no file exists at the destination path.
+
+    The condition succeeds when the destination path is empty, so the
+    copy creates the destination file. An existing destination file fails
+    the copy with `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().copy_with_if_not_exists`.
+    """
 
 
 class RenameKwargs(TypedDict, total=False):
@@ -668,13 +695,17 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     """Keyword arguments for `Operator.open` and `AsyncOperator.open`.
 
     Accepted keys depend on `mode`: read modes (`"r"`, `"rb"`, `"br"`) accept
-    reader options only, while write, append, and create modes (`"w"`, `"wb"`,
-    `"ab"`, `"xb"`, etc.) accept writer options only.
+    reader options, while write, append, and create modes (`"w"`, `"wb"`,
+    `"ab"`, `"xb"`, etc.) accept writer options. `Operator.open()` and
+    `AsyncOperator.open()` ignore an option of the other mode when its value
+    is `None`, and raise `TypeError` for any other value, such as `offset=0`
+    in write mode.
 
     The `content_type`, `cache_control`, and `content_disposition` options
-    apply only when writing, appending, or creating and raise `TypeError` in
-    read mode. Use the operator's `read()` method to supply response header
-    overrides.
+    apply only when writing, appending, or creating. In read mode, `open()`
+    ignores each of them when its value is `None` and raises `TypeError` for
+    any other value. Use the operator's `read()` method to supply response
+    header overrides.
 
     In read mode, `open()` raises `opendal.exceptions.Unsupported` for an
     option that the service does not support. With a positive `chunk` and
@@ -684,7 +715,9 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     `OSError` from the file's read methods, or from `seek()` when seeking
     from the end needs the file's size.
 
-    In write, append, and create modes, `open()` raises
+    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when
+    `chunk` is unset or `0` and the service has no
+    `op.capability().write_multi_min_size`. `open()` raises
     `opendal.exceptions.Unsupported` for appending, a condition, or a
     `checksum` that the service does not support. Errors while writing
     surface from the file: its `write()`, and the `flush()` of a file from

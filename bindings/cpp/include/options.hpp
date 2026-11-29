@@ -146,6 +146,11 @@ struct StatOptions {
  * @struct DeleteOptions
  * @brief Options for delete operations.
  */
+/// C++ exposes only `version` and `recursive`. Neither is a condition, so the
+/// conditions below cannot be set from C++ yet. Setting `version` fails with
+/// `Unsupported` when the operator's `opendal::Capability::delete_with_version`
+/// is false, even if the path is missing.
+///
 /// Each condition checks the file currently stored at the delete path, and
 /// every condition must hold for the delete to proceed:
 ///
@@ -164,8 +169,8 @@ struct StatOptions {
 /// contract.
 ///
 /// When the operation fails with an error kind that these docs name, such as
-/// `ConditionNotMatch`, it throws a `std::exception` whose `what()` starts with
-/// that kind.
+/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
 struct DeleteOptions {
   /// Delete the given version of the file instead of the current one.
   ///

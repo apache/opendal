@@ -547,6 +547,11 @@ struct OptionsSpec {
     /// designated initializers, so this order is append-only. A core field
     /// that is not listed is not exposed in C++ and keeps its core default.
     fields: &'static [(&'static str, OptionKind)],
+    /// C++-specific paragraphs, in core's doc syntax, that open the struct
+    /// doc before core's details. They tell C++ callers when core's struct
+    /// doc describes options that C++ does not expose, and name every member
+    /// in `fields`.
+    cpp_doc: &'static [&'static str],
 }
 
 /// Options structs generated into `include/options.hpp`. The other options
@@ -565,6 +570,7 @@ const OPTIONS: &[OptionsSpec] = {
                 ("versions", Bool),
                 ("deleted", Bool),
             ],
+            cpp_doc: &[],
         },
         OptionsSpec {
             name: "StatOptions",
@@ -579,11 +585,21 @@ const OPTIONS: &[OptionsSpec] = {
                 ("override_cache_control", OptionString),
                 ("override_content_disposition", OptionString),
             ],
+            cpp_doc: &[],
         },
         OptionsSpec {
             name: "DeleteOptions",
             brief: "Options for delete operations.",
             fields: &[("version", OptionString), ("recursive", Bool)],
+            // Core's struct doc is about delete conditions, which C++ does not
+            // expose yet. Opening with an error that C++ callers can observe
+            // also makes it the example of the error paragraph.
+            cpp_doc: &[
+                "C++ exposes only `version` and `recursive`. Neither is a condition, so the",
+                "conditions below cannot be set from C++ yet. Setting `version` fails with",
+                "[`ErrorKind::Unsupported`] when the operator's",
+                "[`Capability::delete_with_version`] is false, even if the path is missing.",
+            ],
         },
     ]
 };
@@ -783,18 +799,21 @@ fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<Strin
 /// The doc of a public options struct after its `@brief` block.
 ///
 /// The released `@brief` replaces core's summary paragraph, so the doc is
-/// the rest of core's struct doc, rendered by `option_doc_lines`. When that
-/// doc or a member doc names an error kind, a last paragraph tells C++
-/// callers how such an error reaches them.
+/// `cpp_doc` followed by the rest of core's struct doc, both rendered by
+/// `option_doc_lines`. When that doc or a member doc names an error kind, a
+/// last paragraph tells C++ callers how such an error reaches them, with the
+/// first kind named as its example.
 fn struct_doc_lines(
+    cpp_doc: &[&str],
     core_doc: &[String],
     member_docs: &[&[String]],
     names: &CppNames,
 ) -> Vec<String> {
-    let details: Vec<String> = core_doc
+    let core_details = core_doc.iter().skip_while(|line| !line.trim().is_empty());
+    let details: Vec<String> = cpp_doc
         .iter()
-        .skip_while(|line| !line.trim().is_empty())
-        .cloned()
+        .map(|line| line.to_string())
+        .chain(core_details.cloned())
         .collect();
     let mut lines = option_doc_lines(&details, HPP_STRUCT_DOC_PREFIX, names);
     let docs = std::iter::once(details.as_slice()).chain(member_docs.iter().copied());
@@ -912,9 +931,10 @@ fn doxygen_text(text: &str) -> String {
 /// models.
 ///
 /// Fails if a listed struct or field is missing from core, because dropping it
-/// would silently break source compatibility, if a field is listed twice, or
-/// if a field's kind in core differs from its listed kind, because that would
-/// change the public C++ member type.
+/// would silently break source compatibility, if a field is listed twice, if
+/// a field's kind in core differs from its listed kind, because that would
+/// change the public C++ member type, or if a spec's `cpp_doc` does not name
+/// one of its fields, because the doc would then list stale members.
 fn options_models(
     parsed: &[core_options::OptionsStruct],
     specs: &[OptionsSpec],
@@ -952,6 +972,19 @@ fn options_models(
             members.push(option_member(spec.name, field, kind, names)?);
             member_docs.push(field.doc.as_slice());
         }
+        if !spec.cpp_doc.is_empty() {
+            let cpp_doc = spec.cpp_doc.join(" ");
+            if let Some((name, _)) = spec
+                .fields
+                .iter()
+                .find(|(name, _)| !cpp_doc.contains(&format!("`{name}`")))
+            {
+                bail!(
+                    "the C++ doc of `{}` does not name its member `{name}`",
+                    spec.name
+                );
+            }
+        }
         let unexposed: Vec<String> = core
             .fields
             .iter()
@@ -964,7 +997,7 @@ fn options_models(
             brief: spec.brief,
             fills_defaults: !unexposed.is_empty() || core.has_unmirrored_fields,
             fallible: members.iter().any(|m| m.fallible),
-            hpp_doc_lines: struct_doc_lines(&core.doc, &member_docs, names),
+            hpp_doc_lines: struct_doc_lines(spec.cpp_doc, &core.doc, &member_docs, names),
             members,
             unexposed,
         });
@@ -1338,6 +1371,16 @@ struct DeleteOptions {
             .collect()
     }
 
+    /// C++-specific paragraphs, in core's doc syntax, that must open the doc
+    /// of each listed struct.
+    const CPP_NOTES: &[(&str, &str)] = &[(
+        "DeleteOptions",
+        "C++ exposes only `version` and `recursive`. Neither is a condition, so the
+conditions below cannot be set from C++ yet. Setting `version` fails with
+[`ErrorKind::Unsupported`] when the operator's
+[`Capability::delete_with_version`] is false, even if the path is missing.",
+    )];
+
     #[test]
     fn test_rendered_options_header_documents_members_with_core_docs() {
         let header = rendered_options("bindings/cpp/include/options.hpp");
@@ -1364,17 +1407,24 @@ struct DeleteOptions {
                 docs.push(core_doc.join(" "));
             }
 
-            // Core's struct doc after its summary, which the released
-            // `@brief` replaces, then how C++ callers see the first error
-            // kind that these docs name.
+            // The C++ note, then core's struct doc after its summary, which
+            // the released `@brief` replaces, then how C++ callers see the
+            // first error kind that these docs name.
+            let note: Vec<String> = CPP_NOTES
+                .iter()
+                .filter(|(name, _)| *name == spec.name)
+                .flat_map(|(_, note)| note.lines().map(String::from))
+                .collect();
             let details: Vec<String> = core
                 .doc
                 .iter()
                 .skip_while(|line| !line.trim().is_empty())
                 .cloned()
                 .collect();
-            let mut expected = expected_paragraphs(&details);
+            let mut expected = expected_paragraphs(&note);
+            expected.extend(expected_paragraphs(&details));
             docs.insert(0, details.join(" "));
+            docs.insert(0, note.join(" "));
             if let Some(first) = kind.captures(&docs.join(" ")) {
                 expected.push(format!(
                     "When the operation fails with an error kind that these docs name, such as \
@@ -1394,6 +1444,21 @@ struct DeleteOptions {
                 spec.name
             );
         }
+        // C++ cannot set a delete condition, so the example is the error that
+        // `version` raises.
+        assert_eq!(
+            paragraphs(
+                struct_comment(&header, "DeleteOptions")
+                    .iter()
+                    .map(String::as_str)
+            )
+            .last()
+            .map(String::as_str),
+            Some(
+                "When the operation fails with an error kind that these docs name, such as \
+                 `Unsupported`, it throws a `std::exception` whose `what()` starts with that kind."
+            )
+        );
         for rust in ["[`", "](", "crate::", "ErrorKind::", "`Capability::"] {
             assert!(!header.contains(rust), "header contains `{rust}`");
         }
@@ -1511,7 +1576,7 @@ struct DeleteOptions {
         .map(String::from);
         let member: &[String] = &["Fails with `ErrorKind::Unsupported`.".to_string()];
         assert_eq!(
-            struct_doc_lines(&doc, &[member], &names),
+            struct_doc_lines(&[], &doc, &[member], &names),
             [
                 "# Groups",
                 "- Pagination: `limit`, `start_after`.",
@@ -1529,14 +1594,49 @@ struct DeleteOptions {
         // and without any kind there is no note.
         let summary_only = ["Summary only.".to_string()];
         assert_eq!(
-            struct_doc_lines(&summary_only, &[&[], member], &names),
+            struct_doc_lines(&[], &summary_only, &[&[], member], &names),
             [
                 "When the operation fails with an error kind that these docs name, such as",
                 "`Unsupported`, it throws a `std::exception` whose `what()` starts with that",
                 "kind.",
             ]
         );
-        assert!(struct_doc_lines(&summary_only, &[&[]], &names).is_empty());
+        assert!(struct_doc_lines(&[], &summary_only, &[&[]], &names).is_empty());
+
+        // A C++ note opens the doc, rendered like core's text, and the first
+        // kind it names becomes the example.
+        let note = [
+            "C++ exposes only `limit`. Setting it fails with",
+            "[`ErrorKind::Unsupported`] without [`Capability::list_with_limit`].",
+        ];
+        assert_eq!(
+            struct_doc_lines(&note, &doc, &[member], &names),
+            [
+                "C++ exposes only `limit`. Setting it fails with `Unsupported` without",
+                "`opendal::Capability::list_with_limit`.",
+                "",
+                "# Groups",
+                "- Pagination: `limit`, `start_after`.",
+                "- Versioning: `versions`, `deleted`.",
+                "",
+                "A missing file returns `NotFound`. See the specification for more.",
+                "",
+                "When the operation fails with an error kind that these docs name, such as",
+                "`Unsupported`, it throws a `std::exception` whose `what()` starts with that",
+                "kind.",
+            ]
+        );
+        assert_eq!(
+            struct_doc_lines(&note, &summary_only, &[&[]], &names),
+            [
+                "C++ exposes only `limit`. Setting it fails with `Unsupported` without",
+                "`opendal::Capability::list_with_limit`.",
+                "",
+                "When the operation fails with an error kind that these docs name, such as",
+                "`Unsupported`, it throws a `std::exception` whose `what()` starts with that",
+                "kind.",
+            ]
+        );
     }
 
     #[test]
@@ -1608,6 +1708,7 @@ struct DeleteOptions {
                 name,
                 brief: "",
                 fields,
+                cpp_doc: &[],
             };
             options_models(&parsed, &[spec], &core_names())
                 .unwrap_err()
@@ -1694,6 +1795,19 @@ struct DeleteOptions {
         assert_eq!(
             error("ReadOptions", &[("range", BytesRange)]),
             "the C++ bridge cannot carry `ReadOptions::range` of kind BytesRange yet"
+        );
+        // A C++ note that no longer names every exposed member is stale.
+        let stale = OptionsSpec {
+            name: "DeleteOptions",
+            brief: "",
+            fields: &[("version", OptionString), ("recursive", Bool)],
+            cpp_doc: &["C++ exposes only `version`; `recursively` is not a member."],
+        };
+        assert_eq!(
+            options_models(&parsed, &[stale], &core_names())
+                .unwrap_err()
+                .to_string(),
+            "the C++ doc of `DeleteOptions` does not name its member `recursive`"
         );
     }
 

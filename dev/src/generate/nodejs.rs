@@ -214,6 +214,16 @@ const STAT_OPTIONS: JsOptions = JsOptions {
     ],
 };
 
+const DELETE_OPTIONS: JsOptions = JsOptions {
+    name: "DeleteOptions",
+    module: "delete",
+    fields: &[
+        ("version", OptionKind::OptionString),
+        ("recursive", OptionKind::Bool),
+        ("if_match", OptionKind::OptionString),
+    ],
+};
+
 /// Render model for one field of a napi options object.
 #[derive(Serialize)]
 struct OptionsField {
@@ -244,7 +254,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 
     let dir = workspace_dir.join("bindings/nodejs/src/options");
     fs::create_dir_all(&dir)?;
-    for options in [&LIST_OPTIONS, &STAT_OPTIONS] {
+    for options in [&LIST_OPTIONS, &STAT_OPTIONS, &DELETE_OPTIONS] {
         let rendered = render_options(&parsed, options, &capabilities)?;
         fs::write(
             dir.join(format!("{}.rs", options.module)),
@@ -549,7 +559,7 @@ mod tests {
 
     #[test]
     fn test_options_new_core_field_is_not_exposed() {
-        for options in [&LIST_OPTIONS, &STAT_OPTIONS] {
+        for options in [&LIST_OPTIONS, &STAT_OPTIONS, &DELETE_OPTIONS] {
             let core = core_options(options.name);
             let mut mutated = core.clone();
             mutated.fields.insert(
@@ -590,9 +600,18 @@ mod tests {
         let err = render(missing, &STAT_OPTIONS).unwrap_err().to_string();
         assert!(err.contains("StatOptions has no field `if_match`"), "{err}");
 
+        let mut missing = core_options("DeleteOptions");
+        missing.fields.retain(|field| field.name != "recursive");
+        let err = render(missing, &DELETE_OPTIONS).unwrap_err().to_string();
+        assert!(
+            err.contains("DeleteOptions has no field `recursive`"),
+            "{err}"
+        );
+
         // A kind change must fail, whether or not JS supports the new kind:
         // `limit` must not change its JS type, `startAfter` must not turn
-        // into a boolean, and `ifModifiedSince` must keep being parsed.
+        // into a boolean, `ifModifiedSince` must keep being parsed, and the
+        // delete `recursive` must stay a boolean.
         for (options, name, kind, expected) in [
             (
                 &LIST_OPTIONS,
@@ -617,6 +636,12 @@ mod tests {
                 "version",
                 OptionKind::OptionTimestamp,
                 "StatOptions::version is OptionTimestamp",
+            ),
+            (
+                &DELETE_OPTIONS,
+                "recursive",
+                OptionKind::OptionString,
+                "DeleteOptions::recursive is OptionString",
             ),
         ] {
             let mut changed = core_options(options.name);
@@ -646,31 +671,70 @@ mod tests {
     }
 
     #[test]
-    fn test_stat_options_keep_existing_js_fields() {
-        let rendered = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
-        let fields: Vec<&str> = napi_struct(&rendered)
-            .lines()
-            .filter_map(|line| line.strip_prefix("    pub "))
-            .collect();
-        // The members and order of `StatOptions` in `generated.d.ts` on main.
-        assert_eq!(
-            fields,
-            [
-                "version: Option<String>,",
-                "if_match: Option<String>,",
-                "if_none_match: Option<String>,",
-                "if_modified_since: Option<String>,",
-                "if_unmodified_since: Option<String>,",
-                "override_content_type: Option<String>,",
-                "override_cache_control: Option<String>,",
-                "override_content_disposition: Option<String>,",
-            ]
+    fn test_options_keep_existing_js_fields() {
+        // The members and order of each struct in `generated.d.ts` on main,
+        // and the core fields that JS does not expose.
+        for (options, expected, unexposed) in [
+            (
+                &STAT_OPTIONS,
+                &[
+                    "version: Option<String>,",
+                    "if_match: Option<String>,",
+                    "if_none_match: Option<String>,",
+                    "if_modified_since: Option<String>,",
+                    "if_unmodified_since: Option<String>,",
+                    "override_content_type: Option<String>,",
+                    "override_cache_control: Option<String>,",
+                    "override_content_disposition: Option<String>,",
+                ][..],
+                &["if_version_match", "if_version_not_match", "checksum"][..],
+            ),
+            (
+                &DELETE_OPTIONS,
+                &[
+                    "version: Option<String>,",
+                    "recursive: Option<bool>,",
+                    "if_match: Option<String>,",
+                ][..],
+                &[
+                    "if_none_match",
+                    "if_version_match",
+                    "if_version_not_match",
+                    "if_not_changed",
+                ][..],
+            ),
+        ] {
+            let name = options.name;
+            let rendered = render(core_options(name), options).unwrap();
+            let fields: Vec<&str> = napi_struct(&rendered)
+                .lines()
+                .filter_map(|line| line.strip_prefix("    pub "))
+                .collect();
+            assert_eq!(fields, expected, "{name}");
+            for unexposed in unexposed {
+                assert!(
+                    rendered.contains(&format!("            {unexposed}: Default::default(),\n")),
+                    "{name}::{unexposed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_delete_options_conversion() {
+        let rendered = render(core_options("DeleteOptions"), &DELETE_OPTIONS).unwrap();
+        assert!(
+            rendered.contains("impl From<DeleteOptions> for opendal::options::DeleteOptions {")
         );
-        for unexposed in ["if_version_match", "if_version_not_match", "checksum"] {
-            assert!(
-                rendered.contains(&format!("            {unexposed}: Default::default(),\n")),
-                "{unexposed}"
-            );
+        assert!(!rendered.contains("TryFrom"));
+        // The conversion on main: strings pass through, and an omitted
+        // `recursive` deletes a single object.
+        for line in [
+            "            version: value.version,\n",
+            "            recursive: value.recursive.unwrap_or_default(),\n",
+            "            if_match: value.if_match,\n",
+        ] {
+            assert!(rendered.contains(line), "{line}");
         }
     }
 
@@ -784,29 +848,44 @@ mod tests {
     }
 
     #[test]
-    fn test_stat_options_docs_use_js_names() {
-        let rendered = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
-        // Core links each condition to the capability that it requires.
-        for (name, capability) in [
-            ("version", "`Capability.statWithVersion`"),
-            ("if_match", "`Capability.statWithIfMatch`"),
-            ("if_none_match", "`Capability.statWithIfNoneMatch`"),
-            ("if_modified_since", "`Capability.statWithIfModifiedSince`"),
+    fn test_options_docs_use_js_capability_names() {
+        // Core links each version or condition option to the capability that
+        // it requires.
+        for (options, expected) in [
             (
-                "if_unmodified_since",
-                "`Capability.statWithIfUnmodifiedSince`",
+                &STAT_OPTIONS,
+                &[
+                    ("version", "`Capability.statWithVersion`"),
+                    ("if_match", "`Capability.statWithIfMatch`"),
+                    ("if_none_match", "`Capability.statWithIfNoneMatch`"),
+                    ("if_modified_since", "`Capability.statWithIfModifiedSince`"),
+                    (
+                        "if_unmodified_since",
+                        "`Capability.statWithIfUnmodifiedSince`",
+                    ),
+                ][..],
+            ),
+            (
+                &DELETE_OPTIONS,
+                &[
+                    ("version", "`Capability.deleteWithVersion`"),
+                    ("if_match", "`Capability.deleteWithIfMatch`"),
+                ][..],
             ),
         ] {
-            let doc = field_doc(&rendered, name).join(" ");
-            assert!(doc.contains(capability), "{name}: {doc}");
-        }
-        // No Rust capability paths or rustdoc link syntax reach JS.
-        for line in rendered
-            .lines()
-            .filter(|l| l.trim_start().starts_with("///"))
-        {
-            assert!(!line.contains("Capability::"), "{line}");
-            assert!(!line.contains('['), "{line}");
+            let rendered = render(core_options(options.name), options).unwrap();
+            for (name, capability) in expected {
+                let doc = field_doc(&rendered, name).join(" ");
+                assert!(doc.contains(capability), "{name}: {doc}");
+            }
+            // No Rust capability paths or rustdoc link syntax reach JS.
+            for line in rendered
+                .lines()
+                .filter(|l| l.trim_start().starts_with("///"))
+            {
+                assert!(!line.contains("Capability::"), "{line}");
+                assert!(!line.contains('['), "{line}");
+            }
         }
     }
 }

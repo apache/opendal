@@ -34,12 +34,29 @@ pub mod ffi {
         value: usize,
     }
 
+    struct OptionalTimestamp {
+        has_value: bool,
+        seconds: i64,
+        nanoseconds: u32,
+    }
+
     struct FfiListOptions {
         limit: OptionalUsize,
         start_after: OptionalString,
         recursive: bool,
         versions: bool,
         deleted: bool,
+    }
+
+    struct FfiStatOptions {
+        version: OptionalString,
+        if_match: OptionalString,
+        if_none_match: OptionalString,
+        if_modified_since: OptionalTimestamp,
+        if_unmodified_since: OptionalTimestamp,
+        override_content_type: OptionalString,
+        override_cache_control: OptionalString,
+        override_content_disposition: OptionalString,
     }
 }
 
@@ -49,6 +66,19 @@ fn optional_string(v: ffi::OptionalString) -> Option<String> {
 
 fn optional_usize(v: ffi::OptionalUsize) -> Option<usize> {
     v.has_value.then_some(v.value)
+}
+
+fn optional_timestamp(
+    v: ffi::OptionalTimestamp,
+) -> opendal::Result<Option<opendal::raw::Timestamp>> {
+    if v.has_value {
+        Ok(Some(opendal::raw::Timestamp::new(
+            v.seconds,
+            v.nanoseconds as i32,
+        )?))
+    } else {
+        Ok(None)
+    }
 }
 
 impl From<ffi::FfiListOptions> for opendal::options::ListOptions {
@@ -63,5 +93,27 @@ impl From<ffi::FfiListOptions> for opendal::options::ListOptions {
             // - `glob`
             ..Default::default()
         }
+    }
+}
+
+impl TryFrom<ffi::FfiStatOptions> for opendal::options::StatOptions {
+    type Error = opendal::Error;
+
+    fn try_from(opts: ffi::FfiStatOptions) -> Result<Self, Self::Error> {
+        Ok(Self {
+            version: optional_string(opts.version),
+            if_match: optional_string(opts.if_match),
+            if_none_match: optional_string(opts.if_none_match),
+            if_modified_since: optional_timestamp(opts.if_modified_since)?,
+            if_unmodified_since: optional_timestamp(opts.if_unmodified_since)?,
+            override_content_type: optional_string(opts.override_content_type),
+            override_cache_control: optional_string(opts.override_cache_control),
+            override_content_disposition: optional_string(opts.override_content_disposition),
+            // Not exposed in C++ yet:
+            // - `if_version_match`
+            // - `if_version_not_match`
+            // - `checksum`
+            ..Default::default()
+        })
     }
 }

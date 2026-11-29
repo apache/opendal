@@ -22,7 +22,9 @@
 
 #include "utils/options_converter.hpp"
 
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -46,6 +48,29 @@ ffi::options::OptionalUsize ToFfiOptionalUsize(
     return ffi::options::OptionalUsize{true, *value};
   }
   return ffi::options::OptionalUsize{false, 0};
+}
+
+ffi::options::OptionalTimestamp ToFfiOptionalTimestamp(
+    const std::optional<std::chrono::system_clock::time_point> &value) {
+  if (!value.has_value()) {
+    return ffi::options::OptionalTimestamp{false, 0, 0};
+  }
+
+  auto duration = value->time_since_epoch();
+  auto seconds_duration =
+      std::chrono::duration_cast<std::chrono::seconds>(duration);
+  auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         duration - seconds_duration)
+                         .count();
+  auto seconds = seconds_duration.count();
+  if (nanoseconds < 0) {
+    --seconds;
+    nanoseconds += 1000000000;
+  }
+
+  return ffi::options::OptionalTimestamp{
+      true, static_cast<std::int64_t>(seconds),
+      static_cast<std::uint32_t>(nanoseconds)};
 }
 
 }  // namespace

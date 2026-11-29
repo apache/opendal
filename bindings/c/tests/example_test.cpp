@@ -56,10 +56,7 @@ void simple_test()
     // Test basic write/read if supported
     opendal_operator_info* info = opendal_operator_info_new(config->operator_instance);
     if (info) {
-        opendal_capability cap;
-        opendal_operator_info_get_capability(info, &cap);
-
-        if (cap.write && cap.read) {
+        if (opendal_operator_info_capability_write(info) && opendal_operator_info_capability_read(info)) {
             printf("Testing write/read operations...\n");
 
             const char* test_path = "simple_test.txt";

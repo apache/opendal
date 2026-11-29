@@ -19,114 +19,13 @@
 
 package opendal
 
-// opendalCapability mirrors the C `opendal_capability` struct field by field.
-// The field order and types must match bindings/c/src/capability.rs exactly.
-type opendalCapability struct {
-	stat                               uint8
-	statWithIfMatch                    uint8
-	statWithIfNoneMatch                uint8
-	statWithIfModifiedSince            uint8
-	statWithIfUnmodifiedSince          uint8
-	statWithOverrideCacheControl       uint8
-	statWithOverrideContentDisposition uint8
-	statWithOverrideContentType        uint8
-	statWithVersion                    uint8
-	read                               uint8
-	readWithIfMatch                    uint8
-	readWithIfNoneMatch                uint8
-	readWithOverrideCacheControl       uint8
-	readWithOverrideContentDisposition uint8
-	readWithOverrideContentType        uint8
-	readWithIfModifiedSince            uint8
-	readWithIfUnmodifiedSince          uint8
-	readWithVersion                    uint8
-	write                              uint8
-	writeCanMulti                      uint8
-	writeCanEmpty                      uint8
-	writeCanAppend                     uint8
-	writeWithContentType               uint8
-	writeWithContentDisposition        uint8
-	writeWithContentEncoding           uint8
-	writeWithCacheControl              uint8
-	writeWithIfMatch                   uint8
-	writeWithIfNoneMatch               uint8
-	writeWithIfNotExists               uint8
-	writeWithUserMetadata              uint8
-	writeMultiMaxSize                  uint
-	writeMultiMinSize                  uint
-	writeTotalMaxSize                  uint
-	createDir                          uint8
-	delete                             uint8
-	deleteWithVersion                  uint8
-	deleteWithRecursive                uint8
-	copy                               uint8
-	copyWithIfNotExists                uint8
-	copyWithIfMatch                    uint8
-	copyWithSourceVersion              uint8
-	copyCanMulti                       uint8
-	copyMultiMaxSize                   uint
-	copyMultiMinSize                   uint
-	rename                             uint8
-	list                               uint8
-	listWithLimit                      uint8
-	listWithStartAfter                 uint8
-	listWithRecursive                  uint8
-	listWithVersions                   uint8
-	listWithDeleted                    uint8
-	presign                            uint8
-	presignRead                        uint8
-	presignStat                        uint8
-	presignWrite                       uint8
-	presignDelete                      uint8
-	shared                             uint8
-	statWithIfVersionMatch             uint8
-	statWithIfVersionNotMatch          uint8
-	readWithIfVersionMatch             uint8
-	readWithIfVersionNotMatch          uint8
-	readWithSuffix                     uint8
-	readWithChecksum                   uint8
-	writeCanCopyFrom                   uint8
-	writeWithContentLanguage           uint8
-	writeWithIfVersionMatch            uint8
-	writeWithIfVersionNotMatch         uint8
-	writeWithExpires                   uint8
-	writeWithChecksum                  uint8
-	deleteWithIfMatch                  uint8
-	deleteWithIfNoneMatch              uint8
-	deleteWithIfVersionMatch           uint8
-	deleteWithIfVersionNotMatch        uint8
-	deleteMaxSize                      uint
-	copyWithIfNoneMatch                uint8
-	copyWithIfVersionMatch             uint8
-	copyWithIfVersionNotMatch          uint8
-	copyWithUserMetadata               uint8
-	copyWithContentType                uint8
-	copyWithContentLanguage            uint8
-	compose                            uint8
-	composeWithContentType             uint8
-	composeWithContentDisposition      uint8
-	composeWithContentEncoding         uint8
-	composeWithCacheControl            uint8
-	composeWithUserMetadata            uint8
-	composeWithIfMatch                 uint8
-	composeWithIfNoneMatch             uint8
-	composeWithIfVersionMatch          uint8
-	composeWithIfVersionNotMatch       uint8
-	composeWithIfNotExists             uint8
-	composeWithSourceVersion           uint8
-	composeWithSourceIfMatch           uint8
-	restore                            uint8
-	restoreWithVersion                 uint8
-	restoreWithIfNotExists             uint8
-	renameWithIfNotExists              uint8
-	listWithGlob                       uint8
-}
+import "context"
 
 // Capability represents the set of operations and features supported by an Operator.
 //
-// Each field indicates the support level for a specific capability:
-//   - bool fields: false indicates no support, true indicates support.
-//   - uint fields: Represent size limits or thresholds for certain operations,
+// Each method reports the support level for a specific capability:
+//   - bool methods: false indicates no support, true indicates support.
+//   - uint methods: Represent size limits or thresholds for certain operations,
 //     zero when the operator does not define a limit.
 //
 // The capability information helps in understanding the functionalities
@@ -136,495 +35,893 @@ type opendalCapability struct {
 // when the Go binding does not expose the matching method (for example,
 // Restore).
 type Capability struct {
-	inner *opendalCapability
+	stat                               bool
+	statWithIfMatch                    bool
+	statWithIfNoneMatch                bool
+	statWithIfVersionMatch             bool
+	statWithIfVersionNotMatch          bool
+	statWithIfModifiedSince            bool
+	statWithIfUnmodifiedSince          bool
+	statWithOverrideCacheControl       bool
+	statWithOverrideContentDisposition bool
+	statWithOverrideContentType        bool
+	statWithVersion                    bool
+	read                               bool
+	readWithIfMatch                    bool
+	readWithIfNoneMatch                bool
+	readWithIfVersionMatch             bool
+	readWithIfVersionNotMatch          bool
+	readWithIfModifiedSince            bool
+	readWithIfUnmodifiedSince          bool
+	readWithOverrideCacheControl       bool
+	readWithOverrideContentDisposition bool
+	readWithOverrideContentType        bool
+	readWithVersion                    bool
+	readWithSuffix                     bool
+	readWithChecksum                   bool
+	write                              bool
+	writeCanMulti                      bool
+	writeCanEmpty                      bool
+	writeCanAppend                     bool
+	writeCanCopyFrom                   bool
+	writeWithContentType               bool
+	writeWithContentDisposition        bool
+	writeWithContentEncoding           bool
+	writeWithContentLanguage           bool
+	writeWithCacheControl              bool
+	writeWithIfMatch                   bool
+	writeWithIfNoneMatch               bool
+	writeWithIfVersionMatch            bool
+	writeWithIfVersionNotMatch         bool
+	writeWithIfNotExists               bool
+	writeWithUserMetadata              bool
+	writeWithExpires                   bool
+	writeWithChecksum                  bool
+	writeMultiMaxSize                  uint
+	writeMultiMinSize                  uint
+	writeTotalMaxSize                  uint
+	createDir                          bool
+	delete                             bool
+	deleteWithVersion                  bool
+	deleteWithRecursive                bool
+	deleteWithIfMatch                  bool
+	deleteWithIfNoneMatch              bool
+	deleteWithIfVersionMatch           bool
+	deleteWithIfVersionNotMatch        bool
+	deleteMaxSize                      uint
+	copy                               bool
+	copyWithIfNotExists                bool
+	copyWithIfMatch                    bool
+	copyWithIfNoneMatch                bool
+	copyWithIfVersionMatch             bool
+	copyWithIfVersionNotMatch          bool
+	copyWithSourceVersion              bool
+	copyWithUserMetadata               bool
+	copyWithContentType                bool
+	copyWithContentLanguage            bool
+	copyCanMulti                       bool
+	copyMultiMaxSize                   uint
+	copyMultiMinSize                   uint
+	compose                            bool
+	composeWithContentType             bool
+	composeWithContentDisposition      bool
+	composeWithContentEncoding         bool
+	composeWithCacheControl            bool
+	composeWithUserMetadata            bool
+	composeWithIfMatch                 bool
+	composeWithIfNoneMatch             bool
+	composeWithIfVersionMatch          bool
+	composeWithIfVersionNotMatch       bool
+	composeWithIfNotExists             bool
+	composeWithSourceVersion           bool
+	composeWithSourceIfMatch           bool
+	restore                            bool
+	restoreWithVersion                 bool
+	restoreWithIfNotExists             bool
+	rename                             bool
+	renameWithIfNotExists              bool
+	list                               bool
+	listWithLimit                      bool
+	listWithStartAfter                 bool
+	listWithRecursive                  bool
+	listWithVersions                   bool
+	listWithDeleted                    bool
+	listWithGlob                       bool
+	presign                            bool
+	presignRead                        bool
+	presignStat                        bool
+	presignWrite                       bool
+	presignDelete                      bool
+	shared                             bool
+}
+
+// newCapability reads every capability of info through the C binding's
+// opendal_operator_info_capability_* functions.
+func newCapability(ctx context.Context, info *opendalOperatorInfo) *Capability {
+	return &Capability{
+		stat:                               ffiCapabilityStat.symbol(ctx)(info),
+		statWithIfMatch:                    ffiCapabilityStatWithIfMatch.symbol(ctx)(info),
+		statWithIfNoneMatch:                ffiCapabilityStatWithIfNoneMatch.symbol(ctx)(info),
+		statWithIfVersionMatch:             ffiCapabilityStatWithIfVersionMatch.symbol(ctx)(info),
+		statWithIfVersionNotMatch:          ffiCapabilityStatWithIfVersionNotMatch.symbol(ctx)(info),
+		statWithIfModifiedSince:            ffiCapabilityStatWithIfModifiedSince.symbol(ctx)(info),
+		statWithIfUnmodifiedSince:          ffiCapabilityStatWithIfUnmodifiedSince.symbol(ctx)(info),
+		statWithOverrideCacheControl:       ffiCapabilityStatWithOverrideCacheControl.symbol(ctx)(info),
+		statWithOverrideContentDisposition: ffiCapabilityStatWithOverrideContentDisposition.symbol(ctx)(info),
+		statWithOverrideContentType:        ffiCapabilityStatWithOverrideContentType.symbol(ctx)(info),
+		statWithVersion:                    ffiCapabilityStatWithVersion.symbol(ctx)(info),
+		read:                               ffiCapabilityRead.symbol(ctx)(info),
+		readWithIfMatch:                    ffiCapabilityReadWithIfMatch.symbol(ctx)(info),
+		readWithIfNoneMatch:                ffiCapabilityReadWithIfNoneMatch.symbol(ctx)(info),
+		readWithIfVersionMatch:             ffiCapabilityReadWithIfVersionMatch.symbol(ctx)(info),
+		readWithIfVersionNotMatch:          ffiCapabilityReadWithIfVersionNotMatch.symbol(ctx)(info),
+		readWithIfModifiedSince:            ffiCapabilityReadWithIfModifiedSince.symbol(ctx)(info),
+		readWithIfUnmodifiedSince:          ffiCapabilityReadWithIfUnmodifiedSince.symbol(ctx)(info),
+		readWithOverrideCacheControl:       ffiCapabilityReadWithOverrideCacheControl.symbol(ctx)(info),
+		readWithOverrideContentDisposition: ffiCapabilityReadWithOverrideContentDisposition.symbol(ctx)(info),
+		readWithOverrideContentType:        ffiCapabilityReadWithOverrideContentType.symbol(ctx)(info),
+		readWithVersion:                    ffiCapabilityReadWithVersion.symbol(ctx)(info),
+		readWithSuffix:                     ffiCapabilityReadWithSuffix.symbol(ctx)(info),
+		readWithChecksum:                   ffiCapabilityReadWithChecksum.symbol(ctx)(info),
+		write:                              ffiCapabilityWrite.symbol(ctx)(info),
+		writeCanMulti:                      ffiCapabilityWriteCanMulti.symbol(ctx)(info),
+		writeCanEmpty:                      ffiCapabilityWriteCanEmpty.symbol(ctx)(info),
+		writeCanAppend:                     ffiCapabilityWriteCanAppend.symbol(ctx)(info),
+		writeCanCopyFrom:                   ffiCapabilityWriteCanCopyFrom.symbol(ctx)(info),
+		writeWithContentType:               ffiCapabilityWriteWithContentType.symbol(ctx)(info),
+		writeWithContentDisposition:        ffiCapabilityWriteWithContentDisposition.symbol(ctx)(info),
+		writeWithContentEncoding:           ffiCapabilityWriteWithContentEncoding.symbol(ctx)(info),
+		writeWithContentLanguage:           ffiCapabilityWriteWithContentLanguage.symbol(ctx)(info),
+		writeWithCacheControl:              ffiCapabilityWriteWithCacheControl.symbol(ctx)(info),
+		writeWithIfMatch:                   ffiCapabilityWriteWithIfMatch.symbol(ctx)(info),
+		writeWithIfNoneMatch:               ffiCapabilityWriteWithIfNoneMatch.symbol(ctx)(info),
+		writeWithIfVersionMatch:            ffiCapabilityWriteWithIfVersionMatch.symbol(ctx)(info),
+		writeWithIfVersionNotMatch:         ffiCapabilityWriteWithIfVersionNotMatch.symbol(ctx)(info),
+		writeWithIfNotExists:               ffiCapabilityWriteWithIfNotExists.symbol(ctx)(info),
+		writeWithUserMetadata:              ffiCapabilityWriteWithUserMetadata.symbol(ctx)(info),
+		writeWithExpires:                   ffiCapabilityWriteWithExpires.symbol(ctx)(info),
+		writeWithChecksum:                  ffiCapabilityWriteWithChecksum.symbol(ctx)(info),
+		writeMultiMaxSize:                  ffiCapabilityWriteMultiMaxSize.symbol(ctx)(info),
+		writeMultiMinSize:                  ffiCapabilityWriteMultiMinSize.symbol(ctx)(info),
+		writeTotalMaxSize:                  ffiCapabilityWriteTotalMaxSize.symbol(ctx)(info),
+		createDir:                          ffiCapabilityCreateDir.symbol(ctx)(info),
+		delete:                             ffiCapabilityDelete.symbol(ctx)(info),
+		deleteWithVersion:                  ffiCapabilityDeleteWithVersion.symbol(ctx)(info),
+		deleteWithRecursive:                ffiCapabilityDeleteWithRecursive.symbol(ctx)(info),
+		deleteWithIfMatch:                  ffiCapabilityDeleteWithIfMatch.symbol(ctx)(info),
+		deleteWithIfNoneMatch:              ffiCapabilityDeleteWithIfNoneMatch.symbol(ctx)(info),
+		deleteWithIfVersionMatch:           ffiCapabilityDeleteWithIfVersionMatch.symbol(ctx)(info),
+		deleteWithIfVersionNotMatch:        ffiCapabilityDeleteWithIfVersionNotMatch.symbol(ctx)(info),
+		deleteMaxSize:                      ffiCapabilityDeleteMaxSize.symbol(ctx)(info),
+		copy:                               ffiCapabilityCopy.symbol(ctx)(info),
+		copyWithIfNotExists:                ffiCapabilityCopyWithIfNotExists.symbol(ctx)(info),
+		copyWithIfMatch:                    ffiCapabilityCopyWithIfMatch.symbol(ctx)(info),
+		copyWithIfNoneMatch:                ffiCapabilityCopyWithIfNoneMatch.symbol(ctx)(info),
+		copyWithIfVersionMatch:             ffiCapabilityCopyWithIfVersionMatch.symbol(ctx)(info),
+		copyWithIfVersionNotMatch:          ffiCapabilityCopyWithIfVersionNotMatch.symbol(ctx)(info),
+		copyWithSourceVersion:              ffiCapabilityCopyWithSourceVersion.symbol(ctx)(info),
+		copyWithUserMetadata:               ffiCapabilityCopyWithUserMetadata.symbol(ctx)(info),
+		copyWithContentType:                ffiCapabilityCopyWithContentType.symbol(ctx)(info),
+		copyWithContentLanguage:            ffiCapabilityCopyWithContentLanguage.symbol(ctx)(info),
+		copyCanMulti:                       ffiCapabilityCopyCanMulti.symbol(ctx)(info),
+		copyMultiMaxSize:                   ffiCapabilityCopyMultiMaxSize.symbol(ctx)(info),
+		copyMultiMinSize:                   ffiCapabilityCopyMultiMinSize.symbol(ctx)(info),
+		compose:                            ffiCapabilityCompose.symbol(ctx)(info),
+		composeWithContentType:             ffiCapabilityComposeWithContentType.symbol(ctx)(info),
+		composeWithContentDisposition:      ffiCapabilityComposeWithContentDisposition.symbol(ctx)(info),
+		composeWithContentEncoding:         ffiCapabilityComposeWithContentEncoding.symbol(ctx)(info),
+		composeWithCacheControl:            ffiCapabilityComposeWithCacheControl.symbol(ctx)(info),
+		composeWithUserMetadata:            ffiCapabilityComposeWithUserMetadata.symbol(ctx)(info),
+		composeWithIfMatch:                 ffiCapabilityComposeWithIfMatch.symbol(ctx)(info),
+		composeWithIfNoneMatch:             ffiCapabilityComposeWithIfNoneMatch.symbol(ctx)(info),
+		composeWithIfVersionMatch:          ffiCapabilityComposeWithIfVersionMatch.symbol(ctx)(info),
+		composeWithIfVersionNotMatch:       ffiCapabilityComposeWithIfVersionNotMatch.symbol(ctx)(info),
+		composeWithIfNotExists:             ffiCapabilityComposeWithIfNotExists.symbol(ctx)(info),
+		composeWithSourceVersion:           ffiCapabilityComposeWithSourceVersion.symbol(ctx)(info),
+		composeWithSourceIfMatch:           ffiCapabilityComposeWithSourceIfMatch.symbol(ctx)(info),
+		restore:                            ffiCapabilityRestore.symbol(ctx)(info),
+		restoreWithVersion:                 ffiCapabilityRestoreWithVersion.symbol(ctx)(info),
+		restoreWithIfNotExists:             ffiCapabilityRestoreWithIfNotExists.symbol(ctx)(info),
+		rename:                             ffiCapabilityRename.symbol(ctx)(info),
+		renameWithIfNotExists:              ffiCapabilityRenameWithIfNotExists.symbol(ctx)(info),
+		list:                               ffiCapabilityList.symbol(ctx)(info),
+		listWithLimit:                      ffiCapabilityListWithLimit.symbol(ctx)(info),
+		listWithStartAfter:                 ffiCapabilityListWithStartAfter.symbol(ctx)(info),
+		listWithRecursive:                  ffiCapabilityListWithRecursive.symbol(ctx)(info),
+		listWithVersions:                   ffiCapabilityListWithVersions.symbol(ctx)(info),
+		listWithDeleted:                    ffiCapabilityListWithDeleted.symbol(ctx)(info),
+		listWithGlob:                       ffiCapabilityListWithGlob.symbol(ctx)(info),
+		presign:                            ffiCapabilityPresign.symbol(ctx)(info),
+		presignRead:                        ffiCapabilityPresignRead.symbol(ctx)(info),
+		presignStat:                        ffiCapabilityPresignStat.symbol(ctx)(info),
+		presignWrite:                       ffiCapabilityPresignWrite.symbol(ctx)(info),
+		presignDelete:                      ffiCapabilityPresignDelete.symbol(ctx)(info),
+		shared:                             ffiCapabilityShared.symbol(ctx)(info),
+	}
 }
 
 // Stat reports: Indicates if the operator supports metadata retrieval operations.
 func (c *Capability) Stat() bool {
-	return c.inner.stat == 1
+	return c.stat
 }
 
 // StatWithIfMatch reports: Indicates if conditional stat operations using If-Match are supported.
 func (c *Capability) StatWithIfMatch() bool {
-	return c.inner.statWithIfMatch == 1
+	return c.statWithIfMatch
 }
 
 // StatWithIfNoneMatch reports: Indicates if conditional stat operations using If-None-Match are supported.
 func (c *Capability) StatWithIfNoneMatch() bool {
-	return c.inner.statWithIfNoneMatch == 1
-}
-
-// StatWithIfModifiedSince reports: Indicates if conditional stat operations using If-Modified-Since are supported.
-func (c *Capability) StatWithIfModifiedSince() bool {
-	return c.inner.statWithIfModifiedSince == 1
-}
-
-// StatWithIfUnmodifiedSince reports: Indicates if conditional stat operations using If-Unmodified-Since are supported.
-func (c *Capability) StatWithIfUnmodifiedSince() bool {
-	return c.inner.statWithIfUnmodifiedSince == 1
-}
-
-// StatWithOverrideCacheControl reports: Indicates if Cache-Control header override is supported during stat operations.
-func (c *Capability) StatWithOverrideCacheControl() bool {
-	return c.inner.statWithOverrideCacheControl == 1
-}
-
-// StatWithOverrideContentDisposition reports: Indicates if Content-Disposition header override is supported during stat operations.
-func (c *Capability) StatWithOverrideContentDisposition() bool {
-	return c.inner.statWithOverrideContentDisposition == 1
-}
-
-// StatWithOverrideContentType reports: Indicates if Content-Type header override is supported during stat operations.
-func (c *Capability) StatWithOverrideContentType() bool {
-	return c.inner.statWithOverrideContentType == 1
-}
-
-// StatWithVersion reports: Indicates if versions stat operations are supported.
-func (c *Capability) StatWithVersion() bool {
-	return c.inner.statWithVersion == 1
-}
-
-// Read reports: Indicates if the operator supports read operations.
-func (c *Capability) Read() bool {
-	return c.inner.read == 1
-}
-
-// ReadWithIfMatch reports: Indicates if conditional read operations using If-Match are supported.
-func (c *Capability) ReadWithIfMatch() bool {
-	return c.inner.readWithIfMatch == 1
-}
-
-// ReadWithIfNoneMatch reports: Indicates if conditional read operations using If-None-Match are supported.
-func (c *Capability) ReadWithIfNoneMatch() bool {
-	return c.inner.readWithIfNoneMatch == 1
-}
-
-// ReadWithOverrideCacheControl reports: Indicates if Cache-Control header override is supported during read operations.
-func (c *Capability) ReadWithOverrideCacheControl() bool {
-	return c.inner.readWithOverrideCacheControl == 1
-}
-
-// ReadWithOverrideContentDisposition reports: Indicates if Content-Disposition header override is supported during read operations.
-func (c *Capability) ReadWithOverrideContentDisposition() bool {
-	return c.inner.readWithOverrideContentDisposition == 1
-}
-
-// ReadWithOverrideContentType reports: Indicates if Content-Type header override is supported during read operations.
-func (c *Capability) ReadWithOverrideContentType() bool {
-	return c.inner.readWithOverrideContentType == 1
-}
-
-// ReadWithIfModifiedSince reports: Indicates if conditional read operations using If-Modified-Since are supported.
-func (c *Capability) ReadWithIfModifiedSince() bool {
-	return c.inner.readWithIfModifiedSince == 1
-}
-
-// ReadWithIfUnmodifiedSince reports: Indicates if conditional read operations using If-Unmodified-Since are supported.
-func (c *Capability) ReadWithIfUnmodifiedSince() bool {
-	return c.inner.readWithIfUnmodifiedSince == 1
-}
-
-// ReadWithVersion reports: Indicates if versions read operations are supported.
-func (c *Capability) ReadWithVersion() bool {
-	return c.inner.readWithVersion == 1
-}
-
-// Write reports: Indicates if the operator supports write operations.
-func (c *Capability) Write() bool {
-	return c.inner.write == 1
-}
-
-// WriteCanMulti reports: Indicates if multiple write operations can be performed on the same object.
-func (c *Capability) WriteCanMulti() bool {
-	return c.inner.writeCanMulti == 1
-}
-
-// WriteCanEmpty reports: Indicates if writing empty content is supported.
-func (c *Capability) WriteCanEmpty() bool {
-	return c.inner.writeCanEmpty == 1
-}
-
-// WriteCanAppend reports: Indicates if append operations are supported.
-func (c *Capability) WriteCanAppend() bool {
-	return c.inner.writeCanAppend == 1
-}
-
-// WriteWithContentType reports: Indicates if Content-Type can be specified during write operations.
-func (c *Capability) WriteWithContentType() bool {
-	return c.inner.writeWithContentType == 1
-}
-
-// WriteWithContentDisposition reports: Indicates if Content-Disposition can be specified during write operations.
-func (c *Capability) WriteWithContentDisposition() bool {
-	return c.inner.writeWithContentDisposition == 1
-}
-
-// WriteWithContentEncoding reports: Indicates if Content-Encoding can be specified during write operations.
-func (c *Capability) WriteWithContentEncoding() bool {
-	return c.inner.writeWithContentEncoding == 1
-}
-
-// WriteWithCacheControl reports: Indicates if Cache-Control can be specified during write operations.
-func (c *Capability) WriteWithCacheControl() bool {
-	return c.inner.writeWithCacheControl == 1
-}
-
-// WriteWithIfMatch reports: Indicates if conditional write operations using If-Match are supported.
-func (c *Capability) WriteWithIfMatch() bool {
-	return c.inner.writeWithIfMatch == 1
-}
-
-// WriteWithIfNoneMatch reports: Indicates if conditional write operations using If-None-Match are supported.
-func (c *Capability) WriteWithIfNoneMatch() bool {
-	return c.inner.writeWithIfNoneMatch == 1
-}
-
-// WriteWithIfNotExists reports: Indicates if write operations can be conditional on object non-existence.
-func (c *Capability) WriteWithIfNotExists() bool {
-	return c.inner.writeWithIfNotExists == 1
-}
-
-// WriteWithUserMetadata reports: Indicates if custom user metadata can be attached during write operations.
-func (c *Capability) WriteWithUserMetadata() bool {
-	return c.inner.writeWithUserMetadata == 1
-}
-
-// WriteMultiMaxSize reports: Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
-func (c *Capability) WriteMultiMaxSize() uint {
-	return c.inner.writeMultiMaxSize
-}
-
-// WriteMultiMinSize reports: Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part.
-func (c *Capability) WriteMultiMinSize() uint {
-	return c.inner.writeMultiMinSize
-}
-
-// WriteTotalMaxSize reports: Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit.
-func (c *Capability) WriteTotalMaxSize() uint {
-	return c.inner.writeTotalMaxSize
-}
-
-// CreateDir reports: Indicates if directory creation is supported.
-func (c *Capability) CreateDir() bool {
-	return c.inner.createDir == 1
-}
-
-// Delete reports: Indicates if delete operations are supported.
-func (c *Capability) Delete() bool {
-	return c.inner.delete == 1
-}
-
-// DeleteWithVersion reports: Indicates if versions delete operations are supported.
-func (c *Capability) DeleteWithVersion() bool {
-	return c.inner.deleteWithVersion == 1
-}
-
-// DeleteWithRecursive reports: Indicates if recursive delete operations are supported.
-func (c *Capability) DeleteWithRecursive() bool {
-	return c.inner.deleteWithRecursive == 1
-}
-
-// Copy reports: Indicates if copy operations are supported.
-func (c *Capability) Copy() bool {
-	return c.inner.copy == 1
-}
-
-// CopyWithIfNotExists reports: Indicates if conditional copy operations with if-not-exists are supported.
-func (c *Capability) CopyWithIfNotExists() bool {
-	return c.inner.copyWithIfNotExists == 1
-}
-
-// CopyWithIfMatch reports: Indicates if conditional copy operations with if-match are supported.
-func (c *Capability) CopyWithIfMatch() bool {
-	return c.inner.copyWithIfMatch == 1
-}
-
-// CopyWithSourceVersion reports: Indicates if copy operations from a specific source version are supported.
-func (c *Capability) CopyWithSourceVersion() bool {
-	return c.inner.copyWithSourceVersion == 1
-}
-
-// CopyCanMulti reports: Indicates if copy operations can be split into multiple server-side tasks.
-func (c *Capability) CopyCanMulti() bool {
-	return c.inner.copyCanMulti == 1
-}
-
-// CopyMultiMaxSize reports: Maximum size supported for segmented copy tasks.
-func (c *Capability) CopyMultiMaxSize() uint {
-	return c.inner.copyMultiMaxSize
-}
-
-// CopyMultiMinSize reports: Minimum size required for segmented copy tasks.
-func (c *Capability) CopyMultiMinSize() uint {
-	return c.inner.copyMultiMinSize
-}
-
-// Rename reports: Indicates if rename operations are supported.
-func (c *Capability) Rename() bool {
-	return c.inner.rename == 1
-}
-
-// List reports: Indicates if list operations are supported.
-func (c *Capability) List() bool {
-	return c.inner.list == 1
-}
-
-// ListWithLimit reports: Indicates if list operations support result limiting.
-func (c *Capability) ListWithLimit() bool {
-	return c.inner.listWithLimit == 1
-}
-
-// ListWithStartAfter reports: Indicates if list operations support continuation from a specific point.
-func (c *Capability) ListWithStartAfter() bool {
-	return c.inner.listWithStartAfter == 1
-}
-
-// ListWithRecursive reports: Indicates if recursive listing is supported.
-func (c *Capability) ListWithRecursive() bool {
-	return c.inner.listWithRecursive == 1
-}
-
-// ListWithVersions reports: Indicates if listing with versions included is supported.
-func (c *Capability) ListWithVersions() bool {
-	return c.inner.listWithVersions == 1
-}
-
-// ListWithDeleted reports: Indicates if listing with deleted files included is supported.
-func (c *Capability) ListWithDeleted() bool {
-	return c.inner.listWithDeleted == 1
-}
-
-// Presign reports: Indicates if presigned URL generation is supported.
-func (c *Capability) Presign() bool {
-	return c.inner.presign == 1
-}
-
-// PresignRead reports: Indicates if presigned URLs for read operations are supported.
-func (c *Capability) PresignRead() bool {
-	return c.inner.presignRead == 1
-}
-
-// PresignStat reports: Indicates if presigned URLs for stat operations are supported.
-func (c *Capability) PresignStat() bool {
-	return c.inner.presignStat == 1
-}
-
-// PresignWrite reports: Indicates if presigned URLs for write operations are supported.
-func (c *Capability) PresignWrite() bool {
-	return c.inner.presignWrite == 1
-}
-
-// PresignDelete reports: Indicates if presigned URLs for delete operations are supported.
-func (c *Capability) PresignDelete() bool {
-	return c.inner.presignDelete == 1
-}
-
-// Shared reports: Indicate if the operator supports shared access.
-func (c *Capability) Shared() bool {
-	return c.inner.shared == 1
+	return c.statWithIfNoneMatch
 }
 
 // StatWithIfVersionMatch reports: Indicates if conditional stat operations using version match are supported.
 func (c *Capability) StatWithIfVersionMatch() bool {
-	return c.inner.statWithIfVersionMatch == 1
+	return c.statWithIfVersionMatch
 }
 
 // StatWithIfVersionNotMatch reports: Indicates if conditional stat operations using version non-match are supported.
 func (c *Capability) StatWithIfVersionNotMatch() bool {
-	return c.inner.statWithIfVersionNotMatch == 1
+	return c.statWithIfVersionNotMatch
+}
+
+// StatWithIfModifiedSince reports: Indicates if conditional stat operations using If-Modified-Since are supported.
+func (c *Capability) StatWithIfModifiedSince() bool {
+	return c.statWithIfModifiedSince
+}
+
+// StatWithIfUnmodifiedSince reports: Indicates if conditional stat operations using If-Unmodified-Since are supported.
+func (c *Capability) StatWithIfUnmodifiedSince() bool {
+	return c.statWithIfUnmodifiedSince
+}
+
+// StatWithOverrideCacheControl reports: Indicates if Cache-Control header override is supported during stat operations.
+func (c *Capability) StatWithOverrideCacheControl() bool {
+	return c.statWithOverrideCacheControl
+}
+
+// StatWithOverrideContentDisposition reports: Indicates if Content-Disposition header override is supported during stat operations.
+func (c *Capability) StatWithOverrideContentDisposition() bool {
+	return c.statWithOverrideContentDisposition
+}
+
+// StatWithOverrideContentType reports: Indicates if Content-Type header override is supported during stat operations.
+func (c *Capability) StatWithOverrideContentType() bool {
+	return c.statWithOverrideContentType
+}
+
+// StatWithVersion reports: Indicates if versions stat operations are supported.
+func (c *Capability) StatWithVersion() bool {
+	return c.statWithVersion
+}
+
+// Read reports: Indicates if the operator supports read operations.
+func (c *Capability) Read() bool {
+	return c.read
+}
+
+// ReadWithIfMatch reports: Indicates if conditional read operations using If-Match are supported.
+func (c *Capability) ReadWithIfMatch() bool {
+	return c.readWithIfMatch
+}
+
+// ReadWithIfNoneMatch reports: Indicates if conditional read operations using If-None-Match are supported.
+func (c *Capability) ReadWithIfNoneMatch() bool {
+	return c.readWithIfNoneMatch
 }
 
 // ReadWithIfVersionMatch reports: Indicates if conditional read operations using version match are supported.
 func (c *Capability) ReadWithIfVersionMatch() bool {
-	return c.inner.readWithIfVersionMatch == 1
+	return c.readWithIfVersionMatch
 }
 
 // ReadWithIfVersionNotMatch reports: Indicates if conditional read operations using version non-match are supported.
 func (c *Capability) ReadWithIfVersionNotMatch() bool {
-	return c.inner.readWithIfVersionNotMatch == 1
+	return c.readWithIfVersionNotMatch
+}
+
+// ReadWithIfModifiedSince reports: Indicates if conditional read operations using If-Modified-Since are supported.
+func (c *Capability) ReadWithIfModifiedSince() bool {
+	return c.readWithIfModifiedSince
+}
+
+// ReadWithIfUnmodifiedSince reports: Indicates if conditional read operations using If-Unmodified-Since are supported.
+func (c *Capability) ReadWithIfUnmodifiedSince() bool {
+	return c.readWithIfUnmodifiedSince
+}
+
+// ReadWithOverrideCacheControl reports: Indicates if Cache-Control header override is supported during read operations.
+func (c *Capability) ReadWithOverrideCacheControl() bool {
+	return c.readWithOverrideCacheControl
+}
+
+// ReadWithOverrideContentDisposition reports: Indicates if Content-Disposition header override is supported during read operations.
+func (c *Capability) ReadWithOverrideContentDisposition() bool {
+	return c.readWithOverrideContentDisposition
+}
+
+// ReadWithOverrideContentType reports: Indicates if Content-Type header override is supported during read operations.
+func (c *Capability) ReadWithOverrideContentType() bool {
+	return c.readWithOverrideContentType
+}
+
+// ReadWithVersion reports: Indicates if versions read operations are supported.
+func (c *Capability) ReadWithVersion() bool {
+	return c.readWithVersion
 }
 
 // ReadWithSuffix reports: Indicates if suffix read operations are supported.
 func (c *Capability) ReadWithSuffix() bool {
-	return c.inner.readWithSuffix == 1
+	return c.readWithSuffix
 }
 
 // ReadWithChecksum reports: Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested.
 func (c *Capability) ReadWithChecksum() bool {
-	return c.inner.readWithChecksum == 1
+	return c.readWithChecksum
+}
+
+// Write reports: Indicates if the operator supports write operations.
+func (c *Capability) Write() bool {
+	return c.write
+}
+
+// WriteCanMulti reports: Indicates if multiple write operations can be performed on the same object.
+func (c *Capability) WriteCanMulti() bool {
+	return c.writeCanMulti
+}
+
+// WriteCanEmpty reports: Indicates if writing empty content is supported.
+func (c *Capability) WriteCanEmpty() bool {
+	return c.writeCanEmpty
+}
+
+// WriteCanAppend reports: Indicates if append operations are supported.
+func (c *Capability) WriteCanAppend() bool {
+	return c.writeCanAppend
 }
 
 // WriteCanCopyFrom reports: Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability.
 func (c *Capability) WriteCanCopyFrom() bool {
-	return c.inner.writeCanCopyFrom == 1
+	return c.writeCanCopyFrom
+}
+
+// WriteWithContentType reports: Indicates if Content-Type can be specified during write operations.
+func (c *Capability) WriteWithContentType() bool {
+	return c.writeWithContentType
+}
+
+// WriteWithContentDisposition reports: Indicates if Content-Disposition can be specified during write operations.
+func (c *Capability) WriteWithContentDisposition() bool {
+	return c.writeWithContentDisposition
+}
+
+// WriteWithContentEncoding reports: Indicates if Content-Encoding can be specified during write operations.
+func (c *Capability) WriteWithContentEncoding() bool {
+	return c.writeWithContentEncoding
 }
 
 // WriteWithContentLanguage reports: Indicates if a write can store Content-Language and a subsequent stat can retrieve it.
 func (c *Capability) WriteWithContentLanguage() bool {
-	return c.inner.writeWithContentLanguage == 1
+	return c.writeWithContentLanguage
+}
+
+// WriteWithCacheControl reports: Indicates if Cache-Control can be specified during write operations.
+func (c *Capability) WriteWithCacheControl() bool {
+	return c.writeWithCacheControl
+}
+
+// WriteWithIfMatch reports: Indicates if conditional write operations using If-Match are supported.
+func (c *Capability) WriteWithIfMatch() bool {
+	return c.writeWithIfMatch
+}
+
+// WriteWithIfNoneMatch reports: Indicates if conditional write operations using If-None-Match are supported.
+func (c *Capability) WriteWithIfNoneMatch() bool {
+	return c.writeWithIfNoneMatch
 }
 
 // WriteWithIfVersionMatch reports: Indicates if conditional write operations using version match are supported.
 func (c *Capability) WriteWithIfVersionMatch() bool {
-	return c.inner.writeWithIfVersionMatch == 1
+	return c.writeWithIfVersionMatch
 }
 
 // WriteWithIfVersionNotMatch reports: Indicates if conditional write operations using version non-match are supported.
 func (c *Capability) WriteWithIfVersionNotMatch() bool {
-	return c.inner.writeWithIfVersionNotMatch == 1
+	return c.writeWithIfVersionNotMatch
+}
+
+// WriteWithIfNotExists reports: Indicates if write operations can be conditional on object non-existence.
+func (c *Capability) WriteWithIfNotExists() bool {
+	return c.writeWithIfNotExists
+}
+
+// WriteWithUserMetadata reports: Indicates if custom user metadata can be attached during write operations.
+func (c *Capability) WriteWithUserMetadata() bool {
+	return c.writeWithUserMetadata
 }
 
 // WriteWithExpires reports: Indicates if writes can set a lifetime for the new file.
 func (c *Capability) WriteWithExpires() bool {
-	return c.inner.writeWithExpires == 1
+	return c.writeWithExpires
 }
 
 // WriteWithChecksum reports: Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O.
 func (c *Capability) WriteWithChecksum() bool {
-	return c.inner.writeWithChecksum == 1
+	return c.writeWithChecksum
+}
+
+// WriteMultiMaxSize reports: Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
+func (c *Capability) WriteMultiMaxSize() uint {
+	return c.writeMultiMaxSize
+}
+
+// WriteMultiMinSize reports: Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part.
+func (c *Capability) WriteMultiMinSize() uint {
+	return c.writeMultiMinSize
+}
+
+// WriteTotalMaxSize reports: Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit.
+func (c *Capability) WriteTotalMaxSize() uint {
+	return c.writeTotalMaxSize
+}
+
+// CreateDir reports: Indicates if directory creation is supported.
+func (c *Capability) CreateDir() bool {
+	return c.createDir
+}
+
+// Delete reports: Indicates if delete operations are supported.
+func (c *Capability) Delete() bool {
+	return c.delete
+}
+
+// DeleteWithVersion reports: Indicates if versions delete operations are supported.
+func (c *Capability) DeleteWithVersion() bool {
+	return c.deleteWithVersion
+}
+
+// DeleteWithRecursive reports: Indicates if recursive delete operations are supported.
+func (c *Capability) DeleteWithRecursive() bool {
+	return c.deleteWithRecursive
 }
 
 // DeleteWithIfMatch reports: Indicates if conditional delete operations using If-Match are supported.
 func (c *Capability) DeleteWithIfMatch() bool {
-	return c.inner.deleteWithIfMatch == 1
+	return c.deleteWithIfMatch
 }
 
 // DeleteWithIfNoneMatch reports: Indicates if conditional delete operations using If-None-Match are supported.
 func (c *Capability) DeleteWithIfNoneMatch() bool {
-	return c.inner.deleteWithIfNoneMatch == 1
+	return c.deleteWithIfNoneMatch
 }
 
 // DeleteWithIfVersionMatch reports: Indicates if conditional delete operations using version match are supported.
 func (c *Capability) DeleteWithIfVersionMatch() bool {
-	return c.inner.deleteWithIfVersionMatch == 1
+	return c.deleteWithIfVersionMatch
 }
 
 // DeleteWithIfVersionNotMatch reports: Indicates if conditional delete operations using version non-match are supported.
 func (c *Capability) DeleteWithIfVersionNotMatch() bool {
-	return c.inner.deleteWithIfVersionNotMatch == 1
+	return c.deleteWithIfVersionNotMatch
 }
 
 // DeleteMaxSize reports: Maximum size supported for single delete operations.
 func (c *Capability) DeleteMaxSize() uint {
-	return c.inner.deleteMaxSize
+	return c.deleteMaxSize
+}
+
+// Copy reports: Indicates if copy operations are supported.
+func (c *Capability) Copy() bool {
+	return c.copy
+}
+
+// CopyWithIfNotExists reports: Indicates if conditional copy operations with if-not-exists are supported.
+func (c *Capability) CopyWithIfNotExists() bool {
+	return c.copyWithIfNotExists
+}
+
+// CopyWithIfMatch reports: Indicates if conditional copy operations with if-match are supported.
+func (c *Capability) CopyWithIfMatch() bool {
+	return c.copyWithIfMatch
 }
 
 // CopyWithIfNoneMatch reports: Indicates if conditional copy operations with if-none-match are supported.
 func (c *Capability) CopyWithIfNoneMatch() bool {
-	return c.inner.copyWithIfNoneMatch == 1
+	return c.copyWithIfNoneMatch
 }
 
 // CopyWithIfVersionMatch reports: Indicates if conditional copy operations using version match are supported.
 func (c *Capability) CopyWithIfVersionMatch() bool {
-	return c.inner.copyWithIfVersionMatch == 1
+	return c.copyWithIfVersionMatch
 }
 
 // CopyWithIfVersionNotMatch reports: Indicates if conditional copy operations using version non-match are supported.
 func (c *Capability) CopyWithIfVersionNotMatch() bool {
-	return c.inner.copyWithIfVersionNotMatch == 1
+	return c.copyWithIfVersionNotMatch
+}
+
+// CopyWithSourceVersion reports: Indicates if copy operations from a specific source version are supported.
+func (c *Capability) CopyWithSourceVersion() bool {
+	return c.copyWithSourceVersion
 }
 
 // CopyWithUserMetadata reports: Indicates if copy operations can replace the destination's user metadata.
 func (c *Capability) CopyWithUserMetadata() bool {
-	return c.inner.copyWithUserMetadata == 1
+	return c.copyWithUserMetadata
 }
 
 // CopyWithContentType reports: Indicates if copy operations can replace the destination's Content-Type.
 func (c *Capability) CopyWithContentType() bool {
-	return c.inner.copyWithContentType == 1
+	return c.copyWithContentType
 }
 
 // CopyWithContentLanguage reports: Indicates if copy operations can replace the destination's Content-Language.
 func (c *Capability) CopyWithContentLanguage() bool {
-	return c.inner.copyWithContentLanguage == 1
+	return c.copyWithContentLanguage
+}
+
+// CopyCanMulti reports: Indicates if copy operations can be split into multiple server-side tasks.
+func (c *Capability) CopyCanMulti() bool {
+	return c.copyCanMulti
+}
+
+// CopyMultiMaxSize reports: Maximum size supported for segmented copy tasks.
+func (c *Capability) CopyMultiMaxSize() uint {
+	return c.copyMultiMaxSize
+}
+
+// CopyMultiMinSize reports: Minimum size required for segmented copy tasks.
+func (c *Capability) CopyMultiMinSize() uint {
+	return c.copyMultiMinSize
 }
 
 // Compose reports: Indicates if the operator supports composing complete source objects.
 func (c *Capability) Compose() bool {
-	return c.inner.compose == 1
+	return c.compose
 }
 
 // ComposeWithContentType reports: Indicates if Content-Type can be specified during composition.
 func (c *Capability) ComposeWithContentType() bool {
-	return c.inner.composeWithContentType == 1
+	return c.composeWithContentType
 }
 
 // ComposeWithContentDisposition reports: Indicates if Content-Disposition can be specified during composition.
 func (c *Capability) ComposeWithContentDisposition() bool {
-	return c.inner.composeWithContentDisposition == 1
+	return c.composeWithContentDisposition
 }
 
 // ComposeWithContentEncoding reports: Indicates if Content-Encoding can be specified during composition.
 func (c *Capability) ComposeWithContentEncoding() bool {
-	return c.inner.composeWithContentEncoding == 1
+	return c.composeWithContentEncoding
 }
 
 // ComposeWithCacheControl reports: Indicates if Cache-Control can be specified during composition.
 func (c *Capability) ComposeWithCacheControl() bool {
-	return c.inner.composeWithCacheControl == 1
+	return c.composeWithCacheControl
 }
 
 // ComposeWithUserMetadata reports: Indicates if custom user metadata can be attached during composition.
 func (c *Capability) ComposeWithUserMetadata() bool {
-	return c.inner.composeWithUserMetadata == 1
+	return c.composeWithUserMetadata
 }
 
 // ComposeWithIfMatch reports: Indicates if composition supports a destination ETag match condition.
 func (c *Capability) ComposeWithIfMatch() bool {
-	return c.inner.composeWithIfMatch == 1
+	return c.composeWithIfMatch
 }
 
 // ComposeWithIfNoneMatch reports: Indicates if composition supports a destination ETag non-match condition.
 func (c *Capability) ComposeWithIfNoneMatch() bool {
-	return c.inner.composeWithIfNoneMatch == 1
+	return c.composeWithIfNoneMatch
 }
 
 // ComposeWithIfVersionMatch reports: Indicates if composition supports a destination version match condition.
 func (c *Capability) ComposeWithIfVersionMatch() bool {
-	return c.inner.composeWithIfVersionMatch == 1
+	return c.composeWithIfVersionMatch
 }
 
 // ComposeWithIfVersionNotMatch reports: Indicates if composition supports a destination version non-match condition.
 func (c *Capability) ComposeWithIfVersionNotMatch() bool {
-	return c.inner.composeWithIfVersionNotMatch == 1
+	return c.composeWithIfVersionNotMatch
 }
 
 // ComposeWithIfNotExists reports: Indicates if composition can require a missing destination.
 func (c *Capability) ComposeWithIfNotExists() bool {
-	return c.inner.composeWithIfNotExists == 1
+	return c.composeWithIfNotExists
 }
 
 // ComposeWithSourceVersion reports: Indicates if composition can select a specific source version.
 func (c *Capability) ComposeWithSourceVersion() bool {
-	return c.inner.composeWithSourceVersion == 1
+	return c.composeWithSourceVersion
 }
 
 // ComposeWithSourceIfMatch reports: Indicates if composition supports a source ETag match condition.
 func (c *Capability) ComposeWithSourceIfMatch() bool {
-	return c.inner.composeWithSourceIfMatch == 1
+	return c.composeWithSourceIfMatch
 }
 
 // Restore reports: Indicates if restore operations are supported.
 func (c *Capability) Restore() bool {
-	return c.inner.restore == 1
+	return c.restore
 }
 
 // RestoreWithVersion reports: Indicates if restoring a specific version is supported.
 func (c *Capability) RestoreWithVersion() bool {
-	return c.inner.restoreWithVersion == 1
+	return c.restoreWithVersion
 }
 
 // RestoreWithIfNotExists reports: Indicates if conditional restore operations using if-not-exists are supported.
 func (c *Capability) RestoreWithIfNotExists() bool {
-	return c.inner.restoreWithIfNotExists == 1
+	return c.restoreWithIfNotExists
+}
+
+// Rename reports: Indicates if rename operations are supported.
+func (c *Capability) Rename() bool {
+	return c.rename
 }
 
 // RenameWithIfNotExists reports: Indicates if conditional rename operations with if-not-exists are supported.
 func (c *Capability) RenameWithIfNotExists() bool {
-	return c.inner.renameWithIfNotExists == 1
+	return c.renameWithIfNotExists
+}
+
+// List reports: Indicates if list operations are supported.
+func (c *Capability) List() bool {
+	return c.list
+}
+
+// ListWithLimit reports: Indicates if list operations support result limiting.
+func (c *Capability) ListWithLimit() bool {
+	return c.listWithLimit
+}
+
+// ListWithStartAfter reports: Indicates if list operations support continuation from a specific point.
+func (c *Capability) ListWithStartAfter() bool {
+	return c.listWithStartAfter
+}
+
+// ListWithRecursive reports: Indicates if recursive listing is supported.
+func (c *Capability) ListWithRecursive() bool {
+	return c.listWithRecursive
+}
+
+// ListWithVersions reports: Indicates if listing with versions included is supported.
+func (c *Capability) ListWithVersions() bool {
+	return c.listWithVersions
+}
+
+// ListWithDeleted reports: Indicates if listing with deleted files included is supported.
+func (c *Capability) ListWithDeleted() bool {
+	return c.listWithDeleted
 }
 
 // ListWithGlob reports: Indicates if listing with a glob pattern is supported by this service stack.
 func (c *Capability) ListWithGlob() bool {
-	return c.inner.listWithGlob == 1
+	return c.listWithGlob
 }
+
+// Presign reports: Indicates if presigned URL generation is supported.
+func (c *Capability) Presign() bool {
+	return c.presign
+}
+
+// PresignRead reports: Indicates if presigned URLs for read operations are supported.
+func (c *Capability) PresignRead() bool {
+	return c.presignRead
+}
+
+// PresignStat reports: Indicates if presigned URLs for stat operations are supported.
+func (c *Capability) PresignStat() bool {
+	return c.presignStat
+}
+
+// PresignWrite reports: Indicates if presigned URLs for write operations are supported.
+func (c *Capability) PresignWrite() bool {
+	return c.presignWrite
+}
+
+// PresignDelete reports: Indicates if presigned URLs for delete operations are supported.
+func (c *Capability) PresignDelete() bool {
+	return c.presignDelete
+}
+
+// Shared reports: Indicate if the operator supports shared access.
+func (c *Capability) Shared() bool {
+	return c.shared
+}
+
+var ffiCapabilityStat = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat")
+
+var ffiCapabilityStatWithIfMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_if_match")
+
+var ffiCapabilityStatWithIfNoneMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_if_none_match")
+
+var ffiCapabilityStatWithIfVersionMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_if_version_match")
+
+var ffiCapabilityStatWithIfVersionNotMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_if_version_not_match")
+
+var ffiCapabilityStatWithIfModifiedSince = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_if_modified_since")
+
+var ffiCapabilityStatWithIfUnmodifiedSince = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_if_unmodified_since")
+
+var ffiCapabilityStatWithOverrideCacheControl = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_override_cache_control")
+
+var ffiCapabilityStatWithOverrideContentDisposition = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_override_content_disposition")
+
+var ffiCapabilityStatWithOverrideContentType = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_override_content_type")
+
+var ffiCapabilityStatWithVersion = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_stat_with_version")
+
+var ffiCapabilityRead = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read")
+
+var ffiCapabilityReadWithIfMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_if_match")
+
+var ffiCapabilityReadWithIfNoneMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_if_none_match")
+
+var ffiCapabilityReadWithIfVersionMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_if_version_match")
+
+var ffiCapabilityReadWithIfVersionNotMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_if_version_not_match")
+
+var ffiCapabilityReadWithIfModifiedSince = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_if_modified_since")
+
+var ffiCapabilityReadWithIfUnmodifiedSince = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_if_unmodified_since")
+
+var ffiCapabilityReadWithOverrideCacheControl = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_override_cache_control")
+
+var ffiCapabilityReadWithOverrideContentDisposition = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_override_content_disposition")
+
+var ffiCapabilityReadWithOverrideContentType = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_override_content_type")
+
+var ffiCapabilityReadWithVersion = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_version")
+
+var ffiCapabilityReadWithSuffix = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_suffix")
+
+var ffiCapabilityReadWithChecksum = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_read_with_checksum")
+
+var ffiCapabilityWrite = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write")
+
+var ffiCapabilityWriteCanMulti = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_can_multi")
+
+var ffiCapabilityWriteCanEmpty = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_can_empty")
+
+var ffiCapabilityWriteCanAppend = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_can_append")
+
+var ffiCapabilityWriteCanCopyFrom = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_can_copy_from")
+
+var ffiCapabilityWriteWithContentType = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_content_type")
+
+var ffiCapabilityWriteWithContentDisposition = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_content_disposition")
+
+var ffiCapabilityWriteWithContentEncoding = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_content_encoding")
+
+var ffiCapabilityWriteWithContentLanguage = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_content_language")
+
+var ffiCapabilityWriteWithCacheControl = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_cache_control")
+
+var ffiCapabilityWriteWithIfMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_if_match")
+
+var ffiCapabilityWriteWithIfNoneMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_if_none_match")
+
+var ffiCapabilityWriteWithIfVersionMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_if_version_match")
+
+var ffiCapabilityWriteWithIfVersionNotMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_if_version_not_match")
+
+var ffiCapabilityWriteWithIfNotExists = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_if_not_exists")
+
+var ffiCapabilityWriteWithUserMetadata = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_user_metadata")
+
+var ffiCapabilityWriteWithExpires = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_expires")
+
+var ffiCapabilityWriteWithChecksum = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_write_with_checksum")
+
+var ffiCapabilityWriteMultiMaxSize = newDirectFFI[func(info *opendalOperatorInfo) uint]("opendal_operator_info_capability_write_multi_max_size")
+
+var ffiCapabilityWriteMultiMinSize = newDirectFFI[func(info *opendalOperatorInfo) uint]("opendal_operator_info_capability_write_multi_min_size")
+
+var ffiCapabilityWriteTotalMaxSize = newDirectFFI[func(info *opendalOperatorInfo) uint]("opendal_operator_info_capability_write_total_max_size")
+
+var ffiCapabilityCreateDir = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_create_dir")
+
+var ffiCapabilityDelete = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_delete")
+
+var ffiCapabilityDeleteWithVersion = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_delete_with_version")
+
+var ffiCapabilityDeleteWithRecursive = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_delete_with_recursive")
+
+var ffiCapabilityDeleteWithIfMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_delete_with_if_match")
+
+var ffiCapabilityDeleteWithIfNoneMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_delete_with_if_none_match")
+
+var ffiCapabilityDeleteWithIfVersionMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_delete_with_if_version_match")
+
+var ffiCapabilityDeleteWithIfVersionNotMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_delete_with_if_version_not_match")
+
+var ffiCapabilityDeleteMaxSize = newDirectFFI[func(info *opendalOperatorInfo) uint]("opendal_operator_info_capability_delete_max_size")
+
+var ffiCapabilityCopy = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy")
+
+var ffiCapabilityCopyWithIfNotExists = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_if_not_exists")
+
+var ffiCapabilityCopyWithIfMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_if_match")
+
+var ffiCapabilityCopyWithIfNoneMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_if_none_match")
+
+var ffiCapabilityCopyWithIfVersionMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_if_version_match")
+
+var ffiCapabilityCopyWithIfVersionNotMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_if_version_not_match")
+
+var ffiCapabilityCopyWithSourceVersion = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_source_version")
+
+var ffiCapabilityCopyWithUserMetadata = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_user_metadata")
+
+var ffiCapabilityCopyWithContentType = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_content_type")
+
+var ffiCapabilityCopyWithContentLanguage = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_with_content_language")
+
+var ffiCapabilityCopyCanMulti = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_copy_can_multi")
+
+var ffiCapabilityCopyMultiMaxSize = newDirectFFI[func(info *opendalOperatorInfo) uint]("opendal_operator_info_capability_copy_multi_max_size")
+
+var ffiCapabilityCopyMultiMinSize = newDirectFFI[func(info *opendalOperatorInfo) uint]("opendal_operator_info_capability_copy_multi_min_size")
+
+var ffiCapabilityCompose = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose")
+
+var ffiCapabilityComposeWithContentType = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_content_type")
+
+var ffiCapabilityComposeWithContentDisposition = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_content_disposition")
+
+var ffiCapabilityComposeWithContentEncoding = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_content_encoding")
+
+var ffiCapabilityComposeWithCacheControl = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_cache_control")
+
+var ffiCapabilityComposeWithUserMetadata = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_user_metadata")
+
+var ffiCapabilityComposeWithIfMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_if_match")
+
+var ffiCapabilityComposeWithIfNoneMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_if_none_match")
+
+var ffiCapabilityComposeWithIfVersionMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_if_version_match")
+
+var ffiCapabilityComposeWithIfVersionNotMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_if_version_not_match")
+
+var ffiCapabilityComposeWithIfNotExists = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_if_not_exists")
+
+var ffiCapabilityComposeWithSourceVersion = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_source_version")
+
+var ffiCapabilityComposeWithSourceIfMatch = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_compose_with_source_if_match")
+
+var ffiCapabilityRestore = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_restore")
+
+var ffiCapabilityRestoreWithVersion = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_restore_with_version")
+
+var ffiCapabilityRestoreWithIfNotExists = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_restore_with_if_not_exists")
+
+var ffiCapabilityRename = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_rename")
+
+var ffiCapabilityRenameWithIfNotExists = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_rename_with_if_not_exists")
+
+var ffiCapabilityList = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_list")
+
+var ffiCapabilityListWithLimit = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_list_with_limit")
+
+var ffiCapabilityListWithStartAfter = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_list_with_start_after")
+
+var ffiCapabilityListWithRecursive = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_list_with_recursive")
+
+var ffiCapabilityListWithVersions = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_list_with_versions")
+
+var ffiCapabilityListWithDeleted = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_list_with_deleted")
+
+var ffiCapabilityListWithGlob = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_list_with_glob")
+
+var ffiCapabilityPresign = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_presign")
+
+var ffiCapabilityPresignRead = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_presign_read")
+
+var ffiCapabilityPresignStat = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_presign_stat")
+
+var ffiCapabilityPresignWrite = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_presign_write")
+
+var ffiCapabilityPresignDelete = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_presign_delete")
+
+var ffiCapabilityShared = newDirectFFI[func(info *opendalOperatorInfo) bool]("opendal_operator_info_capability_shared")

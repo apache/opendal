@@ -49,7 +49,6 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 	rootPtr := mustBytePtrFromString(t, "/tmp/")
 	namePtr := mustBytePtrFromString(t, "namespace")
 	infoInner := &opendalOperatorInfo{}
-	capability := opendalCapability{stat: 1}
 	infoFreed := 0
 
 	ctx := context.Background()
@@ -78,13 +77,7 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 		assertOperatorInfoPointer(t, infoInner, info)
 		return namePtr
 	}))
-	ctx = context.WithValue(ctx, ffiOperatorInfoGetCapability.sym, ffiOperatorInfoGetCapability.withFunc(ctx, func(info *opendalOperatorInfo, cap *opendalCapability) {
-		assertOperatorInfoPointer(t, infoInner, info)
-		if cap == nil {
-			t.Fatal("Info() passed nil capability output pointer")
-		}
-		*cap = capability
-	}))
+	ctx = withCapability(ctx, t, infoInner, Capability{stat: true})
 
 	op := &Operator{
 		ctx:   ctx,

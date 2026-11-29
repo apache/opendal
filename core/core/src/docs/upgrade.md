@@ -302,6 +302,11 @@ passed directly to another operator method while the owner is alive.
 epoch, or `-1` when absent. Update exhaustive switches for `Code.CANCELLED`
 and `error.Cancelled` in `OpendalError`.
 
+`OperatorInfo.capability()` returns `opendal.Capability` instead of the C
+`opendal_capability` struct. It has one field for each core capability, named
+after it, so reads such as `cap.read` keep working. Read `cap.delete` in place
+of `cap.delete_`.
+
 # Upgrade to v0.59
 
 ## Public API

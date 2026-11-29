@@ -20,11 +20,15 @@ use std::ffi::{c_char, c_void};
 
 use ::opendal as core;
 
-use crate::opendal_capability;
 use crate::opendal_operator;
 
 /// \brief Metadata for **operator**, users can use this metadata to get information
 /// of operator.
+///
+/// Read each capability with its own `opendal_operator_info_capability_*`
+/// function, such as opendal_operator_info_capability_read(). The flags
+/// describe the underlying OpenDAL operator, so a flag can be true even when the
+/// C binding does not expose the matching function (for example, `restore`).
 #[repr(C)]
 pub struct opendal_operator_info {
     /// The pointer to the opendal::OperatorInfo in the Rust code.
@@ -33,7 +37,7 @@ pub struct opendal_operator_info {
 }
 
 impl opendal_operator_info {
-    fn deref(&self) -> &core::OperatorInfo {
+    pub(crate) fn deref(&self) -> &core::OperatorInfo {
         // Safety: the inner should never be null once constructed
         // The use-after-free is undefined behavior
         unsafe { &*(self.inner as *mut core::OperatorInfo) }
@@ -108,16 +112,5 @@ impl opendal_operator_info {
         CString::new(name)
             .expect("CString::new failed in opendal_operator_info_get_name")
             .into_raw()
-    }
-
-    /// \brief Write the operator's capability into `cap`.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_operator_info_get_capability(
-        &self,
-        cap: *mut opendal_capability,
-    ) {
-        assert!(!cap.is_null());
-        let capability = self.deref().capability();
-        std::ptr::write(cap, capability.into());
     }
 }

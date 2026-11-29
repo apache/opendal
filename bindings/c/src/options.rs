@@ -47,7 +47,7 @@ pub struct opendal_list_options {
     /// Whether to list recursively under the prefix; default `false`.
     ///
     /// Setting this option to `true` requires the operator's effective
-    /// `opendal_capability.list_with_recursive` capability.
+    /// `opendal_operator_info_capability_list_with_recursive()` capability.
     pub recursive: bool,
     /// Maximum results per request (backend hint) to control memory and throttling.
     ///
@@ -55,17 +55,17 @@ pub struct opendal_list_options {
     pub limit: usize,
     /// Start listing after this key, excluding the key itself.
     ///
-    /// Setting this requires `opendal_capability.list_with_start_after`.
+    /// Setting this requires `opendal_operator_info_capability_list_with_start_after()`.
     ///
     /// NULL means unset.
     pub start_after: *mut c_char,
     /// Include object versions; default `false`.
     ///
-    /// Requires `opendal_capability.list_with_versions`.
+    /// Requires `opendal_operator_info_capability_list_with_versions()`.
     pub versions: bool,
     /// Include delete markers; default `false`.
     ///
-    /// Requires `opendal_capability.list_with_deleted`.
+    /// Requires `opendal_operator_info_capability_list_with_deleted()`.
     pub deleted: bool,
 }
 
@@ -85,7 +85,7 @@ impl opendal_list_options {
     /// Whether to list recursively under the prefix; default `false`.
     ///
     /// Setting this option to `true` requires the operator's effective
-    /// `opendal_capability.list_with_recursive` capability.
+    /// `opendal_operator_info_capability_list_with_recursive()` capability.
     ///
     /// @param opts The opendal_list_options to modify.
     /// @param recursive The value to set.
@@ -119,7 +119,7 @@ impl opendal_list_options {
     ///
     /// Start listing after this key, excluding the key itself.
     ///
-    /// Setting this requires `opendal_capability.list_with_start_after`.
+    /// Setting this requires `opendal_operator_info_capability_list_with_start_after()`.
     ///
     /// @param opts The opendal_list_options to modify.
     /// @param start_after The string to copy; NULL unsets it.
@@ -149,7 +149,7 @@ impl opendal_list_options {
     ///
     /// Include object versions; default `false`.
     ///
-    /// Requires `opendal_capability.list_with_versions`.
+    /// Requires `opendal_operator_info_capability_list_with_versions()`.
     ///
     /// @param opts The opendal_list_options to modify.
     /// @param versions The value to set.
@@ -167,7 +167,7 @@ impl opendal_list_options {
     ///
     /// Include delete markers; default `false`.
     ///
-    /// Requires `opendal_capability.list_with_deleted`.
+    /// Requires `opendal_operator_info_capability_list_with_deleted()`.
     ///
     /// @param opts The opendal_list_options to modify.
     /// @param deleted The value to set.

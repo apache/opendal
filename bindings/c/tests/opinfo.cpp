@@ -61,17 +61,18 @@ protected:
 // We test the capability set by **memory** service.
 TEST_F(OpendalOperatorInfoTest, CapabilityTest)
 {
-    opendal_capability cap = {};
-    opendal_operator_info_get_capability(this->info, &cap);
-
-    EXPECT_TRUE(cap.read);
-    EXPECT_TRUE(cap.stat);
-    EXPECT_TRUE(cap.write);
-    EXPECT_TRUE(cap.write_can_empty);
-    EXPECT_TRUE(cap.create_dir);
-    EXPECT_TRUE(cap.delete_);
-    EXPECT_TRUE(cap.list);
-    EXPECT_TRUE(cap.list_with_recursive);
+    EXPECT_TRUE(opendal_operator_info_capability_read(this->info));
+    EXPECT_TRUE(opendal_operator_info_capability_stat(this->info));
+    EXPECT_TRUE(opendal_operator_info_capability_write(this->info));
+    EXPECT_TRUE(opendal_operator_info_capability_write_can_empty(this->info));
+    EXPECT_TRUE(opendal_operator_info_capability_create_dir(this->info));
+    EXPECT_TRUE(opendal_operator_info_capability_delete(this->info));
+    EXPECT_TRUE(opendal_operator_info_capability_list(this->info));
+    EXPECT_TRUE(opendal_operator_info_capability_list_with_recursive(this->info));
+    EXPECT_FALSE(opendal_operator_info_capability_presign(this->info));
+    // Memory defines no write size limits, which reads as zero.
+    EXPECT_EQ(opendal_operator_info_capability_write_multi_max_size(this->info), 0u);
+    EXPECT_EQ(opendal_operator_info_capability_write_total_max_size(this->info), 0u);
 }
 
 TEST_F(OpendalOperatorInfoTest, InfoTest)

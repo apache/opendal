@@ -327,7 +327,7 @@ fn binding_doc(
 ///
 /// - C: a released field is the struct member of the same name, such as
 ///   `start_after`, and `Capability::list_with_start_after` is the
-///   `opendal_capability.list_with_start_after` member.
+///   `opendal_operator_info_capability_list_with_start_after()` function.
 /// - Go: a released field is its option function, such as
 ///   `ListWithStartAfter`, and `Capability::list_with_start_after` is the
 ///   `Capability.ListWithStartAfter` method that `generate_capability` emits.
@@ -354,7 +354,7 @@ fn code_span(
         .iter()
         .any(|f| f.name == name)
         .then(|| match lang {
-            Lang::C => format!("opendal_capability.{name}"),
+            Lang::C => format!("opendal_operator_info_capability_{name}()"),
             Lang::Go => format!("Capability.{}", super::to_pascal(name)),
         })
 }
@@ -533,8 +533,8 @@ mod tests {
             binding_doc(&lines, spec, &core_capabilities(), Lang::C),
             [
                 "- Pagination: `limit`, `start_after`.",
-                "Requires `opendal_capability.list_with_limit`.",
-                "Requires `opendal_capability.list_with_versions` and `opendal_capability.list_with_deleted`.",
+                "Requires `opendal_operator_info_capability_list_with_limit()`.",
+                "Requires `opendal_operator_info_capability_list_with_versions()` and `opendal_operator_info_capability_list_with_deleted()`.",
                 "Unknown `Capability::no_such_flag`, `start_after_key`, `glob`, and prose start_after stay.",
             ]
         );
@@ -557,7 +557,7 @@ mod tests {
         // the capability as a rustdoc link in the field doc.
         assert!(c.contains("/// - Pagination: `limit`, `start_after`.\n"));
         assert!(c.contains(
-            "    /// Setting this requires `opendal_capability.list_with_start_after`.\n"
+            "    /// Setting this requires `opendal_operator_info_capability_list_with_start_after()`.\n"
         ));
         assert!(go.contains("// - Pagination: `ListWithLimit`, `ListWithStartAfter`.\n"));
         assert!(go.contains("// Setting this requires `Capability.ListWithStartAfter`.\n"));
@@ -588,11 +588,17 @@ mod tests {
             .map(|&(name, _)| name)
             .collect();
         let list_members = c_members("opendal_list_options");
-        let capability_members = c_members("opendal_capability");
         for code in doc_code_spans(&c, "///") {
             assert!(!code.contains("Capability::"), "{code}");
-            if let Some(member) = code.strip_prefix("opendal_capability.") {
-                assert!(capability_members.iter().any(|m| m == member), "{code}");
+            if let Some(function) = code.strip_suffix("()")
+                && function.starts_with("opendal_operator_info_capability_")
+            {
+                assert!(
+                    header.contains(&format!(
+                        " {function}(const struct opendal_operator_info *self);"
+                    )),
+                    "{code}"
+                );
             } else if released.contains(&code) {
                 assert!(list_members.iter().any(|m| m == code), "{code}");
             }

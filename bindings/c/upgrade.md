@@ -1,43 +1,37 @@
 # Unreleased
 
-## `opendal_capability` ABI change
+## `opendal_capability` replaced by capability functions
 
-`opendal_capability` now exposes every core capability. The 57 fields
-released in C binding 0.47.8 (OpenDAL v0.59.5) keep their names, types, and
-order, so their offsets are unchanged, and the new fields follow them. On
-Linux x86-64, the struct grew from 104 to 152 bytes.
-
-`opendal_operator_info_get_capability` now writes the capability into
-caller-provided storage instead of returning it by value, like the other
-functions described in [Output parameters](README.md#output-parameters):
+The `opendal_capability` struct and `opendal_operator_info_get_capability` are
+removed. Read each capability from `opendal_operator_info` with its own
+function, named after the core capability:
 
 ```c
-// Before
+// Before (OpenDAL v0.59.5)
 opendal_capability cap = opendal_operator_info_get_capability(info);
+if (cap.write && cap.delete_) {
+    /* ... */
+}
 
 // After
-opendal_capability cap;
-opendal_operator_info_get_capability(info, &cap);
+if (opendal_operator_info_capability_write(info)
+    && opendal_operator_info_capability_delete(info)) {
+    /* ... */
+}
 ```
 
-New fields are only appended to `opendal_capability`, so source that
-initializes it by position keeps its meaning when rebuilt. Prefer designated
-initializers, which do not depend on field order:
+Every field of `opendal_capability` in C binding 0.47.8 (OpenDAL v0.59.5) has
+a function with the same name, except that `delete_` becomes
+`opendal_operator_info_capability_delete`. Flags return `bool`. Limits return
+`uintptr_t`, which is 0 when the operator does not define a limit, as the
+struct fields were. The capabilities that core added since then, such as
+`opendal_operator_info_capability_list_with_glob`, have functions too.
 
-```c
-opendal_capability cap = { .stat = true, .read = true };
-```
-
-These changes break binary compatibility. Rebuild C and Zig consumers using
-`opendal.h` and `libopendal_c` from the same OpenDAL source version. Mixing
-binaries built against an older header with the new library is unsupported.
-
-Later releases keep this field order but can still break binary
-compatibility. Appending a field can increase `sizeof(opendal_capability)`, and
-`opendal_operator_info_get_capability` writes the whole struct into
-caller-provided storage, so a caller built with an older header may allocate
-too little space. C and Zig consumers must keep `opendal.h` and `libopendal_c`
-on the same version in every upgrade.
+This release breaks the binary ABI. Rebuild C and Zig consumers using
+`opendal.h` and `libopendal_c` from the same OpenDAL source version. A
+capability added in a later release adds a function and leaves the existing
+functions unchanged, so a program built against an older header keeps reading
+the capabilities it knows from a newer library.
 
 # Upgrade to v0.45
 

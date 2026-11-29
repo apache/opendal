@@ -19,19 +19,13 @@
 
 package opendal
 
-// opendalCapability mirrors the C `opendal_capability` struct field by field.
-// The field order and types must match bindings/c/src/capability.rs exactly.
-type opendalCapability struct {
-{%- for f in fields %}
-	{{ f.go_field_padded }}{% if f.is_bool %}uint8{% else %}uint{% endif %}
-{%- endfor %}
-}
+import "context"
 
 // Capability represents the set of operations and features supported by an Operator.
 //
-// Each field indicates the support level for a specific capability:
-//   - bool fields: false indicates no support, true indicates support.
-//   - uint fields: Represent size limits or thresholds for certain operations,
+// Each method reports the support level for a specific capability:
+//   - bool methods: false indicates no support, true indicates support.
+//   - uint methods: Represent size limits or thresholds for certain operations,
 //     zero when the operator does not define a limit.
 //
 // The capability information helps in understanding the functionalities
@@ -41,18 +35,28 @@ type opendalCapability struct {
 // when the Go binding does not expose the matching method (for example,
 // Restore).
 type Capability struct {
-	inner *opendalCapability
+{%- for f in fields %}
+	{{ f.go_field_padded }}{% if f.is_bool %}bool{% else %}uint{% endif %}
+{%- endfor %}
+}
+
+// newCapability reads every capability of info through the C binding's
+// opendal_operator_info_capability_* functions.
+func newCapability(ctx context.Context, info *opendalOperatorInfo) *Capability {
+	return &Capability{
+{%- for f in fields %}
+		{{ f.go_key_padded }}ffiCapability{{ f.go_method }}.symbol(ctx)(info),
+{%- endfor %}
+	}
 }
 {%- for f in fields %}
 
 // {{ f.go_method }} reports: {{ f.doc }}
-{%- if f.is_bool %}
-func (c *Capability) {{ f.go_method }}() bool {
-	return c.inner.{{ f.go_field }} == 1
+func (c *Capability) {{ f.go_method }}() {% if f.is_bool %}bool{% else %}uint{% endif %} {
+	return c.{{ f.go_field }}
 }
-{%- else %}
-func (c *Capability) {{ f.go_method }}() uint {
-	return c.inner.{{ f.go_field }}
-}
-{%- endif %}
+{%- endfor %}
+{%- for f in fields %}
+
+var ffiCapability{{ f.go_method }} = newDirectFFI[func(info *opendalOperatorInfo) {% if f.is_bool %}bool{% else %}uint{% endif %}]("{{ f.c_function }}")
 {%- endfor %}

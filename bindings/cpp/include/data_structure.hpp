@@ -73,21 +73,6 @@ struct ReadRange {
 };
 
 /**
- * @struct StatOptions
- * @brief Options for stat operations.
- */
-struct StatOptions {
-  std::optional<std::string> version;
-  std::optional<std::string> if_match;
-  std::optional<std::string> if_none_match;
-  std::optional<std::chrono::system_clock::time_point> if_modified_since;
-  std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
-  std::optional<std::string> override_content_type;
-  std::optional<std::string> override_cache_control;
-  std::optional<std::string> override_content_disposition;
-};
-
-/**
  * @struct ReadOptions
  * @brief Options for read operations.
  */

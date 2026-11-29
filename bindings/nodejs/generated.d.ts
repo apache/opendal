@@ -1231,7 +1231,7 @@ export declare const enum EntryMode {
  * - Pagination: `limit`, `startAfter`.
  * - Versioning: `versions`, `deleted`.
  *
- * The operation fails with `crate::ErrorKind::Unsupported` when an option
+ * The operation fails with an error whose message includes `Unsupported` when an option
  * requires a capability that the operator lacks.
  */
 export interface ListOptions {

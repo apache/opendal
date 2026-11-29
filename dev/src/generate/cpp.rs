@@ -1021,6 +1021,7 @@ fn render_options(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regex::Regex;
 
     fn core_fields() -> Vec<capability::CapabilityField> {
         capability::parse(&workspace_dir().join("core/core/src/types/capability.rs"))
@@ -1178,62 +1179,6 @@ struct StatOptions {
   std::optional<std::string> override_content_disposition;
 };"#;
 
-    /// The capabilities and error kinds that the doc of each generated member
-    /// names, spelled as in C++, with every member in declaration order.
-    #[allow(clippy::type_complexity)]
-    const MEMBER_REFERENCES: &[(&str, &[(&str, &[&str], &[&str])])] = &[
-        (
-            "ListOptions",
-            &[
-                ("limit", &[], &[]),
-                ("start_after", &["list_with_start_after"], &[]),
-                ("recursive", &["list_with_recursive"], &[]),
-                ("versions", &["list_with_versions"], &[]),
-                ("deleted", &["list_with_deleted"], &[]),
-            ],
-        ),
-        (
-            "StatOptions",
-            &[
-                ("version", &["stat_with_version"], &["NotFound"]),
-                (
-                    "if_match",
-                    &["stat_with_if_match"],
-                    &["ConditionNotMatch", "NotFound", "Unsupported"],
-                ),
-                (
-                    "if_none_match",
-                    &["stat_with_if_none_match"],
-                    &["ConditionNotMatch", "NotFound", "Unsupported"],
-                ),
-                (
-                    "if_modified_since",
-                    &["stat_with_if_modified_since"],
-                    &["ConditionNotMatch", "NotFound", "Unsupported"],
-                ),
-                (
-                    "if_unmodified_since",
-                    &["stat_with_if_unmodified_since"],
-                    &["ConditionNotMatch", "NotFound", "Unsupported"],
-                ),
-                ("override_content_type", &[], &[]),
-                ("override_cache_control", &[], &[]),
-                ("override_content_disposition", &[], &[]),
-            ],
-        ),
-    ];
-
-    /// The error kinds that the doc of each generated struct names, and the
-    /// example its error note gives.
-    const STRUCT_REFERENCES: &[(&str, &[&str], &str)] = &[
-        ("ListOptions", &["Unsupported"], "Unsupported"),
-        (
-            "StatOptions",
-            &["ConditionNotMatch", "NotFound", "Unsupported"],
-            "NotFound",
-        ),
-    ];
-
     fn core_names() -> CppNames {
         CppNames::parse(&workspace_dir()).expect("parse core names")
     }
@@ -1298,123 +1243,153 @@ struct StatOptions {
             .collect()
     }
 
+    /// Core doc text as the C++ header must read it, one entry per paragraph.
+    ///
+    /// Rustdoc links to code keep their code span, and reference-style links
+    /// to crate items keep their text. C++ callers read capabilities from the
+    /// `opendal::Capability` that `Operator::Info()` returns, and see an error
+    /// kind as the name that starts `what()`.
+    fn expected_paragraphs(core_doc: &[String]) -> Vec<String> {
+        let text = core_doc.join("\n");
+        let text = Regex::new(r"\[(`[^`]*`)\](\([^)]*\))?")
+            .unwrap()
+            .replace_all(&text, "$1");
+        let text = Regex::new(r"\[([^\]]*)\]\[crate::[^\]]*\]")
+            .unwrap()
+            .replace_all(&text, "$1");
+        let text = text
+            .replace("`crate::Capability::", "`Capability::")
+            .replace("`Capability::", "`opendal::Capability::")
+            .replace("`crate::ErrorKind::", "`")
+            .replace("`ErrorKind::", "`");
+        paragraphs(text.lines())
+    }
+
+    /// A rendered comment line as core wrote it: outside code spans, Doxygen
+    /// escapes are undone and the empty HTML comment after a trailing
+    /// backslash is dropped.
+    fn doxygen_plain(line: &str) -> String {
+        line.replace("<!---->", "")
+            .split('`')
+            .enumerate()
+            .map(|(i, part)| match i % 2 {
+                0 => part
+                    .replace(r"\\", "\0")
+                    .replace(r"\@", "@")
+                    .replace('\0', r"\"),
+                _ => part.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("`")
+    }
+
+    /// The doc comment of member `name` inside `struct struct_name { ... };`
+    /// in `header`, as core wrote it.
+    fn member_comment(header: &str, struct_name: &str, name: &str) -> Vec<String> {
+        let start = header
+            .find(&format!("\nstruct {struct_name} {{\n"))
+            .unwrap_or_else(|| panic!("header lacks `struct {struct_name}`"));
+        let body = &header[start + 1..];
+        let lines: Vec<&str> = body[..body.find("\n};\n").unwrap()].lines().collect();
+        let decl = lines
+            .iter()
+            .position(|line| {
+                !line.starts_with("  ///")
+                    && (line.ends_with(&format!(" {name};"))
+                        || line.ends_with(&format!(" {name}{{false}};")))
+            })
+            .unwrap_or_else(|| panic!("`{struct_name}` lacks `{name}`"));
+        let mut comment: Vec<String> = lines[..decl]
+            .iter()
+            .rev()
+            .map_while(|line| line.strip_prefix("  ///"))
+            .map(doxygen_plain)
+            .collect();
+        comment.reverse();
+        comment
+    }
+
+    /// The `///` doc between the `@brief` block of `struct_name` and its
+    /// declaration in `header`, as core wrote it.
+    fn struct_comment(header: &str, struct_name: &str) -> Vec<String> {
+        let start = header
+            .find(&format!(" * @struct {struct_name}\n"))
+            .unwrap_or_else(|| panic!("header lacks `@struct {struct_name}`"));
+        let block = &header[start..];
+        let block = &block[block.find(" */\n").unwrap() + 4..];
+        block[..block.find(&format!("struct {struct_name} {{\n")).unwrap()]
+            .lines()
+            .map(|line| doxygen_plain(line.strip_prefix("///").expect("struct doc line")))
+            .collect()
+    }
+
     #[test]
     fn test_rendered_options_header_documents_members_with_core_docs() {
         let header = rendered_options("bindings/cpp/include/options.hpp");
-        let lines: Vec<&str> = header.lines().collect();
         let parsed = parsed_options();
-        let error_kinds: Vec<String> = core_names().error_kinds.into_values().collect();
-        let capability_header = rendered("bindings/cpp/include/capability.hpp");
-
-        assert_eq!(
-            MEMBER_REFERENCES
-                .iter()
-                .map(|(s, _)| *s)
-                .collect::<Vec<_>>(),
-            OPTIONS.iter().map(|s| s.name).collect::<Vec<_>>()
-        );
-        for ((struct_name, members), spec) in MEMBER_REFERENCES.iter().zip(OPTIONS) {
-            assert_eq!(
-                members.iter().map(|(m, ..)| *m).collect::<Vec<_>>(),
-                spec.fields.iter().map(|(f, _)| *f).collect::<Vec<_>>(),
-                "members of `{struct_name}`"
-            );
-            let core = parsed.iter().find(|s| s.name == *struct_name).unwrap();
-            for (name, capabilities, kinds) in *members {
-                let decl = lines
-                    .iter()
-                    .position(|line| {
-                        !line.starts_with("  ///")
-                            && (line.ends_with(&format!(" {name};"))
-                                || line.ends_with(&format!(" {name}{{false}};")))
-                    })
-                    .unwrap_or_else(|| panic!("header lacks `{name}`"));
-                let mut comment: Vec<&str> = lines[..decl]
-                    .iter()
-                    .rev()
-                    .map_while(|line| line.strip_prefix("  ///"))
-                    .collect();
-                comment.reverse();
-                let text = comment.join(" ");
-                let item = format!("{struct_name}::{name}");
-
-                // Every paragraph of core's doc, not only the first.
+        let kind = Regex::new(r"ErrorKind::(\w+)").unwrap();
+        for spec in OPTIONS {
+            let core = parsed.iter().find(|s| s.name == spec.name).unwrap();
+            let mut docs = Vec::new();
+            for (name, _) in spec.fields {
                 let core_doc = &core.fields.iter().find(|f| f.name == *name).unwrap().doc;
-                assert_eq!(
-                    paragraphs(comment.iter().copied()).len(),
-                    paragraphs(core_doc.iter().map(String::as_str)).len(),
-                    "paragraphs of `{item}`"
+                let expected = expected_paragraphs(core_doc);
+                assert!(
+                    !expected.is_empty(),
+                    "core `{}::{name}` has no doc",
+                    spec.name
                 );
-
-                let spans: Vec<&str> = text.split('`').skip(1).step_by(2).collect();
-                let named: Vec<&str> = spans
-                    .iter()
-                    .filter_map(|span| span.strip_prefix("opendal::Capability::"))
-                    .collect();
-                let mut named_set = named.clone();
-                named_set.sort_unstable();
-                named_set.dedup();
-                assert_eq!(named_set, *capabilities, "capabilities of `{item}`");
-                for member in named {
-                    assert!(
-                        capability_header.contains(&format!("  bool {member}{{false}};\n")),
-                        "capability.hpp lacks `{member}`"
-                    );
-                }
-                let mut named_kinds: Vec<&str> = spans
-                    .iter()
-                    .copied()
-                    .filter(|span| error_kinds.iter().any(|kind| kind == span))
-                    .collect();
-                named_kinds.sort_unstable();
-                named_kinds.dedup();
-                assert_eq!(named_kinds, *kinds, "error kinds of `{item}`");
+                let comment = member_comment(&header, spec.name, name);
+                assert_eq!(
+                    paragraphs(comment.iter().map(String::as_str)),
+                    expected,
+                    "doc of `{}::{name}`",
+                    spec.name
+                );
+                docs.push(core_doc.join(" "));
             }
+
+            // Core's struct doc after its summary, which the released
+            // `@brief` replaces, then how C++ callers see the first error
+            // kind that these docs name.
+            let details: Vec<String> = core
+                .doc
+                .iter()
+                .skip_while(|line| !line.trim().is_empty())
+                .cloned()
+                .collect();
+            let mut expected = expected_paragraphs(&details);
+            docs.insert(0, details.join(" "));
+            if let Some(first) = kind.captures(&docs.join(" ")) {
+                expected.push(format!(
+                    "When the operation fails with an error kind that these docs name, such as \
+                     `{}`, it throws a `std::exception` whose `what()` starts with that kind.",
+                    &first[1]
+                ));
+            }
+            assert!(!expected.is_empty(), "`{}` has no struct doc", spec.name);
+            assert_eq!(
+                paragraphs(
+                    struct_comment(&header, spec.name)
+                        .iter()
+                        .map(String::as_str)
+                ),
+                expected,
+                "doc of `{}`",
+                spec.name
+            );
         }
         for rust in ["[`", "](", "crate::", "ErrorKind::", "`Capability::"] {
             assert!(!header.contains(rust), "header contains `{rust}`");
         }
 
-        // Each struct doc carries core's struct doc after its summary, which
-        // the released `@brief` replaces, and then tells C++ callers how an
-        // error kind reaches them.
-        for (struct_name, kinds, example) in STRUCT_REFERENCES {
-            let start = header
-                .find(&format!(" * @struct {struct_name}\n"))
-                .unwrap_or_else(|| panic!("header lacks `{struct_name}`"));
-            let block = &header[start..];
-            let block = &block[block.find(" */\n").unwrap() + 4..];
-            let block = &block[..block.find(&format!("struct {struct_name} {{\n")).unwrap()];
-            let comment: Vec<&str> = block
-                .lines()
-                .map(|line| line.strip_prefix("///").expect("struct doc line"))
-                .collect();
-            let core = parsed.iter().find(|s| s.name == *struct_name).unwrap();
-            assert_eq!(
-                paragraphs(comment.iter().copied()).len(),
-                paragraphs(core.doc.iter().map(String::as_str)).len(),
-                "paragraphs of the `{struct_name}` doc: core's after the summary, then the note"
-            );
-            let text = comment.join(" ");
-            let spans: Vec<&str> = text.split('`').skip(1).step_by(2).collect();
-            let mut named_kinds: Vec<&str> = spans
-                .iter()
-                .copied()
-                .filter(|span| error_kinds.iter().any(|kind| kind == span))
-                .collect();
-            named_kinds.sort_unstable();
-            named_kinds.dedup();
-            assert_eq!(
-                named_kinds, *kinds,
-                "error kinds of the `{struct_name}` doc"
-            );
-            let note = format!(
-                "When the operation fails with an error kind that these docs name, such as `{example}`, \
-                 it throws a `std::exception` whose `what()` starts with that kind."
-            );
+        // Each referenced capability is a member of the generated C++ class.
+        let capability_header = rendered("bindings/cpp/include/capability.hpp");
+        for reference in header.split("`opendal::Capability::").skip(1) {
+            let member = &reference[..reference.find('`').unwrap()];
             assert!(
-                paragraphs(comment.iter().copied()).last() == Some(&note),
-                "`{struct_name}` doc:\n{block}"
+                capability_header.contains(&format!("  bool {member}{{false}};\n")),
+                "capability.hpp lacks `{member}`"
             );
         }
     }
@@ -1457,6 +1432,7 @@ struct StatOptions {
             "Requires [`crate::Capability::list_with_versions`] and `Capability::delete`.",
             "",
             "Fails with [`crate::ErrorKind::Unsupported`] or `ErrorKind::ConditionNotMatch`.",
+            "A missing file returns [`crate::ErrorKind::NotFound`].",
             "",
             "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `glob`, and prose Capability::list stay.",
         ]
@@ -1471,7 +1447,8 @@ struct StatOptions {
                 "Requires `opendal::Capability::list_with_versions` and",
                 "`opendal::Capability::delete_feature`.",
                 "",
-                "Fails with `Unsupported` or `ConditionNotMatch`.",
+                "Fails with `Unsupported` or `ConditionNotMatch`. A missing file returns",
+                "`NotFound`.",
                 "",
                 "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, `glob`, and",
                 "prose Capability::list stay.",

@@ -300,6 +300,7 @@ impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {
             // - `if_version_match`
             // - `if_version_not_match`
             // - `if_not_changed`
+            // - `checksum`
             ..Default::default()
         }
     }

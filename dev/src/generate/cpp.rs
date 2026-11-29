@@ -1336,6 +1336,12 @@ fn options_models(
             .iter()
             .filter(|f| !spec.fields.iter().any(|(listed, _)| *listed == f.name))
             .map(|f| f.name.clone())
+            .chain(
+                core_options::NOT_MIRRORED
+                    .iter()
+                    .filter(|(options, _)| *options == spec.name)
+                    .map(|(_, name)| name.to_string()),
+            )
             .collect();
         models.push(OptionsModel {
             name: spec.name,
@@ -2448,6 +2454,23 @@ single byte range, so `gap` has no effect.",
         assert_eq!(after[0].unexposed[0], "new_mid");
         assert_eq!(after[0].unexposed[1..], before[0].unexposed[..]);
         assert!(after[0].fills_defaults);
+    }
+
+    #[test]
+    fn test_unexposed_lists_unmirrored_fields() {
+        let models = options_models(&parsed_options(), OPTIONS, &core_names()).unwrap();
+        let write = models.iter().find(|m| m.name == "WriteOptions").unwrap();
+        assert_eq!(
+            write.unexposed,
+            [
+                "content_language",
+                "expires",
+                "if_version_match",
+                "if_version_not_match",
+                "if_not_changed",
+                "checksum",
+            ]
+        );
     }
 
     #[test]

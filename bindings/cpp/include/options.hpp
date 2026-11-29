@@ -186,6 +186,9 @@ struct DeleteOptions {
   /// descendants across services. Prefix matching for paths without a trailing
   /// slash is service-specific. On prefix-based services such as `memory`,
   /// `"a"` also matches entries under `"ab/"`.
+  ///
+  /// With `true`, the operation returns `Unsupported` when the service does not
+  /// advertise `opendal::Capability::delete_with_recursive`.
   bool recursive{false};
 };
 

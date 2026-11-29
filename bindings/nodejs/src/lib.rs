@@ -724,22 +724,26 @@ impl Operator {
     ///   console.log(entry.path());
     /// }
     /// ```
-    #[napi]
-    pub async fn lister(
+    #[napi(ts_return_type = "Promise<Lister>")]
+    pub fn lister<'env>(
         &self,
+        env: &'env Env,
         path: String,
         options: Option<options::ListOptions>,
-    ) -> Result<Lister> {
-        let options = options.map_or(ListOptions::default(), ListOptions::from);
-        let l = self
-            .async_op
-            .lister_options(&path, options)
-            .await
-            .map_err(format_napi_error)?;
+    ) -> Result<PromiseRaw<'env, Lister>> {
+        let op = self.async_op.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = options.map_or(ListOptions::default(), ListOptions::from);
+            let l = op
+                .lister_options(&path, options)
+                .await
+                .map_err(format_napi_error)?;
 
-        Ok(Lister {
-            inner: Mutex::new(l),
-        })
+            Ok(Lister {
+                inner: Arc::new(Mutex::new(l)),
+            })
+        }))
     }
 
     /// Create a lister to list entries at given path synchronously.
@@ -1372,7 +1376,9 @@ impl Writer {
 /// manner.
 #[napi]
 pub struct Lister {
-    inner: Mutex<opendal::Lister>,
+    // Node can free this object while a call is pending, for example when its
+    // worker terminates. Pending calls own a clone instead of borrowing `self`.
+    inner: Arc<Mutex<opendal::Lister>>,
 }
 
 #[napi]
@@ -1380,14 +1386,18 @@ impl Lister {
     /// Return the next entry, or `null` when the lister is exhausted.
     ///
     /// Concurrent calls are serialized, so each entry is returned exactly once.
-    #[napi]
-    pub async fn next(&self) -> Result<Option<Entry>> {
-        let mut inner = self.inner.lock().await;
-        Ok(inner
-            .try_next()
-            .await
-            .map_err(format_napi_error)?
-            .map(Entry))
+    #[napi(ts_return_type = "Promise<Entry | null>")]
+    pub fn next<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, Option<Entry>>> {
+        let inner = self.inner.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let mut inner = inner.lock().await;
+            Ok(inner
+                .try_next()
+                .await
+                .map_err(format_napi_error)?
+                .map(Entry))
+        }))
     }
 }
 

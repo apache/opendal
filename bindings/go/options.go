@@ -1300,19 +1300,16 @@ func ReaderWithGap(gap uint) WithReaderFn {
 
 // ReaderWithPrefetch sets the prefetch option.
 //
-// Controls the number of prefetched bytes ranges that can be buffered in memory
-// during concurrent reading.
+// Controls read-ahead during concurrent range reads.
 //
-// When performing concurrent reads with a `Reader`, this option limits how many
-// completed-but-not-yet-read chunks can be buffered. Once the number of buffered
-// chunks reaches this limit, no new read tasks will be spawned until some of the
-// buffered chunks are consumed.
+// Up to `ReaderWithPrefetch` finished reads can each free a slot for another range
+// read before OpenDAL collects their results.
 //
-//   - Default value: 0 (no prefetching, strict back-pressure control)
-//   - Set to a higher value to allow more aggressive prefetching at the cost of memory
+// The default, `0`, disables these extra slots. Reads already submitted
+// under `ReaderWithConcurrent` can still finish and wait to be collected.
 //
-// This option helps prevent memory exhaustion when reading large files with high
-// concurrency settings.
+// Serial reads collect each result before starting the next read. Higher
+// values can increase memory use.
 //
 // A value of 0 leaves it unset.
 func ReaderWithPrefetch(prefetch uint) WithReaderFn {

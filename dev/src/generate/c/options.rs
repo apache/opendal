@@ -346,11 +346,6 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 c: "`if_modified_since`; otherwise `opendal_operator_reader_with()` returns",
                 go: "`if_modified_since`; otherwise `Operator.Reader` returns",
             },
-            Rewrite {
-                core: "When performing concurrent reads with `Reader`, this option",
-                c: "When performing concurrent reads with an `opendal_reader`, this option",
-                go: "When performing concurrent reads with a `Reader`, this option",
-            },
         ],
     },
 ];
@@ -1578,10 +1573,6 @@ mod tests {
                     "`if_modified_since`; otherwise the read returns",
                     "`if_modified_since`; otherwise `opendal_operator_reader_with()` returns",
                 ),
-                (
-                    "When performing concurrent reads with `Reader`, this option",
-                    "When performing concurrent reads with an `opendal_reader`, this option",
-                ),
             ],
             ("ReaderOptions", Lang::Go) => &[
                 (
@@ -1599,10 +1590,6 @@ mod tests {
                 (
                     "`if_modified_since`; otherwise the read returns",
                     "`if_modified_since`; otherwise `Operator.Reader` returns",
-                ),
-                (
-                    "When performing concurrent reads with `Reader`, this option",
-                    "When performing concurrent reads with a `Reader`, this option",
                 ),
             ],
             _ => &[],
@@ -2062,7 +2049,6 @@ mod tests {
             "///   combination of conditions also returns `OPENDAL_UNSUPPORTED`.\n",
             "/// `opendal_operator_reader_with()` checks the options and capabilities without\n",
             "    /// `opendal_operator_reader_with()` with a positive `chunk` first stats the file\n",
-            "    /// When performing concurrent reads with an `opendal_reader`, this option limits how many\n",
             "/// `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's\n",
         ] {
             assert!(c.contains(expected), "C docs must contain {expected:?}");
@@ -2078,7 +2064,6 @@ mod tests {
             "//     combination of conditions also returns an `*Error` whose `Code()` is `CodeUnsupported`.\n",
             "// condition. Without a positive `ReaderWithChunk`, or with `ReaderWithContentLengthHint` set,\n",
             "// `Operator.Reader` with a positive `ReaderWithChunk` first stats the file to learn its\n",
-            "// When performing concurrent reads with a `Reader`, this option limits how many\n",
             "// `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the\n",
         ] {
             assert!(go.contains(expected), "Go docs must contain {expected:?}");

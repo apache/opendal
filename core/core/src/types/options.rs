@@ -544,19 +544,16 @@ pub struct ReaderOptions {
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
     pub gap: Option<usize>,
-    /// Controls the number of prefetched bytes ranges that can be buffered in memory
-    /// during concurrent reading.
+    /// Controls read-ahead during concurrent range reads.
     ///
-    /// When performing concurrent reads with `Reader`, this option limits how many
-    /// completed-but-not-yet-read chunks can be buffered. Once the number of buffered
-    /// chunks reaches this limit, no new read tasks will be spawned until some of the
-    /// buffered chunks are consumed.
+    /// Up to `prefetch` finished reads can each free a slot for another range
+    /// read before OpenDAL collects their results.
     ///
-    /// - Default value: 0 (no prefetching, strict back-pressure control)
-    /// - Set to a higher value to allow more aggressive prefetching at the cost of memory
+    /// The default, `0`, disables these extra slots. Reads already submitted
+    /// under `concurrent` can still finish and wait to be collected.
     ///
-    /// This option helps prevent memory exhaustion when reading large files with high
-    /// concurrency settings.
+    /// Serial reads collect each result before starting the next read. Higher
+    /// values can increase memory use.
     pub prefetch: usize,
 
     /// Request full-file checksum metadata for reads through this reader.

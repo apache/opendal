@@ -1678,19 +1678,16 @@ pub struct opendal_reader_options {
     ///
     /// Read only when `has_gap` is true.
     pub gap: usize,
-    /// Controls the number of prefetched bytes ranges that can be buffered in memory
-    /// during concurrent reading.
+    /// Controls read-ahead during concurrent range reads.
     ///
-    /// When performing concurrent reads with an `opendal_reader`, this option limits how many
-    /// completed-but-not-yet-read chunks can be buffered. Once the number of buffered
-    /// chunks reaches this limit, no new read tasks will be spawned until some of the
-    /// buffered chunks are consumed.
+    /// Up to `prefetch` finished reads can each free a slot for another range
+    /// read before OpenDAL collects their results.
     ///
-    /// - Default value: 0 (no prefetching, strict back-pressure control)
-    /// - Set to a higher value to allow more aggressive prefetching at the cost of memory
+    /// The default, `0`, disables these extra slots. Reads already submitted
+    /// under `concurrent` can still finish and wait to be collected.
     ///
-    /// This option helps prevent memory exhaustion when reading large files with high
-    /// concurrency settings.
+    /// Serial reads collect each result before starting the next read. Higher
+    /// values can increase memory use.
     ///
     /// `0` is the default.
     pub prefetch: usize,
@@ -1948,19 +1945,16 @@ impl opendal_reader_options {
 
     /// \brief Set `prefetch`.
     ///
-    /// Controls the number of prefetched bytes ranges that can be buffered in memory
-    /// during concurrent reading.
+    /// Controls read-ahead during concurrent range reads.
     ///
-    /// When performing concurrent reads with an `opendal_reader`, this option limits how many
-    /// completed-but-not-yet-read chunks can be buffered. Once the number of buffered
-    /// chunks reaches this limit, no new read tasks will be spawned until some of the
-    /// buffered chunks are consumed.
+    /// Up to `prefetch` finished reads can each free a slot for another range
+    /// read before OpenDAL collects their results.
     ///
-    /// - Default value: 0 (no prefetching, strict back-pressure control)
-    /// - Set to a higher value to allow more aggressive prefetching at the cost of memory
+    /// The default, `0`, disables these extra slots. Reads already submitted
+    /// under `concurrent` can still finish and wait to be collected.
     ///
-    /// This option helps prevent memory exhaustion when reading large files with high
-    /// concurrency settings.
+    /// Serial reads collect each result before starting the next read. Higher
+    /// values can increase memory use.
     ///
     /// @param opts The opendal_reader_options to modify.
     /// @param prefetch The value to set; `0` is the default.

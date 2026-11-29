@@ -1739,8 +1739,8 @@ export interface StatOptions {
  * - A false condition fails the write with
  * an error whose message includes `ConditionNotMatch` and leaves the previously
  * visible file unchanged. `writer()` and `writerSync()` do not access storage, so depending on
- * the service, the error surfaces from the returned writer's `write()` or
- * `close()`.
+ * the service, a check against the stored file fails the returned
+ * writer's `write()` or `close()`.
  * - A condition the service does not advertise through its capability fails
  * the write with an error whose message includes `Unsupported`; OpenDAL never
  * silently drops a condition. A service that cannot preserve a
@@ -1786,7 +1786,9 @@ export interface WriteOptions {
    * - `0n` has the same behavior as omitting it
    * - When chunk size is set:
    *   - Data will be buffered until reaching chunk size
-   *   - One API call will be made per chunk
+   *   - Each chunk reaches the service writer as one write; a service may
+   * add requests, such as the ones that start and complete an S3
+   * multipart upload
    *   - Last chunk may be smaller than chunk size
    * - Important considerations:
    *   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
@@ -1910,7 +1912,8 @@ export interface WriteOptions {
    * - If not supported, the metadata will be ignored
    *
    * User metadata provides a way to attach custom metadata to objects during write operations.
-   * A later `stat()` or `statSync()` returns this metadata as `userMetadata`.
+   * A later `stat()` or `statSync()` returns this metadata as `userMetadata`
+   * when the service exposes user metadata.
    */
   userMetadata?: Record<string, string>
   /**
@@ -1970,7 +1973,9 @@ export interface WriteOptions {
    * - If not supported, falls back to sequential writes
    *
    * `write()` and `writeSync()` without `chunk` pass their content to the
-   * service as one write, so `concurrent` has no effect on them.
+   * service writer as one write. Only a service that splits that write
+   * internally, such as `fs` with `direct_io` on Linux, can then use
+   * `concurrent`.
    *
    * This feature significantly improves performance when:
    * - Writing large files

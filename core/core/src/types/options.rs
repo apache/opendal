@@ -686,8 +686,10 @@ pub struct StatOptions {
 /// - A false condition fails the write with
 ///   [`crate::ErrorKind::ConditionNotMatch`] and leaves the previously
 ///   visible file unchanged. Creating a writer does not access storage, so
-///   depending on the service, the error surfaces while writing or when
-///   closing the writer.
+///   depending on the service, a check against the stored file fails while
+///   writing or when closing the writer. Combining `if_not_changed` with a
+///   conflicting `if_match` or `if_version_match` fails before the writer
+///   exists, without accessing storage.
 /// - A condition the service does not advertise through its capability fails
 ///   the write with [`crate::ErrorKind::Unsupported`]; OpenDAL never
 ///   silently drops a condition. A service that cannot preserve a
@@ -819,7 +821,8 @@ pub struct WriteOptions {
     /// - If not supported, the metadata will be ignored
     ///
     /// User metadata provides a way to attach custom metadata to objects during write operations.
-    /// This metadata can be retrieved later when reading the object.
+    /// A later stat returns this metadata when the service exposes user metadata.
+    /// [`crate::Reader::metadata`] may omit it, for example on `fs`.
     pub user_metadata: Option<HashMap<String, String>>,
 
     /// Sets how long the new file lives after the write commits.
@@ -953,8 +956,9 @@ pub struct WriteOptions {
     /// - If not supported, falls back to sequential writes
     ///
     /// [`crate::Operator::write_with`] and [`crate::Operator::write_options`]
-    /// without `chunk` pass the whole buffer to the service as one write, so
-    /// `concurrent` has no effect on them.
+    /// without `chunk` pass the whole buffer to the service writer as one
+    /// write. Only a service that splits that write internally, such as `fs`
+    /// with `direct_io` on Linux, can then use `concurrent`.
     ///
     /// This feature significantly improves performance when:
     /// - Writing large files
@@ -984,7 +988,9 @@ pub struct WriteOptions {
     /// - `Some(0)` has the same behavior as `None`
     /// - When chunk size is set:
     ///   - Data will be buffered until reaching chunk size
-    ///   - One API call will be made per chunk
+    ///   - Each chunk reaches the service writer as one write; a service may
+    ///     add requests, such as the ones that start and complete an S3
+    ///     multipart upload
     ///   - Last chunk may be smaller than chunk size
     /// - Important considerations:
     ///   - Some services require minimum chunk sizes, so OpenDAL raises a chunk

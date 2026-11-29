@@ -447,34 +447,45 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
     renamed: &[],
     docs: &[],
     // JS writes go through `write()`, `writeSync()`, and the writers that
-    // `writer()` and `writerSync()` return, which have no metadata. The write
-    // `chunk` is a `bigint`.
+    // `writer()` and `writerSync()` return. JS has no `if_not_changed` and no
+    // reader metadata, and the write `chunk` is a `bigint`.
     rewrites: &[
         (
             concat!(
                 "Creating a writer does not access storage, so\n",
-                "depending on the service, the error surfaces while writing or when\n",
-                "closing the writer.",
+                "depending on the service, a check against the stored file fails while\n",
+                "writing or when closing the writer. Combining `if_not_changed` with a\n",
+                "conflicting `ifMatch` or `if_version_match` fails before the writer\n",
+                "exists, without accessing storage.",
             ),
             concat!(
                 "`writer()` and `writerSync()` do not access storage, so depending on\n",
-                "the service, the error surfaces from the returned writer's `write()` or\n",
-                "`close()`.",
+                "the service, a check against the stored file fails the returned\n",
+                "writer's `write()` or `close()`.",
             ),
         ),
         (
-            "This metadata can be retrieved later when reading the object.",
-            "A later `stat()` or `statSync()` returns this metadata as `userMetadata`.",
+            concat!(
+                "A later stat returns this metadata when the service exposes user metadata.\n",
+                "`crate::Reader::metadata` may omit it, for example on `fs`.",
+            ),
+            concat!(
+                "A later `stat()` or `statSync()` returns this metadata as `userMetadata`\n",
+                "when the service exposes user metadata.",
+            ),
         ),
         (
             concat!(
                 "`crate::Operator::write_with` and `crate::Operator::write_options`\n",
-                "without `chunk` pass the whole buffer to the service as one write, so\n",
-                "`concurrent` has no effect on them.",
+                "without `chunk` pass the whole buffer to the service writer as one\n",
+                "write. Only a service that splits that write internally, such as `fs`\n",
+                "with `direct_io` on Linux, can then use `concurrent`.",
             ),
             concat!(
                 "`write()` and `writeSync()` without `chunk` pass their content to the\n",
-                "service as one write, so `concurrent` has no effect on them.",
+                "service writer as one write. Only a service that splits that write\n",
+                "internally, such as `fs` with `direct_io` on Linux, can then use\n",
+                "`concurrent`.",
             ),
         ),
         (
@@ -1257,13 +1268,13 @@ mod tests {
             .find(|f| f.name == "user_metadata")
             .unwrap();
         for line in &mut user_metadata.doc {
-            *line = line.replace("when reading the object", "when reading it");
+            *line = line.replace("A later stat returns", "A later lookup returns");
         }
         let err = render(reworded, &WRITE_OPTIONS).unwrap_err().to_string();
         assert!(
             err.contains(
-                "WriteOptions docs no longer contain \
-                 `This metadata can be retrieved later when reading the object.`"
+                "WriteOptions docs no longer contain `A later stat returns this metadata when \
+                 the service exposes user metadata."
             ),
             "{err}"
         );
@@ -1374,30 +1385,33 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         // A writer checks the options and capabilities when it is created,
-        // and a false condition surfaces from its `write()` or `close()`.
+        // and a check against the stored file fails its `write()` or
+        // `close()`. JS has no `if_not_changed`.
         assert!(
             struct_text.contains(
                 "leaves the previously visible file unchanged. `writer()` and `writerSync()` do \
-                 not access storage, so depending on the service, the error surfaces from the \
-                 returned writer's `write()` or `close()`."
+                 not access storage, so depending on the service, a check against the stored \
+                 file fails the returned writer's `write()` or `close()`."
             ),
             "{struct_text}"
         );
-        // JS reads return no metadata.
+        // JS readers return no metadata.
         let user_metadata = field_doc(&rendered, "user_metadata").join(" ");
         assert!(
             user_metadata.ends_with(
-                "A later `stat()` or `statSync()` returns this metadata as `userMetadata`."
+                "A later `stat()` or `statSync()` returns this metadata as `userMetadata` when \
+                 the service exposes user metadata."
             ),
             "{user_metadata}"
         );
-        // A one-shot JS write without `chunk` reaches the service as one
-        // write.
+        // A one-shot JS write without `chunk` reaches the service writer as
+        // one write, which only the service can split.
         let concurrent = field_doc(&rendered, "concurrent").join(" ");
         assert!(
             concurrent.contains(
                 "`write()` and `writeSync()` without `chunk` pass their content to the service \
-                 as one write, so `concurrent` has no effect on them."
+                 writer as one write. Only a service that splits that write internally, such as \
+                 `fs` with `direct_io` on Linux, can then use `concurrent`."
             ),
             "{concurrent}"
         );
@@ -1421,7 +1435,9 @@ mod tests {
             .collect();
         for rust in [
             "Creating a writer",
-            "when reading the object",
+            "if_not_changed",
+            "Reader::metadata",
+            "A later stat",
             "crate::Operator",
             "`0` has",
             "WriteOptions::",
@@ -2291,22 +2307,30 @@ mod tests {
             ],
             "WriteOptions" => &[
                 (
-                    "Creating a writer does not access storage, so depending on the service, \
-                     the error surfaces while writing or when closing the writer.",
+                    "Creating a writer does not access storage, so depending on the service, a \
+                     check against the stored file fails while writing or when closing the \
+                     writer. Combining `if_not_changed` with a conflicting `ifMatch` or \
+                     `if_version_match` fails before the writer exists, without accessing \
+                     storage.",
                     "`writer()` and `writerSync()` do not access storage, so depending on the \
-                     service, the error surfaces from the returned writer's `write()` or \
-                     `close()`.",
+                     service, a check against the stored file fails the returned writer's \
+                     `write()` or `close()`.",
                 ),
                 (
-                    "This metadata can be retrieved later when reading the object.",
-                    "A later `stat()` or `statSync()` returns this metadata as `userMetadata`.",
+                    "A later stat returns this metadata when the service exposes user metadata. \
+                     `crate::Reader::metadata` may omit it, for example on `fs`.",
+                    "A later `stat()` or `statSync()` returns this metadata as `userMetadata` \
+                     when the service exposes user metadata.",
                 ),
                 (
                     "`crate::Operator::write_with` and `crate::Operator::write_options` without \
-                     `chunk` pass the whole buffer to the service as one write, so `concurrent` \
-                     has no effect on them.",
+                     `chunk` pass the whole buffer to the service writer as one write. Only a \
+                     service that splits that write internally, such as `fs` with `direct_io` \
+                     on Linux, can then use `concurrent`.",
                     "`write()` and `writeSync()` without `chunk` pass their content to the \
-                     service as one write, so `concurrent` has no effect on them.",
+                     service writer as one write. Only a service that splits that write \
+                     internally, such as `fs` with `direct_io` on Linux, can then use \
+                     `concurrent`.",
                 ),
                 (
                     "`0` has the same behavior as omitting it - When chunk size is set:",

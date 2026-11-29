@@ -7103,7 +7103,6 @@ dependencies = [
  "opendal-layer-timeout",
  "opendal-layer-tracing",
  "opendal-service-aliyun-drive",
- "opendal-service-alluxio",
  "opendal-service-azblob",
  "opendal-service-azdls",
  "opendal-service-azfile",
@@ -7681,19 +7680,6 @@ name = "opendal-service-aliyun-drive"
 version = "0.59.5"
 dependencies = [
  "asyncband 0.8.0",
- "bytes",
- "http 1.5.0",
- "log",
- "opendal-core",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "opendal-service-alluxio"
-version = "0.59.5"
-dependencies = [
  "bytes",
  "http 1.5.0",
  "log",

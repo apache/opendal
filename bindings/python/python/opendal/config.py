@@ -191,17 +191,6 @@ class AliyunDriveConfig(TypedDict):
     """The Root of this backend.  All operations will happen under this root.  Default to `/` if not set."""
 
 
-class AlluxioConfig(TypedDict):
-    """Configuration for the `alluxio` service."""
-
-    scheme: Required[Literal["alluxio"]]
-    """The service scheme; fixed to `"alluxio"`."""
-    endpoint: NotRequired[str]
-    """endpoint of this backend.  Endpoint must be full uri, mostly like `http://127.0.0.1:39999`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """root of this backend.  All operations will happen under this root.  default to `/` if not set."""
-
-
 class AzblobConfig(TypedDict):
     """Configuration for the `azblob` service."""
 
@@ -1882,7 +1871,6 @@ class YandexDiskConfig(TypedDict):
 ServiceConfig = (
     AkamaiConfig
     | AliyunDriveConfig
-    | AlluxioConfig
     | AzblobConfig
     | AzdlsConfig
     | AzfileConfig
@@ -1975,7 +1963,6 @@ __all__ = [
     "ServiceConfig",
     "AkamaiConfig",
     "AliyunDriveConfig",
-    "AlluxioConfig",
     "AzblobConfig",
     "AzdlsConfig",
     "AzfileConfig",

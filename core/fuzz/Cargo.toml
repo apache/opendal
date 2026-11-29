@@ -32,7 +32,6 @@ cargo-fuzz = true
 
 [features]
 services-akamai = ["opendal/services-akamai"]
-services-alluxio = ["opendal/services-alluxio"]
 services-azblob = ["opendal/services-azblob"]
 services-azdls = ["opendal/services-azdls"]
 services-azfile = ["opendal/services-azfile"]

@@ -82,7 +82,6 @@ default = [
 services-all = [
   'default',
   'services-aliyun-drive',
-  'services-alluxio',
   'services-azfile',
   'services-b2',
   'services-cacache',
@@ -129,7 +128,6 @@ services-platform-windows = ['services-all', 'services-foyer']
 # List of feature-flags for all services provided by opendal.
 services-akamai = ["opendal/services-akamai"]
 services-aliyun-drive = ["opendal/services-aliyun-drive"]
-services-alluxio = ["opendal/services-alluxio"]
 services-azblob = ["opendal/services-azblob"]
 services-azdls = ["opendal/services-azdls"]
 services-azfile = ["opendal/services-azfile"]

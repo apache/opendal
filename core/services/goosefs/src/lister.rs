@@ -43,9 +43,8 @@ impl oio::PageList for GoosefsLister {
         // OpenDAL's list contract (see behavior tests `list_empty_dir` /
         // `list_nested_dir`) requires that when a caller lists an
         // **existing** directory, the directory itself is the first
-        // entry returned. GooseFS `listStatus(dir)` — like HDFS / Alluxio
-        // — only returns the directory's children, not the directory
-        // node itself, so we synthesize the self-entry here.
+        // entry returned. GooseFS `listStatus(dir)` returns only the
+        // directory's children, so we synthesize the self-entry here.
         //
         // Importantly, the self-entry must be omitted when the target
         // directory does NOT exist (see behavior test

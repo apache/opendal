@@ -32,6 +32,16 @@ individual requests. `WriteChecksum::Algo` and `WriteChecksum::Expected`
 return `Unsupported` when opening a writer. Presigned writes do not support
 checksum intents.
 
+### Conditional delete
+
+Use a concrete ETag for `if_none_match` on deletes. OpenDAL forwards the
+supplied value in the `If-None-Match` header. In a 2026-08-27 test of Azure Blob
+Storage's Delete Blob API with `x-ms-version: 2022-11-02`, a request with
+`If-None-Match: *` returned HTTP 202 and deleted an existing blob. A control
+request with the target blob's exact current ETag in `If-None-Match` returned
+HTTP 412 (`ConditionNotMet`) and preserved the blob.
+[OpenDAL #8176](https://github.com/apache/opendal/issues/8176)
+
 ## Configuration
 
 Use [`crate::AzblobConfig`] for serializable configuration and this builder's

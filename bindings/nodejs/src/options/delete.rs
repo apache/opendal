@@ -25,7 +25,7 @@
 /// - A false condition fails the delete with
 /// `crate::ErrorKind::ConditionNotMatch`.
 /// - A condition the service does not advertise through its capability fails
-/// the delete with `crate::ErrorKind::Unsupported`; OpenDAL never
+/// the delete with an error whose message includes `Unsupported`; OpenDAL never
 /// silently drops a condition. A service that cannot preserve a
 /// combination of conditions also returns `Unsupported`.
 /// - A service-side conflict unrelated to these conditions surfaces as
@@ -65,7 +65,7 @@ pub struct DeleteOptions {
     /// ETag values are portable; a wildcard such as `"*"` has no portable
     /// meaning here.
     ///
-    /// The operation returns `crate::ErrorKind::Unsupported` when the
+    /// The operation returns an error whose message includes `Unsupported` when the
     /// service does not advertise `Capability.deleteWithIfMatch`.
     pub if_match: Option<String>,
 }

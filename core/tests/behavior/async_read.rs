@@ -75,22 +75,34 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
+    // armadietto ignores Range, so its setup asserts the explicit error
+    // instead of the shared range assertions.
+    let remotestorage_ignores_range = op.info().scheme() == "remotestorage"
+        && std::env::var("OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE").as_deref() == Ok("true");
+
     if cap.read && !cap.write {
         tests.extend(async_trials!(
             op,
             test_read_only_read_full,
             test_read_only_read_full_with_special_chars,
-            test_read_only_read_with_range,
             test_read_only_read_not_exist,
             test_read_only_read_with_dir_path,
             test_read_only_read_with_if_match,
             test_read_only_read_with_if_none_match,
             test_reader_only_read_with_if_match,
             test_reader_only_read_with_if_none_match
-        ))
+        ));
+        if remotestorage_ignores_range {
+            tests.extend(async_trials!(
+                op,
+                test_remotestorage_read_only_ignored_range_fails
+            ));
+        } else {
+            tests.extend(async_trials!(op, test_read_only_read_with_range));
+        }
     }
 
-    if cap.read && !cap.write && cap.read_with_suffix {
+    if cap.read && !cap.write && cap.read_with_suffix && !remotestorage_ignores_range {
         tests.extend(async_trials!(op, test_read_only_read_with_suffix))
     }
 
@@ -1193,6 +1205,27 @@ pub async fn test_read_only_read_with_suffix(op: Operator) -> anyhow::Result<()>
         "cc9312c869238ea9410b6716e0fc3f48056f2bfb2fe06ccf5f96f2c3bf39e71b",
         "read content"
     );
+
+    Ok(())
+}
+
+/// A remoteStorage server that ignores Range answers with the whole document.
+/// Offset and suffix reads must fail with a permanent `Unexpected` error.
+pub async fn test_remotestorage_read_only_ignored_range_fails(op: Operator) -> anyhow::Result<()> {
+    let offset = op.read_with("normal_file.txt").range(1024..2048).await;
+    let suffix = op
+        .read_with("normal_file.txt")
+        .range(BytesRange::suffix(1024))
+        .await;
+
+    for (name, result) in [("offset", offset), ("suffix", suffix)] {
+        let err = result.expect_err("ranged read must fail when the server ignores Range");
+        assert_eq!(err.kind(), ErrorKind::Unexpected, "{name} range");
+        assert!(
+            !err.is_temporary(),
+            "{name} range error must not be retried"
+        );
+    }
 
     Ok(())
 }

@@ -48,7 +48,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for {{ class.name }} {
 
         Ok(Self {
 {%- for f in class.fields %}
-            {{ f.name }}: extract_optional(&dict, "{{ f.name }}")?,
+            {{ f.name }}: extract_optional(&dict, "{{ f.name }}")?{{ f.extract }},
 {%- endfor %}
         })
     }

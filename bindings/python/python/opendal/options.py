@@ -153,26 +153,100 @@ class ListKwargs(TypedDict, total=False):
 
 
 class StatKwargs(TypedDict, total=False):
-    """Options for `stat` operations."""
+    """Options for stat operations.
+
+    Each condition checks the file being observed, and every condition must
+    hold for the stat to return metadata. With valid, supported options, stat
+    raises `opendal.exceptions.NotFound` for a missing file. An existing
+    file that fails a condition raises
+    `opendal.exceptions.ConditionNotMatch`, and a condition the service does
+    not advertise through its capability raises
+    `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+    condition.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     version: str
-    """The version of the file."""
+    """Stat the given version of the file instead of the current one.
+
+    This selects which stored version the stat describes; it is not a
+    condition on the file. A version that does not exist raises
+    `opendal.exceptions.NotFound`.
+
+    Check `op.capability().stat_with_version` before using this
+    option.
+    """
     if_match: str
-    """The ETag of the file."""
+    """Stat only when the file has this exact ETag.
+
+    The condition succeeds when the file exists and its ETag equals this
+    value. A file with a different ETag raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`. Only concrete ETag values are
+    portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise `op.capability().stat_with_if_match`.
+    """
     if_none_match: str
-    """The ETag of the file."""
+    """Stat only when the file does not have this ETag.
+
+    With a concrete ETag value, the condition succeeds when the file
+    exists with a different ETag. A file whose ETag equals this value
+    raises `opendal.exceptions.ConditionNotMatch`; a missing file
+    raises `opendal.exceptions.NotFound`. Only concrete ETag values
+    are portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_none_match`.
+    """
     if_modified_since: datetime
-    """The last modified time of the file."""
+    """Stat only when the file was modified after this timestamp.
+
+    The condition succeeds when the file exists and was modified after
+    this time. A file not modified since this time raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_modified_since`.
+    """
     if_unmodified_since: datetime
-    """The last modified time of the file."""
+    """Stat only when the file was not modified after this timestamp.
+
+    The condition succeeds when the file exists and was not modified
+    after this time. A file modified after this time raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_unmodified_since`.
+    """
     content_type: str
-    """The content type of the file."""
+    """Request a `content-type` response header override from services that
+    support it, including for presigned stat requests.
+    """
     cache_control: str
-    """The cache control of the file."""
+    """Request a `cache-control` response header override from services that
+    support it, including for presigned stat requests.
+    """
     content_disposition: str
-    """The content disposition of the file."""
+    """Request a `content-disposition` response header override from services
+    that support it, including for presigned stat requests.
+    """
     checksum: bool
-    """Request the service's full-object checksum when available. Defaults to False."""
+    """Request full-file checksum metadata when the service can provide it.
+
+    This hint defaults to `false`. Services can ignore it or return checksum
+    metadata by default. OpenDAL does not read object data to obtain it.
+
+    See the checksum specification.
+    """
 
 
 class CopyKwargs(TypedDict, total=False):

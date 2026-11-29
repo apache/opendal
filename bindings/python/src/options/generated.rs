@@ -87,3 +87,133 @@ impl From<ListOptions> for ocore::options::ListOptions {
         }
     }
 }
+
+/// Options for stat operations.
+///
+/// Each condition checks the file being observed, and every condition must
+/// hold for the stat to return metadata. With valid, supported options, stat
+/// raises `opendal.exceptions.NotFound` for a missing file. An existing
+/// file that fails a condition raises
+/// `opendal.exceptions.ConditionNotMatch`, and a condition the service does
+/// not advertise through its capability raises
+/// `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+/// condition.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct StatOptions {
+    /// Stat the given version of the file instead of the current one.
+    ///
+    /// This selects which stored version the stat describes; it is not a
+    /// condition on the file. A version that does not exist raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// Check `op.capability().stat_with_version` before using this
+    /// option.
+    pub version: Option<String>,
+    /// Stat only when the file has this exact ETag.
+    ///
+    /// The condition succeeds when the file exists and its ETag equals this
+    /// value. A file with a different ETag raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`. Only concrete ETag values are
+    /// portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise `op.capability().stat_with_if_match`.
+    pub if_match: Option<String>,
+    /// Stat only when the file does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file
+    /// exists with a different ETag. A file whose ETag equals this value
+    /// raises `opendal.exceptions.ConditionNotMatch`; a missing file
+    /// raises `opendal.exceptions.NotFound`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().stat_with_if_none_match`.
+    pub if_none_match: Option<String>,
+    /// Stat only when the file was modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was modified after
+    /// this time. A file not modified since this time raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().stat_with_if_modified_since`.
+    pub if_modified_since: Option<jiff::Timestamp>,
+    /// Stat only when the file was not modified after this timestamp.
+    ///
+    /// The condition succeeds when the file exists and was not modified
+    /// after this time. A file modified after this time raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().stat_with_if_unmodified_since`.
+    pub if_unmodified_since: Option<jiff::Timestamp>,
+    /// Request a `content-type` response header override from services that
+    /// support it, including for presigned stat requests.
+    pub content_type: Option<String>,
+    /// Request a `cache-control` response header override from services that
+    /// support it, including for presigned stat requests.
+    pub cache_control: Option<String>,
+    /// Request a `content-disposition` response header override from services
+    /// that support it, including for presigned stat requests.
+    pub content_disposition: Option<String>,
+    /// Request full-file checksum metadata when the service can provide it.
+    ///
+    /// This hint defaults to `false`. Services can ignore it or return checksum
+    /// metadata by default. OpenDAL does not read object data to obtain it.
+    ///
+    /// See the checksum specification.
+    pub checksum: bool,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for StatOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            version: extract_optional(&dict, "version")?,
+            if_match: extract_optional(&dict, "if_match")?,
+            if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_modified_since: extract_optional(&dict, "if_modified_since")?,
+            if_unmodified_since: extract_optional(&dict, "if_unmodified_since")?,
+            content_type: extract_optional(&dict, "content_type")?,
+            cache_control: extract_optional(&dict, "cache_control")?,
+            content_disposition: extract_optional(&dict, "content_disposition")?,
+            checksum: extract_optional(&dict, "checksum")?.unwrap_or_default(),
+        })
+    }
+}
+
+impl From<StatOptions> for ocore::options::StatOptions {
+    fn from(opts: StatOptions) -> Self {
+        Self {
+            version: opts.version,
+            if_match: opts.if_match,
+            if_none_match: opts.if_none_match,
+            if_version_match: None,
+            if_version_not_match: None,
+            if_modified_since: opts
+                .if_modified_since
+                .map(crate::utils::timestamp_from_jiff),
+            if_unmodified_since: opts
+                .if_unmodified_since
+                .map(crate::utils::timestamp_from_jiff),
+            override_content_type: opts.content_type,
+            override_cache_control: opts.cache_control,
+            override_content_disposition: opts.content_disposition,
+            checksum: opts.checksum,
+        }
+    }
+}

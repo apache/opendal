@@ -343,7 +343,7 @@ pub struct ReadOptions {
     /// based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
     ///
-    /// A read with a positive `chunk` and an open-ended or suffix range first
+    /// A read with a positive `chunk` and an open-ended or nonempty suffix range first
     /// stats the file to learn its length, unless `content_length_hint` is set.
     /// That stat carries the read's version and conditions, so each of them
     /// also needs its stat capability, such as

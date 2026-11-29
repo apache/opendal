@@ -336,16 +336,16 @@ const READ_OPTIONS: JsOptions = JsOptions {
             ],
         ),
     ],
-    // JS reads take an `offset` and a `size`, but no suffix range or
-    // `content_length_hint`, and `presignRead(path, expires)` takes no
+    // JS reads take an `offset` and a `size`, but no `limit`, suffix range,
+    // or `content_length_hint`, and `presignRead(path, expires)` takes no
     // options.
     rewrites: &[
         (
-            "an empty range validates",
-            "an empty range, such as `{ size: 0n }`, validates",
+            "A read with a zero limit or an empty range validates",
+            "A read with `{ size: 0n }` validates",
         ),
         (
-            "and an open-ended or suffix range first",
+            "and an open-ended or nonempty suffix range first",
             "and no `size` first",
         ),
         (", unless `content_length_hint` is set.", "."),
@@ -987,7 +987,10 @@ mod tests {
         }
         let err = render(reworded, &READ_OPTIONS).unwrap_err().to_string();
         assert!(
-            err.contains("ReadOptions docs no longer contain `an empty range validates`"),
+            err.contains(
+                "ReadOptions docs no longer contain \
+                 `A read with a zero limit or an empty range validates`"
+            ),
             "{err}"
         );
     }
@@ -1007,7 +1010,8 @@ mod tests {
         for expected in [
             "Once the option and capability checks pass, a read that reaches storage fails with \
              an error whose message includes `NotFound` for a missing file",
-            "an empty range, such as `{ size: 0n }`, validates",
+            "condition. A read with `{ size: 0n }` validates the read options and capabilities, \
+             then returns an empty buffer without accessing storage",
         ] {
             assert!(struct_text.contains(expected), "{struct_text}");
         }
@@ -1035,7 +1039,12 @@ mod tests {
             .lines()
             .filter(|line| line.trim_start().starts_with("///"))
             .collect();
-        for rust in ["presigned read requests", "suffix", "content_length_hint"] {
+        for rust in [
+            "presigned read requests",
+            "zero limit",
+            "suffix",
+            "content_length_hint",
+        ] {
             assert!(!docs.contains(rust), "ReadOptions docs contain `{rust}`");
         }
     }
@@ -1597,11 +1606,11 @@ mod tests {
         let wording: &[(&str, &str)] = match options {
             "ReadOptions" => &[
                 (
-                    "an empty range validates",
-                    "an empty range, such as `{ size: 0n }`, validates",
+                    "A read with a zero limit or an empty range validates",
+                    "A read with `{ size: 0n }` validates",
                 ),
                 (
-                    "and an open-ended or suffix range first",
+                    "and an open-ended or nonempty suffix range first",
                     "and no `size` first",
                 ),
                 (", unless `content_length_hint` is set.", "."),

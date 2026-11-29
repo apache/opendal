@@ -26,7 +26,7 @@
 /// fails a condition produces an error whose message includes `ConditionNotMatch`, and a
 /// condition the service does not advertise through its capability returns
 /// an error whose message includes `Unsupported`; OpenDAL never silently drops a
-/// condition. A read with a zero limit or an empty range, such as `{ size: 0n }`, validates the read
+/// condition. A read with `{ size: 0n }` validates the read
 /// options and capabilities, then returns an empty buffer without accessing
 /// storage or evaluating conditions against the file.
 ///

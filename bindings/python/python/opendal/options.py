@@ -702,9 +702,10 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     in write mode.
 
     The `content_type`, `cache_control`, and `content_disposition` options
-    apply only when writing, appending, or creating and raise `TypeError` in
-    read mode. Use the operator's `read()` method to supply response header
-    overrides.
+    apply only when writing, appending, or creating. In read mode, `open()`
+    ignores each of them when its value is `None` and raises `TypeError` for
+    any other value. Use the operator's `read()` method to supply response
+    header overrides.
 
     In read mode, `open()` raises `opendal.exceptions.Unsupported` for an
     option that the service does not support. With a positive `chunk` and

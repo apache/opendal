@@ -35,7 +35,7 @@ use anyhow::{Context, Result, bail};
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
-use std::cell::Cell;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -60,6 +60,8 @@ struct CapabilityField {
 const HPP_COLUMN_LIMIT: usize = 80;
 /// Prefix of a member doc comment in the generated header.
 const HPP_DOC_PREFIX: &str = "  /// ";
+/// Prefix of a struct doc comment in the generated options header.
+const HPP_STRUCT_DOC_PREFIX: &str = "/// ";
 
 /// Greedily wrap `text` at word boundaries so each line fits after `prefix`
 /// within `limit` columns, matching clang-format's comment reflow.
@@ -600,9 +602,9 @@ struct OptionsModel {
     /// Whether a member conversion can fail, so the Rust conversion into core
     /// is a `TryFrom` instead of a `From`.
     fallible: bool,
-    /// Whether a member doc names an error kind, so the struct doc tells C++
-    /// callers how such an error reaches them.
-    names_error_kinds: bool,
+    /// Struct doc after the `@brief` block, as `struct_doc_lines` renders it
+    /// for `///` comments. An empty line separates paragraphs.
+    hpp_doc_lines: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -612,8 +614,6 @@ struct OptionMember {
     /// Core field doc as `option_doc_lines` renders it for the header's `///`
     /// comments. An empty line separates paragraphs.
     hpp_doc_lines: Vec<String>,
-    /// Whether the core field doc names an error kind.
-    names_error_kinds: bool,
     /// Declaration of the public C++ member.
     hpp_member: String,
     /// Field type in the cxx bridge struct.
@@ -706,19 +706,9 @@ fn option_member(
         ),
         _ => bail!("the C++ bridge cannot carry `{options}::{name}` of kind {kind:?} yet"),
     };
-    let names_error_kinds = Cell::new(false);
-    for line in &field.doc {
-        rewrite_code_spans(line, |code| {
-            if error_kind_name(code, names).is_some() {
-                names_error_kinds.set(true);
-            }
-            None
-        });
-    }
     Ok(OptionMember {
         name: name.to_string(),
-        hpp_doc_lines: option_doc_lines(&field.doc, names),
-        names_error_kinds: names_error_kinds.get(),
+        hpp_doc_lines: option_doc_lines(&field.doc, HPP_DOC_PREFIX, names),
         hpp_member: format!("{cpp_type} {name}{cpp_init};"),
         bridge_type,
         fallible: rust_value.ends_with('?'),
@@ -727,42 +717,128 @@ fn option_member(
     })
 }
 
-/// The core doc comment of an option field as it reads in the C++ header.
+/// A core doc comment as it reads in `///` comments that start with
+/// `prefix` in the C++ header.
 ///
-/// - Each paragraph is wrapped to fit the header's `///` comments, and an
-///   empty line separates paragraphs.
-/// - Rustdoc links become plain code spans, because Doxygen cannot resolve
-///   Rust paths:
+/// - Each paragraph, heading, and list item is wrapped to fit the comment
+///   lines. An empty line separates paragraphs, as in core.
+/// - Rustdoc links become plain code spans, and reference-style links to
+///   crate items keep their text, because Doxygen cannot resolve Rust paths:
 ///   ``[`Capability::list_with_limit`](crate::Capability::list_with_limit)``
-///   and ``[`crate::layers::SimulateLayer`]`` keep only their code span.
+///   and ``[`crate::layers::SimulateLayer`]`` keep only their code span, and
+///   `[the specification][crate::docs::specs::checksum]` reads
+///   `the specification`.
 /// - Code spans that name a core capability or error kind use their C++
 ///   spelling (see `cpp_code_span`); other code spans stay as written.
 /// - Outside code spans, `\` becomes `\\` and `@` becomes `\@`, so Doxygen
 ///   shows them instead of reading a command. Code spans stay verbatim.
 /// - A paragraph that ends with a backslash gets an empty HTML comment,
 ///   which Doxygen drops, so the comment line does not end with a backslash
-///   and continue onto the member declaration.
-fn option_doc_lines(doc: &[String], names: &CppNames) -> Vec<String> {
-    let mut lines = Vec::new();
-    for paragraph in doc.split(|line| line.trim().is_empty()) {
-        if paragraph.is_empty() {
+///   and continue onto the next source line.
+fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<String> {
+    // Markdown blocks, each with whether a blank line precedes it in core.
+    let mut blocks: Vec<(bool, String)> = Vec::new();
+    let mut after_blank = false;
+    let mut continues = false;
+    for line in doc {
+        let line = line.trim();
+        if line.is_empty() {
+            after_blank = !blocks.is_empty();
+            continues = false;
             continue;
         }
-        if !lines.is_empty() {
+        let heading = line.starts_with('#');
+        match blocks.last_mut() {
+            Some((_, text)) if continues && !heading && !line.starts_with("- ") => {
+                text.push(' ');
+                text.push_str(line);
+            }
+            _ => blocks.push((after_blank, line.to_string())),
+        }
+        after_blank = false;
+        continues = !heading;
+    }
+    let mut lines = Vec::new();
+    for (after_blank, text) in blocks {
+        if after_blank {
             lines.push(String::new());
         }
-        let text = paragraph
-            .iter()
-            .map(|line| rewrite_code_spans(line.trim(), |code| cpp_code_span(code, names)))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = rewrite_code_spans(&strip_crate_reference_links(&text), |code| {
+            cpp_code_span(code, names)
+        });
         let mut text = doxygen_text(&text);
         if text.ends_with('\\') {
             text.push_str("<!---->");
         }
-        lines.extend(wrap_doc(&text, HPP_DOC_PREFIX, HPP_COLUMN_LIMIT));
+        lines.extend(wrap_doc(&text, prefix, HPP_COLUMN_LIMIT));
     }
     lines
+}
+
+/// The doc of a public options struct after its `@brief` block.
+///
+/// The released `@brief` replaces core's summary paragraph, so the doc is
+/// the rest of core's struct doc, rendered by `option_doc_lines`. When that
+/// doc or a member doc names an error kind, a last paragraph tells C++
+/// callers how such an error reaches them.
+fn struct_doc_lines(
+    core_doc: &[String],
+    member_docs: &[&[String]],
+    names: &CppNames,
+) -> Vec<String> {
+    let details: Vec<String> = core_doc
+        .iter()
+        .skip_while(|line| !line.trim().is_empty())
+        .cloned()
+        .collect();
+    let mut lines = option_doc_lines(&details, HPP_STRUCT_DOC_PREFIX, names);
+    let docs = std::iter::once(details.as_slice()).chain(member_docs.iter().copied());
+    if let Some(kind) = first_error_kind(docs.flatten(), names) {
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        let note = format!(
+            "When the operation fails with an error kind that these docs name, such as \
+             `{kind}`, it throws a `std::exception` whose `what()` starts with that kind."
+        );
+        lines.extend(wrap_doc(&note, HPP_STRUCT_DOC_PREFIX, HPP_COLUMN_LIMIT));
+    }
+    lines
+}
+
+/// The C++ spelling of the first error kind that a code span in `doc` names.
+fn first_error_kind<'a>(
+    doc: impl IntoIterator<Item = &'a String>,
+    names: &CppNames,
+) -> Option<String> {
+    let first = OnceCell::new();
+    for line in doc {
+        rewrite_code_spans(line, |code| {
+            if let Some(kind) = error_kind_name(code, names) {
+                let _ = first.set(kind.to_string());
+            }
+            None
+        });
+    }
+    first.into_inner()
+}
+
+/// Replace each reference-style rustdoc link to a crate item,
+/// `[text][crate::path]`, with its text.
+fn strip_crate_reference_links(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(pos) = rest.find("][crate::") {
+        let target = &rest[pos + 2..];
+        let (Some(open), Some(close)) = (rest[..pos].rfind('['), target.find(']')) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 1..pos]);
+        rest = &target[close + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The C++ spelling of a code span that names a core capability or error
@@ -846,6 +922,7 @@ fn options_models(
             .find(|s| s.name == spec.name)
             .with_context(|| format!("OPTIONS struct `{}` is missing from core", spec.name))?;
         let mut members = Vec::with_capacity(spec.fields.len());
+        let mut member_docs = Vec::with_capacity(spec.fields.len());
         for (i, &(name, kind)) in spec.fields.iter().enumerate() {
             if spec.fields[..i].iter().any(|(listed, _)| *listed == name) {
                 bail!("OPTIONS lists `{}::{name}` twice", spec.name);
@@ -868,6 +945,7 @@ fn options_models(
                 );
             }
             members.push(option_member(spec.name, field, kind, names)?);
+            member_docs.push(field.doc.as_slice());
         }
         let unexposed: Vec<String> = core
             .fields
@@ -881,7 +959,7 @@ fn options_models(
             brief: spec.brief,
             fills_defaults: !unexposed.is_empty() || core.has_unmirrored_fields,
             fallible: members.iter().any(|m| m.fallible),
-            names_error_kinds: members.iter().any(|m| m.names_error_kinds),
+            hpp_doc_lines: struct_doc_lines(&core.doc, &member_docs, names),
             members,
             unexposed,
         });
@@ -1145,6 +1223,17 @@ struct StatOptions {
         ),
     ];
 
+    /// The error kinds that the doc of each generated struct names, and the
+    /// example its error note gives.
+    const STRUCT_REFERENCES: &[(&str, &[&str], &str)] = &[
+        ("ListOptions", &["Unsupported"], "Unsupported"),
+        (
+            "StatOptions",
+            &["ConditionNotMatch", "NotFound", "Unsupported"],
+            "NotFound",
+        ),
+    ];
+
     fn core_names() -> CppNames {
         CppNames::parse(&workspace_dir()).expect("parse core names")
     }
@@ -1286,15 +1375,48 @@ struct StatOptions {
             assert!(!header.contains(rust), "header contains `{rust}`");
         }
 
-        // Only a struct whose members name an error kind explains how C++
-        // callers see one.
-        let note = " * `NotFound`, it throws a `std::exception` whose `what()` starts with that\n";
-        let list = &header[header.find("@struct ListOptions").unwrap()..];
-        let list = &list[..list.find("*/").unwrap()];
-        let stat = &header[header.find("@struct StatOptions").unwrap()..];
-        let stat = &stat[..stat.find("*/").unwrap()];
-        assert!(!list.contains("what()"), "ListOptions doc:\n{list}");
-        assert!(stat.contains(note), "StatOptions doc:\n{stat}");
+        // Each struct doc carries core's struct doc after its summary, which
+        // the released `@brief` replaces, and then tells C++ callers how an
+        // error kind reaches them.
+        for (struct_name, kinds, example) in STRUCT_REFERENCES {
+            let start = header
+                .find(&format!(" * @struct {struct_name}\n"))
+                .unwrap_or_else(|| panic!("header lacks `{struct_name}`"));
+            let block = &header[start..];
+            let block = &block[block.find(" */\n").unwrap() + 4..];
+            let block = &block[..block.find(&format!("struct {struct_name} {{\n")).unwrap()];
+            let comment: Vec<&str> = block
+                .lines()
+                .map(|line| line.strip_prefix("///").expect("struct doc line"))
+                .collect();
+            let core = parsed.iter().find(|s| s.name == *struct_name).unwrap();
+            assert_eq!(
+                paragraphs(comment.iter().copied()).len(),
+                paragraphs(core.doc.iter().map(String::as_str)).len(),
+                "paragraphs of the `{struct_name}` doc: core's after the summary, then the note"
+            );
+            let text = comment.join(" ");
+            let spans: Vec<&str> = text.split('`').skip(1).step_by(2).collect();
+            let mut named_kinds: Vec<&str> = spans
+                .iter()
+                .copied()
+                .filter(|span| error_kinds.iter().any(|kind| kind == span))
+                .collect();
+            named_kinds.sort_unstable();
+            named_kinds.dedup();
+            assert_eq!(
+                named_kinds, *kinds,
+                "error kinds of the `{struct_name}` doc"
+            );
+            let note = format!(
+                "When the operation fails with an error kind that these docs name, such as `{example}`, \
+                 it throws a `std::exception` whose `what()` starts with that kind."
+            );
+            assert!(
+                paragraphs(comment.iter().copied()).last() == Some(&note),
+                "`{struct_name}` doc:\n{block}"
+            );
+        }
     }
 
     #[test]
@@ -1315,7 +1437,7 @@ struct StatOptions {
         ]
         .map(String::from);
         assert_eq!(
-            option_doc_lines(&doc, &core_names()),
+            option_doc_lines(&doc, HPP_DOC_PREFIX, &core_names()),
             [
                 "Requires `opendal::Capability::list_with_limit`.",
                 "",
@@ -1340,7 +1462,7 @@ struct StatOptions {
         ]
         .map(String::from);
         assert_eq!(
-            option_doc_lines(&doc, &core_names()),
+            option_doc_lines(&doc, HPP_DOC_PREFIX, &core_names()),
             [
                 "- Pagination: `limit`, `start_after`.",
                 "",
@@ -1365,7 +1487,7 @@ struct StatOptions {
             r"Ends with C:\",
         ]
         .map(String::from);
-        let lines = option_doc_lines(&doc, &core_names());
+        let lines = option_doc_lines(&doc, HPP_DOC_PREFIX, &core_names());
         assert_eq!(
             lines,
             [
@@ -1378,6 +1500,51 @@ struct StatOptions {
         // A comment line that ends with a backslash would continue onto the
         // next source line.
         assert!(lines.iter().all(|line| !line.ends_with('\\')));
+    }
+
+    #[test]
+    fn test_struct_doc_lines_render_core_details() {
+        let names = core_names();
+        let doc = [
+            "Summary that the `@brief` replaces.",
+            "",
+            "# Groups",
+            "- Pagination: `limit`, `start_after`.",
+            "- Versioning: `versions`,",
+            "  `deleted`.",
+            "",
+            "A missing file returns [`crate::ErrorKind::NotFound`]. See the",
+            "[specification][crate::docs::specs::conditional_operations] for more.",
+        ]
+        .map(String::from);
+        let member: &[String] = &["Fails with `ErrorKind::Unsupported`.".to_string()];
+        assert_eq!(
+            struct_doc_lines(&doc, &[member], &names),
+            [
+                "# Groups",
+                "- Pagination: `limit`, `start_after`.",
+                "- Versioning: `versions`, `deleted`.",
+                "",
+                "A missing file returns `NotFound`. See the specification for more.",
+                "",
+                "When the operation fails with an error kind that these docs name, such as",
+                "`NotFound`, it throws a `std::exception` whose `what()` starts with that",
+                "kind.",
+            ]
+        );
+
+        // A member doc gives the example when the struct doc names no kind,
+        // and without any kind there is no note.
+        let summary_only = ["Summary only.".to_string()];
+        assert_eq!(
+            struct_doc_lines(&summary_only, &[&[], member], &names),
+            [
+                "When the operation fails with an error kind that these docs name, such as",
+                "`Unsupported`, it throws a `std::exception` whose `what()` starts with that",
+                "kind.",
+            ]
+        );
+        assert!(struct_doc_lines(&summary_only, &[&[]], &names).is_empty());
     }
 
     #[test]

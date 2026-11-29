@@ -183,11 +183,19 @@ TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
   opendal::Operator op("memory");
   op.Write("stat_errors", "hello");
 
-  EXPECT_THAT([&] { op.Stat("stat_errors_missing", opendal::StatOptions{}); },
-              ThrowsMessage<std::exception>(StartsWith("NotFound")));
+  // With valid, supported options, a missing file fails with `NotFound`. The
+  // memory service ignores the `override_*` members.
+  opendal::StatOptions overrides;
+  overrides.override_content_type = "text/plain";
+  overrides.override_cache_control = "no-cache";
+  overrides.override_content_disposition = "attachment";
+  for (const auto &options : {opendal::StatOptions{}, overrides}) {
+    EXPECT_THAT([&] { op.Stat("stat_errors_missing", options); },
+                ThrowsMessage<std::exception>(StartsWith("NotFound")));
+  }
 
   // The memory service advertises none of these conditions, so core rejects
-  // each one once it arrives.
+  // each one once it arrives, before looking for the file.
   opendal::StatOptions version;
   version.version = "version";
   opendal::StatOptions if_match;
@@ -206,10 +214,12 @@ TEST(OptionsTest, StatOptionsErrorsStartWithErrorKind) {
       {"if_unmodified_since", if_unmodified_since},
   };
   for (const auto &item : cases) {
-    EXPECT_THAT([&] { op.Stat("stat_errors", item.second); },
-                ThrowsMessage<std::exception>(
-                    AllOf(StartsWith("Unsupported"),
-                          HasSubstr("with the arguments " + item.first + "."))))
-        << item.first;
+    for (const char *path : {"stat_errors", "stat_errors_missing"}) {
+      EXPECT_THAT([&] { op.Stat(path, item.second); },
+                  ThrowsMessage<std::exception>(AllOf(
+                      StartsWith("Unsupported"),
+                      HasSubstr("with the arguments " + item.first + "."))))
+          << item.first << " on " << path;
+    }
   }
 }

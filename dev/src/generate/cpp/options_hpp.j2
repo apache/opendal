@@ -33,13 +33,10 @@ namespace opendal {
 /**
  * @struct {{ s.name }}
  * @brief {{ s.brief }}
-{%- if s.names_error_kinds %}
- *
- * When the operation fails with an error kind that a member names, such as
- * `NotFound`, it throws a `std::exception` whose `what()` starts with that
- * kind.
-{%- endif %}
  */
+{%- for line in s.hpp_doc_lines %}
+///{% if line %} {{ line }}{% endif %}
+{%- endfor %}
 struct {{ s.name }} {
 {%- for m in s.members %}
 {%- for line in m.hpp_doc_lines %}

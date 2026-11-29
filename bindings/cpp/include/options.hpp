@@ -33,6 +33,17 @@ namespace opendal {
  * @struct ListOptions
  * @brief Options for list and lister operations.
  */
+/// # Groups
+/// - Traversal: `recursive`.
+/// - Pagination: `limit`, `start_after`.
+/// - Versioning: `versions`, `deleted`.
+///
+/// The operation fails with `Unsupported` when an option requires a capability
+/// that the operator lacks.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `Unsupported`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
 struct ListOptions {
   /// Maximum results per request (backend hint) to control memory and
   /// throttling.
@@ -59,11 +70,20 @@ struct ListOptions {
 /**
  * @struct StatOptions
  * @brief Options for stat operations.
- *
- * When the operation fails with an error kind that a member names, such as
- * `NotFound`, it throws a `std::exception` whose `what()` starts with that
- * kind.
  */
+/// Each condition checks the file being observed, and every condition must hold
+/// for the stat to return metadata. With valid, supported options, stat returns
+/// `NotFound` for a missing file. An existing file that fails a condition
+/// returns `ConditionNotMatch`, and a condition the service does not advertise
+/// through its capability returns `Unsupported`; OpenDAL never silently drops a
+/// condition.
+///
+/// See the conditional operation specification for the complete cross-operation
+/// contract.
+///
+/// When the operation fails with an error kind that these docs name, such as
+/// `NotFound`, it throws a `std::exception` whose `what()` starts with that
+/// kind.
 struct StatOptions {
   /// Stat the given version of the file instead of the current one.
   ///
@@ -111,19 +131,14 @@ struct StatOptions {
   /// The operation returns `Unsupported` when the service does not advertise
   /// `opendal::Capability::stat_with_if_unmodified_since`.
   std::optional<std::chrono::system_clock::time_point> if_unmodified_since;
-  /// Specify the content-type header that should be sent back by the operation.
-  ///
-  /// This option is only meaningful when used along with presign.
+  /// Request a `content-type` response header override from services that
+  /// support it, including for presigned stat requests.
   std::optional<std::string> override_content_type;
-  /// Specify the `cache-control` header that should be sent back by the
-  /// operation.
-  ///
-  /// This option is only meaningful when used along with presign.
+  /// Request a `cache-control` response header override from services that
+  /// support it, including for presigned stat requests.
   std::optional<std::string> override_cache_control;
-  /// Specify the `content-disposition` header that should be sent back by the
-  /// operation.
-  ///
-  /// This option is only meaningful when used along with presign.
+  /// Request a `content-disposition` response header override from services
+  /// that support it, including for presigned stat requests.
   std::optional<std::string> override_content_disposition;
 };
 

@@ -999,6 +999,13 @@ mod tests {
             assert!(go.contains(expected), "Go docs must contain {expected:?}");
         }
         assert!(!go.contains("an an "), "{go}");
+        let list_doc = doc_above(&go, "//", "type WithListFn ");
+        assert!(
+            list_doc
+                .iter()
+                .any(|line| line.contains("`*Error` whose `Code()` is `CodeUnsupported`")),
+            "Go WithListFn docs: {list_doc:?}"
+        );
 
         // Every option, capability, or error code that the docs name exists in
         // the generated C header, Go capability, or Go errors.

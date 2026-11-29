@@ -31,7 +31,7 @@ use std::path::Path;
 pub fn generate(workspace_dir: &Path) -> Result<()> {
     generate_capability(workspace_dir)?;
     generate_metadata(workspace_dir)?;
-    generate_list_options(workspace_dir)
+    generate_options(workspace_dir)
 }
 
 /// Render `bindings/nodejs/src/capability.rs` from
@@ -172,77 +172,121 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
     }
 }
 
-/// The core `ListOptions` fields that JS exposes, in declaration order, with
-/// the core kind that their JS type was chosen for.
-///
-/// A core field missing here is not exposed in JS, and the conversion sets it
-/// to its default. Generation fails when core changes the kind of an exposed
-/// field, so the JS type never changes silently.
-const LIST_OPTIONS_FIELDS: &[(&str, OptionKind)] = &[
-    ("limit", OptionKind::OptionUsize),
-    ("start_after", OptionKind::OptionString),
-    ("recursive", OptionKind::Bool),
-    ("versions", OptionKind::Bool),
-    ("deleted", OptionKind::Bool),
-];
+/// A core options struct that JS exposes, and the module it renders to.
+struct JsOptions {
+    /// The core struct name, which the napi struct keeps.
+    name: &'static str,
+    /// The module under `bindings/nodejs/src/options/`.
+    module: &'static str,
+    /// The core fields that JS exposes, in JS order, with the core kind that
+    /// their JS type was chosen for.
+    ///
+    /// A core field missing here is not exposed in JS, and the conversion
+    /// sets it to its default. Generation fails when core changes the kind of
+    /// an exposed field, so the JS type never changes silently.
+    fields: &'static [(&'static str, OptionKind)],
+}
 
-/// Render model for one field of the napi `ListOptions` object.
+const LIST_OPTIONS: JsOptions = JsOptions {
+    name: "ListOptions",
+    module: "list",
+    fields: &[
+        ("limit", OptionKind::OptionUsize),
+        ("start_after", OptionKind::OptionString),
+        ("recursive", OptionKind::Bool),
+        ("versions", OptionKind::Bool),
+        ("deleted", OptionKind::Bool),
+    ],
+};
+
+const STAT_OPTIONS: JsOptions = JsOptions {
+    name: "StatOptions",
+    module: "stat",
+    fields: &[
+        ("version", OptionKind::OptionString),
+        ("if_match", OptionKind::OptionString),
+        ("if_none_match", OptionKind::OptionString),
+        ("if_modified_since", OptionKind::OptionTimestamp),
+        ("if_unmodified_since", OptionKind::OptionTimestamp),
+        ("override_content_type", OptionKind::OptionString),
+        ("override_cache_control", OptionKind::OptionString),
+        ("override_content_disposition", OptionKind::OptionString),
+    ],
+};
+
+/// Render model for one field of a napi options object.
 #[derive(Serialize)]
-struct ListOptionsField {
+struct OptionsField {
     /// snake_case name, as in core. napi exposes it in camelCase.
     name: String,
     /// Rust type of the napi field. napi-rs derives the TS type from it.
     rs_type: &'static str,
-    /// The core doc comment, one entry per line.
+    /// The core doc comment, one entry per line, followed by the JS note of
+    /// the field's kind, if any.
     doc: Vec<String>,
 }
 
-/// One field of the core `ListOptions` literal that the conversion builds.
+/// One field of the core options literal that the conversion builds.
 #[derive(Serialize)]
-struct ListOptionsConversion {
+struct OptionsConversion {
     name: String,
     /// Expression that reads the JS value from `value`.
     expr: String,
 }
 
-/// Render `bindings/nodejs/src/options/list.rs` from the core `ListOptions`
-/// in `core/core/src/types/options.rs`.
+/// Render `bindings/nodejs/src/options/<module>.rs` for each core options
+/// struct that JS exposes, from `core/core/src/types/options.rs`.
 ///
-/// `generated.d.ts` is derived from this file by `napi build`.
-fn generate_list_options(workspace_dir: &Path) -> Result<()> {
-    let source = workspace_dir.join("core/core/src/types/options.rs");
+/// `generated.d.ts` is derived from these files by `napi build`.
+fn generate_options(workspace_dir: &Path) -> Result<()> {
+    let parsed = core_options::parse(&workspace_dir.join("core/core/src/types/options.rs"))?;
     let capabilities = capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
-    let rendered = render_list_options(&core_options::parse(&source)?, &capabilities)?;
 
-    let output = workspace_dir.join("bindings/nodejs/src/options/list.rs");
-    fs::create_dir_all(output.parent().expect("output has a parent"))?;
-    fs::write(output, format!("{rendered}\n"))?;
+    let dir = workspace_dir.join("bindings/nodejs/src/options");
+    fs::create_dir_all(&dir)?;
+    for options in [&LIST_OPTIONS, &STAT_OPTIONS] {
+        let rendered = render_options(&parsed, options, &capabilities)?;
+        fs::write(
+            dir.join(format!("{}.rs", options.module)),
+            format!("{rendered}\n"),
+        )?;
+    }
     Ok(())
 }
 
-fn render_list_options(
+fn render_options(
     parsed: &[OptionsStruct],
+    options: &JsOptions,
     capabilities: &[CapabilityField],
 ) -> Result<String> {
-    let Some(core) = parsed.iter().find(|options| options.name == "ListOptions") else {
-        bail!("core has no options struct `ListOptions`");
+    let struct_name = options.name;
+    let Some(core) = parsed.iter().find(|core| core.name == struct_name) else {
+        bail!("core has no options struct `{struct_name}`");
     };
 
-    let mut fields = Vec::with_capacity(LIST_OPTIONS_FIELDS.len());
-    for &(name, kind) in LIST_OPTIONS_FIELDS {
+    let mut fields = Vec::with_capacity(options.fields.len());
+    let mut fallible = false;
+    for &(name, kind) in options.fields {
         let Some(field) = core.fields.iter().find(|field| field.name == name) else {
-            bail!("core ListOptions has no field `{name}`");
+            bail!("core {struct_name} has no field `{name}`");
         };
         if field.kind != kind {
             bail!(
-                "core ListOptions::{name} is {:?}, but its JS type was chosen for {kind:?}",
+                "core {struct_name}::{name} is {:?}, but its JS type was chosen for {kind:?}",
                 field.kind
             );
         }
-        fields.push(ListOptionsField {
+        let js = js_type(struct_name, field)?;
+        fallible |= js.fallible;
+        let mut doc = js_doc(&field.doc, options, capabilities);
+        if !js.note.is_empty() {
+            doc.push(String::new());
+            doc.extend(js.note.iter().map(|line| line.to_string()));
+        }
+        fields.push(OptionsField {
             name: field.name.clone(),
-            rs_type: list_option_type(field)?.0,
-            doc: js_doc(&field.doc, capabilities),
+            rs_type: js.rs_type,
+            doc,
         });
     }
 
@@ -251,43 +295,80 @@ fn render_list_options(
     // regenerated, and the regenerated conversion shows it as unexposed.
     let mut conversions = Vec::with_capacity(core.fields.len());
     for field in &core.fields {
-        let exposed = LIST_OPTIONS_FIELDS
-            .iter()
-            .any(|&(name, _)| name == field.name);
+        let exposed = options.fields.iter().any(|&(name, _)| name == field.name);
         let expr = if exposed {
-            list_option_type(field)?.1
+            js_type(struct_name, field)?.expr
         } else {
             "Default::default()".to_string()
         };
-        conversions.push(ListOptionsConversion {
+        conversions.push(OptionsConversion {
             name: field.name.clone(),
             expr,
         });
     }
 
     let mut env = Environment::new();
-    env.add_template("list_rs", include_str!("nodejs/list_options_rs.j2"))?;
-    Ok(env.get_template("list_rs")?.render(context! {
-        doc => js_doc(&core.doc, capabilities),
+    env.add_template("options_rs", include_str!("nodejs/options_rs.j2"))?;
+    Ok(env.get_template("options_rs")?.render(context! {
+        name => struct_name,
+        doc => js_doc(&core.doc, options, capabilities),
         fields => Serde(&fields),
         conversions => Serde(&conversions),
+        fallible => fallible,
         has_unmirrored_fields => core.has_unmirrored_fields,
     })?)
 }
 
-/// The napi type of an exposed core `ListOptions` field and the expression
-/// that converts it back.
+/// How an exposed core option field surfaces in JS.
+struct JsType {
+    /// Rust type of the napi field.
+    rs_type: &'static str,
+    /// Expression that converts the napi field back to the core field.
+    expr: String,
+    /// Whether `expr` can fail, which makes the conversion a `TryFrom`.
+    fallible: bool,
+    /// Extra doc paragraph, one entry per line, for kinds whose JS form
+    /// needs explaining.
+    note: &'static [&'static str],
+}
+
+/// The napi type of an exposed core option field and the expression that
+/// converts it back.
 ///
 /// These keep the types the binding used before codegen: `limit` is a
-/// `number` read as `u32`, so an explicit `0` reaches core as `Some(0)`, and
-/// an omitted boolean is `false`.
-fn list_option_type(field: &OptionField) -> Result<(&'static str, String)> {
+/// `number` read as `u32`, so an explicit `0` reaches core as `Some(0)`, an
+/// omitted boolean is `false`, and a timestamp is a string that must parse.
+fn js_type(struct_name: &str, field: &OptionField) -> Result<JsType> {
     let name = &field.name;
+    let infallible = |rs_type, expr| JsType {
+        rs_type,
+        expr,
+        fallible: false,
+        note: &[],
+    };
     Ok(match field.kind {
-        OptionKind::OptionUsize => ("Option<u32>", format!("value.{name}.map(|v| v as usize)")),
-        OptionKind::OptionString => ("Option<String>", format!("value.{name}")),
-        OptionKind::Bool => ("Option<bool>", format!("value.{name}.unwrap_or_default()")),
-        kind => bail!("core ListOptions::{name} is {kind:?}, which has no JS type yet"),
+        OptionKind::OptionUsize => {
+            infallible("Option<u32>", format!("value.{name}.map(|v| v as usize)"))
+        }
+        OptionKind::OptionString => infallible("Option<String>", format!("value.{name}")),
+        OptionKind::Bool => infallible("Option<bool>", format!("value.{name}.unwrap_or_default()")),
+        // Laid out as rustfmt formats the chain inside the struct literal.
+        OptionKind::OptionTimestamp => JsType {
+            rs_type: "Option<String>",
+            expr: format!(
+                "value\n                .{name}\n                \
+                 .map(|v| super::parse_timestamp(&v, \"{}\"))\n                \
+                 .transpose()?",
+                heck::AsLowerCamelCase(name)
+            ),
+            fallible: true,
+            note: &[
+                "Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result",
+                "of `Date.prototype.toISOString()`. A string that does not parse fails",
+                "the operation.",
+            ],
+        },
+        kind => bail!("core {struct_name}::{name} is {kind:?}, which has no JS type yet"),
     })
 }
 
@@ -296,26 +377,53 @@ fn list_option_type(field: &OptionField) -> Result<(&'static str, String)> {
 ///
 /// Rustdoc links become plain code spans, because JS documentation cannot
 /// resolve Rust paths: ``[`Capability::list_with_limit`](crate::Capability::list_with_limit)``
-/// and ``[`crate::layers::SimulateLayer`]`` keep only their code span.
-/// Code spans that name a JS property then use its JS name (see
-/// [`js_code_span`]); other code spans stay as written.
-fn js_doc(lines: &[String], capabilities: &[CapabilityField]) -> Vec<String> {
+/// and ``[`crate::layers::SimulateLayer`]`` keep only their code span, and
+/// `[conditional operation specification][crate::docs::specs::conditional_operations]`
+/// keeps only its text. Code spans that name a JS property then use its JS
+/// name (see [`js_code_span`]); other code spans stay as written.
+fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField]) -> Vec<String> {
     lines
         .iter()
-        .map(|line| rewrite_code_spans(line, |code| js_code_span(code, capabilities)))
+        .map(|line| {
+            rewrite_code_spans(&strip_crate_reference_links(line), |code| {
+                js_code_span(code, options, capabilities)
+            })
+        })
         .collect()
+}
+
+/// Replace each reference-style rustdoc link to a crate item,
+/// `[text][crate::path]`, with its text.
+fn strip_crate_reference_links(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(pos) = rest.find("][crate::") {
+        let target = &rest[pos + 2..];
+        let (Some(open), Some(close)) = (rest[..pos].rfind('['), target.find(']')) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 1..pos]);
+        rest = &target[close + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The JS name of a code span that names a property of the Node.js surface,
 /// or `None` to keep the code span as written.
 ///
 /// napi-rs exposes snake_case Rust names in lower camel case, so an exposed
-/// `ListOptions` field like `start_after` reads `startAfter`, and a core
+/// field of these options like `start_after` reads `startAfter`, and a core
 /// capability like `Capability::list_with_start_after` reads
 /// `Capability.listWithStartAfter`, the getter on the JS `Capability` that
 /// `op.capability()` returns.
-fn js_code_span(code: &str, capabilities: &[CapabilityField]) -> Option<String> {
-    if LIST_OPTIONS_FIELDS.iter().any(|&(name, _)| name == code) {
+fn js_code_span(
+    code: &str,
+    options: &JsOptions,
+    capabilities: &[CapabilityField],
+) -> Option<String> {
+    if options.fields.iter().any(|&(name, _)| name == code) {
         return Some(heck::AsLowerCamelCase(code).to_string());
     }
     let name = code
@@ -400,18 +508,22 @@ mod tests {
         assert!(!rendered.contains("borrowed"));
     }
 
-    fn core_list_options() -> OptionsStruct {
+    fn core_options(name: &str) -> OptionsStruct {
         let source = crate::workspace_dir().join("core/core/src/types/options.rs");
         core_options::parse(&source)
             .unwrap()
             .into_iter()
-            .find(|options| options.name == "ListOptions")
+            .find(|options| options.name == name)
             .unwrap()
     }
 
     fn core_capabilities() -> Vec<CapabilityField> {
         capability::parse(&crate::workspace_dir().join("core/core/src/types/capability.rs"))
             .unwrap()
+    }
+
+    fn render(core: OptionsStruct, options: &JsOptions) -> Result<String> {
+        render_options(&[core], options, &core_capabilities())
     }
 
     /// The napi struct, which napi-rs turns into `generated.d.ts`.
@@ -421,65 +533,103 @@ mod tests {
         &rendered[start..start + end]
     }
 
-    #[test]
-    fn test_list_options_new_core_field_is_not_exposed() {
-        let core = core_list_options();
-        let mut mutated = core.clone();
-        mutated.fields.insert(
-            0,
-            core_options::OptionField {
-                name: "fake_option".to_string(),
-                kind: OptionKind::OptionString,
-                doc: vec!["A fake option.".to_string()],
-            },
-        );
-
-        let before = render_list_options(&[core], &core_capabilities()).unwrap();
-        let after = render_list_options(&[mutated], &core_capabilities()).unwrap();
-        assert_eq!(napi_struct(&before), napi_struct(&after));
-        assert!(!before.contains("fake_option"));
-        assert!(after.contains("fake_option: Default::default(),"));
+    /// The doc lines of one napi field, without their `///` prefix.
+    fn field_doc<'a>(rendered: &'a str, field: &str) -> Vec<&'a str> {
+        let napi = napi_struct(rendered);
+        let end = napi.find(&format!("    pub {field}: ")).unwrap();
+        let mut doc: Vec<&str> = napi[..end]
+            .lines()
+            .rev()
+            .take_while(|line| line.starts_with("    ///"))
+            .map(|line| line.trim_start_matches("    ///").trim_start())
+            .collect();
+        doc.reverse();
+        doc
     }
 
     #[test]
-    fn test_list_options_reject_unknown_shapes() {
-        let mut missing = core_list_options();
+    fn test_options_new_core_field_is_not_exposed() {
+        for options in [&LIST_OPTIONS, &STAT_OPTIONS] {
+            let core = core_options(options.name);
+            let mut mutated = core.clone();
+            mutated.fields.insert(
+                0,
+                core_options::OptionField {
+                    name: "fake_option".to_string(),
+                    kind: OptionKind::OptionString,
+                    doc: vec!["A fake option.".to_string()],
+                },
+            );
+
+            let before = render(core, options).unwrap();
+            let after = render(mutated, options).unwrap();
+            assert_eq!(
+                napi_struct(&before),
+                napi_struct(&after),
+                "{}",
+                options.name
+            );
+            assert!(!before.contains("fake_option"), "{}", options.name);
+            assert!(
+                after.contains("fake_option: Default::default(),"),
+                "{}",
+                options.name
+            );
+        }
+    }
+
+    #[test]
+    fn test_options_reject_unknown_shapes() {
+        let mut missing = core_options("ListOptions");
         missing.fields.retain(|field| field.name != "limit");
-        let err = render_list_options(&[missing], &core_capabilities())
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("has no field `limit`"), "{err}");
+        let err = render(missing, &LIST_OPTIONS).unwrap_err().to_string();
+        assert!(err.contains("ListOptions has no field `limit`"), "{err}");
 
-        let mut changed = core_list_options();
-        let limit = changed
-            .fields
-            .iter_mut()
-            .find(|f| f.name == "limit")
-            .unwrap();
-        limit.kind = OptionKind::OptionU64;
-        let err = render_list_options(&[changed], &core_capabilities())
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("ListOptions::limit is OptionU64"), "{err}");
+        let mut missing = core_options("StatOptions");
+        missing.fields.retain(|field| field.name != "if_match");
+        let err = render(missing, &STAT_OPTIONS).unwrap_err().to_string();
+        assert!(err.contains("StatOptions has no field `if_match`"), "{err}");
 
-        // A kind change to another supported kind must fail too, instead of
-        // silently turning `startAfter` into a boolean.
-        let mut changed = core_list_options();
-        let start_after = changed
-            .fields
-            .iter_mut()
-            .find(|f| f.name == "start_after")
-            .unwrap();
-        start_after.kind = OptionKind::Bool;
-        let err = render_list_options(&[changed], &core_capabilities())
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("ListOptions::start_after is Bool"), "{err}");
+        // A kind change must fail, whether or not JS supports the new kind:
+        // `limit` must not change its JS type, `startAfter` must not turn
+        // into a boolean, and `ifModifiedSince` must keep being parsed.
+        for (options, name, kind, expected) in [
+            (
+                &LIST_OPTIONS,
+                "limit",
+                OptionKind::OptionU64,
+                "ListOptions::limit is OptionU64",
+            ),
+            (
+                &LIST_OPTIONS,
+                "start_after",
+                OptionKind::Bool,
+                "ListOptions::start_after is Bool",
+            ),
+            (
+                &STAT_OPTIONS,
+                "if_modified_since",
+                OptionKind::OptionString,
+                "StatOptions::if_modified_since is OptionString",
+            ),
+            (
+                &STAT_OPTIONS,
+                "version",
+                OptionKind::OptionTimestamp,
+                "StatOptions::version is OptionTimestamp",
+            ),
+        ] {
+            let mut changed = core_options(options.name);
+            let field = changed.fields.iter_mut().find(|f| f.name == name).unwrap();
+            field.kind = kind;
+            let err = render(changed, options).unwrap_err().to_string();
+            assert!(err.contains(expected), "{err}");
+        }
     }
 
     #[test]
     fn test_list_options_docs_come_from_core() {
-        let mut core = core_list_options();
+        let mut core = core_options("ListOptions");
         core.doc = vec!["Struct doc from core.".to_string()];
         let limit = core.fields.iter_mut().find(|f| f.name == "limit").unwrap();
         limit.doc = vec![
@@ -488,7 +638,7 @@ mod tests {
             "Third line.".to_string(),
         ];
 
-        let rendered = render_list_options(&[core], &core_capabilities()).unwrap();
+        let rendered = render(core, &LIST_OPTIONS).unwrap();
         assert!(rendered.contains("/// Struct doc from core.\n#[napi(object)]"));
         assert!(rendered.contains(
             "    /// First line.\n    ///\n    /// Third line.\n    pub limit: Option<u32>,"
@@ -496,17 +646,94 @@ mod tests {
     }
 
     #[test]
+    fn test_stat_options_keep_existing_js_fields() {
+        let rendered = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
+        let fields: Vec<&str> = napi_struct(&rendered)
+            .lines()
+            .filter_map(|line| line.strip_prefix("    pub "))
+            .collect();
+        // The members and order of `StatOptions` in `generated.d.ts` on main.
+        assert_eq!(
+            fields,
+            [
+                "version: Option<String>,",
+                "if_match: Option<String>,",
+                "if_none_match: Option<String>,",
+                "if_modified_since: Option<String>,",
+                "if_unmodified_since: Option<String>,",
+                "override_content_type: Option<String>,",
+                "override_cache_control: Option<String>,",
+                "override_content_disposition: Option<String>,",
+            ]
+        );
+        for unexposed in ["if_version_match", "if_version_not_match", "checksum"] {
+            assert!(
+                rendered.contains(&format!("            {unexposed}: Default::default(),\n")),
+                "{unexposed}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_options_conversion_parses_timestamps() {
+        let stat = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
+        assert!(stat.contains("impl TryFrom<StatOptions> for opendal::options::StatOptions {"));
+        for (name, js) in [
+            ("if_modified_since", "ifModifiedSince"),
+            ("if_unmodified_since", "ifUnmodifiedSince"),
+        ] {
+            assert!(stat.contains(&format!(
+                "            {name}: value\n                .{name}\n                \
+                 .map(|v| super::parse_timestamp(&v, \"{js}\"))\n                \
+                 .transpose()?,\n"
+            )));
+            // The JS note follows the core doc as its own paragraph.
+            let doc = field_doc(&stat, name);
+            let note = doc.iter().rposition(|line| line.is_empty()).unwrap() + 1;
+            let note = doc[note..].join(" ");
+            assert!(note.contains("ISO 8601"), "{name}: {note}");
+            assert!(
+                note.contains("`Date.prototype.toISOString()`"),
+                "{name}: {note}"
+            );
+        }
+        for name in [
+            "version",
+            "if_match",
+            "if_none_match",
+            "override_content_type",
+            "override_cache_control",
+            "override_content_disposition",
+        ] {
+            assert!(stat.contains(&format!("            {name}: value.{name},\n")));
+            assert!(
+                !field_doc(&stat, name).join(" ").contains("ISO 8601"),
+                "{name}"
+            );
+        }
+
+        // A conversion that cannot fail stays a `From`.
+        let list = render(core_options("ListOptions"), &LIST_OPTIONS).unwrap();
+        assert!(list.contains("impl From<ListOptions> for opendal::options::ListOptions {"));
+        assert!(!list.contains("TryFrom"));
+    }
+
+    #[test]
     fn test_js_doc_strips_rustdoc_links() {
         let lines = [
             "Rely on [`crate::layers::SimulateLayer`](crate::layers::SimulateLayer) and [`Self::recursive`].",
             "A [plain](https://opendal.apache.org) link and `code` stay.",
+            "See the [conditional operation specification][crate::docs::specs::conditional_operations]",
+            "and [`Capability::list_with_limit`][crate::Capability::list_with_limit]; [a][b] stays.",
         ]
         .map(String::from);
         assert_eq!(
-            js_doc(&lines, &core_capabilities()),
+            js_doc(&lines, &LIST_OPTIONS, &core_capabilities()),
             [
                 "Rely on `crate::layers::SimulateLayer` and `Self::recursive`.",
                 "A [plain](https://opendal.apache.org) link and `code` stay.",
+                "See the conditional operation specification",
+                "and `Capability.listWithLimit`; [a][b] stays.",
             ]
         );
     }
@@ -521,7 +748,7 @@ mod tests {
         ]
         .map(String::from);
         assert_eq!(
-            js_doc(&lines, &core_capabilities()),
+            js_doc(&lines, &LIST_OPTIONS, &core_capabilities()),
             [
                 "- Pagination: `limit`, `startAfter`.",
                 "Requires `Capability.listWithLimit`.",
@@ -529,11 +756,18 @@ mod tests {
                 "Unknown `Capability::no_such_flag`, `start_after_key`, `glob`, and prose start_after stay.",
             ]
         );
+
+        // Field names are translated only for the struct they belong to.
+        let lines = ["Use `if_none_match`, not `start_after`.".to_string()];
+        assert_eq!(
+            js_doc(&lines, &STAT_OPTIONS, &core_capabilities()),
+            ["Use `ifNoneMatch`, not `start_after`."]
+        );
     }
 
     #[test]
     fn test_list_options_docs_use_js_names() {
-        let rendered = render_list_options(&[core_list_options()], &core_capabilities()).unwrap();
+        let rendered = render(core_options("ListOptions"), &LIST_OPTIONS).unwrap();
         // Core writes `start_after` as a plain code span in the struct doc and
         // the capability as a rustdoc link in the field doc.
         assert!(rendered.contains("/// - Pagination: `limit`, `startAfter`.\n"));
@@ -546,6 +780,33 @@ mod tests {
         {
             assert!(!line.contains("`start_after`"), "{line}");
             assert!(!line.contains("Capability::"), "{line}");
+        }
+    }
+
+    #[test]
+    fn test_stat_options_docs_use_js_names() {
+        let rendered = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
+        // Core links each condition to the capability that it requires.
+        for (name, capability) in [
+            ("version", "`Capability.statWithVersion`"),
+            ("if_match", "`Capability.statWithIfMatch`"),
+            ("if_none_match", "`Capability.statWithIfNoneMatch`"),
+            ("if_modified_since", "`Capability.statWithIfModifiedSince`"),
+            (
+                "if_unmodified_since",
+                "`Capability.statWithIfUnmodifiedSince`",
+            ),
+        ] {
+            let doc = field_doc(&rendered, name).join(" ");
+            assert!(doc.contains(capability), "{name}: {doc}");
+        }
+        // No Rust capability paths or rustdoc link syntax reach JS.
+        for line in rendered
+            .lines()
+            .filter(|l| l.trim_start().starts_with("///"))
+        {
+            assert!(!line.contains("Capability::"), "{line}");
+            assert!(!line.contains('['), "{line}");
         }
     }
 }

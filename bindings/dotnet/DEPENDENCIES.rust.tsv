@@ -322,7 +322,6 @@ opendal-layer-retry@0.59.5		X
 opendal-layer-throttle@0.59.5		X														
 opendal-layer-timeout@0.59.5		X														
 opendal-service-aliyun-drive@0.59.5		X														
-opendal-service-alluxio@0.59.5		X														
 opendal-service-azblob@0.59.5		X														
 opendal-service-azdls@0.59.5		X														
 opendal-service-azfile@0.59.5		X														

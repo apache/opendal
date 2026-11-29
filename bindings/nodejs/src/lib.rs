@@ -364,21 +364,25 @@ impl Operator {
     /// Write multiple bytes into a path.
     ///
     /// It could be used to write large file in a streaming way.
-    #[napi]
-    pub async fn writer(
+    #[napi(ts_return_type = "Promise<Writer>")]
+    pub fn writer<'env>(
         &self,
+        env: &'env Env,
         path: String,
         options: Option<options::WriteOptions>,
-    ) -> Result<Writer> {
-        let options = WriteOptions::try_from(options.unwrap_or_default())?;
-        let writer = self
-            .async_op
-            .writer_options(&path, options)
-            .await
-            .map_err(format_napi_error)?;
-        Ok(Writer {
-            inner: Mutex::new(writer),
-        })
+    ) -> Result<PromiseRaw<'env, Writer>> {
+        let op = self.async_op.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = WriteOptions::try_from(options.unwrap_or_default())?;
+            let writer = op
+                .writer_options(&path, options)
+                .await
+                .map_err(format_napi_error)?;
+            Ok(Writer {
+                inner: Arc::new(Mutex::new(writer)),
+            })
+        }))
     }
 
     /// Write multiple bytes into a path synchronously.
@@ -1300,7 +1304,9 @@ impl BlockingWriter {
 /// manner.
 #[napi]
 pub struct Writer {
-    inner: Mutex<opendal::Writer>,
+    // Node can free this object while a call is pending, for example when its
+    // worker terminates. Pending calls own a clone instead of borrowing `self`.
+    inner: Arc<Mutex<opendal::Writer>>,
 }
 
 #[napi]
@@ -1315,17 +1321,22 @@ impl Writer {
     /// await writer.write(Buffer.from("hello world"));
     /// await writer.close();
     /// ```
-    #[napi]
-    pub async fn write(
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn write<'env>(
         &self,
+        env: &'env Env,
         #[napi(ts_arg_type = "Buffer | string")] content: Either<OwnedBuffer, String>,
-    ) -> Result<()> {
-        let c = match content {
-            Either::A(buf) => buf.0,
-            Either::B(s) => s.into_bytes(),
-        };
-        let mut inner = self.inner.lock().await;
-        inner.write(c).await.map_err(format_napi_error)
+    ) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let c = match content {
+                Either::A(buf) => buf.0,
+                Either::B(s) => s.into_bytes(),
+            };
+            let mut inner = inner.lock().await;
+            inner.write(c).await.map_err(format_napi_error)
+        }))
     }
 
     /// Close this writer.
@@ -1336,20 +1347,28 @@ impl Writer {
     /// await writer.write(Buffer.from("hello world"));
     /// await writer.close();
     /// ```
-    #[napi]
-    pub async fn close(&self) -> Result<()> {
-        let mut inner = self.inner.lock().await;
-        inner.close().await.map(|_| ()).map_err(format_napi_error)
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let mut inner = inner.lock().await;
+            inner.close().await.map(|_| ()).map_err(format_napi_error)
+        }))
     }
 
     /// Abort an unfinished write and release resources held by the service.
     ///
     /// A successful abort ends the writer. Services that write directly to the
     /// destination may leave partial data.
-    #[napi]
-    pub async fn abort(&self) -> Result<()> {
-        let mut inner = self.inner.lock().await;
-        inner.abort().await.map_err(format_napi_error)
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn abort<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
+        let inner = self.inner.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let mut inner = inner.lock().await;
+            inner.abort().await.map_err(format_napi_error)
+        }))
     }
 }
 
@@ -1462,4 +1481,30 @@ impl Operator {
 /// FIXME: handle error correctly.
 fn format_napi_error(err: impl Display) -> Error {
     Error::from_reason(format!("{err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use futures::executor::block_on;
+    use tokio::sync::watch;
+
+    use super::unless_env_shutdown;
+
+    // The test uses no napi types: a test binary has no Node.js to provide
+    // N-API symbols, and dropping a `napi::Error` calls them.
+    #[test]
+    fn unless_env_shutdown_does_not_poll_after_shutdown() {
+        let (sender, env_shutdown) = watch::channel(());
+        drop(sender);
+        let polled = AtomicBool::new(false);
+
+        let output = block_on(unless_env_shutdown(env_shutdown, async {
+            polled.store(true, Ordering::SeqCst);
+        }));
+
+        assert_eq!(output, None);
+        assert!(!polled.load(Ordering::SeqCst));
+    }
 }

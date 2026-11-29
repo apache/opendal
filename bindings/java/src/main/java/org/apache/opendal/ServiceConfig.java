@@ -199,43 +199,6 @@ public interface ServiceConfig {
     }
 
     /**
-     * Configuration for service alluxio.
-     */
-    @Builder
-    @Data
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Alluxio implements ServiceConfig {
-        /**
-         * <p>endpoint of this backend.</p>
-         * <p>Endpoint must be full uri, mostly like <code>http://127.0.0.1:39999</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>root of this backend.</p>
-         * <p>All operations will happen under this root.</p>
-         * <p>default to <code>/</code> if not set.</p>
-         */
-        public final String root;
-
-        @Override
-        public String scheme() {
-            return "alluxio";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            return map;
-        }
-    }
-
-    /**
      * Configuration for service azblob.
      */
     @Builder

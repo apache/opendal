@@ -442,10 +442,11 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     overrides.
 
     In read mode, `open()` raises `opendal.exceptions.Unsupported` for an
-    option that the service does not support. Errors while reading, such as
-    a missing file or a failed condition, raise `OSError` from the file's
-    read methods instead of the `opendal.exceptions` classes that the read
-    options name.
+    option that the service does not support. With a positive `chunk` and
+    no `size`, `open()` first stats the file, so it also raises the
+    `opendal.exceptions` class that the read options name for a missing file
+    or a failed condition. Otherwise those errors occur while reading and
+    raise `OSError` from the file's read methods.
     """
 
 

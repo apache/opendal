@@ -768,8 +768,9 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         docs: &[],
     },
     // `read` and `presign_read` convert this class to core `ReadOptions`.
-    // `open` in read mode converts it to core `ReaderOptions` instead, by
-    // hand in `bindings/python/src/options.rs`, which also adds `prefetch`.
+    // `open` in read mode, and `read` with a positive `prefetch`, convert it
+    // to core `ReaderOptions` instead, by hand in
+    // `bindings/python/src/options.rs`, which also adds `prefetch`.
     PyOptions {
         name: "ReadOptions",
         options: &[
@@ -1437,7 +1438,7 @@ fn render_options_py(workspace_dir: &Path, generated: &[PyClass]) -> Result<Stri
     // TypedDict inherits both.
     exports.push("OpenKwargs".to_string());
     out.push_str(
-        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options only, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options only.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating and raise `TypeError` in\n    read mode. Use the operator's `read()` method to supply response header\n    overrides.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. Errors while reading, such as\n    a missing file or a failed condition, raise `OSError` from the file's\n    read methods instead of the `opendal.exceptions` classes that the read\n    options name.\n    \"\"\"\n",
+        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options only, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options only.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating and raise `TypeError` in\n    read mode. Use the operator's `read()` method to supply response header\n    overrides.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk` and\n    no `size`, `open()` first stats the file, so it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur while reading and\n    raise `OSError` from the file's read methods.\n    \"\"\"\n",
     );
 
     out.push_str("\n\n__all__ = [\n");
@@ -2619,6 +2620,110 @@ print(json.dumps(docs))
         assert_eq!(overridden, overrides);
     }
 
+    /// `open` and `read` with a positive `prefetch` convert the class to
+    /// core `ReaderOptions` by hand in `bindings/python/src/options.rs`.
+    /// That conversion must set every core `ReaderOptions` field that a
+    /// keyword argument sets, so a keyword added to the table cannot be
+    /// silently dropped there. The keywords it carries match main
+    /// (f47ec7c1f): the range goes to the reader separately, and the
+    /// overrides are rejected before the conversion.
+    #[test]
+    fn test_reader_options_conversion_covers_table() {
+        let path = crate::workspace_dir().join("bindings/python/src/options.rs");
+        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
+        let last_ident = |ty: &syn::Type| match ty {
+            syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+            _ => None,
+        };
+        let conversion = file
+            .items
+            .iter()
+            .find_map(|item| {
+                let syn::Item::Impl(impl_) = item else {
+                    return None;
+                };
+                let (trait_, _) = impl_.trait_.as_ref()?;
+                let from = trait_.segments.last()?;
+                let syn::PathArguments::AngleBracketed(args) = &from.arguments else {
+                    return None;
+                };
+                let Some(syn::GenericArgument::Type(source)) = args.args.first() else {
+                    return None;
+                };
+                (from.ident == "From"
+                    && last_ident(source).as_deref() == Some("ReadOptions")
+                    && last_ident(&impl_.self_ty).as_deref() == Some("ReaderOptions"))
+                .then_some(impl_)
+            })
+            .expect("From<ReadOptions> for ReaderOptions not found");
+        let syn::ImplItem::Fn(from) = &conversion.items[0] else {
+            panic!("expected `fn from`");
+        };
+        let Some(syn::Stmt::Expr(syn::Expr::Struct(init), None)) = from.block.stmts.last() else {
+            panic!("expected a struct literal");
+        };
+        // Each core field and the `opts` field its value starts from, as in
+        // `opts.concurrent.unwrap_or_default()`.
+        let set: BTreeMap<String, String> = init
+            .fields
+            .iter()
+            .map(|f| {
+                let syn::Member::Named(name) = &f.member else {
+                    panic!("unnamed member");
+                };
+                let mut expr = &f.expr;
+                while let syn::Expr::MethodCall(call) = expr {
+                    expr = &call.receiver;
+                }
+                let source = match expr {
+                    syn::Expr::Field(field) => match (&*field.base, &field.member) {
+                        (syn::Expr::Path(base), syn::Member::Named(member))
+                            if base.path.is_ident("opts") =>
+                        {
+                            member.to_string()
+                        }
+                        _ => String::new(),
+                    },
+                    _ => String::new(),
+                };
+                (name.to_string(), source)
+            })
+            .collect();
+
+        let parsed = core_options();
+        let reader = parsed.iter().find(|o| o.name == "ReaderOptions").unwrap();
+        let class = generated_class(&parsed, "ReadOptions");
+        let mut carried = Vec::new();
+        for field in &class.fields {
+            let core = field
+                .core
+                .strip_prefix("ReaderOptions::")
+                .unwrap_or(field.core);
+            if !reader.fields.iter().any(|f| f.name == core) {
+                continue;
+            }
+            let source = set
+                .get(core)
+                .unwrap_or_else(|| panic!("the ReaderOptions conversion does not set `{core}`"));
+            assert_eq!(source, field.name, "ReaderOptions::{core}");
+            carried.push(field.name);
+        }
+        assert_eq!(
+            carried,
+            [
+                "version",
+                "concurrent",
+                "chunk",
+                "gap",
+                "prefetch",
+                "if_match",
+                "if_none_match",
+                "if_modified_since",
+                "if_unmodified_since",
+            ]
+        );
+    }
+
     /// The `options.py` TypedDicts on main (4ae8e6122 for `ListKwargs`,
     /// 809b76472 for `StatKwargs`, 501c5d96f for `DeleteKwargs`, f47ec7c1f
     /// for `ReadKwargs`): the class order and the keys and types of the
@@ -2717,8 +2822,13 @@ print(json.dumps(docs))
         let docs = python_docstrings(&py);
         // `open` in read mode raises some errors differently from `read`,
         // which the shared `ReadKwargs` docs describe.
-        for name in ["`opendal.exceptions.Unsupported`", "`OSError`"] {
-            assert!(docs["OpenKwargs"].contains(name), "{name}");
+        let open = docs["OpenKwargs"].replace('\n', " ");
+        for name in [
+            "`opendal.exceptions.Unsupported`",
+            "`OSError`",
+            "With a positive `chunk` and no `size`, `open()` first stats the file",
+        ] {
+            assert!(open.contains(name), "{name}");
         }
         for class in &generated {
             let kwargs = class.name.replace("Options", "Kwargs");

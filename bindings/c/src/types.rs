@@ -16,10 +16,9 @@
 // under the License.
 
 use std::collections::HashMap;
-use std::ffi::{c_void, CStr};
+use std::ffi::c_void;
 use std::os::raw::c_char;
 
-use opendal::options;
 use opendal::raw::Timestamp;
 use opendal::{Error, ErrorKind};
 
@@ -40,19 +39,6 @@ pub struct opendal_write_user_metadata_pair {
     pub value: *const c_char,
 }
 
-unsafe fn optional_cstr(ptr: *const c_char) -> Option<String> {
-    if ptr.is_null() {
-        None
-    } else {
-        Some(
-            CStr::from_ptr(ptr)
-                .to_str()
-                .expect("malformed option")
-                .to_string(),
-        )
-    }
-}
-
 pub(crate) fn optional_timestamp(
     has: bool,
     millis: i64,
@@ -70,145 +56,6 @@ pub(crate) fn optional_timestamp(
             )
             .set_source(err)
         })
-}
-
-/// \brief The options for copy operations.
-///
-/// Use `opendal_copy_options_new()` to construct and
-/// `opendal_copy_options_free()` to free.
-#[repr(C)]
-pub struct opendal_copy_options {
-    /// Only copy if target does not exist; default false.
-    pub if_not_exists: bool,
-    /// If-Match condition; NULL means unset.
-    pub if_match: *const c_char,
-    /// Source version; NULL means unset.
-    pub source_version: *const c_char,
-    /// Whether `source_content_length_hint` has been set.
-    pub has_source_content_length_hint: bool,
-    /// Known content length of the source object.
-    pub source_content_length_hint: u64,
-    /// Concurrent copy operations. `0` means sequential copy.
-    pub concurrent: usize,
-    /// Whether `chunk` has been set.
-    pub has_chunk: bool,
-    /// Chunk size for segmented copy operations.
-    pub chunk: usize,
-}
-
-impl opendal_copy_options {
-    /// \brief Construct a heap-allocated opendal_copy_options with default values.
-    #[no_mangle]
-    pub extern "C" fn opendal_copy_options_new() -> *mut Self {
-        Box::into_raw(Box::new(Self::default()))
-    }
-
-    /// \brief Free the heap memory used by opendal_copy_options.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_copy_options_free(opts: *mut opendal_copy_options) {
-        if !opts.is_null() {
-            drop(Box::from_raw(opts));
-        }
-    }
-
-    /// \brief Set if_not_exists.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_copy_options_set_if_not_exists(
-        opts: *mut opendal_copy_options,
-        if_not_exists: bool,
-    ) {
-        if !opts.is_null() {
-            (*opts).if_not_exists = if_not_exists;
-        }
-    }
-
-    /// \brief Set If-Match.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_copy_options_set_if_match(
-        opts: *mut opendal_copy_options,
-        if_match: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).if_match = if_match;
-        }
-    }
-
-    /// \brief Set source version.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_copy_options_set_source_version(
-        opts: *mut opendal_copy_options,
-        source_version: *const c_char,
-    ) {
-        if !opts.is_null() {
-            (*opts).source_version = source_version;
-        }
-    }
-
-    /// \brief Set source_content_length_hint.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_copy_options_set_source_content_length_hint(
-        opts: *mut opendal_copy_options,
-        source_content_length_hint: u64,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_source_content_length_hint = true;
-            (*opts).source_content_length_hint = source_content_length_hint;
-        }
-    }
-
-    /// \brief Set concurrent.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_copy_options_set_concurrent(
-        opts: *mut opendal_copy_options,
-        concurrent: usize,
-    ) {
-        if !opts.is_null() {
-            (*opts).concurrent = concurrent;
-        }
-    }
-
-    /// \brief Set chunk.
-    #[no_mangle]
-    pub unsafe extern "C" fn opendal_copy_options_set_chunk(
-        opts: *mut opendal_copy_options,
-        chunk: usize,
-    ) {
-        if !opts.is_null() {
-            (*opts).has_chunk = true;
-            (*opts).chunk = chunk;
-        }
-    }
-}
-
-impl Default for opendal_copy_options {
-    fn default() -> Self {
-        Self {
-            if_not_exists: false,
-            if_match: std::ptr::null(),
-            source_version: std::ptr::null(),
-            has_source_content_length_hint: false,
-            source_content_length_hint: 0,
-            concurrent: 0,
-            has_chunk: false,
-            chunk: 0,
-        }
-    }
-}
-
-impl From<&opendal_copy_options> for options::CopyOptions {
-    fn from(value: &opendal_copy_options) -> Self {
-        Self {
-            if_not_exists: value.if_not_exists,
-            if_match: unsafe { optional_cstr(value.if_match) },
-            source_version: unsafe { optional_cstr(value.source_version) },
-            source_content_length_hint: value
-                .has_source_content_length_hint
-                .then_some(value.source_content_length_hint),
-            concurrent: value.concurrent,
-            chunk: value.has_chunk.then_some(value.chunk),
-            ..Default::default()
-        }
-    }
 }
 
 /// \brief The configuration for the initialization of opendal_operator.
@@ -307,7 +154,9 @@ impl opendal_operator_options {
 
 #[cfg(test)]
 mod option_tests {
-    use std::ffi::CString;
+    use std::ffi::{CStr, CString};
+
+    use opendal::options;
 
     use super::*;
     use crate::error::{opendal_code, opendal_error};
@@ -316,8 +165,8 @@ mod option_tests {
         opendal_operator_stat_with,
     };
     use crate::{
-        opendal_bytes, opendal_delete_options, opendal_list_options, opendal_read_options,
-        opendal_reader_options, opendal_stat_options, opendal_write_options,
+        opendal_bytes, opendal_copy_options, opendal_delete_options, opendal_list_options,
+        opendal_read_options, opendal_reader_options, opendal_stat_options, opendal_write_options,
     };
 
     #[test]
@@ -747,6 +596,51 @@ mod option_tests {
             assert_eq!((*opts).to_core().content_type, None);
 
             opendal_write_options::opendal_write_options_free(opts);
+        }
+    }
+
+    #[test]
+    fn test_copy_options_to_core() {
+        unsafe {
+            let opts = opendal_copy_options::opendal_copy_options_new();
+            assert_eq!((*opts).to_core(), options::CopyOptions::default());
+
+            let if_match = CString::new("\"m\"").unwrap();
+            let source_version = CString::new("v1").unwrap();
+            opendal_copy_options::opendal_copy_options_set_if_not_exists(opts, true);
+            opendal_copy_options::opendal_copy_options_set_if_match(opts, if_match.as_ptr());
+            opendal_copy_options::opendal_copy_options_set_source_version(
+                opts,
+                source_version.as_ptr(),
+            );
+            opendal_copy_options::opendal_copy_options_set_source_content_length_hint(opts, 4096);
+            opendal_copy_options::opendal_copy_options_set_concurrent(opts, 4);
+            opendal_copy_options::opendal_copy_options_set_chunk(opts, 1024);
+            assert_eq!(
+                (*opts).to_core(),
+                options::CopyOptions {
+                    if_not_exists: true,
+                    if_match: Some("\"m\"".to_string()),
+                    source_version: Some("v1".to_string()),
+                    source_content_length_hint: Some(4096),
+                    concurrent: 4,
+                    chunk: Some(1024),
+                    ..Default::default()
+                }
+            );
+
+            // A zero hint and a zero chunk are still set.
+            opendal_copy_options::opendal_copy_options_set_source_content_length_hint(opts, 0);
+            opendal_copy_options::opendal_copy_options_set_chunk(opts, 0);
+            let core = (*opts).to_core();
+            assert_eq!(core.source_content_length_hint, Some(0));
+            assert_eq!(core.chunk, Some(0));
+            opendal_copy_options::opendal_copy_options_set_if_match(opts, std::ptr::null());
+            opendal_copy_options::opendal_copy_options_set_source_version(opts, std::ptr::null());
+            let core = (*opts).to_core();
+            assert_eq!((core.if_match, core.source_version), (None, None));
+
+            opendal_copy_options::opendal_copy_options_free(opts);
         }
     }
 

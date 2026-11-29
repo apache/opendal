@@ -1602,6 +1602,10 @@ pub unsafe extern "C" fn opendal_operator_copy(
 /// It is **safe** under the cases below
 /// * The memory pointed to by `src` and `dest` must contain a valid nul terminator at the end of
 ///   the string.
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
+///   store the caller's pointer, not a copy.
 ///
 /// # Panic
 ///
@@ -1619,6 +1623,13 @@ pub unsafe extern "C" fn opendal_operator_copy_with(
 /// \brief Blocking copy the object from `src` to `dest` with options and optional cancellation.
 ///
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
+///   store the caller's pointer, not a copy.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_copy_with_cancel(
     op: &opendal_operator,
@@ -1638,7 +1649,10 @@ pub unsafe extern "C" fn opendal_operator_copy_with_cancel(
     let copy_opts = if opts.is_null() {
         core::options::CopyOptions::default()
     } else {
-        core::options::CopyOptions::from(&*opts)
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string in it readable and nul-terminated until this
+        // call returns, as the `opendal_copy_options_set_*` setters document.
+        (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
     match block_on_cancellable(
@@ -1718,6 +1732,14 @@ pub unsafe extern "C" fn opendal_operator_copier(
 /// @see opendal_operator_copier
 /// @see opendal_copy_options
 /// @return NULL if the operation succeeds, or an `opendal_error *` on failure.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
+///   store the caller's pointer, not a copy. The returned copier does not read `*opts`,
+///   so the caller can free the options and their strings when this function returns.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_copier_with(
     op: &opendal_operator,
@@ -1734,6 +1756,14 @@ pub unsafe extern "C" fn opendal_operator_copier_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*copier` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A string that is not
+///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
+///   store the caller's pointer, not a copy. The returned copier does not read `*opts`,
+///   so the caller can free the options and their strings when this function returns.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_copier_with_cancel(
     op: &opendal_operator,
@@ -1756,7 +1786,10 @@ pub unsafe extern "C" fn opendal_operator_copier_with_cancel(
     let copy_opts = if opts.is_null() {
         core::options::CopyOptions::default()
     } else {
-        core::options::CopyOptions::from(&*opts)
+        // SAFETY: `opts` is non-null, and the caller of this function keeps
+        // each non-null string in it readable and nul-terminated until this
+        // call returns, as the `opendal_copy_options_set_*` setters document.
+        (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
     match block_on_cancellable(

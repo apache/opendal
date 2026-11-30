@@ -88,5 +88,49 @@ export function run(op) {
       await op.delete(filename2, { version })
       await op.delete(filename1)
     })
+
+    test.runIf(capability.deleteWithIfNoneMatch)('test delete with if none match', async () => {
+      const filename = `random_file_${randomUUID()}`
+      await op.write(filename, generateBytes())
+      const meta = await op.stat(filename)
+
+      await expect(op.delete(filename, { ifNoneMatch: meta.etag })).rejects.toThrowError('ConditionNotMatch')
+      assert.isTrue(await op.exists(filename))
+      await op.delete(filename, { ifNoneMatch: '"invalid_etag"' })
+      assert.isFalse(await op.exists(filename))
+    })
+
+    test.runIf(capability.deleteWithIfVersionMatch && capability.deleteWithIfVersionNotMatch)(
+      'test delete with version conditions',
+      async () => {
+        const filename = `random_file_${randomUUID()}`
+        await op.write(filename, generateBytes())
+        const stale = (await op.stat(filename)).version
+        await op.write(filename, generateBytes())
+        const current = (await op.stat(filename)).version
+
+        await expect(op.delete(filename, { ifVersionMatch: stale })).rejects.toThrowError('ConditionNotMatch')
+        await expect(op.delete(filename, { ifVersionNotMatch: current })).rejects.toThrowError('ConditionNotMatch')
+        assert.isTrue(await op.exists(filename))
+        await op.delete(filename, { ifVersionMatch: current })
+        assert.isFalse(await op.exists(filename))
+      },
+    )
+
+    test.runIf(capability.deleteWithIfMatch || capability.deleteWithIfVersionMatch)(
+      'test delete with if not changed',
+      async () => {
+        const filename = `random_file_${randomUUID()}`
+        await op.write(filename, generateBytes())
+        const stale = await op.stat(filename)
+        await op.write(filename, generateBytes())
+        const current = await op.stat(filename)
+
+        await expect(op.delete(filename, { ifNotChanged: stale })).rejects.toThrowError('ConditionNotMatch')
+        assert.isTrue(await op.exists(filename))
+        await op.delete(filename, { ifNotChanged: current })
+        assert.isFalse(await op.exists(filename))
+      },
+    )
   })
 }

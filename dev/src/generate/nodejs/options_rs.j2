@@ -25,6 +25,9 @@ pub struct {{ name }} {
 {%- for f in fields %}
 {%- if not loop.first %}
 {% endif %}
+{%- if f.ts_type %}
+    #[napi(ts_type = "{{ f.ts_type }}")]
+{%- endif %}
 {%- for line in f.doc %}
     ///{{ " " ~ line if line }}
 {%- endfor %}

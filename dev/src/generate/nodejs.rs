@@ -230,6 +230,9 @@ enum Js {
     OffsetSize,
     /// An `Option<u64>` as a `bigint` that `bigint_to_u64` checks.
     U64BigInt,
+    /// An `Option<Metadata>` as the JS `Metadata` class, copied when the
+    /// options convert from JS.
+    Metadata,
 }
 
 impl Js {
@@ -245,6 +248,7 @@ impl Js {
             Js::Seconds => OptionKind::OptionDuration,
             Js::OffsetSize => OptionKind::BytesRange,
             Js::U64BigInt => OptionKind::OptionU64,
+            Js::Metadata => OptionKind::OptionMetadata,
         }
     }
 }
@@ -300,6 +304,10 @@ const DELETE_OPTIONS: JsOptions = JsOptions {
         ("version", Js::String),
         ("recursive", Js::Bool),
         ("if_match", Js::String),
+        ("if_none_match", Js::String),
+        ("if_version_match", Js::String),
+        ("if_version_not_match", Js::String),
+        ("if_not_changed", Js::Metadata),
     ],
     renamed: &[],
     docs: &[],
@@ -490,6 +498,9 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         ("concurrent", Js::Count),
         ("content_language", Js::String),
         ("expires", Js::Seconds),
+        ("if_version_match", Js::String),
+        ("if_version_not_match", Js::String),
+        ("if_not_changed", Js::Metadata),
     ],
     renamed: &[],
     docs: &[],
@@ -502,14 +513,16 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
             concat!(
                 "Creating a writer does not access storage, so\n",
                 "depending on the service, a check against the stored file fails while\n",
-                "writing or when closing the writer. Combining `if_not_changed` with a\n",
-                "conflicting `ifMatch` or `if_version_match` fails before the writer\n",
+                "writing or when closing the writer. Combining `ifNotChanged` with a\n",
+                "conflicting `ifMatch` or `ifVersionMatch` fails before the writer\n",
                 "exists, without accessing storage.",
             ),
             concat!(
                 "`writer()` and `writerSync()` do not access storage, so depending on\n",
                 "the service, a check against the stored file fails the returned\n",
-                "writer's `write()` or `close()`.",
+                "writer's `write()` or `close()`. Combining `ifNotChanged` with a\n",
+                "conflicting `ifMatch` or `ifVersionMatch` fails `writer()` and\n",
+                "`writerSync()` before a writer exists, without accessing storage.",
             ),
         ),
         (
@@ -556,8 +569,11 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
 struct OptionsField {
     /// snake_case name, as in core. napi exposes it in camelCase.
     name: String,
-    /// Rust type of the napi field. napi-rs derives the TS type from it.
+    /// Rust type of the napi field. napi-rs derives the TS type from it,
+    /// unless `ts_type` is set.
     rs_type: &'static str,
+    /// TS type of the field when napi-rs cannot derive it, empty otherwise.
+    ts_type: &'static str,
     /// The core doc comment, one entry per line, followed by the JS note of
     /// the field's kind, if any.
     doc: Vec<String>,
@@ -654,6 +670,7 @@ fn render_options(
             fields.push(OptionsField {
                 name: member.to_string(),
                 rs_type: js.rs_type,
+                ts_type: js.ts_type,
                 doc,
             });
         }
@@ -727,6 +744,9 @@ fn js_name(options: &JsOptions, core: &'static str) -> &'static str {
 struct JsType {
     /// Rust type of the napi field.
     rs_type: &'static str,
+    /// TS type of the napi field when napi-rs cannot derive it, empty
+    /// otherwise.
+    ts_type: &'static str,
     /// Expression that converts the napi field back to the core field.
     expr: String,
     /// Whether `expr` can fail, which makes the conversion a `TryFrom`.
@@ -744,6 +764,7 @@ struct JsType {
 fn js_type(name: &str, form: Js) -> JsType {
     let infallible = |rs_type, expr| JsType {
         rs_type,
+        ts_type: "",
         expr,
         fallible: false,
         note: &[],
@@ -754,6 +775,7 @@ fn js_type(name: &str, form: Js) -> JsType {
         Js::U32 => infallible("Option<u32>", format!("value.{name}.map(|v| v as usize)")),
         Js::Count => JsType {
             rs_type: "Option<f64>",
+            ts_type: "",
             expr: format!(
                 "value\n                .{name}\n                \
                  .map(|v| crate::validate::parse_count(v, \"{}\", 0))\n                \
@@ -774,6 +796,7 @@ fn js_type(name: &str, form: Js) -> JsType {
         ),
         Js::Timestamp => JsType {
             rs_type: "Option<String>",
+            ts_type: "",
             expr: format!(
                 "value\n                .{name}\n                \
                  .map(|v| super::parse_timestamp(&v, \"{}\"))\n                \
@@ -793,6 +816,7 @@ fn js_type(name: &str, form: Js) -> JsType {
         ),
         Js::Seconds => JsType {
             rs_type: "Option<f64>",
+            ts_type: "",
             expr: format!(
                 "value\n                .{name}\n                \
                  .map(crate::validate::parse_expires_secs)\n                \
@@ -803,12 +827,14 @@ fn js_type(name: &str, form: Js) -> JsType {
         },
         Js::OffsetSize => JsType {
             rs_type: "Option<napi::bindgen_prelude::BigInt>",
+            ts_type: "",
             expr: "super::bytes_range(value.offset, value.size)?".to_string(),
             fallible: true,
             note: &[],
         },
         Js::U64BigInt => JsType {
             rs_type: "Option<napi::bindgen_prelude::BigInt>",
+            ts_type: "",
             expr: format!(
                 "value\n                .{name}\n                \
                  .map(|v| super::bigint_to_u64(&v, \"{}\"))\n                \
@@ -817,6 +843,16 @@ fn js_type(name: &str, form: Js) -> JsType {
             ),
             fallible: true,
             note: &["A negative value, or one above `2^64 - 1`, fails the operation."],
+        },
+        Js::Metadata => JsType {
+            rs_type: "Option<super::MetadataArg>",
+            ts_type: "Metadata",
+            expr: format!("value.{name}.map(super::MetadataArg::into_inner)"),
+            fallible: false,
+            note: &[
+                "Pass a `Metadata` that this binding returned, such as the result of",
+                "`stat()` or `statSync()`. Another value fails the operation.",
+            ],
         },
     }
 }
@@ -1193,12 +1229,18 @@ mod tests {
                 "DeleteOptions::recursive is OptionString",
             ),
             // The `bigint` members must keep the core integer that they
-            // check.
+            // check, and `ifNotChanged` must keep taking a `Metadata`.
             (
                 &READ_OPTIONS,
                 "limit",
                 OptionKind::OptionUsize,
                 "ReadOptions::limit is OptionUsize",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "if_not_changed",
+                OptionKind::OptionString,
+                "WriteOptions::if_not_changed is OptionString",
             ),
             // The read `concurrent` must stay a checked count, `chunk` and
             // `gap` must keep their `number` and `bigint` types, `range` must
@@ -1486,12 +1528,14 @@ mod tests {
             .join(" ");
         // A writer checks the options and capabilities when it is created,
         // and a check against the stored file fails its `write()` or
-        // `close()`. JS has no `if_not_changed`.
+        // `close()`.
         assert!(
             struct_text.contains(
                 "leaves the previously visible file unchanged. `writer()` and `writerSync()` do \
                  not access storage, so depending on the service, a check against the stored \
-                 file fails the returned writer's `write()` or `close()`."
+                 file fails the returned writer's `write()` or `close()`. Combining \
+                 `ifNotChanged` with a conflicting `ifMatch` or `ifVersionMatch` fails \
+                 `writer()` and `writerSync()` before a writer exists, without accessing storage."
             ),
             "{struct_text}"
         );
@@ -1687,13 +1731,12 @@ mod tests {
                     "version: Option<String>,",
                     "recursive: Option<bool>,",
                     "if_match: Option<String>,",
+                    "if_none_match: Option<String>,",
+                    "if_version_match: Option<String>,",
+                    "if_version_not_match: Option<String>,",
+                    "if_not_changed: Option<super::MetadataArg>,",
                 ][..],
-                &[
-                    "if_none_match",
-                    "if_version_match",
-                    "if_version_not_match",
-                    "if_not_changed",
-                ][..],
+                &[][..],
             ),
             (
                 &READ_OPTIONS,
@@ -1752,8 +1795,11 @@ mod tests {
                     "concurrent: Option<f64>,",
                     "content_language: Option<String>,",
                     "expires: Option<f64>,",
+                    "if_version_match: Option<String>,",
+                    "if_version_not_match: Option<String>,",
+                    "if_not_changed: Option<super::MetadataArg>,",
                 ][..],
-                &["if_version_match", "if_version_not_match", "if_not_changed"][..],
+                &[][..],
             ),
         ] {
             let name = options.name;
@@ -1785,8 +1831,33 @@ mod tests {
             "            version: value.version,\n",
             "            recursive: value.recursive.unwrap_or_default(),\n",
             "            if_match: value.if_match,\n",
+            "            if_none_match: value.if_none_match,\n",
+            "            if_version_match: value.if_version_match,\n",
+            "            if_version_not_match: value.if_version_not_match,\n",
+            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
         ] {
             assert!(rendered.contains(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn test_metadata_members_declare_their_ts_type() {
+        // napi-rs cannot derive the TS type of the `MetadataArg` wrapper, so
+        // each `ifNotChanged` declares the JS `Metadata` class.
+        for options in [&DELETE_OPTIONS, &WRITE_OPTIONS] {
+            let rendered = render(core_options(options.name), options).unwrap();
+            let napi = napi_struct(&rendered);
+            let attribute = napi.find("    #[napi(ts_type = \"Metadata\")]\n").unwrap();
+            let field = napi
+                .find("    pub if_not_changed: Option<super::MetadataArg>,")
+                .unwrap();
+            assert!(attribute < field, "{}", options.name);
+            assert!(
+                !napi[attribute..field].contains("    pub "),
+                "{}: the attribute belongs to another member",
+                options.name
+            );
+            assert_eq!(napi.matches("ts_type").count(), 1, "{}", options.name);
         }
     }
 
@@ -1939,6 +2010,9 @@ mod tests {
                 "                .unwrap_or_default(),\n",
             ),
             "            chunk: value.chunk.map(|v| v.get_u64().1 as usize),\n",
+            "            if_version_match: value.if_version_match,\n",
+            "            if_version_not_match: value.if_version_not_match,\n",
+            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
             "            ..Default::default()\n        })\n",
         ] {
             assert!(rendered.contains(line), "{line}");
@@ -2483,12 +2557,14 @@ mod tests {
                 (
                     "Creating a writer does not access storage, so depending on the service, a \
                      check against the stored file fails while writing or when closing the \
-                     writer. Combining `if_not_changed` with a conflicting `ifMatch` or \
-                     `if_version_match` fails before the writer exists, without accessing \
+                     writer. Combining `ifNotChanged` with a conflicting `ifMatch` or \
+                     `ifVersionMatch` fails before the writer exists, without accessing \
                      storage.",
                     "`writer()` and `writerSync()` do not access storage, so depending on the \
                      service, a check against the stored file fails the returned writer's \
-                     `write()` or `close()`.",
+                     `write()` or `close()`. Combining `ifNotChanged` with a conflicting \
+                     `ifMatch` or `ifVersionMatch` fails `writer()` and `writerSync()` before a \
+                     writer exists, without accessing storage.",
                 ),
                 (
                     "A later stat returns this metadata when the service exposes user metadata. \
@@ -2544,6 +2620,8 @@ mod tests {
         let seconds_note =
             "The unit is seconds. The value must be an integer between 1 and 4294967295.";
         let bigint_note = "A negative value, or one above `2^64 - 1`, fails the operation.";
+        let metadata_note = "Pass a `Metadata` that this binding returned, such as the result of \
+                             `stat()` or `statSync()`. Another value fails the operation.";
         // Members whose core doc does not hold for JS, with their JS doc.
         let js_only: &[(&str, &str, &[&str])] = &[
             (
@@ -2630,6 +2708,7 @@ mod tests {
                             Js::Count => expected.push(count_note.to_string()),
                             Js::Seconds => expected.push(seconds_note.to_string()),
                             Js::U64BigInt => expected.push(bigint_note.to_string()),
+                            Js::Metadata => expected.push(metadata_note.to_string()),
                             _ => {}
                         }
                         expected

@@ -223,5 +223,45 @@ export function run(op) {
 
       op.deleteSync(filename)
     })
+
+    test.runIf(capability.writeWithIfVersionMatch && capability.writeWithIfVersionNotMatch)(
+      'write with version conditions',
+      () => {
+        const filename = `random_file_${randomUUID()}`
+        op.writeSync(filename, generateBytes())
+        const stale = op.statSync(filename).version
+        op.writeSync(filename, generateBytes())
+        const current = op.statSync(filename).version
+
+        expect(() => op.writeSync(filename, generateBytes(), { ifVersionMatch: stale })).toThrowError(
+          'ConditionNotMatch',
+        )
+        expect(() => op.writeSync(filename, generateBytes(), { ifVersionNotMatch: current })).toThrowError(
+          'ConditionNotMatch',
+        )
+        op.writeSync(filename, generateBytes(), { ifVersionNotMatch: stale })
+        const latest = op.statSync(filename).version
+        const content = generateBytes()
+        op.writeSync(filename, content, { ifVersionMatch: latest })
+        assert.equal(Buffer.compare(op.readSync(filename), content), 0)
+
+        op.deleteSync(filename)
+      },
+    )
+
+    test.runIf(capability.writeWithIfMatch || capability.writeWithIfVersionMatch)('write with if not changed', () => {
+      const filename = `random_file_${randomUUID()}`
+      op.writeSync(filename, generateBytes())
+      const stale = op.statSync(filename)
+      op.writeSync(filename, generateBytes())
+      const current = op.statSync(filename)
+
+      expect(() => op.writeSync(filename, generateBytes(), { ifNotChanged: stale })).toThrowError('ConditionNotMatch')
+      const content = generateBytes()
+      op.writeSync(filename, content, { ifNotChanged: current })
+      assert.equal(Buffer.compare(op.readSync(filename), content), 0)
+
+      op.deleteSync(filename)
+    })
   })
 }

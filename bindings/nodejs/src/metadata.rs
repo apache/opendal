@@ -25,6 +25,10 @@ impl Metadata {
     pub fn new(metadata: opendal::Metadata) -> Self {
         Self(metadata)
     }
+
+    pub(crate) fn inner(&self) -> &opendal::Metadata {
+        &self.0
+    }
 }
 
 #[napi]

@@ -49,6 +49,10 @@ const FROZEN_MEMBERS = [
   ['concurrent?: number', 4, 'concurrent', null],
   ['contentLanguage?: string', 'fr-CA, en', 'content_language', null],
   ['expires?: number', 60, 'expires', 'writeWithExpires'],
+  ['ifVersionMatch?: string', '7', 'if_version_match', 'writeWithIfVersionMatch'],
+  ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'writeWithIfVersionNotMatch'],
+  // Core derives a condition from `ifNotChanged`; its own test below covers it.
+  ['ifNotChanged?: Metadata', null, 'if_not_changed', null],
 ]
 
 const FROZEN_SIGNATURES = [
@@ -108,7 +112,7 @@ describe('WriteOptions keeps its historical surface', () => {
     })
   }
 
-  for (const [member, value, coreOption, capability] of FROZEN_MEMBERS) {
+  for (const [member, value, coreOption, capability] of FROZEN_MEMBERS.filter(([, value]) => value !== null)) {
     const [, field] = member.match(/^(\w+)\?: /)
     const options = { [field]: value }
 
@@ -188,6 +192,21 @@ describe('WriteOptions keeps its historical surface', () => {
           'concurrent must be an integer between 0 and 4294967295',
         )
       }
+    })
+
+    test(`${method} passes ifNotChanged to core`, async () => {
+      const path = fresh()
+      const metadata = await op.write(path, 'old')
+      // Memory metadata has neither a version nor an ETag, so core cannot
+      // derive a condition from it.
+      await expect(write(op, path, content, { ifNotChanged: metadata })).rejects.toThrowError(
+        /^ConfigInvalid \(permanent\) at write\b.* if_not_changed requires a version or a non-weak ETag/,
+      )
+      // A value that is not a `Metadata` fails before core sees it.
+      await expect(write(op, path, content, { ifNotChanged: { etag: '"etag"' } })).rejects.toThrowError(
+        'Failed to recover `Metadata` type',
+      )
+      assert.equal((await op.read(path)).toString(), 'old')
     })
 
     test(`${method} rejects an invalid expires as presign does`, async () => {

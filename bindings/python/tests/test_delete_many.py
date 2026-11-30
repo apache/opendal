@@ -54,6 +54,27 @@ class ScopedPath(NamedTuple):
         return f"scoped/{self.name}"
 
 
+def path_like_pair(result):
+    class PathLikePair(NamedTuple):
+        name: str
+        attributes: dict[str, str]
+
+        def __fspath__(self) -> str:
+            """Return or raise `result`, so the tuple is a path-like entry."""
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+    return PathLikePair("item", {})
+
+
+FSPATH_FAILURES = [
+    pytest.param(b"item", TypeError, id="returns-bytes"),
+    pytest.param(1, TypeError, id="returns-int"),
+    pytest.param(RuntimeError("fspath failed"), RuntimeError, id="raises"),
+]
+
+
 def raising_paths(path):
     yield path
     message = "iterator failed"
@@ -231,3 +252,30 @@ async def test_async_delete_many_path_like_tuple():
 
     assert not await operator.exists(path)
     assert await operator.read("item") == b"unrelated"
+
+
+@pytest.mark.parametrize(("result", "error"), FSPATH_FAILURES)
+def test_sync_delete_many_path_like_tuple_error(result, error):
+    operator = opendal.Operator("memory")
+    operator.write("survivor", b"keep")
+    operator.write("item", b"keep")
+
+    with pytest.raises(error):
+        operator.delete_many(["survivor", path_like_pair(result)])
+
+    assert operator.read("survivor") == b"keep"
+    assert operator.read("item") == b"keep"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("result", "error"), FSPATH_FAILURES)
+async def test_async_delete_many_path_like_tuple_error(result, error):
+    operator = opendal.AsyncOperator("memory")
+    await operator.write("survivor", b"keep")
+    await operator.write("item", b"keep")
+
+    with pytest.raises(error):
+        await operator.delete_many(["survivor", path_like_pair(result)])
+
+    assert await operator.read("survivor") == b"keep"
+    assert await operator.read("item") == b"keep"

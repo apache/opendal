@@ -146,16 +146,15 @@ fn extract_delete_entries(
         .try_iter()?
         .map(|entry| {
             let entry = entry?;
-            // A path-like entry keeps its path even when it is also a tuple.
-            let (path, opts) = match entry.extract::<PathBuf>() {
-                Ok(path) => (path, Default::default()),
-                Err(err) => {
-                    let Ok(pair) = entry.cast::<PyTuple>() else {
-                        return Err(err);
-                    };
-                    let (path, opts): (PathBuf, Bound<'_, PyDict>) = pair.extract()?;
-                    (path, DeleteOptions::from_entry(&opts)?.into())
-                }
+            // `os.fspath` looks `__fspath__` up on the type, so a path-like
+            // tuple stays a path and its `__fspath__` errors propagate.
+            let is_pair =
+                entry.is_instance_of::<PyTuple>() && !entry.get_type().hasattr("__fspath__")?;
+            let (path, opts) = if is_pair {
+                let (path, opts): (PathBuf, Bound<'_, PyDict>) = entry.extract()?;
+                (path, DeleteOptions::from_entry(&opts)?.into())
+            } else {
+                (entry.extract::<PathBuf>()?, Default::default())
             };
             Ok((path.to_string_lossy().into_owned(), opts))
         })

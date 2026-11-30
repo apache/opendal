@@ -262,7 +262,9 @@ class WriteKwargs(TypedDict, total=False):
     `opendal.exceptions.ConditionNotMatch` and leaves the previously
     visible file unchanged. In a write mode, `open()` does not access storage,
     so depending on the service, a check against the stored file fails
-    while writing to the file or when closing it.
+    while writing to the file or when closing it. Combining `if_not_changed`
+    with a conflicting `if_match` or `if_version_match` fails before
+    `write()` or `open()` accesses storage.
     - A condition the service does not advertise through its capability fails
     the write with `opendal.exceptions.Unsupported`; OpenDAL never
     silently drops a condition. A service that cannot preserve a
@@ -477,6 +479,30 @@ class WriteKwargs(TypedDict, total=False):
     `if_not_exists` when you only need to guard against
     an existing file.
     """
+    if_version_match: str | None
+    """Write only when the file at the write path has this exact version.
+
+    The condition succeeds when the file exists and its version equals
+    this value. A file with a different version, or a missing file, fails
+    the write with `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().write_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Write only when the file at the write path does not have this
+    version.
+
+    The condition succeeds when the file exists with a different version.
+    A file whose version equals this value fails the write with
+    `opendal.exceptions.ConditionNotMatch`. When no file exists at the
+    write path, no portable behavior is defined.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().write_with_if_version_not_match`.
+    """
     if_not_exists: bool
     """Write only when no file exists at the write path.
 
@@ -487,6 +513,22 @@ class WriteKwargs(TypedDict, total=False):
     The operation raises `opendal.exceptions.Unsupported` when the
     service does not advertise
     `op.capability().write_with_if_not_exists`.
+    """
+    if_not_changed: Metadata | None
+    """Write only when the file at the write path still has the identity
+    recorded in this metadata.
+
+    Pass metadata previously returned by OpenDAL for the same path.
+    OpenDAL derives a version match when the service supports version
+    conditions and the metadata contains a version. Otherwise it uses a
+    non-weak ETag if present. A changed or missing file fails the write
+    with `opendal.exceptions.ConditionNotMatch`, as does combining this
+    option with a conflicting `if_match` or `if_version_match` value.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not support the derived primitive condition, and
+    `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    a version nor a non-weak ETag.
     """
     user_metadata: dict[str, str]
     """Sets user metadata for this write request.

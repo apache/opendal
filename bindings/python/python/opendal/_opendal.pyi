@@ -132,7 +132,9 @@ class WriteOptions:
     `opendal.exceptions.ConditionNotMatch` and leaves the previously
     visible file unchanged. In a write mode, `open()` does not access storage,
     so depending on the service, a check against the stored file fails
-    while writing to the file or when closing it.
+    while writing to the file or when closing it. Combining `if_not_changed`
+    with a conflicting `if_match` or `if_version_match` fails before
+    `write()` or `open()` accesses storage.
     - A condition the service does not advertise through its capability fails
     the write with `opendal.exceptions.Unsupported`; OpenDAL never
     silently drops a condition. A service that cannot preserve a

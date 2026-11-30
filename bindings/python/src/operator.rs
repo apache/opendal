@@ -846,8 +846,15 @@ impl Operator {
     ///     The ETag to match when writing the file.
     /// if_none_match : str, optional
     ///     The ETag to not match when writing the file.
+    /// if_version_match : str, optional
+    ///     The version to match when writing the file.
+    /// if_version_not_match : str, optional
+    ///     The version to not match when writing the file.
     /// if_not_exists : bool, optional
     ///     Whether to fail if the file already exists.
+    /// if_not_changed : Metadata, optional
+    ///     Write only when the file still has the version or ETag that this
+    ///     `Metadata` from `stat()` or `list()` recorded.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
     /// expires : datetime.timedelta, optional
@@ -862,9 +869,11 @@ impl Operator {
     /// ValueError
     ///     If the checksum name is unrecognized, or if `expires` is negative.
     /// ConfigInvalid
-    ///     If `expires` is zero or too large for the service.
+    ///     If `expires` is zero or too large for the service, or if
+    ///     `if_not_changed` holds neither a version nor a non-weak ETag.
     /// ConditionNotMatch
-    ///     If `if_match`, `if_none_match`, or `if_not_exists` fails.
+    ///     If `if_match`, `if_none_match`, `if_version_match`,
+    ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
     ///     If the service does not support `append`, `expires`, a requested
     ///     condition, or the selected checksum algorithm. Append writes cannot
@@ -883,7 +892,10 @@ impl Operator {
         content_language = None,
         if_match = None,
         if_none_match = None,
+        if_version_match = None,
+        if_version_not_match = None,
         if_not_exists = None,
+        if_not_changed = None,
         user_metadata = None,
         expires = None,
         checksum: "ChecksumAlgorithm | None" = None))]
@@ -902,7 +914,10 @@ impl Operator {
         content_language: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_not_exists: Option<bool>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
         user_metadata: Option<HashMap<String, String>>,
         expires: Option<Duration>,
         checksum: Option<&str>,
@@ -920,7 +935,10 @@ impl Operator {
             content_language,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_not_exists,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             user_metadata,
             expires,
             checksum: checksum.map(parse_checksum_algorithm).transpose()?,
@@ -1882,8 +1900,15 @@ impl AsyncOperator {
     ///     The ETag to match when writing the file.
     /// if_none_match : str, optional
     ///     The ETag to not match when writing the file.
+    /// if_version_match : str, optional
+    ///     The version to match when writing the file.
+    /// if_version_not_match : str, optional
+    ///     The version to not match when writing the file.
     /// if_not_exists : bool, optional
     ///     Whether to fail if the file already exists.
+    /// if_not_changed : Metadata, optional
+    ///     Write only when the file still has the version or ETag that this
+    ///     `Metadata` from `stat()` or `list()` recorded.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
     /// expires : datetime.timedelta, optional
@@ -1898,9 +1923,11 @@ impl AsyncOperator {
     /// ValueError
     ///     If the checksum name is unrecognized, or if `expires` is negative.
     /// ConfigInvalid
-    ///     If `expires` is zero or too large for the service.
+    ///     If `expires` is zero or too large for the service, or if
+    ///     `if_not_changed` holds neither a version nor a non-weak ETag.
     /// ConditionNotMatch
-    ///     If `if_match`, `if_none_match`, or `if_not_exists` fails.
+    ///     If `if_match`, `if_none_match`, `if_version_match`,
+    ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
     ///     If the service does not support `append`, `expires`, a requested
     ///     condition, or the selected checksum algorithm. Append writes cannot
@@ -1924,7 +1951,10 @@ impl AsyncOperator {
         content_language = None,
         if_match = None,
         if_none_match = None,
+        if_version_match = None,
+        if_version_not_match = None,
         if_not_exists = None,
+        if_not_changed = None,
         user_metadata = None,
         expires = None,
         checksum: "ChecksumAlgorithm | None" = None) -> "collections.abc.Awaitable[None]")]
@@ -1943,7 +1973,10 @@ impl AsyncOperator {
         content_language: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_not_exists: Option<bool>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
         user_metadata: Option<HashMap<String, String>>,
         expires: Option<Duration>,
         checksum: Option<&str>,
@@ -1959,7 +1992,10 @@ impl AsyncOperator {
             content_language,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_not_exists,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             user_metadata,
             expires,
             checksum: checksum.map(parse_checksum_algorithm).transpose()?,

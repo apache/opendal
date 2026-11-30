@@ -1068,10 +1068,28 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
                 "if_not_exists",
                 "if_not_exists",
                 OptionKind::Bool,
                 "Option<bool>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
             ),
             (
                 "user_metadata",
@@ -1103,8 +1121,8 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "`None` preserves the service default.",
             ],
         )],
-        // Python has no writer, `if_not_changed`, `if_version_match`, or
-        // `Reader::metadata`; `open()` sets a `chunk` and files raise `OSError`.
+        // Python has no writer or `Reader::metadata`; `open()` sets a `chunk`
+        // and files raise `OSError`.
         rewrites: &[
             (
                 concat!(
@@ -1117,7 +1135,9 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 concat!(
                     "In a write mode, `open()` does not access storage,\n",
                     "so depending on the service, a check against the stored file fails\n",
-                    "while writing to the file or when closing it.",
+                    "while writing to the file or when closing it. Combining `if_not_changed`\n",
+                    "with a conflicting `if_match` or `if_version_match` fails before\n",
+                    "`write()` or `open()` accesses storage.",
                 ),
             ),
             (
@@ -1225,6 +1245,9 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("DeleteOptions", "if_version_match"),
     ("DeleteOptions", "if_version_not_match"),
     ("DeleteOptions", "if_not_changed"),
+    ("WriteOptions", "if_version_match"),
+    ("WriteOptions", "if_version_not_match"),
+    ("WriteOptions", "if_not_changed"),
 ];
 
 /// Render model of one generated Python options class.
@@ -2147,9 +2170,9 @@ mod tests {
     ];
 
     /// The `WriteOptions` keyword arguments on main (a2ef00d6e), copied
-    /// from `bindings/python/src/options.rs`, plus `content_language` and
-    /// `expires`.
-    const WRITE_KWARGS: [&str; 14] = [
+    /// from `bindings/python/src/options.rs`, plus `content_language`,
+    /// `expires`, the version conditions, and `if_not_changed`.
+    const WRITE_KWARGS: [&str; 17] = [
         "append",
         "chunk",
         "concurrent",
@@ -2160,7 +2183,10 @@ mod tests {
         "content_language",
         "if_match",
         "if_none_match",
+        "if_version_match",
+        "if_version_not_match",
         "if_not_exists",
+        "if_not_changed",
         "user_metadata",
         "expires",
         "checksum",
@@ -2177,7 +2203,9 @@ mod tests {
              exists, without accessing storage.",
             "In a write mode, `open()` does not access storage,\n\
              so depending on the service, a check against the stored file fails\n\
-             while writing to the file or when closing it.",
+             while writing to the file or when closing it. Combining `if_not_changed`\n\
+             with a conflicting `if_match` or `if_version_match` fails before\n\
+             `write()` or `open()` accesses storage.",
         ),
         (
             "surfaces as\n`opendal.exceptions.Conflict`.",
@@ -2703,8 +2731,9 @@ print(json.dumps(docs))
     }
 
     /// The `WriteOptions` surface on main (a2ef00d6e), plus
-    /// `content_language` and `expires`, and the checks and exceptions its
-    /// docs name. It pins no core wording.
+    /// `content_language`, `expires`, the version conditions, and
+    /// `if_not_changed`, and the checks and exceptions its docs name. It
+    /// pins no core wording.
     fn assert_write_surface(class: &PyClass) {
         let fields: Vec<String> = class
             .fields
@@ -2724,7 +2753,10 @@ print(json.dumps(docs))
                 "content_language: Option<String>",
                 "if_match: Option<String>",
                 "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
                 "if_not_exists: Option<bool>",
+                "if_not_changed: Option<ocore::Metadata>",
                 "user_metadata: Option<std::collections::HashMap<String, String>>",
                 "expires: Option<std::time::Duration>",
                 "checksum: Option<ocore::ChecksumAlgo>",
@@ -2772,7 +2804,10 @@ print(json.dumps(docs))
                 "content_language: write_with_content_language / ".to_string(),
                 format!("if_match: write_with_if_match / {condition}"),
                 format!("if_none_match: write_with_if_none_match / {condition}"),
+                format!("if_version_match: write_with_if_version_match / {condition}"),
+                format!("if_version_not_match: write_with_if_version_not_match / {condition}"),
                 format!("if_not_exists: write_with_if_not_exists / {condition}"),
+                format!("if_not_changed:  / {condition} ConfigInvalid"),
                 "user_metadata: write_with_user_metadata / ".to_string(),
                 "expires: write_with_expires / Unsupported ConfigInvalid".to_string(),
                 "checksum:  / ".to_string(),
@@ -2796,9 +2831,7 @@ print(json.dumps(docs))
                 "return an error",
                 "Some(",
                 "WriteChecksum",
-                "if_not_changed",
-                "if_version_match",
-                "closing the writer",
+                "the writer",
                 "this writer",
                 "as it arrives",
             ] {
@@ -3523,8 +3556,9 @@ print(json.dumps(docs))
         assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
-    /// The `WriteOptions` API on main (a2ef00d6e), plus `content_language`
-    /// and `expires`, with docstrings from core except for `checksum`.
+    /// The `WriteOptions` API on main (a2ef00d6e), plus `content_language`,
+    /// `expires`, the version conditions, and `if_not_changed`, with
+    /// docstrings from core except for `checksum`.
     #[test]
     fn test_write_options_match_main() {
         let parsed = core_options();
@@ -3556,7 +3590,9 @@ print(json.dumps(docs))
             text(&class.doc).contains(
                 "In a write mode, `open()` does not access storage, so depending on the \
                  service, a check against the stored file fails while writing to the file \
-                 or when closing it."
+                 or when closing it. Combining `if_not_changed` with a conflicting \
+                 `if_match` or `if_version_match` fails before `write()` or `open()` \
+                 accesses storage."
             ),
             "{:?}",
             class.doc
@@ -3616,16 +3652,16 @@ print(json.dumps(docs))
             append.doc
         );
 
-        // Each keyword sets the core field main set, `content_language` and
-        // `expires` pass through, and every other core field keeps its
-        // default, as main's `..Default::default()` did.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // Each keyword sets the core field main set, and `content_language`,
+        // `expires`, the version conditions, and `if_not_changed` pass
+        // through, so no core field keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
+            .collect();
         assert_eq!(
-            set,
+            conversion,
             [
                 "append: opts.append.unwrap_or(false)",
                 "cache_control: opts.cache_control",
@@ -3637,26 +3673,15 @@ print(json.dumps(docs))
                 "expires: opts.expires",
                 "if_match: opts.if_match",
                 "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
                 "if_not_exists: opts.if_not_exists.unwrap_or(false)",
+                "if_not_changed: opts.if_not_changed",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
                 "checksum: opts.checksum.map(ocore::WriteChecksum::Algo)",
             ]
         );
-        for field in [
-            "if_version_match: None",
-            "if_version_not_match: None",
-            "if_not_changed: None",
-        ] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
 
         // `FromPyObject` reads each key as main did. `open` rejects unknown
         // keys before it extracts.
@@ -3686,7 +3711,11 @@ print(json.dumps(docs))
                 "content_language: extract_optional(&dict, \"content_language\")?,",
                 "if_match: extract_optional(&dict, \"if_match\")?,",
                 "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
+                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
+                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
                 "if_not_exists: extract_optional(&dict, \"if_not_exists\")?,",
+                "if_not_changed: extract_optional(&dict, \"if_not_changed\")?\
+                 .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),",
                 "user_metadata: extract_optional(&dict, \"user_metadata\")?,",
                 "expires: extract_optional(&dict, \"expires\")?,",
                 "checksum: extract_optional(&dict, \"checksum\")?\
@@ -4262,7 +4291,10 @@ print(json.dumps(docs))
                 "content_language: str | None",
                 "if_match: str",
                 "if_none_match: str",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
                 "if_not_exists: bool",
+                "if_not_changed: Metadata | None",
                 "user_metadata: dict[str, str]",
                 "expires: timedelta | None",
                 "checksum: ChecksumAlgorithm | None",
@@ -4470,14 +4502,16 @@ print(json.dumps(docs))
 
     /// The `write` and `presign_write` keyword arguments and defaults on
     /// main (a2ef00d6e), copied from `python/opendal/operator.pyi`, plus
-    /// `content_language` and `expires` on `write`.
+    /// `content_language`, `expires`, the version conditions, and
+    /// `if_not_changed` on `write`.
     #[test]
     fn test_write_signatures_match_main() {
         let methods = operator_kwargs();
         let write = "append=None chunk=None concurrent=None cache_control=None \
                      content_type=None content_disposition=None content_encoding=None \
                      content_language=None if_match=None if_none_match=None \
-                     if_not_exists=None user_metadata=None expires=None checksum=None";
+                     if_version_match=None if_version_not_match=None if_not_exists=None \
+                     if_not_changed=None user_metadata=None expires=None checksum=None";
         let presign = "content_type=None content_disposition=None content_encoding=None \
                        cache_control=None if_match=None if_none_match=None \
                        if_not_exists=None user_metadata=None";
@@ -4599,6 +4633,9 @@ print(json.dumps(docs))
                     "chunk",
                     "concurrent",
                     "content_language",
+                    "if_version_match",
+                    "if_version_not_match",
+                    "if_not_changed",
                     "expires",
                     "checksum",
                 ][..],
@@ -6152,7 +6189,9 @@ print(json.dumps(docs))
              - A failed condition raises `opendal.exceptions.ConditionNotMatch`. \
              In a write mode, `open()` does not access storage,\n\
              so depending on the service, a check against the stored file fails\n\
-             while writing to the file or when closing it.\n\
+             while writing to the file or when closing it. Combining `if_not_changed`\n\
+             with a conflicting `if_match` or `if_version_match` fails before\n\
+             `write()` or `open()` accesses storage.\n\
              - A missing capability raises `opendal.exceptions.Unsupported`,\n\
              and a combination also raises `opendal.exceptions.Unsupported`.\n\
              - A conflict surfaces as\n\
@@ -6452,11 +6491,23 @@ print(json.dumps(docs))
             .collect();
         assert_eq!(
             conditions,
-            ["`if_match`", "`if_none_match`", "`if_not_exists`"]
+            [
+                "`if_match`",
+                "`if_none_match`",
+                "`if_version_match`",
+                "`if_version_not_match`",
+                "`if_not_exists`",
+                "`if_not_changed`",
+            ]
         );
         let raises = format!(
-            "    /// ConditionNotMatch\n    ///     If {}, {}, or {} fails.\n",
-            conditions[0], conditions[1], conditions[2]
+            "    /// ConditionNotMatch\n    ///     If {}, {}, {},\n    ///     {}, {}, or {} fails.\n",
+            conditions[0],
+            conditions[1],
+            conditions[2],
+            conditions[3],
+            conditions[4],
+            conditions[5]
         );
         assert_eq!(
             operator.matches(&raises).count(),
@@ -6661,6 +6712,8 @@ print(json.dumps(docs))
                     "write_with_content_language",
                     "write_with_if_match",
                     "write_with_if_none_match",
+                    "write_with_if_version_match",
+                    "write_with_if_version_not_match",
                     "write_with_if_not_exists",
                     "write_with_user_metadata",
                     "write_with_expires",

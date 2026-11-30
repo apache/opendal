@@ -643,7 +643,9 @@ impl From<ReadOptions> for ocore::options::ReadOptions {
 /// `opendal.exceptions.ConditionNotMatch` and leaves the previously
 /// visible file unchanged. In a write mode, `open()` does not access storage,
 /// so depending on the service, a check against the stored file fails
-/// while writing to the file or when closing it.
+/// while writing to the file or when closing it. Combining `if_not_changed`
+/// with a conflicting `if_match` or `if_version_match` fails before
+/// `write()` or `open()` accesses storage.
 /// - A condition the service does not advertise through its capability fails
 /// the write with `opendal.exceptions.Unsupported`; OpenDAL never
 /// silently drops a condition. A service that cannot preserve a
@@ -849,6 +851,28 @@ pub struct WriteOptions {
     /// `if_not_exists` when you only need to guard against
     /// an existing file.
     pub if_none_match: Option<String>,
+    /// Write only when the file at the write path has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version, or a missing file, fails
+    /// the write with `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().write_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Write only when the file at the write path does not have this
+    /// version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value fails the write with
+    /// `opendal.exceptions.ConditionNotMatch`. When no file exists at the
+    /// write path, no portable behavior is defined.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().write_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
     /// Write only when no file exists at the write path.
     ///
     /// The condition succeeds when the path is empty, so the write creates
@@ -859,6 +883,21 @@ pub struct WriteOptions {
     /// service does not advertise
     /// `op.capability().write_with_if_not_exists`.
     pub if_not_exists: Option<bool>,
+    /// Write only when the file at the write path still has the identity
+    /// recorded in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the same path.
+    /// OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing file fails the write
+    /// with `opendal.exceptions.ConditionNotMatch`, as does combining this
+    /// option with a conflicting `if_match` or `if_version_match` value.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not support the derived primitive condition, and
+    /// `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    pub if_not_changed: Option<ocore::Metadata>,
     /// Sets user metadata for this write request.
     ///
     /// ### Capability
@@ -913,7 +952,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
             content_language: extract_optional(&dict, "content_language")?,
             if_match: extract_optional(&dict, "if_match")?,
             if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
             if_not_exists: extract_optional(&dict, "if_not_exists")?,
+            if_not_changed: extract_optional(&dict, "if_not_changed")?
+                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
             user_metadata: extract_optional(&dict, "user_metadata")?,
             expires: extract_optional(&dict, "expires")?,
             checksum: extract_optional(&dict, "checksum")?
@@ -936,10 +979,10 @@ impl From<WriteOptions> for ocore::options::WriteOptions {
             expires: opts.expires,
             if_match: opts.if_match,
             if_none_match: opts.if_none_match,
-            if_version_match: None,
-            if_version_not_match: None,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
             if_not_exists: opts.if_not_exists.unwrap_or(false),
-            if_not_changed: None,
+            if_not_changed: opts.if_not_changed,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,
             checksum: opts.checksum.map(ocore::WriteChecksum::Algo),

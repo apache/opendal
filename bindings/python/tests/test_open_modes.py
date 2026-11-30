@@ -302,6 +302,7 @@ NONE_READ_OPTIONS = {
     "if_modified_since": None,
     "if_unmodified_since": None,
     "content_length_hint": None,
+    "if_not_changed": None,
     "append": None,
     "checksum": None,
     "content_type": None,

@@ -980,6 +980,12 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
+                "content_language",
+                "content_language",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
                 "if_match",
                 "if_match",
                 OptionKind::OptionString,
@@ -1002,6 +1008,12 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "user_metadata",
                 OptionKind::OptionStringMap,
                 "Option<std::collections::HashMap<String, String>>",
+            ),
+            (
+                "expires",
+                "expires",
+                OptionKind::OptionDuration,
+                "Option<std::time::Duration>",
             ),
         ],
         // No binding mirrors core `WriteChecksum` yet (#9316), so Python
@@ -1126,6 +1138,15 @@ const OPTIONS_PY_ORDER: &[&str] = &[
     "DeleteOptions",
 ];
 
+/// The keyword arguments whose `options.py` type also accepts `None`, as
+/// `open()` does at runtime, as `(class, name)`. The other keys exclude
+/// `None`, because widening them gives code that reads their values a new
+/// `None`.
+const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
+    ("WriteOptions", "content_language"),
+    ("WriteOptions", "expires"),
+];
+
 /// Render model of one generated Python options class.
 #[derive(Debug, Serialize)]
 struct PyClass {
@@ -1187,6 +1208,9 @@ fn lowering(kind: OptionKind, rust_type: &str) -> Option<(OptionType, &'static s
         (OptionKind::OptionStringMap, "Option<std::collections::HashMap<String, String>>") => {
             (OptionType::Dict, "", "")
         }
+        (OptionKind::OptionDuration, "Option<std::time::Duration>") => {
+            (OptionType::TimeDelta, "", "")
+        }
         // A flag whose keyword argument defaults to `None`, such as
         // `list(recursive=None)`.
         (OptionKind::Bool, "Option<bool>") => (OptionType::Bool, "", ".unwrap_or(false)"),
@@ -1213,6 +1237,9 @@ struct PyNames {
     /// The core capabilities; the Python `Capability` has an attribute of
     /// the same name for each.
     capabilities: Vec<CapabilityField>,
+    /// The core `Metadata` accessors; the Python `Metadata` has a property
+    /// of the same name for each.
+    metadata: Vec<String>,
     /// Each core `ErrorKind` variant and the `opendal.exceptions` class that
     /// `bindings/python/src/errors.rs` raises for it.
     exceptions: BTreeMap<String, String>,
@@ -1222,6 +1249,11 @@ impl PyNames {
     fn parse(workspace_dir: &Path) -> Result<Self> {
         let capabilities =
             capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+        let metadata =
+            metadata::parse_accessors(&workspace_dir.join("core/core/src/types/metadata.rs"))?
+                .into_iter()
+                .map(|accessor| accessor.name)
+                .collect();
         let errors = workspace_dir.join("bindings/python/src/errors.rs");
         // `format_pyerr_impl` maps each kind with a line such as
         // `ocore::ErrorKind::Unsupported => Unsupported::new_err(e),`.
@@ -1246,6 +1278,7 @@ impl PyNames {
         }
         Ok(Self {
             capabilities,
+            metadata,
             exceptions,
         })
     }
@@ -1260,11 +1293,12 @@ impl PyNames {
 ///   A link with plain text to a Rust path, such as
 ///   ``[checksum specification][crate::docs::specs::checksum]``, keeps only
 ///   its text. Links to URLs stay.
-/// - Code spans that name a core capability, error kind (with or without
-///   `ErrorKind::`), or renamed field use the Python check, exception, or
-///   keyword argument instead (see [`py_code_span`]); other code spans stay
-///   as written. A `Self::` code span that keeps no Python name fails
-///   generation, because that name means nothing to Python callers.
+/// - Code spans that name a core capability, metadata accessor, error kind
+///   (with or without `ErrorKind::`), or renamed field use the Python check,
+///   property, exception, or keyword argument instead (see
+///   [`py_code_span`]); other code spans stay as written. A `Self::` code
+///   span that keeps no Python name fails generation, because that name
+///   means nothing to Python callers.
 /// - Core returns an error kind where Python raises the exception, so a
 ///   `returns` right before an exception reads `raises`.
 /// - A sentence that names a Rust layer (a `crate::layers::` code span) is
@@ -1386,13 +1420,17 @@ fn raises(text: &str) -> String {
     out
 }
 
-/// The Python form of a code span that names a core capability, error kind,
-/// or renamed field, or `None` to keep the code span as written.
+/// The Python form of a code span that names a core capability, metadata
+/// accessor, error kind, or renamed field, or `None` to keep the code span as
+/// written.
 ///
 /// - `Capability::list_with_start_after` becomes
 ///   `op.capability().list_with_start_after`: the `Capability` that
 ///   `Operator.capability()` returns has an attribute of the same name for
 ///   every core capability, so callers can check it before setting an option.
+/// - `Metadata::content_language` becomes `Metadata.content_language`: the
+///   `Metadata` that `stat()` returns has a property of the same name for
+///   every core accessor.
 /// - `ErrorKind::Unsupported` becomes `opendal.exceptions.Unsupported`, the
 ///   exception that `bindings/python/src/errors.rs` raises for that kind.
 ///   So does a bare `Unsupported`, which core writes when an earlier
@@ -1418,6 +1456,13 @@ fn py_code_span(code: &str, names: &PyNames, renames: &[(&str, &str)]) -> Option
             .iter()
             .any(|f| f.name == name)
             .then(|| format!("op.capability().{name}"));
+    }
+    if let Some(name) = path.strip_prefix("Metadata::") {
+        return names
+            .metadata
+            .iter()
+            .any(|accessor| accessor == name)
+            .then(|| format!("Metadata.{name}"));
     }
     let kind = path.strip_prefix("ErrorKind::").unwrap_or(code);
     let class = names.exceptions.get(kind)?;
@@ -1669,6 +1714,7 @@ enum OptionType {
     Int,
     Bool,
     DateTime,
+    TimeDelta,
     Dict,
     ChecksumAlgo,
 }
@@ -1679,6 +1725,7 @@ fn make_option_type(ty: OptionType) -> &'static str {
         OptionType::Int => "int",
         OptionType::Bool => "bool",
         OptionType::DateTime => "datetime",
+        OptionType::TimeDelta => "timedelta",
         OptionType::Dict => "dict[str, str]",
         OptionType::ChecksumAlgo => "ChecksumAlgorithm | None",
     }
@@ -1706,13 +1753,21 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     {
         bail!("add {} to OPTIONS_PY_ORDER", extra.name);
     }
+    for &(class, name) in KWARGS_ACCEPT_NONE {
+        if !generated
+            .iter()
+            .any(|c| c.name == class && c.fields.iter().any(|f| f.name == name))
+        {
+            bail!("KWARGS_ACCEPT_NONE lists {class}.{name}, which is not generated");
+        }
+    }
 
     let mut out = String::new();
     out.push_str(PYTHON_LICENSE_HEADER);
     out.push_str("\n# DO NOT EDIT IT MANUALLY. This file is generated by opendal/dev/generate/python.rs.\n\n");
     out.push_str(OPTIONS_MODULE_DOC);
     out.push_str(
-        "\nfrom __future__ import annotations\n\nfrom datetime import datetime\nfrom typing import Literal, TypeAlias, TypedDict\n",
+        "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom typing import Literal, TypeAlias, TypedDict\n",
     );
     out.push_str(
         "\nChecksumAlgorithm: TypeAlias = Literal[\n    \"crc32c\", \"crc64nvme\", \"crc64ecma\", \"md5\", \"sha1\", \"sha256\"\n]\n\"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n",
@@ -1730,8 +1785,13 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
         push_docstring(&mut out, &class.doc.join("\n"));
         out.push('\n');
         for field in &class.fields {
+            let none = if KWARGS_ACCEPT_NONE.contains(&(class.name, field.name)) {
+                " | None"
+            } else {
+                ""
+            };
             out.push_str(&format!(
-                "    {}: {}\n",
+                "    {}: {}{none}\n",
                 field.name,
                 make_option_type(field.py_type)
             ));
@@ -1743,7 +1803,7 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     // TypedDict inherits both.
     exports.push("OpenKwargs".to_string());
     out.push_str(
-        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options. `Operator.open()` and\n    `AsyncOperator.open()` ignore an option of the other mode when its value\n    is `None`, and raise `TypeError` for any other value, such as `offset=0`\n    in write mode.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating. In read mode, `open()`\n    ignores each of them when its value is `None` and raises `TypeError` for\n    any other value. Use the operator's `read()` method to supply response\n    header overrides.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk` and\n    no `size`, `open()` first stats the file, so it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n\n    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when\n    `chunk` is unset or `0` and the service has no\n    `op.capability().write_multi_min_size`. `open()` raises\n    `opendal.exceptions.Unsupported` for appending, a condition, or a\n    `checksum` that the service does not support. Errors while writing\n    surface from the file: its `write()`, and the `flush()` of a file from\n    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed\n    condition and `OSError` for any other error, while `close()` raises each\n    error as its `opendal.exceptions` class.\n    \"\"\"\n",
+        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options. `Operator.open()` and\n    `AsyncOperator.open()` ignore an option of the other mode when its value\n    is `None`, and raise `TypeError` for any other value, such as `offset=0`\n    in write mode.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating. In read mode, `open()`\n    ignores each of them when its value is `None` and raises `TypeError` for\n    any other value. Use the operator's `read()` method to supply response\n    header overrides.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk` and\n    no `size`, `open()` first stats the file, so it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n\n    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when\n    `chunk` is unset or `0` and the service has no\n    `op.capability().write_multi_min_size`. `open()` raises\n    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,\n    or a `checksum` that the service does not support. Errors while writing\n    surface from the file: its `write()`, and the `flush()` of a file from\n    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed\n    condition and `OSError` for any other error, while `close()` raises each\n    error as its `opendal.exceptions` class.\n    \"\"\"\n",
     );
 
     out.push_str("\n\n__all__ = [\n");
@@ -1975,8 +2035,9 @@ mod tests {
     ];
 
     /// The `WriteOptions` keyword arguments on main (a2ef00d6e), copied
-    /// from `bindings/python/src/options.rs`.
-    const WRITE_KWARGS: [&str; 12] = [
+    /// from `bindings/python/src/options.rs`, plus `content_language` and
+    /// `expires`.
+    const WRITE_KWARGS: [&str; 14] = [
         "append",
         "chunk",
         "concurrent",
@@ -1984,10 +2045,12 @@ mod tests {
         "content_type",
         "content_disposition",
         "content_encoding",
+        "content_language",
         "if_match",
         "if_none_match",
         "if_not_exists",
         "user_metadata",
+        "expires",
         "checksum",
     ];
 
@@ -2504,8 +2567,9 @@ print(json.dumps(docs))
         }
     }
 
-    /// The `WriteOptions` surface on main (a2ef00d6e) and the checks and
-    /// exceptions its docs name. It pins no core wording.
+    /// The `WriteOptions` surface on main (a2ef00d6e), plus
+    /// `content_language` and `expires`, and the checks and exceptions its
+    /// docs name. It pins no core wording.
     fn assert_write_surface(class: &PyClass) {
         let fields: Vec<String> = class
             .fields
@@ -2522,10 +2586,12 @@ print(json.dumps(docs))
                 "content_type: Option<String>",
                 "content_disposition: Option<String>",
                 "content_encoding: Option<String>",
+                "content_language: Option<String>",
                 "if_match: Option<String>",
                 "if_none_match: Option<String>",
                 "if_not_exists: Option<bool>",
                 "user_metadata: Option<std::collections::HashMap<String, String>>",
+                "expires: Option<std::time::Duration>",
                 "checksum: Option<ocore::ChecksumAlgo>",
             ]
         );
@@ -2568,10 +2634,12 @@ print(json.dumps(docs))
                 "content_type: write_with_content_type / ".to_string(),
                 "content_disposition: write_with_content_disposition / ".to_string(),
                 "content_encoding: write_with_content_encoding / ".to_string(),
+                "content_language: write_with_content_language / ".to_string(),
                 format!("if_match: write_with_if_match / {condition}"),
                 format!("if_none_match: write_with_if_none_match / {condition}"),
                 format!("if_not_exists: write_with_if_not_exists / {condition}"),
                 "user_metadata: write_with_user_metadata / ".to_string(),
+                "expires: write_with_expires / Unsupported ConfigInvalid".to_string(),
                 "checksum:  / ".to_string(),
             ]
         );
@@ -2588,6 +2656,7 @@ print(json.dumps(docs))
                 "WriteOptions::",
                 "Operator::",
                 "Reader::",
+                "Metadata::",
                 "returns `opendal.exceptions.",
                 "return an error",
                 "Some(",
@@ -3321,8 +3390,8 @@ print(json.dumps(docs))
         assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
-    /// The `WriteOptions` API on main (a2ef00d6e), with docstrings from core
-    /// except for `checksum`.
+    /// The `WriteOptions` API on main (a2ef00d6e), plus `content_language`
+    /// and `expires`, with docstrings from core except for `checksum`.
     #[test]
     fn test_write_options_match_main() {
         let parsed = core_options();
@@ -3390,6 +3459,13 @@ print(json.dumps(docs))
                 doc(name).doc
             );
         }
+        // The stored language reads back as the `stat()` result property.
+        assert_eq!(
+            spans(&doc("content_language").doc, "Metadata."),
+            ["content_language"],
+            "{:?}",
+            doc("content_language").doc
+        );
         assert!(
             doc("if_none_match")
                 .doc
@@ -3407,8 +3483,9 @@ print(json.dumps(docs))
             append.doc
         );
 
-        // Each keyword sets the core field main set, and every other core
-        // field keeps its default, as main's `..Default::default()` did.
+        // Each keyword sets the core field main set, `content_language` and
+        // `expires` pass through, and every other core field keeps its
+        // default, as main's `..Default::default()` did.
         let (set, defaulted): (Vec<_>, Vec<_>) = class
             .conversion
             .iter()
@@ -3422,7 +3499,9 @@ print(json.dumps(docs))
                 "content_type: opts.content_type",
                 "content_disposition: opts.content_disposition",
                 "content_encoding: opts.content_encoding",
+                "content_language: opts.content_language",
                 "user_metadata: opts.user_metadata",
+                "expires: opts.expires",
                 "if_match: opts.if_match",
                 "if_none_match: opts.if_none_match",
                 "if_not_exists: opts.if_not_exists.unwrap_or(false)",
@@ -3432,8 +3511,6 @@ print(json.dumps(docs))
             ]
         );
         for field in [
-            "content_language: None",
-            "expires: None",
             "if_version_match: None",
             "if_version_not_match: None",
             "if_not_changed: None",
@@ -3473,10 +3550,12 @@ print(json.dumps(docs))
                 "content_type: extract_optional(&dict, \"content_type\")?,",
                 "content_disposition: extract_optional(&dict, \"content_disposition\")?,",
                 "content_encoding: extract_optional(&dict, \"content_encoding\")?,",
+                "content_language: extract_optional(&dict, \"content_language\")?,",
                 "if_match: extract_optional(&dict, \"if_match\")?,",
                 "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
                 "if_not_exists: extract_optional(&dict, \"if_not_exists\")?,",
                 "user_metadata: extract_optional(&dict, \"user_metadata\")?,",
+                "expires: extract_optional(&dict, \"expires\")?,",
                 "checksum: extract_optional(&dict, \"checksum\")?\
                  .map(|name: String| super::parse_checksum_algorithm(&name)).transpose()?,",
             ]
@@ -3977,10 +4056,12 @@ print(json.dumps(docs))
                 "content_type: str",
                 "content_disposition: str",
                 "content_encoding: str",
+                "content_language: str | None",
                 "if_match: str",
                 "if_none_match: str",
                 "if_not_exists: bool",
                 "user_metadata: dict[str, str]",
+                "expires: timedelta | None",
                 "checksum: ChecksumAlgorithm | None",
             ]
         );
@@ -4038,7 +4119,8 @@ print(json.dumps(docs))
             "In write, append, and create modes, `open()` sets `chunk` to 256 KiB when \
              `chunk` is unset or `0` and the service has no \
              `op.capability().write_multi_min_size`. `open()` raises \
-             `opendal.exceptions.Unsupported` for appending, a condition, or a `checksum`",
+             `opendal.exceptions.Unsupported` for appending, a condition, `expires`, or a \
+             `checksum`",
             "raise `opendal.exceptions.ConditionNotMatch` for a failed condition and \
              `OSError` for any other error, while `close()` raises each error as its \
              `opendal.exceptions` class.",
@@ -4055,6 +4137,21 @@ print(json.dumps(docs))
                 );
             }
         }
+    }
+
+    /// A `KWARGS_ACCEPT_NONE` entry must name a generated keyword argument.
+    #[test]
+    fn test_kwargs_accept_none_names_generated_keys() {
+        let mut generated = generated_classes(&core_options(), &py_names()).unwrap();
+        let write = generated
+            .iter_mut()
+            .find(|c| c.name == "WriteOptions")
+            .unwrap();
+        write.fields.retain(|f| f.name != "expires");
+        assert_eq!(
+            render_options_py(&generated).unwrap_err().to_string(),
+            "KWARGS_ACCEPT_NONE lists WriteOptions.expires, which is not generated"
+        );
     }
 
     /// The `list` and `scan` keyword arguments and defaults on main
@@ -4138,14 +4235,15 @@ print(json.dumps(docs))
     }
 
     /// The `write` and `presign_write` keyword arguments and defaults on
-    /// main (a2ef00d6e), copied from `python/opendal/operator.pyi`.
+    /// main (a2ef00d6e), copied from `python/opendal/operator.pyi`, plus
+    /// `content_language` and `expires` on `write`.
     #[test]
     fn test_write_signatures_match_main() {
         let methods = operator_kwargs();
         let write = "append=None chunk=None concurrent=None cache_control=None \
                      content_type=None content_disposition=None content_encoding=None \
-                     if_match=None if_none_match=None if_not_exists=None \
-                     user_metadata=None checksum=None";
+                     content_language=None if_match=None if_none_match=None \
+                     if_not_exists=None user_metadata=None expires=None checksum=None";
         let presign = "content_type=None content_disposition=None content_encoding=None \
                        cache_control=None if_match=None if_none_match=None \
                        if_not_exists=None user_metadata=None";
@@ -4243,7 +4341,14 @@ print(json.dumps(docs))
                 "AsyncOperator",
                 "presign_write",
                 "WriteOptions",
-                &["append", "chunk", "concurrent", "checksum"][..],
+                &[
+                    "append",
+                    "chunk",
+                    "concurrent",
+                    "content_language",
+                    "expires",
+                    "checksum",
+                ][..],
             ),
             ("Operator", "copy", "CopyOptions", &[][..]),
             ("AsyncOperator", "copy", "CopyOptions", &[][..]),
@@ -4340,7 +4445,7 @@ print(json.dumps(docs))
             options.fields.iter().position(|f| f.name == name).unwrap()
         }
         type Mutation = fn(&mut OptionsStruct);
-        let cases: [(&str, Mutation, &str); 49] = [
+        let cases: [(&str, Mutation, &str); 51] = [
             (
                 "ListOptions",
                 |list| {
@@ -4633,6 +4738,24 @@ print(json.dumps(docs))
                 },
                 "core WriteOptions::user_metadata has kind OptionMetadata; \
                  Python WriteOptions.user_metadata requires OptionStringMap",
+            ),
+            (
+                "WriteOptions",
+                |write| {
+                    let i = position(write, "content_language");
+                    write.fields[i].kind = OptionKind::OptionStringMap;
+                },
+                "core WriteOptions::content_language has kind OptionStringMap; \
+                 Python WriteOptions.content_language requires OptionString",
+            ),
+            (
+                "WriteOptions",
+                |write| {
+                    let i = position(write, "expires");
+                    write.fields[i].kind = OptionKind::OptionU64;
+                },
+                "core WriteOptions::expires has kind OptionU64; \
+                 Python WriteOptions.expires requires OptionDuration",
             ),
             (
                 "WriteOptions",
@@ -5120,6 +5243,7 @@ print(json.dumps(docs))
             "Bare `Unsupported` and [`NotFound`] name kinds too.",
             "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, and prose Capability::list stay.",
             "So do `NoSuchKind`, `crate::NotFound`, `ErrorKind`, `notfound`, and prose Unsupported.",
+            "Stat returns [`Metadata::content_language`] and `crate::Metadata::etag`, not `Metadata::no_such_field`.",
         ]
         .map(String::from);
         assert_eq!(
@@ -5132,6 +5256,7 @@ print(json.dumps(docs))
                 "Bare `opendal.exceptions.Unsupported` and `opendal.exceptions.NotFound` name kinds too.",
                 "Unknown `Capability::no_such_flag`, `ErrorKind::NoSuchKind`, and prose Capability::list stay.",
                 "So do `NoSuchKind`, `crate::NotFound`, `ErrorKind`, `notfound`, and prose Unsupported.",
+                "Stat returns `Metadata.content_language` and `Metadata.etag`, not `Metadata::no_such_field`.",
             ]
         );
 
@@ -6231,12 +6356,19 @@ print(json.dumps(docs))
                     "write_with_content_type",
                     "write_with_content_disposition",
                     "write_with_content_encoding",
+                    "write_with_content_language",
                     "write_with_if_match",
                     "write_with_if_none_match",
                     "write_with_if_not_exists",
                     "write_with_user_metadata",
+                    "write_with_expires",
                 ][..],
-                &["ConditionNotMatch", "Conflict", "Unsupported"][..],
+                &[
+                    "ConditionNotMatch",
+                    "ConfigInvalid",
+                    "Conflict",
+                    "Unsupported",
+                ][..],
             ),
             (
                 "CopyOptions",

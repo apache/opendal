@@ -16,7 +16,7 @@
 # under the License.
 
 import collections.abc
-from datetime import datetime
+from datetime import datetime, timedelta
 from os import PathLike
 from typing import Any, SupportsIndex, final
 
@@ -376,8 +376,8 @@ class AsyncOperator:
         ------
         TypeError
             If `**kwargs` contains an unknown keyword argument, an option with a
-            non-`None` value that does not apply to `mode`, or a value with an
-            incompatible type.
+            non-`None` value that does not apply to `mode`, or a value that the
+            option cannot take, such as a negative `chunk` or `expires`.
         ValueError
             If the mode is invalid or unsupported, including text (`"t"`) and
             update (`"+"`) modes, or if the mode conflicts with `append` or
@@ -791,10 +791,12 @@ class AsyncOperator:
         content_type: str | None = None,
         content_disposition: str | None = None,
         content_encoding: str | None = None,
+        content_language: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
         if_not_exists: bool | None = None,
         user_metadata: dict[str, str] | None = None,
+        expires: timedelta | None = None,
         checksum: ChecksumAlgorithm | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
@@ -825,6 +827,8 @@ class AsyncOperator:
             The content disposition header to set on the file.
         content_encoding : str, optional
             The content encoding header to set on the file.
+        content_language : str, optional
+            The content language to set on the file, such as `fr-CA, en`.
         if_match : str, optional
             The ETag to match when writing the file.
         if_none_match : str, optional
@@ -833,6 +837,9 @@ class AsyncOperator:
             Whether to fail if the file already exists.
         user_metadata : dict, optional
             The user metadata to set on the file.
+        expires : datetime.timedelta, optional
+            How long the file lives after the write commits. It overrides the
+            service's default TTL.
         checksum : ChecksumAlgorithm | None, optional
             The algorithm the service uses to verify the full object before
             committing. Omit it or pass `None` to use the service default.
@@ -840,13 +847,15 @@ class AsyncOperator:
         Raises
         ------
         ValueError
-            If the checksum name is unrecognized.
+            If the checksum name is unrecognized, or if `expires` is negative.
+        ConfigInvalid
+            If `expires` is zero or too large for the service.
         ConditionNotMatch
             If `if_match`, `if_none_match`, or `if_not_exists` fails.
         Unsupported
-            If the service does not support `append`, a requested condition, or
-            the selected checksum algorithm. Append writes cannot request a
-            checksum.
+            If the service does not support `append`, `expires`, a requested
+            condition, or the selected checksum algorithm. Append writes cannot
+            request a checksum.
         ChecksumMismatch
             If the checksum fails verification.
 
@@ -1171,8 +1180,8 @@ class Operator:
         ------
         TypeError
             If `**kwargs` contains an unknown keyword argument, an option with a
-            non-`None` value that does not apply to `mode`, or a value with an
-            incompatible type.
+            non-`None` value that does not apply to `mode`, or a value that the
+            option cannot take, such as a negative `chunk` or `expires`.
         ValueError
             If the mode is invalid or unsupported, including text (`"t"`) and
             update (`"+"`) modes, or if the mode conflicts with `append` or
@@ -1413,10 +1422,12 @@ class Operator:
         content_type: str | None = None,
         content_disposition: str | None = None,
         content_encoding: str | None = None,
+        content_language: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
         if_not_exists: bool | None = None,
         user_metadata: dict[str, str] | None = None,
+        expires: timedelta | None = None,
         checksum: ChecksumAlgorithm | None = None,
     ) -> None:
         """
@@ -1447,6 +1458,8 @@ class Operator:
             The content disposition header to set on the file.
         content_encoding : str, optional
             The content encoding header to set on the file.
+        content_language : str, optional
+            The content language to set on the file, such as `fr-CA, en`.
         if_match : str, optional
             The ETag to match when writing the file.
         if_none_match : str, optional
@@ -1455,6 +1468,9 @@ class Operator:
             Whether to fail if the file already exists.
         user_metadata : dict, optional
             The user metadata to set on the file.
+        expires : datetime.timedelta, optional
+            How long the file lives after the write commits. It overrides the
+            service's default TTL.
         checksum : ChecksumAlgorithm | None, optional
             The algorithm the service uses to verify the full object before
             committing. Omit it or pass `None` to use the service default.
@@ -1462,13 +1478,15 @@ class Operator:
         Raises
         ------
         ValueError
-            If the checksum name is unrecognized.
+            If the checksum name is unrecognized, or if `expires` is negative.
+        ConfigInvalid
+            If `expires` is zero or too large for the service.
         ConditionNotMatch
             If `if_match`, `if_none_match`, or `if_not_exists` fails.
         Unsupported
-            If the service does not support `append`, a requested condition, or
-            the selected checksum algorithm. Append writes cannot request a
-            checksum.
+            If the service does not support `append`, `expires`, a requested
+            condition, or the selected checksum algorithm. Append writes cannot
+            request a checksum.
         ChecksumMismatch
             If the checksum fails verification.
         """

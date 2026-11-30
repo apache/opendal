@@ -691,6 +691,13 @@ pub struct WriteOptions {
     ///
     /// This operation allows specifying the encoding applied to the content being written.
     pub content_encoding: Option<String>,
+    /// Sets Content-Language system metadata on the object being written.
+    ///
+    /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+    /// Check `op.capability().write_with_content_language` for support. A
+    /// subsequent stat can retrieve the stored value with `Metadata.content_language`.
+    /// Services without support may ignore this option.
+    pub content_language: Option<String>,
     /// Write only when the file at the write path has this exact ETag.
     ///
     /// The condition succeeds when the file exists and its ETag equals this
@@ -750,6 +757,16 @@ pub struct WriteOptions {
     /// A later `stat()` returns this metadata as `user_metadata` when the
     /// service exposes user metadata.
     pub user_metadata: Option<std::collections::HashMap<String, String>>,
+    /// Sets how long the new file lives after the write commits.
+    ///
+    /// A supplied duration overrides the service's default TTL. When unset,
+    /// the service uses its usual expiration policy. Services round positive
+    /// durations up to their supported precision.
+    ///
+    /// Raises `opendal.exceptions.Unsupported` when the service does not
+    /// advertise `op.capability().write_with_expires`. A zero or
+    /// unrepresentable duration raises `opendal.exceptions.ConfigInvalid`.
+    pub expires: Option<std::time::Duration>,
     /// The algorithm the service uses to verify the full object before committing.
     /// `None` preserves the service default.
     pub checksum: Option<ocore::ChecksumAlgo>,
@@ -769,10 +786,12 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
             content_type: extract_optional(&dict, "content_type")?,
             content_disposition: extract_optional(&dict, "content_disposition")?,
             content_encoding: extract_optional(&dict, "content_encoding")?,
+            content_language: extract_optional(&dict, "content_language")?,
             if_match: extract_optional(&dict, "if_match")?,
             if_none_match: extract_optional(&dict, "if_none_match")?,
             if_not_exists: extract_optional(&dict, "if_not_exists")?,
             user_metadata: extract_optional(&dict, "user_metadata")?,
+            expires: extract_optional(&dict, "expires")?,
             checksum: extract_optional(&dict, "checksum")?
                 .map(|name: String| super::parse_checksum_algorithm(&name))
                 .transpose()?,
@@ -788,9 +807,9 @@ impl From<WriteOptions> for ocore::options::WriteOptions {
             content_type: opts.content_type,
             content_disposition: opts.content_disposition,
             content_encoding: opts.content_encoding,
-            content_language: None,
+            content_language: opts.content_language,
             user_metadata: opts.user_metadata,
-            expires: None,
+            expires: opts.expires,
             if_match: opts.if_match,
             if_none_match: opts.if_none_match,
             if_version_match: None,

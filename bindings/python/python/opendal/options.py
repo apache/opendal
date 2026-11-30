@@ -42,7 +42,7 @@ method's keyword arguments.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal, TypeAlias, TypedDict
 
 ChecksumAlgorithm: TypeAlias = Literal[
@@ -391,6 +391,14 @@ class WriteKwargs(TypedDict, total=False):
 
     This operation allows specifying the encoding applied to the content being written.
     """
+    content_language: str | None
+    """Sets Content-Language system metadata on the object being written.
+
+    Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+    Check `op.capability().write_with_content_language` for support. A
+    subsequent stat can retrieve the stored value with `Metadata.content_language`.
+    Services without support may ignore this option.
+    """
     if_match: str
     """Write only when the file at the write path has this exact ETag.
 
@@ -453,6 +461,17 @@ class WriteKwargs(TypedDict, total=False):
     User metadata provides a way to attach custom metadata to objects during write operations.
     A later `stat()` returns this metadata as `user_metadata` when the
     service exposes user metadata.
+    """
+    expires: timedelta | None
+    """Sets how long the new file lives after the write commits.
+
+    A supplied duration overrides the service's default TTL. When unset,
+    the service uses its usual expiration policy. Services round positive
+    durations up to their supported precision.
+
+    Raises `opendal.exceptions.Unsupported` when the service does not
+    advertise `op.capability().write_with_expires`. A zero or
+    unrepresentable duration raises `opendal.exceptions.ConfigInvalid`.
     """
     checksum: ChecksumAlgorithm | None
     """The algorithm the service uses to verify the full object before committing.
@@ -756,8 +775,8 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     In write, append, and create modes, `open()` sets `chunk` to 256 KiB when
     `chunk` is unset or `0` and the service has no
     `op.capability().write_multi_min_size`. `open()` raises
-    `opendal.exceptions.Unsupported` for appending, a condition, or a
-    `checksum` that the service does not support. Errors while writing
+    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,
+    or a `checksum` that the service does not support. Errors while writing
     surface from the file: its `write()`, and the `flush()` of a file from
     `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed
     condition and `OSError` for any other error, while `close()` raises each

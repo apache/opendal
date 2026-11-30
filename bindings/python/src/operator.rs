@@ -578,8 +578,8 @@ impl Operator {
     /// ------
     /// TypeError
     ///     If `**kwargs` contains an unknown keyword argument, an option with a
-    ///     non-`None` value that does not apply to `mode`, or a value with an
-    ///     incompatible type.
+    ///     non-`None` value that does not apply to `mode`, or a value that the
+    ///     option cannot take, such as a negative `chunk` or `expires`.
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
@@ -806,6 +806,8 @@ impl Operator {
     ///     The content disposition header to set on the file.
     /// content_encoding : str, optional
     ///     The content encoding header to set on the file.
+    /// content_language : str, optional
+    ///     The content language to set on the file, such as `fr-CA, en`.
     /// if_match : str, optional
     ///     The ETag to match when writing the file.
     /// if_none_match : str, optional
@@ -814,6 +816,9 @@ impl Operator {
     ///     Whether to fail if the file already exists.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
+    /// expires : datetime.timedelta, optional
+    ///     How long the file lives after the write commits. It overrides the
+    ///     service's default TTL.
     /// checksum : ChecksumAlgorithm | None, optional
     ///     The algorithm the service uses to verify the full object before
     ///     committing. Omit it or pass `None` to use the service default.
@@ -821,13 +826,15 @@ impl Operator {
     /// Raises
     /// ------
     /// ValueError
-    ///     If the checksum name is unrecognized.
+    ///     If the checksum name is unrecognized, or if `expires` is negative.
+    /// ConfigInvalid
+    ///     If `expires` is zero or too large for the service.
     /// ConditionNotMatch
     ///     If `if_match`, `if_none_match`, or `if_not_exists` fails.
     /// Unsupported
-    ///     If the service does not support `append`, a requested condition, or
-    ///     the selected checksum algorithm. Append writes cannot request a
-    ///     checksum.
+    ///     If the service does not support `append`, `expires`, a requested
+    ///     condition, or the selected checksum algorithm. Append writes cannot
+    ///     request a checksum.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     #[allow(clippy::too_many_arguments)]
@@ -839,10 +846,12 @@ impl Operator {
         content_type = None,
         content_disposition = None,
         content_encoding = None,
+        content_language = None,
         if_match = None,
         if_none_match = None,
         if_not_exists = None,
         user_metadata = None,
+        expires = None,
         checksum: "ChecksumAlgorithm | None" = None))]
     pub fn write(
         &self,
@@ -856,10 +865,12 @@ impl Operator {
         content_type: Option<String>,
         content_disposition: Option<String>,
         content_encoding: Option<String>,
+        content_language: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
         if_not_exists: Option<bool>,
         user_metadata: Option<HashMap<String, String>>,
+        expires: Option<Duration>,
         checksum: Option<&str>,
     ) -> PyResult<()> {
         let path = path.to_string_lossy().to_string();
@@ -872,10 +883,12 @@ impl Operator {
             content_type,
             content_disposition,
             content_encoding,
+            content_language,
             if_match,
             if_none_match,
             if_not_exists,
             user_metadata,
+            expires,
             checksum: checksum.map(parse_checksum_algorithm).transpose()?,
         };
 
@@ -1540,8 +1553,8 @@ impl AsyncOperator {
     /// ------
     /// TypeError
     ///     If `**kwargs` contains an unknown keyword argument, an option with a
-    ///     non-`None` value that does not apply to `mode`, or a value with an
-    ///     incompatible type.
+    ///     non-`None` value that does not apply to `mode`, or a value that the
+    ///     option cannot take, such as a negative `chunk` or `expires`.
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
@@ -1769,6 +1782,8 @@ impl AsyncOperator {
     ///     The content disposition header to set on the file.
     /// content_encoding : str, optional
     ///     The content encoding header to set on the file.
+    /// content_language : str, optional
+    ///     The content language to set on the file, such as `fr-CA, en`.
     /// if_match : str, optional
     ///     The ETag to match when writing the file.
     /// if_none_match : str, optional
@@ -1777,6 +1792,9 @@ impl AsyncOperator {
     ///     Whether to fail if the file already exists.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
+    /// expires : datetime.timedelta, optional
+    ///     How long the file lives after the write commits. It overrides the
+    ///     service's default TTL.
     /// checksum : ChecksumAlgorithm | None, optional
     ///     The algorithm the service uses to verify the full object before
     ///     committing. Omit it or pass `None` to use the service default.
@@ -1784,13 +1802,15 @@ impl AsyncOperator {
     /// Raises
     /// ------
     /// ValueError
-    ///     If the checksum name is unrecognized.
+    ///     If the checksum name is unrecognized, or if `expires` is negative.
+    /// ConfigInvalid
+    ///     If `expires` is zero or too large for the service.
     /// ConditionNotMatch
     ///     If `if_match`, `if_none_match`, or `if_not_exists` fails.
     /// Unsupported
-    ///     If the service does not support `append`, a requested condition, or
-    ///     the selected checksum algorithm. Append writes cannot request a
-    ///     checksum.
+    ///     If the service does not support `append`, `expires`, a requested
+    ///     condition, or the selected checksum algorithm. Append writes cannot
+    ///     request a checksum.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     ///
@@ -1807,10 +1827,12 @@ impl AsyncOperator {
         content_type = None,
         content_disposition = None,
         content_encoding = None,
+        content_language = None,
         if_match = None,
         if_none_match = None,
         if_not_exists = None,
         user_metadata = None,
+        expires = None,
         checksum: "ChecksumAlgorithm | None" = None) -> "collections.abc.Awaitable[None]")]
     pub fn write<'p>(
         &'p self,
@@ -1824,10 +1846,12 @@ impl AsyncOperator {
         content_type: Option<String>,
         content_disposition: Option<String>,
         content_encoding: Option<String>,
+        content_language: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
         if_not_exists: Option<bool>,
         user_metadata: Option<HashMap<String, String>>,
+        expires: Option<Duration>,
         checksum: Option<&str>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let opts = WriteOptions {
@@ -1838,10 +1862,12 @@ impl AsyncOperator {
             content_type,
             content_disposition,
             content_encoding,
+            content_language,
             if_match,
             if_none_match,
             if_not_exists,
             user_metadata,
+            expires,
             checksum: checksum.map(parse_checksum_algorithm).transpose()?,
         };
         let this = self.core.clone();

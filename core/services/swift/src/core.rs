@@ -191,7 +191,7 @@ impl SwiftCore {
         let credential = signer
             .credential_for(None)
             .await
-            .map_err(|err| new_request_credential_error(err.into()))?;
+            .map_err(|err| new_request_sign_error(err.into()))?;
         let endpoint = credential
             .endpoint("object-store", "public")
             .map(|endpoint| endpoint.trim_end_matches('/'))
@@ -803,7 +803,61 @@ pub struct SloManifestEntry {
 
 #[cfg(test)]
 mod tests {
+    use reqsign_core::Context;
+    use reqsign_core::ProvideCredential;
+
     use super::*;
+
+    #[derive(Debug)]
+    struct FailingCredentialProvider {
+        retryable: bool,
+    }
+
+    impl ProvideCredential for FailingCredentialProvider {
+        type Credential = Credential;
+
+        async fn provide_credential(
+            &self,
+            _ctx: &Context,
+        ) -> reqsign_core::Result<Option<Self::Credential>> {
+            Err(
+                reqsign_core::Error::unexpected("fixture credential provider failed")
+                    .set_retryable(self.retryable),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn credential_error_retryability_is_independent_of_endpoint_source() {
+        let ctx = OperationContext::default();
+        for endpoint in [Some("https://swift.example.com/v1/AUTH_fixture"), None] {
+            for retryable in [true, false] {
+                let core = SwiftCore {
+                    info: ServiceInfo::new(crate::SWIFT_SCHEME, "/", "container"),
+                    capability: Capability::default(),
+                    root: "/".to_string(),
+                    endpoint: endpoint.map(str::to_owned),
+                    container: "container".to_string(),
+                    credential_provider: Some(Arc::new(FailingCredentialProvider { retryable })),
+                    signers: HttpTransportCache::new(),
+                    temp_url_key: String::new(),
+                    temp_url_hash_algorithm: TempUrlHashAlgorithm::Sha256,
+                };
+
+                let error = core
+                    .swift_get_metadata(&ctx, "object", &OpStat::default())
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::Unexpected);
+                assert!(
+                    error
+                        .to_string()
+                        .contains("fixture credential provider failed")
+                );
+                assert_eq!(error.is_temporary(), retryable, "endpoint: {endpoint:?}");
+            }
+        }
+    }
 
     #[test]
     fn test_parse_error_range_not_satisfiable() {

@@ -29,6 +29,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.ToString;
 
 /**
  * Service configurations that are mapped from
@@ -5921,6 +5922,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(exclude = {"password", "token", "tempUrlKey"})
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Swift implements ServiceConfig {
         /**
@@ -5979,6 +5981,13 @@ public interface ServiceConfig {
          * <p>The Keystone v3 username.</p>
          */
         public final String username;
+
+        public static class SwiftBuilder {
+            @Override
+            public String toString() {
+                return "SwiftBuilder";
+            }
+        }
 
         @Override
         public String scheme() {

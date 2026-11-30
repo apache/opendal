@@ -77,6 +77,30 @@ In particular, the Swift and lakeFS presets use the URI authority for the
 bucket and take the gateway URL in the `endpoint` option. The native Swift
 and lakeFS schemes use the authority for the endpoint.
 
+### Destination conditions on copy
+
+A single `CopyObject` request can succeed without enforcing the destination
+existence or ETag condition on these releases:
+
+- MinIO Community Edition `RELEASE.2024-09-22T00-33-43Z`
+- Silo `RELEASE.2026-09-16T00-00-00Z`
+
+For an operator connected to one of these releases, disable both destination
+copy capabilities. With this override, `copy_with` and `copier_with` return
+[`ErrorKind::Unsupported`](opendal_core::ErrorKind::Unsupported) before sending
+a request when `if_not_exists` is enabled or `if_match` is set.
+
+```rust
+# fn disable_destination_copy_conditions(op: opendal_core::Operator) -> opendal_core::Result<opendal_core::Operator> {
+use opendal_core::layers::CapabilityOverrideLayer;
+
+let op = op.layer(CapabilityOverrideLayer::from_overrides(
+    "copy_with_if_not_exists=false,copy_with_if_match=false",
+)?);
+# Ok(op)
+# }
+```
+
 ### Copy with metadata replacement
 
 `copy_with_user_metadata`, `copy_with_content_type` and `copy_with_content_language` are enabled for every endpoint. They send `CopyObject` with `x-amz-metadata-directive: REPLACE`, and a multipart copy sets the metadata on `CreateMultipartUpload`.

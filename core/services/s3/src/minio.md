@@ -16,6 +16,11 @@ not use AWS SSO, web identity, credential processes, ECS, EC2 metadata, or
 AssumeRole. Call [`MinioBuilder::skip_signature`] for a deployment that accepts
 anonymous requests.
 
+## Conditional copy
+
+See [Destination conditions on copy](crate::S3#destination-conditions-on-copy)
+for the affected MinIO Community Edition release and the operator override.
+
 ## Write verification
 
 Pass a `WriteChecksum` intent to verify a non-append write. `Any` and `Fast`

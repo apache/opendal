@@ -1348,3 +1348,146 @@ impl From<RestoreOptions> for ocore::options::RestoreOptions {
         }
     }
 }
+
+/// Options for composing complete source objects into one destination object.
+///
+/// Metadata fields apply only to the destination. Conditions check the
+/// destination object and follow the contracts of the matching `write()` keyword arguments.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct ComposeOptions {
+    /// Sets Cache-Control metadata on the destination object.
+    pub cache_control: Option<String>,
+    /// Sets Content-Type metadata on the destination object.
+    pub content_type: Option<String>,
+    /// Sets Content-Disposition metadata on the destination object.
+    pub content_disposition: Option<String>,
+    /// Sets Content-Encoding metadata on the destination object.
+    pub content_encoding: Option<String>,
+    /// Sets user metadata on the destination object.
+    pub user_metadata: Option<std::collections::HashMap<String, String>>,
+    /// Compose only when the destination has this exact ETag.
+    pub if_match: Option<String>,
+    /// Compose only when the destination does not have this ETag.
+    pub if_none_match: Option<String>,
+    /// Compose only when the destination has this exact version.
+    pub if_version_match: Option<String>,
+    /// Compose only when the destination does not have this version.
+    pub if_version_not_match: Option<String>,
+    /// Compose only when no destination object exists.
+    pub if_not_exists: Option<bool>,
+    /// Compose only when the destination still has this metadata identity.
+    ///
+    /// OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. The operation raises
+    /// `opendal.exceptions.Unsupported` when the service does not support the
+    /// derived primitive condition, and `opendal.exceptions.ConfigInvalid`
+    /// when the metadata contains neither a version nor a non-weak ETag.
+    pub if_not_changed: Option<ocore::Metadata>,
+    /// Maximum number of independent backend composition tasks.
+    ///
+    /// The default value is `1`. Services that use one atomic request may
+    /// ignore values greater than `1`.
+    pub concurrent: Option<usize>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for ComposeOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            cache_control: extract_optional(&dict, "cache_control")?,
+            content_type: extract_optional(&dict, "content_type")?,
+            content_disposition: extract_optional(&dict, "content_disposition")?,
+            content_encoding: extract_optional(&dict, "content_encoding")?,
+            user_metadata: extract_optional(&dict, "user_metadata")?,
+            if_match: extract_optional(&dict, "if_match")?,
+            if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
+            if_not_exists: extract_optional(&dict, "if_not_exists")?,
+            if_not_changed: extract_optional(&dict, "if_not_changed")?
+                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
+            concurrent: extract_optional(&dict, "concurrent")?,
+        })
+    }
+}
+
+impl From<ComposeOptions> for ocore::options::ComposeOptions {
+    fn from(opts: ComposeOptions) -> Self {
+        Self {
+            cache_control: opts.cache_control,
+            content_type: opts.content_type,
+            content_disposition: opts.content_disposition,
+            content_encoding: opts.content_encoding,
+            user_metadata: opts.user_metadata,
+            if_match: opts.if_match,
+            if_none_match: opts.if_none_match,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
+            if_not_exists: opts.if_not_exists.unwrap_or(false),
+            if_not_changed: opts.if_not_changed,
+            concurrent: opts.concurrent.unwrap_or_default(),
+        }
+    }
+}
+
+/// One complete source object of `compose()`: its `path` and options.
+///
+/// These options select or constrain the source object. They do not apply to
+/// the destination object.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct ComposeSourceOptions {
+    /// Compose this version of the source object.
+    ///
+    /// This selects which stored version the composition reads; it is not a
+    /// condition on the destination object.
+    ///
+    /// Check `op.capability().compose_with_source_version` before using
+    /// this option.
+    pub version: Option<String>,
+    /// Compose only when the selected source has this exact ETag.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().compose_with_source_if_match`.
+    pub if_match: Option<String>,
+    /// Compose only when the selected source retains this metadata identity.
+    ///
+    /// OpenDAL selects the metadata version when the service supports source
+    /// versions. Otherwise it uses a non-weak ETag if present. The operation
+    /// raises `opendal.exceptions.Unsupported` when the service does not
+    /// support the derived source option, and
+    /// `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    pub if_not_changed: Option<ocore::Metadata>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for ComposeSourceOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            version: extract_optional(&dict, "version")?,
+            if_match: extract_optional(&dict, "if_match")?,
+            if_not_changed: extract_optional(&dict, "if_not_changed")?
+                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
+        })
+    }
+}
+
+impl From<ComposeSourceOptions> for ocore::options::ComposeSourceOptions {
+    fn from(opts: ComposeSourceOptions) -> Self {
+        Self {
+            version: opts.version,
+            if_match: opts.if_match,
+            if_not_changed: opts.if_not_changed,
+        }
+    }
+}

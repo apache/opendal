@@ -1343,6 +1343,121 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         docs: &[],
         rewrites: &[],
     },
+    PyOptions {
+        name: "ComposeOptions",
+        options: &[
+            (
+                "cache_control",
+                "cache_control",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_type",
+                "content_type",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_disposition",
+                "content_disposition",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_encoding",
+                "content_encoding",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "user_metadata",
+                "user_metadata",
+                OptionKind::OptionStringMap,
+                "Option<std::collections::HashMap<String, String>>",
+            ),
+            (
+                "if_match",
+                "if_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_none_match",
+                "if_none_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_exists",
+                "if_not_exists",
+                OptionKind::Bool,
+                "Option<bool>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
+            ),
+            (
+                "concurrent",
+                "concurrent",
+                OptionKind::Usize,
+                "Option<usize>",
+            ),
+        ],
+        unmirrored: &[],
+        docs: &[],
+        // Python has no `WriteOptions` class: `write()` takes the same
+        // conditions as keyword arguments.
+        rewrites: &[(
+            "follow the matching `WriteOptions` contracts.",
+            "follow the contracts of the matching `write()` keyword arguments.",
+        )],
+    },
+    PyOptions {
+        name: "ComposeSourceOptions",
+        options: &[
+            (
+                "version",
+                "version",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_match",
+                "if_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
+            ),
+        ],
+        unmirrored: &[],
+        docs: &[],
+        // `ComposeSource` also holds the source path.
+        rewrites: &[(
+            "Options for one complete source object in a composition.",
+            "One complete source object of `compose()`: its `path` and options.",
+        )],
+    },
 ];
 
 /// The class order of `options.py`.
@@ -1356,6 +1471,8 @@ const OPTIONS_PY_ORDER: &[&str] = &[
     "DeleteOptions",
     "DeleterOptions",
     "RestoreOptions",
+    "ComposeOptions",
+    "ComposeSourceOptions",
 ];
 
 /// The keyword arguments whose `options.py` type also accepts `None`, as
@@ -1393,6 +1510,21 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("DeleterOptions", "concurrent"),
     ("RestoreOptions", "version"),
     ("RestoreOptions", "if_not_exists"),
+    ("ComposeOptions", "cache_control"),
+    ("ComposeOptions", "content_type"),
+    ("ComposeOptions", "content_disposition"),
+    ("ComposeOptions", "content_encoding"),
+    ("ComposeOptions", "user_metadata"),
+    ("ComposeOptions", "if_match"),
+    ("ComposeOptions", "if_none_match"),
+    ("ComposeOptions", "if_version_match"),
+    ("ComposeOptions", "if_version_not_match"),
+    ("ComposeOptions", "if_not_exists"),
+    ("ComposeOptions", "if_not_changed"),
+    ("ComposeOptions", "concurrent"),
+    ("ComposeSourceOptions", "version"),
+    ("ComposeSourceOptions", "if_match"),
+    ("ComposeSourceOptions", "if_not_changed"),
 ];
 
 /// Render model of one generated Python options class.
@@ -2025,7 +2157,7 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     out.push_str("\n# DO NOT EDIT IT MANUALLY. This file is generated by opendal/dev/generate/python.rs.\n\n");
     out.push_str(OPTIONS_MODULE_DOC);
     out.push_str(
-        "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom os import PathLike\nfrom typing import Literal, TypeAlias, TypedDict\n\nfrom opendal.types import Metadata\n",
+        "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom os import PathLike\nfrom typing import Literal, Required, TypeAlias, TypedDict\n\nfrom opendal.types import Metadata\n",
     );
     out.push_str(
         "\nChecksumAlgorithm: TypeAlias = Literal[\n    \"crc32c\", \"crc64nvme\", \"crc64ecma\", \"md5\", \"sha1\", \"sha256\"\n]\n\"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n",
@@ -2033,15 +2165,14 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
 
     let mut exports = vec!["ChecksumAlgorithm".to_string()];
     for class in &classes {
-        // `ReadOptions` maps to the `ReadKwargs` TypedDict.
-        let kwargs = format!(
-            "{}Kwargs",
-            class.name.strip_suffix("Options").unwrap_or(class.name)
-        );
+        let kwargs = typed_dict_name(class.name);
         exports.push(kwargs.clone());
         out.push_str(&format!("\n\nclass {kwargs}(TypedDict, total=False):\n"));
         push_docstring(&mut out, &class.doc.join("\n"));
         out.push('\n');
+        if class.name == "ComposeSourceOptions" {
+            out.push_str(COMPOSE_SOURCE_PATH);
+        }
         for field in &class.fields {
             out.push_str(&format!(
                 "    {}: {}\n",
@@ -2101,6 +2232,21 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     out.push_str("]\n");
     Ok(out)
 }
+
+/// The `options.py` name of a generated class: `ReadOptions` maps to the
+/// `ReadKwargs` TypedDict, and `ComposeSourceOptions` to `ComposeSource`, one
+/// source of `compose()`.
+fn typed_dict_name(class: &str) -> String {
+    match class {
+        "ComposeSourceOptions" => "ComposeSource".to_string(),
+        _ => format!("{}Kwargs", class.strip_suffix("Options").unwrap_or(class)),
+    }
+}
+
+/// The first key of `ComposeSource`. Core takes the source path apart from
+/// `ComposeSourceOptions`, so core has no doc for it.
+const COMPOSE_SOURCE_PATH: &str =
+    "    path: Required[str | PathLike[str]]\n    \"\"\"The path of the source object.\"\"\"\n";
 
 /// One entry of `delete_many`, after the generated `DeleteKwargs`.
 const DELETE_ENTRY: &str = "\n\nDeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]\n\
@@ -2240,7 +2386,9 @@ mod tests {
                 "WriteOptions",
                 "CopyOptions",
                 "RenameOptions",
-                "RestoreOptions"
+                "RestoreOptions",
+                "ComposeOptions",
+                "ComposeSourceOptions"
             ]
         );
         classes
@@ -4601,6 +4749,8 @@ print(json.dumps(docs))
                 "DeleteKwargs",
                 "DeleterKwargs",
                 "RestoreKwargs",
+                "ComposeKwargs",
+                "ComposeSource",
                 "OpenKwargs",
             ]
         );
@@ -4748,7 +4898,7 @@ print(json.dumps(docs))
             .split_once("\n\nclass RestoreKwargs(TypedDict, total=False):\n")
             .unwrap()
             .1
-            .split_once("\n\n\nDeleteEntry: ")
+            .split_once("\n\n\nclass ComposeKwargs(")
             .unwrap()
             .0;
         let restore_keys: Vec<&str> = restore
@@ -4760,6 +4910,46 @@ print(json.dumps(docs))
             restore_keys,
             ["version: str | None", "if_not_exists: bool | None"]
         );
+        assert_eq!(
+            keys("ComposeKwargs", "ComposeSource"),
+            [
+                "cache_control: str | None",
+                "content_type: str | None",
+                "content_disposition: str | None",
+                "content_encoding: str | None",
+                "user_metadata: dict[str, str] | None",
+                "if_match: str | None",
+                "if_none_match: str | None",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
+                "if_not_exists: bool | None",
+                "if_not_changed: Metadata | None",
+                "concurrent: int | None",
+            ]
+        );
+        // `ComposeSource` requires the `path` that `extract_compose_sources`
+        // reads before the generated keys.
+        let source_keys: Vec<&str> = py
+            .split_once("\n\nclass ComposeSource(TypedDict, total=False):\n")
+            .unwrap()
+            .1
+            .split_once("\n\n\nDeleteEntry: ")
+            .unwrap()
+            .0
+            .lines()
+            .filter(|line| line.starts_with("    ") && line.contains(": ") && !line.contains('`'))
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            source_keys,
+            [
+                "path: Required[str | PathLike[str]]",
+                "version: str | None",
+                "if_match: str | None",
+                "if_not_changed: Metadata | None",
+            ]
+        );
+        assert!(py.contains("    \"ComposeSource\",\n"));
 
         // `open()` takes every read and write key with the same type as
         // `ReadKwargs` or `WriteKwargs`, except `limit`, which it takes only
@@ -4833,7 +5023,7 @@ print(json.dumps(docs))
             assert!(open.contains(name), "{name}");
         }
         for class in &generated {
-            let kwargs = class.name.replace("Options", "Kwargs");
+            let kwargs = typed_dict_name(class.name);
             assert_eq!(docs[&kwargs], class.doc.join("\n"));
             for field in &class.fields {
                 assert_eq!(
@@ -5027,6 +5217,165 @@ print(json.dumps(docs))
         }
     }
 
+    /// The `compose` keyword arguments and defaults, in core order.
+    #[test]
+    fn test_compose_signatures() {
+        let methods = operator_kwargs();
+        let compose = "cache_control=None content_type=None content_disposition=None \
+                       content_encoding=None user_metadata=None if_match=None \
+                       if_none_match=None if_version_match=None if_version_not_match=None \
+                       if_not_exists=None if_not_changed=None concurrent=None";
+        for ty in ["Operator", "AsyncOperator"] {
+            let key = (ty.to_string(), "compose".to_string());
+            assert_eq!(methods[&key].join(" "), compose, "{ty}.compose");
+        }
+    }
+
+    /// `ComposeOptions` and `ComposeSourceOptions` set every core field, an
+    /// omitted `if_not_exists` is `false`, an omitted `concurrent` is `0`, and
+    /// each docstring is the core doc comment with the Python wording.
+    #[test]
+    fn test_compose_options_match_core() {
+        let parsed = core_options();
+        let names = py_names();
+        for (class, fields, conversion, (from, to)) in [
+            (
+                "ComposeOptions",
+                &[
+                    "cache_control: Option<String>",
+                    "content_type: Option<String>",
+                    "content_disposition: Option<String>",
+                    "content_encoding: Option<String>",
+                    "user_metadata: Option<std::collections::HashMap<String, String>>",
+                    "if_match: Option<String>",
+                    "if_none_match: Option<String>",
+                    "if_version_match: Option<String>",
+                    "if_version_not_match: Option<String>",
+                    "if_not_exists: Option<bool>",
+                    "if_not_changed: Option<ocore::Metadata>",
+                    "concurrent: Option<usize>",
+                ][..],
+                &[
+                    "cache_control: opts.cache_control",
+                    "content_type: opts.content_type",
+                    "content_disposition: opts.content_disposition",
+                    "content_encoding: opts.content_encoding",
+                    "user_metadata: opts.user_metadata",
+                    "if_match: opts.if_match",
+                    "if_none_match: opts.if_none_match",
+                    "if_version_match: opts.if_version_match",
+                    "if_version_not_match: opts.if_version_not_match",
+                    "if_not_exists: opts.if_not_exists.unwrap_or(false)",
+                    "if_not_changed: opts.if_not_changed",
+                    "concurrent: opts.concurrent.unwrap_or_default()",
+                ][..],
+                (
+                    "follow the matching `WriteOptions` contracts.",
+                    "follow the contracts of the matching `write()` keyword arguments.",
+                ),
+            ),
+            (
+                "ComposeSourceOptions",
+                &[
+                    "version: Option<String>",
+                    "if_match: Option<String>",
+                    "if_not_changed: Option<ocore::Metadata>",
+                ][..],
+                &[
+                    "version: opts.version",
+                    "if_match: opts.if_match",
+                    "if_not_changed: opts.if_not_changed",
+                ][..],
+                (
+                    "Options for one complete source object in a composition.",
+                    "One complete source object of `compose()`: its `path` and options.",
+                ),
+            ),
+        ] {
+            let generated = generated_class(&parsed, class);
+            let actual: Vec<String> = generated
+                .fields
+                .iter()
+                .map(|f| format!("{}: {}", f.name, f.rust_type))
+                .collect();
+            assert_eq!(actual, fields, "{class}");
+            let actual: Vec<String> = generated
+                .conversion
+                .iter()
+                .map(|f| format!("{}: {}", f.name, f.expr))
+                .collect();
+            assert_eq!(actual, conversion, "{class}");
+
+            let core = parsed.iter().find(|o| o.name == class).unwrap();
+            let doc = |core_doc: &[String], item: &str| -> Vec<String> {
+                py_doc(core_doc, item, &names, &[])
+                    .unwrap()
+                    .join("\n")
+                    .replace(from, to)
+                    .split('\n')
+                    .map(String::from)
+                    .collect()
+            };
+            assert_eq!(generated.doc, doc(&core.doc, class));
+            assert!(generated.doc.join(" ").contains(to), "{class}");
+            for (field, core) in generated.fields.iter().zip(&core.fields) {
+                assert_eq!(
+                    field.doc,
+                    doc(&core.doc, field.name),
+                    "{class}.{}",
+                    field.name
+                );
+            }
+            for text in
+                std::iter::once(&generated.doc).chain(generated.fields.iter().map(|f| &f.doc))
+            {
+                let text = text.join(" ");
+                for rust in ["crate::", "Capability::", "ErrorKind::", "WriteOptions"] {
+                    assert!(!text.contains(rust), "{rust} in {text}");
+                }
+            }
+        }
+    }
+
+    /// A `ComposeSource` dict takes `path` and the `ComposeSourceOptions`
+    /// keys, the list that `ComposeSourceOptions::from_source` checks.
+    #[test]
+    fn test_compose_source_keys_match_table() {
+        let path = crate::workspace_dir().join("bindings/python/src/options.rs");
+        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
+        let keys: Vec<String> = file
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Const(c) if c.ident == "COMPOSE_SOURCE_KEYS" => Some(&c.expr),
+                _ => None,
+            })
+            .and_then(|expr| match &**expr {
+                syn::Expr::Reference(r) => match &*r.expr {
+                    syn::Expr::Array(array) => Some(array),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("COMPOSE_SOURCE_KEYS is a slice of an array")
+            .elems
+            .iter()
+            .map(|e| match e {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) => s.value(),
+                _ => panic!("COMPOSE_SOURCE_KEYS holds a non-string"),
+            })
+            .collect();
+        let class = generated_class(&core_options(), "ComposeSourceOptions");
+        let expected: Vec<&str> = std::iter::once("path")
+            .chain(class.fields.iter().map(|f| f.name))
+            .collect();
+        assert_eq!(keys, expected);
+        assert_eq!(keys, ["path", "version", "if_match", "if_not_changed"]);
+    }
+
     /// Each method takes the keyword arguments of its options class, and a
     /// keyword whose Rust field is `bool` defaults to `false` while the
     /// others default to `None`.
@@ -5123,6 +5472,8 @@ print(json.dumps(docs))
             ("AsyncOperator", "rename", "RenameOptions", &[][..]),
             ("Operator", "restore", "RestoreOptions", &[][..]),
             ("AsyncOperator", "restore", "RestoreOptions", &[][..]),
+            ("Operator", "compose", "ComposeOptions", &[][..]),
+            ("AsyncOperator", "compose", "ComposeOptions", &[][..]),
         ] {
             let class = generated_class(&parsed, class);
             let mut expected: Vec<String> = class
@@ -5240,6 +5591,7 @@ print(json.dumps(docs))
         assert_eq!(
             checked,
             [
+                "AsyncOperator.compose -> ComposeOptions",
                 "AsyncOperator.copy -> CopyOptions",
                 "AsyncOperator.delete -> DeleteOptions",
                 "AsyncOperator.delete_many -> DeleterOptions",
@@ -5253,6 +5605,7 @@ print(json.dumps(docs))
                 "AsyncOperator.restore -> RestoreOptions",
                 "AsyncOperator.stat -> StatOptions",
                 "AsyncOperator.write -> WriteOptions",
+                "Operator.compose -> ComposeOptions",
                 "Operator.copy -> CopyOptions",
                 "Operator.delete -> DeleteOptions",
                 "Operator.delete_many -> DeleterOptions",
@@ -5284,6 +5637,8 @@ print(json.dumps(docs))
                 "CopyOptions",
                 "RenameOptions",
                 "RestoreOptions",
+                "ComposeOptions",
+                "ComposeSourceOptions",
             ]
             .contains(&o.name.as_str())
         }) {
@@ -5325,6 +5680,10 @@ print(json.dumps(docs))
                 "            fake_flag: false,",
                 "            fake_option: None,",
                 "            fake_flag: false,",
+                "            fake_option: None,",
+                "            fake_flag: false,",
+                "            fake_option: None,",
+                "            fake_flag: false,",
             ]
         );
         let kept: Vec<&str> = rs.lines().filter(|l| !l.contains("fake_")).collect();
@@ -5337,7 +5696,7 @@ print(json.dumps(docs))
             options.fields.iter().position(|f| f.name == name).unwrap()
         }
         type Mutation = fn(&mut OptionsStruct);
-        let cases: [(&str, Mutation, &str); 51] = [
+        let cases: [(&str, Mutation, &str); 53] = [
             (
                 "ListOptions",
                 |list| {
@@ -5774,6 +6133,26 @@ print(json.dumps(docs))
                 },
                 "core RenameOptions docs no longer contain \
                  `which error the rename returns\nis unspecified`; \
+                 update its Python rewrite in dev/src/generate/python.rs",
+            ),
+            (
+                "ComposeSourceOptions",
+                |source| {
+                    let i = position(source, "if_not_changed");
+                    source.fields[i].kind = OptionKind::OptionString;
+                },
+                "core ComposeSourceOptions::if_not_changed has kind OptionString; \
+                 Python ComposeSourceOptions.if_not_changed requires OptionMetadata",
+            ),
+            (
+                "ComposeOptions",
+                |compose| {
+                    for line in &mut compose.doc {
+                        *line = line.replace("`WriteOptions`", "`WriteOptions` field");
+                    }
+                },
+                "core ComposeOptions docs no longer contain \
+                 `follow the matching `WriteOptions` contracts.`; \
                  update its Python rewrite in dev/src/generate/python.rs",
             ),
         ];
@@ -7397,6 +7776,19 @@ print(json.dumps(docs))
                 "RestoreOptions",
                 &["restore_with_version", "restore_with_if_not_exists"][..],
                 &["ConditionNotMatch", "ConfigInvalid", "Unsupported"][..],
+            ),
+            (
+                "ComposeOptions",
+                &[][..],
+                &["ConfigInvalid", "Unsupported"][..],
+            ),
+            (
+                "ComposeSourceOptions",
+                &[
+                    "compose_with_source_version",
+                    "compose_with_source_if_match",
+                ][..],
+                &["ConfigInvalid", "Unsupported"][..],
             ),
         ] {
             let class = generated_class(&parsed, class);

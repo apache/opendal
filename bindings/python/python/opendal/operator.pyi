@@ -26,7 +26,7 @@ from .capability import Capability
 from .config import ContextConfig, LayerConfig, ServiceConfig
 from .file import AsyncFile, File
 from .layers import Layer
-from .options import ChecksumAlgorithm, DeleteEntry, OpenKwargs
+from .options import ChecksumAlgorithm, ComposeSource, DeleteEntry, OpenKwargs
 from .services import Scheme
 from .types import Entry, Metadata, PresignedRequest
 
@@ -85,6 +85,93 @@ class AsyncOperator:
         ------
         Exception
             If the operator is not able to work correctly.
+        """
+    def compose(
+        self,
+        /,
+        sources: collections.abc.Iterable[str | PathLike[str] | ComposeSource],
+        target: str | PathLike[str],
+        *,
+        cache_control: str | None = None,
+        content_type: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        user_metadata: dict[str, str] | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_exists: bool | None = None,
+        if_not_changed: Metadata | None = None,
+        concurrent: SupportsIndex | None = None,
+    ) -> collections.abc.Awaitable[Metadata]:
+        """
+        Compose complete source objects into `target` in iteration order.
+
+        `sources` must not be empty, and `target` must not be one of the
+        sources. Composition preserves every source object. It does not read
+        source bytes through the client when the service supports native
+        composition.
+
+        Notes
+        -----
+        This method collects `sources` and converts each source before
+        composition starts. A single path or `ComposeSource` is not accepted.
+
+        Parameters
+        ----------
+        sources : Iterable[str | PathLike[str] | ComposeSource]
+            The source objects, in order. A `ComposeSource` dict holds a
+            `path` and the options of that source, such as
+            `{"path": path, "version": version}`, and raises `TypeError` for
+            an unknown key.
+        target : str
+            The path of the composed object.
+        cache_control : str, optional
+            The Cache-Control metadata of the target.
+        content_type : str, optional
+            The Content-Type metadata of the target.
+        content_disposition : str, optional
+            The Content-Disposition metadata of the target.
+        content_encoding : str, optional
+            The Content-Encoding metadata of the target.
+        user_metadata : dict, optional
+            The user metadata of the target.
+        if_match : str, optional
+            Compose only when the target has this ETag.
+        if_none_match : str, optional
+            Compose only when the target does not have this ETag.
+        if_version_match : str, optional
+            Compose only when the target has this version.
+        if_version_not_match : str, optional
+            Compose only when the target does not have this version.
+        if_not_exists : bool, optional
+            Compose only when no target exists.
+        if_not_changed : Metadata, optional
+            Compose only when the target still has the version or ETag that
+            this `Metadata` from `stat()` or `list()` recorded.
+        concurrent : int, optional
+            The maximum number of backend composition tasks. Defaults to 1.
+
+        Returns
+        -------
+        Awaitable[Metadata]
+            An awaitable that returns the metadata of the composed object.
+
+        Raises
+        ------
+        Unsupported
+            If the service does not support compose or an option that is set.
+        ConfigInvalid
+            If `sources` is empty, or if an `if_not_changed` has neither a
+            version nor a non-weak ETag.
+        ConditionNotMatch
+            If a target condition is false, or if an `if_not_changed`
+            conflicts with an explicit condition.
+        IsSameFile
+            If `target` is one of the sources.
+        IsADirectory
+            If `target` or a source is a directory path.
         """
     def copy(
         self,
@@ -1055,6 +1142,145 @@ class Operator:
         ------
         Exception
             If the operator is not able to work correctly.
+        """
+    def compose(
+        self,
+        /,
+        sources: collections.abc.Iterable[str | PathLike[str] | ComposeSource],
+        target: str | PathLike[str],
+        *,
+        cache_control: str | None = None,
+        content_type: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        user_metadata: dict[str, str] | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_exists: bool | None = None,
+        if_not_changed: Metadata | None = None,
+        concurrent: SupportsIndex | None = None,
+    ) -> Metadata:
+        """
+        Compose complete source objects into `target` in iteration order.
+
+        `sources` must not be empty, and `target` must not be one of the
+        sources. Composition preserves every source object. It does not read
+        source bytes through the client when the service supports native
+        composition.
+
+        Notes
+        -----
+        This method collects `sources` and converts each source before
+        composition starts. A single path or `ComposeSource` is not accepted.
+
+        Parameters
+        ----------
+        sources : Iterable[str | PathLike[str] | ComposeSource]
+            The source objects, in order. A `ComposeSource` dict holds a
+            `path` and the options of that source, such as
+            `{"path": path, "version": version}`, and raises `TypeError` for
+            an unknown key.
+        target : str
+            The path of the composed object.
+        cache_control : str, optional
+            The Cache-Control metadata of the target.
+        content_type : str, optional
+            The Content-Type metadata of the target.
+        content_disposition : str, optional
+            The Content-Disposition metadata of the target.
+        content_encoding : str, optional
+            The Content-Encoding metadata of the target.
+        user_metadata : dict, optional
+            The user metadata of the target.
+        if_match : str, optional
+            Compose only when the target has this ETag.
+        if_none_match : str, optional
+            Compose only when the target does not have this ETag.
+        if_version_match : str, optional
+            Compose only when the target has this version.
+        if_version_not_match : str, optional
+            Compose only when the target does not have this version.
+        if_not_exists : bool, optional
+            Compose only when no target exists.
+        if_not_changed : Metadata, optional
+            Compose only when the target still has the version or ETag that
+            this `Metadata` from `stat()` or `list()` recorded.
+        concurrent : int, optional
+            The maximum number of backend composition tasks. Defaults to 1.
+
+        Returns
+        -------
+        Metadata
+            The metadata of the composed object.
+
+        Raises
+        ------
+        Unsupported
+            If the service does not support compose or an option that is set.
+        ConfigInvalid
+            If `sources` is empty, or if an `if_not_changed` has neither a
+            version nor a non-weak ETag.
+        ConditionNotMatch
+            If a target condition is false, or if an `if_not_changed`
+            conflicts with an explicit condition.
+        IsSameFile
+            If `target` is one of the sources.
+        IsADirectory
+            If `target` or a source is a directory path.
+
+        Examples
+        --------
+        Upload parts in parallel, then compose them into one object:
+
+        .. code-block:: python
+
+            from concurrent.futures import ThreadPoolExecutor
+
+            parts = [f"upload/part-{i:05}" for i in range(len(chunks))]
+            with ThreadPoolExecutor() as pool:
+                list(pool.map(op.write, parts, chunks))
+            op.compose(parts, "data.bin")
+            op.delete_many(parts)
+
+        Compact small objects. Each `if_not_changed` composes, and then
+        deletes, the version that `list()` returned:
+
+        .. code-block:: python
+
+            entries = [
+                e for e in op.list("logs/day/") if e.metadata.is_file
+            ]
+            op.compose(
+                [
+                    {"path": e.path, "if_not_changed": e.metadata}
+                    for e in entries
+                ],
+                "logs/day.log",
+            )
+            op.delete_many(
+                [
+                    (e.path, {"if_not_changed": e.metadata})
+                    for e in entries
+                ]
+            )
+
+        Append to an object. `target` cannot be a source, so compose a copy of
+        the current version with the new bytes. `if_version_match` raises
+        `ConditionNotMatch` if another writer changed the object first:
+
+        .. code-block:: python
+
+            version = op.stat("log").version
+            op.write("log.tail", chunk)
+            op.copy("log", "log.head", source_version=version)
+            meta = op.compose(
+                ["log.head", "log.tail"],
+                "log",
+                if_version_match=version,
+            )
+            version = meta.version
         """
     def copy(
         self,

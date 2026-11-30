@@ -15,6 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::path::PathBuf;
+
 use opendal::{self as ocore, BytesRange};
 use pyo3::Borrowed;
 use pyo3::PyAny;
@@ -198,6 +200,32 @@ impl DeleteOptions {
             }
         }
         dict.extract()
+    }
+}
+
+const COMPOSE_SOURCE_KEYS: &[&str] = &["path", "version", "if_match", "if_not_changed"];
+
+impl ComposeSourceOptions {
+    /// Extract a `ComposeSource` dict: its required `path` and its options.
+    /// Rejects unknown keys, so a misspelled option fails instead of being
+    /// dropped.
+    pub fn from_source(dict: &pyo3::Bound<'_, PyDict>) -> PyResult<(PathBuf, Self)> {
+        for key in dict.keys() {
+            let name = key
+                .extract::<String>()
+                .map_err(|_| PyTypeError::new_err("compose source keys must be strings"))?;
+            if !COMPOSE_SOURCE_KEYS.contains(&name.as_str()) {
+                return Err(PyTypeError::new_err(format!(
+                    "compose() got an unexpected source key '{name}'"
+                )));
+            }
+        }
+        let path = dict
+            .get_item("path")?
+            .ok_or_else(|| PyTypeError::new_err("compose() got a source without a 'path' key"))?
+            .extract::<PathBuf>()
+            .map_err(|err| map_exception("path", err))?;
+        Ok((path, dict.extract()?))
     }
 }
 

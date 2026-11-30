@@ -290,3 +290,10 @@ copies with
 [`Put Block From URL`](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-from-url)
 and commits their order with
 [`Put Block List`](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list).
+
+# Implementation notes
+
+After version 1, [apache/opendal#9423](https://github.com/apache/opendal/pull/9423)
+adds `blocking::Operator::compose` and `blocking::Operator::compose_options`.
+Each call collects the inputs on the calling thread and runs the async
+`compose_options` once. The blocking API has no `Composer`.

@@ -85,6 +85,15 @@ macro_rules! async_trials {
     };
 }
 
+#[macro_export]
+macro_rules! blocking_trials {
+    ($op:ident, $($test:ident),*) => {
+        vec![$(
+            $crate::build_blocking_trial(stringify!($test), $op, $test),
+        )*]
+    };
+}
+
 pub struct Fixture {
     pub paths: Mutex<Vec<String>>,
 }

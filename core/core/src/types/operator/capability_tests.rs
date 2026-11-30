@@ -108,7 +108,7 @@ impl Service for MockService {
     fn compose(&self, _: &OperationContext, _: &str, _: OpCompose) -> Result<Self::Composer> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(MockComposer {
-            accepted: 0,
+            sources: Vec::new(),
             calls: self.calls.clone(),
         })
     }
@@ -206,25 +206,27 @@ impl oio::Copy for MockCopier {
 }
 
 struct MockComposer {
-    accepted: usize,
+    sources: Vec<String>,
     calls: Arc<AtomicUsize>,
 }
 
 impl oio::Compose for MockComposer {
-    async fn compose(&mut self, _: &str, _: OpRead) -> Result<()> {
+    async fn compose(&mut self, path: &str, _: OpRead) -> Result<()> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        self.accepted += 1;
+        self.sources.push(path.to_string());
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        if self.accepted == 0 {
+        if self.sources.is_empty() {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
                 "compose requires at least one source object",
             ));
         }
-        Ok(MetadataBuilder::file(0).build())
+        let mut metadata = MetadataBuilder::file(self.sources.len() as u64);
+        metadata.etag(self.sources.join(","));
+        Ok(metadata.build())
     }
 }
 
@@ -760,27 +762,22 @@ fn test_blocking_compose_forwards_inputs_and_options() {
         .enable_all()
         .build()
         .unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
     let op = {
         let _guard = rt.enter();
-        let srv = MockService {
-            capability: Capability {
-                compose: true,
-                ..Default::default()
-            },
-            calls: calls.clone(),
+        crate::blocking::Operator::new(new_test_operator(Capability {
+            compose: true,
             ..Default::default()
-        };
-        let op = Operator::from_parts(OperationContext::default(), Arc::new(srv));
-        crate::blocking::Operator::new(op).unwrap()
+        }))
+        .unwrap()
     };
 
-    op.compose(["a", "b"], "to")
+    let metadata = op
+        .compose(["a", "a", "b"], "to")
         .expect("compose capability must compose");
     assert_eq!(
-        calls.load(Ordering::Relaxed),
-        3,
-        "one composer, two sources"
+        metadata.etag(),
+        Some("a,a,b"),
+        "mock lists sources in order"
     );
 
     let err = op

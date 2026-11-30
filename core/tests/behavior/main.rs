@@ -32,6 +32,7 @@ mod async_rename;
 mod async_restore;
 mod async_stat;
 mod async_write;
+mod blocking_compose;
 
 use std::future::Future;
 
@@ -64,6 +65,21 @@ where
     })
 }
 
+fn build_blocking_trial<F>(name: &str, op: &Operator, f: F) -> Trial
+where
+    F: FnOnce(blocking::Operator) -> anyhow::Result<()> + MaybeSend + 'static,
+{
+    let op = op.clone();
+
+    Trial::test(format!("behavior::{name}"), move || {
+        let op = {
+            let _guard = TEST_RUNTIME.enter();
+            blocking::Operator::new(op).map_err(|err| Failed::from(err.to_string()))?
+        };
+        f(op).map_err(|err| Failed::from(err.to_string()))
+    })
+}
+
 fn main() -> anyhow::Result<()> {
     let args = Arguments::from_args();
 
@@ -86,6 +102,7 @@ fn main() -> anyhow::Result<()> {
     async_restore::tests(&op, &mut tests);
     async_stat::tests(&op, &mut tests);
     async_write::tests(&op, &mut tests);
+    blocking_compose::tests(&op, &mut tests);
 
     // Don't init logging while building operator which may break cargo
     // nextest output

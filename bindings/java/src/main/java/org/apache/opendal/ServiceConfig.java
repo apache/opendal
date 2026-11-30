@@ -688,6 +688,44 @@ public interface ServiceConfig {
     }
 
     /**
+     * Configuration for service baidu-netdisk.
+     */
+    @Builder
+    @Data
+    @ToString(exclude = "accessToken")
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    class BaiduNetdisk implements ServiceConfig {
+        /**
+         * <p>Required access token for the Baidu Netdisk Open Platform.</p>
+         */
+        public final @NonNull String accessToken;
+        /**
+         * <p>Required absolute root inside <code>/apps/&lt;application name&gt;/</code>.</p>
+         */
+        public final @NonNull String root;
+
+        public static class BaiduNetdiskBuilder {
+            @Override
+            public String toString() {
+                return "BaiduNetdiskBuilder";
+            }
+        }
+
+        @Override
+        public String scheme() {
+            return "baidu-netdisk";
+        }
+
+        @Override
+        public Map<String, String> configMap() {
+            final HashMap<String, String> map = new HashMap<>();
+            map.put("access_token", accessToken);
+            map.put("root", root);
+            return map;
+        }
+    }
+
+    /**
      * Configuration for service cacache.
      */
     @Builder

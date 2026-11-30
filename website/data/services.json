@@ -814,6 +814,56 @@
       ]
     },
     {
+      "name": "baidu-netdisk",
+      "scheme": "baidu-netdisk",
+      "groups": [
+        "General"
+      ],
+      "configs": [
+        {
+          "name": "root",
+          "type": "string",
+          "required": true,
+          "group": "General",
+          "example": "/apps/MyApp/data/",
+          "comments": "Required absolute root inside `/apps/<application name>/`."
+        },
+        {
+          "name": "access_token",
+          "type": "string",
+          "required": true,
+          "group": "General",
+          "comments": "Required access token for the Baidu Netdisk Open Platform."
+        }
+      ],
+      "examples": [
+        {
+          "binding": "rust",
+          "language": "rust",
+          "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"baidu-netdisk\", [\n    (\"root\".to_string(), \"/apps/MyApp/data/\".to_string()),\n    (\"access_token\".to_string(), \"...\".to_string()),\n])?;",
+          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"baidu-netdisk\", [\n    // Required absolute root inside `/apps/<application name>/`.\n    (\"root\".to_string(), \"/apps/MyApp/data/\".to_string()),\n\n    // Required access token for the Baidu Netdisk Open Platform.\n    (\"access_token\".to_string(), \"...\".to_string()),\n])?;"
+        },
+        {
+          "binding": "java",
+          "language": "java",
+          "minimal": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nconfig.put(\"root\", \"/apps/MyApp/data/\");\nconfig.put(\"access_token\", \"...\");\nOperator operator = Operator.of(\"baidu-netdisk\", config);",
+          "full": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\n// Required absolute root inside `/apps/<application name>/`.\nconfig.put(\"root\", \"/apps/MyApp/data/\");\n\n// Required access token for the Baidu Netdisk Open Platform.\nconfig.put(\"access_token\", \"...\");\nOperator operator = Operator.of(\"baidu-netdisk\", config);"
+        },
+        {
+          "binding": "python",
+          "language": "python",
+          "minimal": "import opendal\n\noperator = opendal.Operator(\n    \"baidu-netdisk\",\n    root=\"/apps/MyApp/data/\",\n    access_token=\"...\",\n)",
+          "full": "import opendal\n\noperator = opendal.Operator(\n    \"baidu-netdisk\",\n    # Required absolute root inside `/apps/<application name>/`.\n    root=\"/apps/MyApp/data/\",\n\n    # Required access token for the Baidu Netdisk Open Platform.\n    access_token=\"...\",\n)"
+        },
+        {
+          "binding": "go",
+          "language": "go",
+          "minimal": "import (\n\t\"github.com/apache/opendal-go-services/baidu_netdisk\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(baidu_netdisk.Scheme, opendal.OperatorOptions{\n\t\"root\": \"/apps/MyApp/data/\",\n\t\"access_token\": \"...\",\n})",
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/baidu_netdisk\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(baidu_netdisk.Scheme, opendal.OperatorOptions{\n\t// Required absolute root inside `/apps/<application name>/`.\n\t\"root\": \"/apps/MyApp/data/\",\n\n\t// Required access token for the Baidu Netdisk Open Platform.\n\t\"access_token\": \"...\",\n})"
+        }
+      ]
+    },
+    {
       "name": "cacache",
       "scheme": "cacache",
       "groups": [

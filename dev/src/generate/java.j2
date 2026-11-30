@@ -61,7 +61,9 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
-    {%- if srv == "swift" %}
+    {%- if srv == "baidu-netdisk" %}
+    @ToString(exclude = "accessToken")
+    {%- elif srv == "swift" %}
     @ToString(exclude = {"password", "token", "tempUrlKey"})
     {%- endif %}
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
@@ -77,6 +79,17 @@ public interface ServiceConfig {
                 return "SwiftBuilder";
             }
         }
+        {%- endif %}
+
+        {%- if srv == "baidu-netdisk" %}
+
+        public static class BaiduNetdiskBuilder {
+            @Override
+            public String toString() {
+                return "BaiduNetdiskBuilder";
+            }
+        }
+
         {%- endif %}
 
         @Override

@@ -326,6 +326,17 @@ class B2S3Config(TypedDict):
     """Backblaze application key (`applicationKey`)."""
 
 
+class BaiduNetdiskConfig(TypedDict):
+    """Configuration for the `baidu-netdisk` service."""
+
+    scheme: Required[Literal["baidu-netdisk"]]
+    """The service scheme; fixed to `"baidu-netdisk"`."""
+    access_token: Required[str]
+    """Required access token for the Baidu Netdisk Open Platform."""
+    root: Required[str | os.PathLike[str]]
+    """Required absolute root inside `/apps/<application name>/`."""
+
+
 class CacacheConfig(TypedDict):
     """Configuration for the `cacache` service."""
 
@@ -1898,6 +1909,7 @@ ServiceConfig = (
     | AzfileConfig
     | B2Config
     | B2S3Config
+    | BaiduNetdiskConfig
     | CacacheConfig
     | CephRgwConfig
     | CosConfig
@@ -1990,6 +2002,7 @@ __all__ = [
     "AzfileConfig",
     "B2Config",
     "B2S3Config",
+    "BaiduNetdiskConfig",
     "CacacheConfig",
     "CephRgwConfig",
     "CosConfig",

@@ -7057,6 +7057,7 @@ dependencies = [
  "opendal-service-azdls",
  "opendal-service-azfile",
  "opendal-service-b2",
+ "opendal-service-baidu-netdisk",
  "opendal-service-cacache",
  "opendal-service-cloudflare-kv",
  "opendal-service-compfs",
@@ -7637,6 +7638,8 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-aliyun-drive",
+ "reqsign-core",
  "serde",
  "serde_json",
  "tokio",
@@ -7732,6 +7735,21 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "tokio",
+]
+
+[[package]]
+name = "opendal-service-baidu-netdisk"
+version = "0.59.5"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "hex",
+ "http 1.5.0",
+ "md-5",
+ "opendal-core",
+ "reqsign-baidu-netdisk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -8021,6 +8039,8 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-core",
+ "reqsign-github",
  "serde",
  "serde_json",
  "tokio",
@@ -10043,6 +10063,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "reqsign-aliyun-drive"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "efc3f8fa0b86464d283337d142bd721706f40a64058c40deb094634405868c14"
+dependencies = [
+ "asyncband 0.8.0",
+ "bytes",
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "reqsign-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "reqsign-aliyun-oss"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10117,6 +10152,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "reqsign-baidu-netdisk"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ec06d236458fef3a11f5c1a7a6900a5ef003caf88156fd937d6dbedc812ce80"
+dependencies = [
+ "form_urlencoded",
+ "http 1.5.0",
+ "reqsign-core",
+]
+
+[[package]]
 name = "reqsign-command-execute-tokio"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10170,6 +10216,16 @@ dependencies = [
  "anyhow",
  "reqsign-core",
  "tokio",
+]
+
+[[package]]
+name = "reqsign-github"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45e92c073a233ebb9f55a768f8b43cffaa1cc6b0622be40aa126b5817cdcda45"
+dependencies = [
+ "http 1.5.0",
+ "reqsign-core",
 ]
 
 [[package]]

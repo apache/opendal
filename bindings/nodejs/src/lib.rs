@@ -655,7 +655,8 @@ impl Operator {
     ///
     /// This function will return an array of entries.
     ///
-    /// An error will be returned if given path doesn't end with `/`.
+    /// A `path` without a trailing `/` is a prefix: the result holds the entries
+    /// whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
     ///
     /// ### Example
     ///
@@ -706,7 +707,8 @@ impl Operator {
     ///
     /// This function will return an array of entries.
     ///
-    /// An error will be returned if given path doesn't end with `/`.
+    /// A `path` without a trailing `/` is a prefix: the result holds the entries
+    /// whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
     ///
     /// ### Example
     ///
@@ -754,7 +756,8 @@ impl Operator {
     /// This function returns a Lister that can be used to iterate over entries
     /// in a streaming manner, which is more memory-efficient for large directories.
     ///
-    /// An error will be returned if given path doesn't end with `/`.
+    /// A `path` without a trailing `/` is a prefix: the result holds the entries
+    /// whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
     ///
     /// ### Example
     ///
@@ -804,7 +807,8 @@ impl Operator {
     /// This function returns a BlockingLister that can be used to iterate over entries
     /// in a streaming manner, which is more memory-efficient for large directories.
     ///
-    /// An error will be returned if given path doesn't end with `/`.
+    /// A `path` without a trailing `/` is a prefix: the result holds the entries
+    /// whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
     ///
     /// ### Example
     ///

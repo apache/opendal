@@ -43,23 +43,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[tokio::test]
-async fn test() -> Result<()> {
-    let builder = Fs::default().root("/tmp");
-
-    let op = Operator::new(builder)?;
-
-    let webdavfs = OpendalFs::new(op);
-
-    let metadata = webdavfs
-        .metadata(&DavPath::new("/").unwrap())
-        .await
-        .unwrap();
-    println!("{}", metadata.is_dir());
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn test_create_dir_nested() {
     let builder = opendal::services::Memory::default();
     let op = Operator::new(builder).unwrap();
@@ -88,10 +71,10 @@ async fn test_create_dir_root_is_exists() -> Result<()> {
 
     let root = tempfile::tempdir()?;
     let fs = Operator::new(Fs::default().root(root.path().to_str().unwrap()))?;
-    assert!(matches!(
-        OpendalFs::new(fs).create_dir(&DavPath::new("/")?).await,
-        Err(FsError::Exists)
-    ));
+    let dav = OpendalFs::new(fs);
+    let path = DavPath::new("/")?;
+    assert!(dav.metadata(&path).await?.is_dir());
+    assert!(matches!(dav.create_dir(&path).await, Err(FsError::Exists)));
     Ok(())
 }
 

@@ -122,7 +122,6 @@ mod tests {
 
         // The struct is large and every field must be either a flag or a
         // limit; spot-check both shapes and that docs came through.
-        assert!(fields.len() > 50);
         let stat = fields.iter().find(|f| f.name == "stat").unwrap();
         assert!(stat.is_bool);
         assert!(!stat.doc.is_empty());

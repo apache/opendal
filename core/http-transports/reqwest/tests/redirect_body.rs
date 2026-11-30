@@ -43,7 +43,7 @@ fn transport() -> HttpTransporter {
         .timeout(TIMEOUT)
         .build()
         .unwrap();
-    HttpTransporter::new(ReqwestTransport::new(client))
+    HttpTransporter::new(ReqwestTransport::from(client))
 }
 
 /// Read one request and return its method, path, and body.
@@ -76,20 +76,13 @@ async fn read_request(listener: &TcpListener) -> (TcpStream, Method, String, Vec
     (reader.into_inner(), method, path, body)
 }
 
-/// Serve `hops` redirects followed by `200 OK`, and return every request body.
-async fn serve(
-    listener: TcpListener,
-    hops: usize,
-    status: StatusCode,
-    expected_body: Vec<u8>,
-) -> Vec<Vec<u8>> {
-    let mut bodies = Vec::with_capacity(hops + 1);
+/// Check the request body at each hop before returning the final response.
+async fn serve(listener: TcpListener, hops: usize, status: StatusCode, expected_body: Vec<u8>) {
     for hop in 0..=hops {
         let (mut connection, method, path, body) = read_request(&listener).await;
         assert_eq!(method, Method::PUT);
         assert_eq!(path, format!("/hop{hop}"));
         assert_eq!(body, expected_body);
-        bodies.push(body);
 
         let response = if hop < hops {
             format!(
@@ -104,7 +97,6 @@ async fn serve(
         connection.write_all(response.as_bytes()).await.unwrap();
         connection.shutdown().await.unwrap();
     }
-    bodies
 }
 
 async fn assert_replays(body: Buffer, hops: usize, status: StatusCode) {
@@ -126,8 +118,7 @@ async fn assert_replays(body: Buffer, hops: usize, status: StatusCode) {
         "{status} redirect must resend the request body"
     );
 
-    let bodies = server.await.unwrap();
-    assert_eq!(bodies.len(), hops + 1);
+    server.await.unwrap();
 }
 
 fn contiguous_body() -> Buffer {

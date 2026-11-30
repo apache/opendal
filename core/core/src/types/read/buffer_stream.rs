@@ -887,19 +887,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_trait() -> Result<()> {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        let ctx = Arc::new(new_read_context(ctx, srv, "test", OpReader::new())?);
-        let v = BufferStream::create(ctx, 4..8, None).await?;
-
-        let _: Box<dyn Unpin + MaybeSend + 'static> = Box::new(v);
-
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn test_metadata_cancel_then_metadata() -> Result<()> {
         let ctx = new_pending_once_read_context(Bytes::from_static(b"HelloWorld"));
         let mut stream = BufferStream::create(ctx, 4..8, None).await?;

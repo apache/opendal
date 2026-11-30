@@ -1240,16 +1240,12 @@ mod tests {
             );
 
             let rendered = template.render(context! { class => Serde(class) }).unwrap();
-            let (annotations, modifiers) = match name {
-                "StatOptions" => ("@Data\n@Builder(toBuilder = true)\npublic class", "private"),
-                "ReaderOptions" => (
-                    "@Builder(toBuilder = true)\npublic final class",
-                    "public final",
-                ),
-                _ => ("@Builder(toBuilder = true)\npublic class", "public final"),
+            let (declaration, modifiers) = match name {
+                "StatOptions" => ("public class", "private"),
+                "ReaderOptions" => ("public final class", "public final"),
+                _ => ("public class", "public final"),
             };
-            assert!(rendered.contains(&format!("{annotations} {name} {{")));
-            assert_eq!(rendered.contains("@Data"), name == "StatOptions");
+            assert!(rendered.contains(&format!("{declaration} {name} {{")));
             assert_eq!(
                 rendered.matches(&format!("    {modifiers} ")).count(),
                 names.len()

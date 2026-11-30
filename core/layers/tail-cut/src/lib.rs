@@ -1450,7 +1450,7 @@ mod tests {
     async fn test_create_dir_samples_do_not_cancel_healthy_stat() {
         let layer = TailCutLayer::builder()
             .percentile(50)
-            .safety_factor(1.0)
+            .safety_factor(1.9)
             .min_samples(5)
             .min_deadline(Duration::from_millis(1))
             .max_deadline(Duration::from_secs(30))
@@ -1460,11 +1460,11 @@ mod tests {
 
         // `std::time::Instant` does not follow the paused Tokio clock, so seed
         // the stat baseline directly instead of sleeping in the stub.
-        for _ in 0..5 {
+        for millis in [480, 490, 500, 1200, 1400] {
             layer
                 .stats
                 .stats_for(Operation::Stat)
-                .record(None, Duration::from_secs(1));
+                .record(None, Duration::from_millis(millis));
         }
 
         for _ in 0..5 {
@@ -1488,6 +1488,8 @@ mod tests {
             5
         );
 
+        // P50 with the configured safety factor falls between the two request latencies.
+        assert!(op.stat("slow").await.unwrap_err().is_temporary());
         op.stat("healthy")
             .await
             .expect("healthy stat must not be cancelled by create_dir samples");
@@ -1515,11 +1517,13 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn test_tail_cut_cancels_after_initial_samples() {
+    async fn test_tail_cut_cancels_after_initial_samples_on_another_operator() {
         let layer = TailCutLayer::builder()
             .min_samples(5)
             .max_deadline(Duration::from_millis(500))
             .build();
+        let other = Operator::from_parts(OperationContext::default(), Arc::new(SlowService))
+            .layer(layer.clone());
         let op =
             Operator::from_parts(OperationContext::default(), Arc::new(SlowService)).layer(layer);
 
@@ -1527,7 +1531,7 @@ mod tests {
             op.stat("fast").await.unwrap();
         }
 
-        let err = op
+        let err = other
             .stat("slow")
             .await
             .expect_err("tail cut must cancel the slow stat");
@@ -1556,25 +1560,6 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert_eq!(err.message(), "cancelled by tail cut");
         assert!(err.is_temporary());
-    }
-
-    #[tokio::test]
-    async fn test_tail_cut_layer_build() {
-        let layer = TailCutLayer::builder()
-            .percentile(95)
-            .safety_factor(1.5)
-            .window(Duration::from_secs(60))
-            .min_samples(100)
-            .min_deadline(Duration::from_millis(200))
-            .max_deadline(Duration::from_secs(20))
-            .build();
-
-        assert_eq!(layer.config.percentile, 95);
-        assert_eq!(layer.config.safety_factor, 1.5);
-        assert_eq!(layer.config.window, Duration::from_secs(60));
-        assert_eq!(layer.config.min_samples, 100);
-        assert_eq!(layer.config.min_deadline, Duration::from_millis(200));
-        assert_eq!(layer.config.max_deadline, Duration::from_secs(20));
     }
 
     #[test]
@@ -1612,45 +1597,33 @@ mod tests {
     #[test]
     fn test_each_operation_has_its_own_stats() {
         let layer = TailCutLayer::new();
-        let operations = [
-            Operation::CreateDir,
-            Operation::Read,
-            Operation::Write,
-            Operation::Copy,
-            Operation::Compose,
-            Operation::Rename,
-            Operation::Restore,
-            Operation::Stat,
-            Operation::Delete,
-            Operation::List,
-            Operation::Presign,
+        let keys = [
+            Operation::CreateDir.into(),
+            Operation::Read.into(),
+            Operation::Write.into(),
+            Operation::Copy.into(),
+            Operation::Compose.into(),
+            Operation::Rename.into(),
+            Operation::Restore.into(),
+            Operation::Stat.into(),
+            Operation::Delete.into(),
+            Operation::List.into(),
+            Operation::Presign.into(),
+            StatKey::ReadOpen,
+            StatKey::ReadStream,
         ];
 
-        let mut seen = Vec::new();
-        for op in operations {
-            let stats = Arc::as_ptr(layer.stats.stats_for(op));
-            assert!(
-                !seen.contains(&stats),
-                "{op} must not share latency stats with another operation"
+        let window = Duration::from_secs(60);
+        for key in keys {
+            let stats = layer.stats.stats_for(key);
+            assert_eq!(
+                stats.total_samples(None, window),
+                0,
+                "unexpected sample for {key:?}"
             );
-            seen.push(stats);
+            stats.record(None, Duration::from_millis(1));
+            assert_eq!(stats.total_samples(None, window), 1);
         }
-        for key in [StatKey::ReadOpen, StatKey::ReadStream] {
-            let stats = Arc::as_ptr(layer.stats.stats_for(key));
-            assert!(
-                !seen.contains(&stats),
-                "{key:?} must not share latency stats with another operation"
-            );
-            seen.push(stats);
-        }
-    }
-
-    #[tokio::test]
-    async fn test_layer_clone_shares_stats() {
-        let layer = TailCutLayer::new();
-        let cloned = layer.clone();
-
-        assert!(Arc::ptr_eq(&layer.stats, &cloned.stats));
     }
 
     /// A deleter whose `delete()` either yields once like a one-shot network

@@ -17,11 +17,19 @@ service builder, then pass it to `opendal::Operator::new`.
 
 ## Use with `opendal-core`
 
-Add the split crates directly:
+For OpenDAL versions using Reqsign 0.21, enable `reqsign-rustcrypto` on
+`opendal-core` to sign with a GCS service-account key on native targets.
 
 ```shell
-cargo add opendal-core opendal-service-gcs
+cargo add opendal-core --features reqsign-rustcrypto
+cargo add opendal-service-gcs
 ```
+
+To choose your own crypto provider, omit `reqsign-rustcrypto` and call
+`opendal_core::reqsign_core::crypto::install_default(provider)` once before
+building operators. Service-account key signing on `wasm32-unknown-unknown`
+requires a provider that supports RSA PKCS#1 v1.5 signing with SHA-256 on
+that target.
 
 Pass a configured service builder to `Operator::new`:
 

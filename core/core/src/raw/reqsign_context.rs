@@ -19,11 +19,18 @@ use reqsign_core::Context;
 
 /// Create a reqsign [`Context`] for a signing service.
 ///
-/// A [`reqsign_core::crypto::CryptoProvider`] installed with
-/// [`reqsign_core::crypto::install_default`] before the operator is built is
-/// used for every signature. Otherwise, with the `reqsign-rustcrypto` feature
-/// enabled, the context is bound to the RustCrypto provider. Without either,
-/// signing fails with [`crate::ErrorKind::ConfigInvalid`].
+/// Install a process-wide [`reqsign_core::crypto::CryptoProvider`] with
+/// [`reqsign_core::crypto::install_default`] before building operators. If no
+/// provider is installed when this function runs and `reqsign-rustcrypto` is
+/// enabled, the context binds the RustCrypto provider.
+///
+/// Without a provider, [`Context::crypto_provider`] returns
+/// [`reqsign_core::ErrorKind::ConfigInvalid`]. If that error reaches
+/// [`crate::raw::new_request_sign_error`] directly, OpenDAL returns
+/// [`crate::ErrorKind::ConfigInvalid`]. If a credential chain continues after
+/// a provider fails and finds no usable credential, the signer can report a
+/// credential-loading error. Forwarding a supplied Azure SAS requires no
+/// local signing.
 pub fn reqsign_context() -> Context {
     let ctx = Context::new();
     #[cfg(feature = "reqsign-rustcrypto")]

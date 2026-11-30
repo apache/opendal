@@ -38,6 +38,34 @@ return `false` for an unsupported operation, and the size limits
 `deleteMaxSize`, `copyMultiMaxSize`, and `copyMultiMinSize` are
 `bigint | null`.
 
+### Structural `Operator` implementations
+
+`Operator` gains `compose()` and `composeSync()`. Code that only calls an
+`Operator` it created needs no change.
+
+TypeScript classes and test doubles that implement `Operator` structurally,
+such as `class CustomOperator implements Operator`, fail to compile (`TS2720`)
+until they declare both methods. A wrapper can forward them to the operator it
+wraps:
+
+```diff
+ import type { ComposeOptions, ComposeSource, Metadata, Operator } from 'opendal'
+
+ class CustomOperator implements Operator {
+   constructor(private readonly inner: Operator) {}
+   // ... existing members ...
++  compose(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | null): Promise<Metadata> {
++    return this.inner.compose(sources, to, options)
++  }
++  composeSync(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | null): Metadata {
++    return this.inner.composeSync(sources, to, options)
++  }
+ }
+```
+
+A test double can instead share a narrower type with the code under test, such
+as `Pick<Operator, 'read' | 'write'>` when that code only calls those methods.
+
 # Upgrade to v0.48
 
 ## Breaking change

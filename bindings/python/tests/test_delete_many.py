@@ -169,3 +169,30 @@ async def test_async_delete_many_with_options(async_operator):
             await async_operator.delete_many([(names[0], {"if_version_match": "1"})])
         assert await async_operator.read(names[0]) == b"kept"
         await async_operator.delete(names[0])
+
+
+@pytest.mark.need_capability("write", "delete", "list")
+def test_sync_delete_many_with_concurrent(operator):
+    prefix = f"delete_many_concurrent_{uuid4().hex}/"
+    names = [f"{prefix}{i}" for i in range(20)]
+    for name in names:
+        operator.write(name, b"batch delete")
+
+    operator.delete_many(names, concurrent=4)
+
+    for name in names:
+        assert not operator.exists(name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("write", "delete", "list")
+async def test_async_delete_many_with_concurrent(async_operator):
+    prefix = f"delete_many_concurrent_{uuid4().hex}/"
+    names = [f"{prefix}{i}" for i in range(20)]
+    for name in names:
+        await async_operator.write(name, b"batch delete")
+
+    await async_operator.delete_many(names, concurrent=4)
+
+    for name in names:
+        assert not await async_operator.exists(name)

@@ -1287,16 +1287,30 @@ impl Operator {
     ///     the `delete()` keyword arguments in `options`, such as
     ///     `{"if_not_changed": metadata}`, and raises `TypeError` for an
     ///     unknown key. A single path is not accepted.
-    #[pyo3(signature = (paths: "collections.abc.Iterable[DeleteEntry]"))]
-    pub fn delete_many(&self, py: Python<'_>, paths: &Bound<'_, PyAny>) -> PyResult<()> {
+    /// concurrent : int, optional
+    ///     The maximum number of backend delete tasks in flight. Each task
+    ///     deletes one path, or one batch where the service deletes in
+    ///     batches. Defaults to one task at a time.
+    #[pyo3(signature = (paths: "collections.abc.Iterable[DeleteEntry]", *, concurrent=None))]
+    pub fn delete_many(
+        &self,
+        py: Python<'_>,
+        paths: &Bound<'_, PyAny>,
+        concurrent: Option<usize>,
+    ) -> PyResult<()> {
         let paths = extract_delete_entries(paths)?;
         if paths.is_empty() {
             return Ok(());
         }
+        let opts = DeleterOptions { concurrent };
         check_runtime_process()?;
         let this = self.core.clone();
-        py.detach(move || this.delete_iter(paths))
-            .map_err(format_pyerr)
+        py.detach(move || {
+            let mut deleter = this.deleter_options(opts.into())?;
+            deleter.delete_iter(paths)?;
+            deleter.close()
+        })
+        .map_err(format_pyerr)
     }
 
     /// Check if a path exists.
@@ -2464,24 +2478,35 @@ impl AsyncOperator {
     ///     the `delete()` keyword arguments in `options`, such as
     ///     `{"if_not_changed": metadata}`, and raises `TypeError` for an
     ///     unknown key. A single path is not accepted.
+    /// concurrent : int, optional
+    ///     The maximum number of backend delete tasks in flight. Each task
+    ///     deletes one path, or one batch where the service deletes in
+    ///     batches. Defaults to one task at a time.
     ///
     /// Returns
     /// -------
     /// Awaitable[None]
     ///     An awaitable that completes when deletion finishes.
-    #[pyo3(signature = (paths: "collections.abc.Iterable[DeleteEntry]") -> "collections.abc.Awaitable[None]")]
+    #[pyo3(signature = (paths: "collections.abc.Iterable[DeleteEntry]", *, concurrent=None) -> "collections.abc.Awaitable[None]")]
     pub fn delete_many<'p>(
         &'p self,
         py: Python<'p>,
         paths: &Bound<'_, PyAny>,
+        concurrent: Option<usize>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let paths = extract_delete_entries(paths)?;
+        let opts = DeleterOptions { concurrent };
         let this = self.core.clone();
         future_into_py(py, async move {
             if paths.is_empty() {
                 return Ok(());
             }
-            this.delete_iter(paths).await.map_err(format_pyerr)
+            let mut deleter = this
+                .deleter_options(opts.into())
+                .await
+                .map_err(format_pyerr)?;
+            deleter.delete_iter(paths).await.map_err(format_pyerr)?;
+            deleter.close().await.map_err(format_pyerr)
         })
     }
 

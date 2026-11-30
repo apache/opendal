@@ -222,7 +222,11 @@ class AsyncOperator:
             An awaitable that completes when the file is deleted.
         """
     def delete_many(
-        self, /, paths: collections.abc.Iterable[DeleteEntry]
+        self,
+        /,
+        paths: collections.abc.Iterable[DeleteEntry],
+        *,
+        concurrent: SupportsIndex | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
         Delete a collection of paths, each with its own or default options.
@@ -243,6 +247,10 @@ class AsyncOperator:
             the `delete()` keyword arguments in `options`, such as
             `{"if_not_changed": metadata}`, and raises `TypeError` for an
             unknown key. A single path is not accepted.
+        concurrent : int, optional
+            The maximum number of backend delete tasks in flight. Each task
+            deletes one path, or one batch where the service deletes in
+            batches. Defaults to one task at a time.
 
         Returns
         -------
@@ -1123,7 +1131,13 @@ class Operator:
             If set, only delete when the object still has the version or ETag
             that this `Metadata` from `stat()` or `list()` recorded.
         """
-    def delete_many(self, /, paths: collections.abc.Iterable[DeleteEntry]) -> None:
+    def delete_many(
+        self,
+        /,
+        paths: collections.abc.Iterable[DeleteEntry],
+        *,
+        concurrent: SupportsIndex | None = None,
+    ) -> None:
         """
         Delete a collection of paths, each with its own or default options.
 
@@ -1143,6 +1157,10 @@ class Operator:
             the `delete()` keyword arguments in `options`, such as
             `{"if_not_changed": metadata}`, and raises `TypeError` for an
             unknown key. A single path is not accepted.
+        concurrent : int, optional
+            The maximum number of backend delete tasks in flight. Each task
+            deletes one path, or one batch where the service deletes in
+            batches. Defaults to one task at a time.
         """
     def exists(self, /, path: str | PathLike[str]) -> bool:
         """

@@ -398,6 +398,42 @@ impl From<DeleteOptions> for ocore::options::DeleteOptions {
     }
 }
 
+/// Options for `delete_many()`.
+///
+/// # Groups
+/// - Execution: `concurrent`.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct DeleterOptions {
+    /// Maximum number of in-flight backend tasks.
+    ///
+    /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    /// task handles an individual deletion or one batch when the service
+    /// supports batching. A service can use multiple requests to process a
+    /// single task.
+    pub concurrent: Option<usize>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for DeleterOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            concurrent: extract_optional(&dict, "concurrent")?,
+        })
+    }
+}
+
+impl From<DeleterOptions> for ocore::options::DeleterOptions {
+    fn from(opts: DeleterOptions) -> Self {
+        Self {
+            concurrent: opts.concurrent.unwrap_or_default(),
+        }
+    }
+}
+
 /// Options for read operations.
 ///
 /// Each condition checks the file being read, and every condition must hold

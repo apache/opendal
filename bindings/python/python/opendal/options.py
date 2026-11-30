@@ -1074,6 +1074,23 @@ class DeleteKwargs(TypedDict, total=False):
     """
 
 
+class DeleterKwargs(TypedDict, total=False):
+    """Options for `delete_many()`.
+
+    # Groups
+    - Execution: `concurrent`.
+    """
+
+    concurrent: int | None
+    """Maximum number of in-flight backend tasks.
+
+    Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    task handles an individual deletion or one batch when the service
+    supports batching. A service can use multiple requests to process a
+    single task.
+    """
+
+
 DeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]
 """A path to delete with default options, or a `(path, options)` pair."""
 
@@ -1125,6 +1142,7 @@ __all__ = [
     "CopyKwargs",
     "RenameKwargs",
     "DeleteKwargs",
+    "DeleterKwargs",
     "DeleteEntry",
     "OpenKwargs",
 ]

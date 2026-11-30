@@ -837,6 +837,22 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         docs: &[],
         rewrites: &[],
     },
+    PyOptions {
+        name: "DeleterOptions",
+        options: &[(
+            "concurrent",
+            "concurrent",
+            OptionKind::Usize,
+            "Option<usize>",
+        )],
+        unmirrored: &[],
+        docs: &[],
+        // `delete_many` builds the deleter; Python has no `Deleter`.
+        rewrites: &[(
+            "Options for creating a `crate::Deleter`.",
+            "Options for `delete_many()`.",
+        )],
+    },
     // `read` and `presign_read` convert this class to core `ReadOptions`.
     // `open` in read mode, and `read` with a positive `prefetch`, convert it
     // to core `ReaderOptions` instead, by hand in
@@ -1318,6 +1334,7 @@ const OPTIONS_PY_ORDER: &[&str] = &[
     "CopyOptions",
     "RenameOptions",
     "DeleteOptions",
+    "DeleterOptions",
 ];
 
 /// The keyword arguments whose `options.py` type also accepts `None`, as
@@ -1352,6 +1369,7 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("CopyOptions", "source_content_length_hint"),
     ("CopyOptions", "concurrent"),
     ("CopyOptions", "chunk"),
+    ("DeleterOptions", "concurrent"),
 ];
 
 /// Render model of one generated Python options class.
@@ -2153,6 +2171,7 @@ mod tests {
                 "ListOptions",
                 "StatOptions",
                 "DeleteOptions",
+                "DeleterOptions",
                 "ReadOptions",
                 "WriteOptions",
                 "CopyOptions",
@@ -3560,6 +3579,50 @@ print(json.dumps(docs))
         assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
+    /// `DeleterOptions` sets core `concurrent` from the `delete_many`
+    /// keyword argument, an omitted `concurrent` is `0`, and the docs come
+    /// from core with `delete_many()` in place of the Rust `Deleter`.
+    #[test]
+    fn test_deleter_options_match_core() {
+        let parsed = core_options();
+        let class = generated_class(&parsed, "DeleterOptions");
+        let fields: Vec<String> = class
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.rust_type))
+            .collect();
+        assert_eq!(fields, ["concurrent: Option<usize>"]);
+        let conversion: Vec<String> = class
+            .conversion
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.expr))
+            .collect();
+        assert_eq!(
+            conversion,
+            ["concurrent: opts.concurrent.unwrap_or_default()"]
+        );
+
+        let core = parsed.iter().find(|o| o.name == "DeleterOptions").unwrap();
+        let names = py_names();
+        let doc = py_doc(&core.doc, "DeleterOptions", &names, &[])
+            .unwrap()
+            .join("\n")
+            .replace(
+                "Options for creating a `crate::Deleter`.",
+                "Options for `delete_many()`.",
+            );
+        assert_eq!(class.doc.join("\n"), doc);
+        assert!(class.doc[0].starts_with("Options for `delete_many()`."));
+        let concurrent = &core.fields[0];
+        assert_eq!(
+            class.fields[0].doc,
+            py_doc(&concurrent.doc, "concurrent", &names, &[]).unwrap()
+        );
+        for text in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
+            assert!(!text.join(" ").contains("crate::"), "{text:?}");
+        }
+    }
+
     /// The `ReadOptions` API on main (f47ec7c1f), copied from
     /// `bindings/python/src/options.rs`, with docstrings taken from core
     /// except for the keyword arguments that core documents for Rust only.
@@ -4416,6 +4479,7 @@ print(json.dumps(docs))
                 "CopyKwargs",
                 "RenameKwargs",
                 "DeleteKwargs",
+                "DeleterKwargs",
                 "OpenKwargs",
             ]
         );
@@ -4534,7 +4598,7 @@ print(json.dumps(docs))
             ["if_not_exists: bool"]
         );
         assert_eq!(
-            keys("DeleteKwargs", "OpenKwargs"),
+            keys("DeleteKwargs", "DeleterKwargs"),
             [
                 "version: str",
                 "recursive: bool",
@@ -4545,6 +4609,20 @@ print(json.dumps(docs))
                 "if_not_changed: Metadata | None",
             ]
         );
+
+        let deleter = py
+            .split_once("\n\nclass DeleterKwargs(TypedDict, total=False):\n")
+            .unwrap()
+            .1
+            .split_once("\n\n\nDeleteEntry: ")
+            .unwrap()
+            .0;
+        let deleter_keys: Vec<&str> = deleter
+            .lines()
+            .filter(|line| line.starts_with("    ") && line.contains(": int"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(deleter_keys, ["concurrent: int | None"]);
 
         // `delete_many` takes a path or a `(path, DeleteKwargs)` pair, the
         // entries that `extract_delete_entries` accepts.
@@ -4809,6 +4887,8 @@ print(json.dumps(docs))
                     "if_not_changed",
                 ][..],
             ),
+            ("Operator", "delete_many", "DeleterOptions", &[][..]),
+            ("AsyncOperator", "delete_many", "DeleterOptions", &[][..]),
             ("Operator", "read", "ReadOptions", &[][..]),
             ("AsyncOperator", "read", "ReadOptions", &[][..]),
             (
@@ -4888,6 +4968,7 @@ print(json.dumps(docs))
                 "ListOptions",
                 "StatOptions",
                 "DeleteOptions",
+                "DeleterOptions",
                 "ReadOptions",
                 "WriteOptions",
                 "CopyOptions",
@@ -4915,6 +4996,8 @@ print(json.dumps(docs))
         assert_eq!(
             added,
             [
+                "            fake_option: None,",
+                "            fake_flag: false,",
                 "            fake_option: None,",
                 "            fake_flag: false,",
                 "            fake_option: None,",

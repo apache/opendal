@@ -29,6 +29,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.ToString;
 
 /**
  * Service configurations that are mapped from
@@ -1886,6 +1887,7 @@ public interface ServiceConfig {
     /**
      * Configuration for service gdrive.
      */
+    @ToString(exclude = {"accessToken", "clientSecret", "credential", "refreshToken"})
     @Builder
     @Data
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
@@ -1966,6 +1968,13 @@ public interface ServiceConfig {
                 map.put("scope", scope);
             }
             return map;
+        }
+
+        public static class GdriveBuilder {
+            @Override
+            public String toString() {
+                return "GdriveBuilder";
+            }
         }
     }
 

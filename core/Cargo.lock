@@ -10286,6 +10286,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "reqsign-onedrive"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "476ceee7a17178ea44e58b504652565f74ce6af4b2d6b37d428bae53d9ef8cc5"
+dependencies = [
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "reqsign-core",
+ "reqsign-oauth2",
+]
+
+[[package]]
 name = "reqsign-openstack-keystone"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10297,18 +10309,6 @@ dependencies = [
  "reqsign-core",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "reqsign-onedrive"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "476ceee7a17178ea44e58b504652565f74ce6af4b2d6b37d428bae53d9ef8cc5"
-dependencies = [
- "http 1.5.0",
- "jiff 1.0.3",
- "reqsign-core",
- "reqsign-oauth2",
 ]
 
 [[package]]

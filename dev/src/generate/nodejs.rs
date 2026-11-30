@@ -222,6 +222,9 @@ enum Js {
     Timestamp,
     /// An `Option<HashMap<String, String>>` as a `Record<string, string>`.
     StringMap,
+    /// An `Option<Duration>` as a `number` of seconds that
+    /// `parse_expires_secs` checks, like the `expires` of the presign methods.
+    Seconds,
     /// A `BytesRange` as the `offset` and `size` `bigint`s, which
     /// `bigint_to_u64` checks.
     OffsetSize,
@@ -237,6 +240,7 @@ impl Js {
             Js::Count | Js::U32OrZero => OptionKind::Usize,
             Js::Timestamp => OptionKind::OptionTimestamp,
             Js::StringMap => OptionKind::OptionStringMap,
+            Js::Seconds => OptionKind::OptionDuration,
             Js::OffsetSize => OptionKind::BytesRange,
         }
     }
@@ -451,12 +455,15 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         ("if_none_match", Js::String),
         ("if_not_exists", Js::Bool),
         ("concurrent", Js::Count),
+        ("content_language", Js::String),
+        ("expires", Js::Seconds),
     ],
     renamed: &[],
     docs: &[],
     // JS writes go through `write()`, `writeSync()`, and the writers that
     // `writer()` and `writerSync()` return. JS has no `if_not_changed` and no
-    // reader metadata, and the write `chunk` is a `bigint`.
+    // reader metadata, the write `chunk` is a `bigint`, and a zero `expires`
+    // fails in the binding before core sees it.
     rewrites: &[
         (
             concat!(
@@ -499,6 +506,14 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         (
             "`0` has the same behavior as omitting it\n- When chunk size is set:",
             "`0n` has the same behavior as omitting it\n- When chunk size is set:",
+        ),
+        (
+            "A\nsubsequent stat can retrieve the stored value with `Metadata::content_language`.",
+            "A\nsubsequent `stat()` or `statSync()` can retrieve the stored value as\n`contentLanguage`.",
+        ),
+        (
+            "A zero or\nunrepresentable duration produces",
+            "A duration that\nthe service cannot represent produces",
         ),
     ],
 };
@@ -743,6 +758,16 @@ fn js_type(name: &str, form: Js) -> JsType {
             "Option<std::collections::HashMap<String, String>>",
             format!("value.{name}"),
         ),
+        Js::Seconds => JsType {
+            rs_type: "Option<f64>",
+            expr: format!(
+                "value\n                .{name}\n                \
+                 .map(crate::validate::parse_expires_secs)\n                \
+                 .transpose()?"
+            ),
+            fallible: true,
+            note: &["The unit is seconds. The value must be an integer between 1 and 4294967295."],
+        },
         Js::OffsetSize => JsType {
             rs_type: "Option<napi::bindgen_prelude::BigInt>",
             expr: "super::bytes_range(value.offset, value.size)?".to_string(),
@@ -1215,6 +1240,13 @@ mod tests {
                 OptionKind::OptionStringMap,
                 "WriteOptions::content_encoding is OptionStringMap",
             ),
+            // `expires` must stay a duration in seconds.
+            (
+                &WRITE_OPTIONS,
+                "expires",
+                OptionKind::OptionU64,
+                "WriteOptions::expires is OptionU64",
+            ),
         ] {
             let mut changed = core_options(options.name);
             let field = changed.fields.iter_mut().find(|f| f.name == name).unwrap();
@@ -1556,8 +1588,8 @@ mod tests {
 
     #[test]
     fn test_options_keep_existing_js_fields() {
-        // The members and order of each struct in `generated.d.ts` on main,
-        // and the core fields that JS does not expose.
+        // The members and order of each struct in `generated.d.ts`, and the
+        // core fields that JS does not expose.
         for (options, expected, unexposed) in [
             (
                 &STAT_OPTIONS,
@@ -1646,14 +1678,10 @@ mod tests {
                     "if_none_match: Option<String>,",
                     "if_not_exists: Option<bool>,",
                     "concurrent: Option<f64>,",
+                    "content_language: Option<String>,",
+                    "expires: Option<f64>,",
                 ][..],
-                &[
-                    "content_language",
-                    "expires",
-                    "if_version_match",
-                    "if_version_not_match",
-                    "if_not_changed",
-                ][..],
+                &["if_version_match", "if_version_not_match", "if_not_changed"][..],
             ),
         ] {
             let name = options.name;
@@ -1785,11 +1813,19 @@ mod tests {
         assert!(
             rendered.contains("impl TryFrom<WriteOptions> for opendal::options::WriteOptions {")
         );
-        // The conversion on main: strings and user metadata pass through,
-        // omitted flags are `false`, `concurrent` must be a count, `chunk`
-        // drops its sign and high bits, and `checksum` keeps its default.
+        // Strings and user metadata pass through, omitted flags are `false`,
+        // `concurrent` must be a count, `chunk` drops its sign and high bits,
+        // `expires` is checked as presign checks it, and `checksum` keeps its
+        // default.
         for line in [
             "            append: value.append.unwrap_or_default(),\n",
+            "            content_language: value.content_language,\n",
+            concat!(
+                "            expires: value\n",
+                "                .expires\n",
+                "                .map(crate::validate::parse_expires_secs)\n",
+                "                .transpose()?,\n",
+            ),
             "            cache_control: value.cache_control,\n",
             "            content_type: value.content_type,\n",
             "            content_disposition: value.content_disposition,\n",
@@ -2155,6 +2191,8 @@ mod tests {
                     ("if_match", "`Capability.writeWithIfMatch`"),
                     ("if_none_match", "`Capability.writeWithIfNoneMatch`"),
                     ("if_not_exists", "`Capability.writeWithIfNotExists`"),
+                    ("content_language", "`Capability.writeWithContentLanguage`"),
+                    ("expires", "`Capability.writeWithExpires`"),
                 ][..],
             ),
         ] {
@@ -2354,6 +2392,16 @@ mod tests {
                     "`0` has the same behavior as omitting it - When chunk size is set:",
                     "`0n` has the same behavior as omitting it - When chunk size is set:",
                 ),
+                (
+                    "A subsequent stat can retrieve the stored value with \
+                     `Metadata::content_language`.",
+                    "A subsequent `stat()` or `statSync()` can retrieve the stored value as \
+                     `contentLanguage`.",
+                ),
+                (
+                    "A zero or unrepresentable duration produces",
+                    "A duration that the service cannot represent produces",
+                ),
             ],
             _ => &[],
         };
@@ -2374,6 +2422,8 @@ mod tests {
                               result of `Date.prototype.toISOString()`. A string that does not \
                               parse fails the operation.";
         let count_note = "The value must be an integer between 0 and 4294967295.";
+        let seconds_note =
+            "The unit is seconds. The value must be an integer between 1 and 4294967295.";
         // Members whose core doc does not hold for JS, with their JS doc.
         let js_only: &[(&str, &str, &[&str])] = &[
             (
@@ -2458,6 +2508,7 @@ mod tests {
                         match form {
                             Js::Timestamp => expected.push(timestamp_note.to_string()),
                             Js::Count => expected.push(count_note.to_string()),
+                            Js::Seconds => expected.push(seconds_note.to_string()),
                             _ => {}
                         }
                         expected

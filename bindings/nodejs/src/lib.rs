@@ -29,8 +29,8 @@ use futures::TryStreamExt;
 use futures::future;
 use napi::bindgen_prelude::*;
 use opendal::options::{
-    CopyOptions, DeleteOptions, ListOptions, ReadOptions, ReaderOptions, RenameOptions,
-    StatOptions, WriteOptions,
+    CopyOptions, DeleteOptions, DeleterOptions, ListOptions, ReadOptions, ReaderOptions,
+    RenameOptions, RestoreOptions, StatOptions, WriteOptions,
 };
 use tokio::sync::Mutex;
 use tokio::sync::watch;
@@ -556,6 +556,48 @@ impl Operator {
             .map_err(format_napi_error)
     }
 
+    /// Restore a historical version of the given path as its current version.
+    ///
+    /// ### Example
+    /// ```javascript
+    /// await op.restore("path/to/file", { version: "v1" });
+    /// ```
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn restore<'env>(
+        &self,
+        env: &'env Env,
+        path: String,
+        options: Option<options::RestoreOptions>,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        let op = self.async_op.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = options.map_or_else(RestoreOptions::default, RestoreOptions::from);
+            op.restore_options(&path, options)
+                .await
+                .map_err(format_napi_error)
+        }))
+    }
+
+    /// Restore a historical version of the given path as its current version
+    /// synchronously.
+    ///
+    /// ### Example
+    /// ```javascript
+    /// op.restoreSync("path/to/file", { version: "v1" });
+    /// ```
+    #[napi]
+    pub fn restore_sync(
+        &self,
+        path: String,
+        options: Option<options::RestoreOptions>,
+    ) -> Result<()> {
+        let options = options.map_or_else(RestoreOptions::default, RestoreOptions::from);
+        self.blocking_op
+            .restore_options(&path, options)
+            .map_err(format_napi_error)
+    }
+
     /// Delete the given path.
     ///
     /// ### Notes
@@ -604,13 +646,28 @@ impl Operator {
     /// ### Examples
     /// ```javascript
     /// await op.remove(["abc", "def"]);
+    /// await op.remove(["abc", "def"], { concurrent: 4 });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
-    pub fn remove<'env>(&self, env: &'env Env, paths: Vec<String>) -> Result<PromiseRaw<'env, ()>> {
+    pub fn remove<'env>(
+        &self,
+        env: &'env Env,
+        paths: Vec<String>,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.delete_iter(paths).await.map_err(format_napi_error)
+            let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+            let mut deleter = op
+                .deleter_options(options)
+                .await
+                .map_err(format_napi_error)?;
+            deleter
+                .delete_iter(paths)
+                .await
+                .map_err(format_napi_error)?;
+            deleter.close().await.map_err(format_napi_error)
         }))
     }
 
@@ -622,12 +679,21 @@ impl Operator {
     /// ### Examples
     /// ```javascript
     /// op.removeSync(["abc", "def"]);
+    /// op.removeSync(["abc", "def"], { concurrent: 4 });
     /// ```
     #[napi]
-    pub fn remove_sync(&self, paths: Vec<String>) -> Result<()> {
-        self.blocking_op
-            .delete_iter(paths)
-            .map_err(format_napi_error)
+    pub fn remove_sync(
+        &self,
+        paths: Vec<String>,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<()> {
+        let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+        let mut deleter = self
+            .blocking_op
+            .deleter_options(options)
+            .map_err(format_napi_error)?;
+        deleter.delete_iter(paths).map_err(format_napi_error)?;
+        deleter.close().map_err(format_napi_error)
     }
 
     /// Remove the path and all nested dirs and files recursively.

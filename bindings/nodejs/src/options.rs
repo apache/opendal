@@ -23,18 +23,22 @@ use opendal::raw::Timestamp;
 
 mod copy;
 mod delete;
+mod deleter;
 mod list;
 mod read;
 mod reader;
 mod rename;
+mod restore;
 mod stat;
 mod write;
 pub use copy::CopyOptions;
 pub use delete::DeleteOptions;
+pub use deleter::DeleterOptions;
 pub use list::ListOptions;
 pub use read::ReadOptions;
 pub use reader::ReaderOptions;
 pub use rename::RenameOptions;
+pub use restore::RestoreOptions;
 pub use stat::StatOptions;
 pub use write::WriteOptions;
 

@@ -622,6 +622,28 @@ const RENAME_OPTIONS: JsOptions = JsOptions {
     rewrites: &[],
 };
 
+const RESTORE_OPTIONS: JsOptions = JsOptions {
+    name: "RestoreOptions",
+    module: "restore",
+    fields: &[("version", Js::String), ("if_not_exists", Js::Bool)],
+    renamed: &[],
+    docs: &[],
+    rewrites: &[],
+};
+
+const DELETER_OPTIONS: JsOptions = JsOptions {
+    name: "DeleterOptions",
+    module: "deleter",
+    fields: &[("concurrent", Js::Count)],
+    renamed: &[],
+    docs: &[],
+    // JS has no `Deleter`; `remove()` and `removeSync()` take these options.
+    rewrites: &[(
+        "Options for creating a `crate::Deleter`.",
+        "Options for `remove()` and `removeSync()`.",
+    )],
+};
+
 /// Render model for one field of a napi options object.
 #[derive(Serialize)]
 struct OptionsField {
@@ -664,6 +686,8 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
         &WRITE_OPTIONS,
         &COPY_OPTIONS,
         &RENAME_OPTIONS,
+        &RESTORE_OPTIONS,
+        &DELETER_OPTIONS,
     ] {
         let rendered = render_options(&parsed, options, &capabilities)?;
         fs::write(
@@ -1170,7 +1194,7 @@ mod tests {
         doc
     }
 
-    const ALL_OPTIONS: [&JsOptions; 8] = [
+    const ALL_OPTIONS: [&JsOptions; 10] = [
         &LIST_OPTIONS,
         &STAT_OPTIONS,
         &DELETE_OPTIONS,
@@ -1179,6 +1203,8 @@ mod tests {
         &WRITE_OPTIONS,
         &COPY_OPTIONS,
         &RENAME_OPTIONS,
+        &RESTORE_OPTIONS,
+        &DELETER_OPTIONS,
     ];
 
     #[test]
@@ -1898,6 +1924,12 @@ mod tests {
                 &["if_not_exists: Option<bool>,"][..],
                 &[][..],
             ),
+            (
+                &RESTORE_OPTIONS,
+                &["version: Option<String>,", "if_not_exists: Option<bool>,"][..],
+                &[][..],
+            ),
+            (&DELETER_OPTIONS, &["concurrent: Option<f64>,"][..], &[][..]),
         ] {
             let name = options.name;
             let rendered = render(core_options(name), options).unwrap();
@@ -2001,13 +2033,43 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_options_conversion() {
+    fn test_rename_and_restore_options_conversion() {
         let rename = render(core_options("RenameOptions"), &RENAME_OPTIONS).unwrap();
         assert!(rename.contains("impl From<RenameOptions> for opendal::options::RenameOptions {"));
         assert!(
             rename
                 .contains("            if_not_exists: value.if_not_exists.unwrap_or_default(),\n")
         );
+
+        let restore = render(core_options("RestoreOptions"), &RESTORE_OPTIONS).unwrap();
+        assert!(
+            restore.contains("impl From<RestoreOptions> for opendal::options::RestoreOptions {")
+        );
+        for line in [
+            "            version: value.version,\n",
+            "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
+        ] {
+            assert!(restore.contains(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn test_deleter_options_conversion() {
+        let rendered = render(core_options("DeleterOptions"), &DELETER_OPTIONS).unwrap();
+        assert!(
+            rendered
+                .contains("impl TryFrom<DeleterOptions> for opendal::options::DeleterOptions {")
+        );
+        assert!(rendered.contains(concat!(
+            "            concurrent: value\n",
+            "                .concurrent\n",
+            "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
+            "                .transpose()?\n",
+            "                .unwrap_or_default(),\n",
+        )));
+        // JS has no `Deleter`, so the struct doc names the methods that take
+        // these options.
+        assert!(rendered.contains("/// Options for `remove()` and `removeSync()`.\n"));
     }
 
     #[test]
@@ -2763,6 +2825,10 @@ mod tests {
                     "`0n` has the same behavior as omitting it.",
                 ),
             ],
+            "DeleterOptions" => &[(
+                "Options for creating a `crate::Deleter`.",
+                "Options for `remove()` and `removeSync()`.",
+            )],
             _ => &[],
         };
         paragraphs

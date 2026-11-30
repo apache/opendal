@@ -715,6 +715,25 @@ export declare class Operator {
    */
   renameSync(from: string, to: string, options?: RenameOptions | undefined | null): void
   /**
+   * Restore a historical version of the given path as its current version.
+   *
+   * ### Example
+   * ```javascript
+   * await op.restore("path/to/file", { version: "v1" });
+   * ```
+   */
+  restore(path: string, options?: RestoreOptions | undefined | null): Promise<void>
+  /**
+   * Restore a historical version of the given path as its current version
+   * synchronously.
+   *
+   * ### Example
+   * ```javascript
+   * op.restoreSync("path/to/file", { version: "v1" });
+   * ```
+   */
+  restoreSync(path: string, options?: RestoreOptions | undefined | null): void
+  /**
    * Delete the given path.
    *
    * ### Notes
@@ -744,9 +763,10 @@ export declare class Operator {
    * ### Examples
    * ```javascript
    * await op.remove(["abc", "def"]);
+   * await op.remove(["abc", "def"], { concurrent: 4 });
    * ```
    */
-  remove(paths: Array<string>): Promise<void>
+  remove(paths: Array<string>, options?: DeleterOptions | undefined | null): Promise<void>
   /**
    * Remove given paths.
    *
@@ -756,9 +776,10 @@ export declare class Operator {
    * ### Examples
    * ```javascript
    * op.removeSync(["abc", "def"]);
+   * op.removeSync(["abc", "def"], { concurrent: 4 });
    * ```
    */
-  removeSync(paths: Array<string>): void
+  removeSync(paths: Array<string>, options?: DeleterOptions | undefined | null): void
   /**
    * Remove the path and all nested dirs and files recursively.
    *
@@ -1546,6 +1567,26 @@ export interface DeleteOptions {
   ifNotChanged?: Metadata
 }
 
+/**
+ * Options for `remove()` and `removeSync()`.
+ *
+ * # Groups
+ * - Execution: `concurrent`.
+ */
+export interface DeleterOptions {
+  /**
+   * Maximum number of in-flight backend tasks.
+   *
+   * Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+   * task handles an individual deletion or one batch when the service
+   * supports batching. A service can use multiple requests to process a
+   * single task.
+   *
+   * The value must be an integer between 0 and 4294967295.
+   */
+  concurrent?: number
+}
+
 export declare const enum EntryMode {
   /** FILE means the path has data to read. */
   FILE = 0,
@@ -2040,6 +2081,44 @@ export interface RenameOptions {
    * The operation returns an error whose message includes `Unsupported` when the
    * service does not advertise
    * `Capability.renameWithIfNotExists`.
+   */
+  ifNotExists?: boolean
+}
+
+/**
+ * Options for restore operations.
+ *
+ * The condition checks the file currently stored at the restore path. The
+ * selected version remains the source of the restore, and the restore may
+ * still fail because that version does not exist.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
+export interface RestoreOptions {
+  /**
+   * Restore this historical version as the current version.
+   *
+   * This selects which stored version the restore promotes; it is not a
+   * condition on the file at the restore path.
+   *
+   * Check `Capability.restoreWithVersion` before using this
+   * option.
+   */
+  version?: string
+  /**
+   * Restore the selected version only when no file currently exists at
+   * the restore path.
+   *
+   * The condition succeeds when the restore path is empty. An existing
+   * file fails the restore with an error whose message includes `ConditionNotMatch`,
+   * which protects recovery workflows from overwriting a file recreated
+   * after the version to restore was selected.
+   *
+   * This option requires `version`; setting it without
+   * a version produces an error whose message includes `ConfigInvalid`. The operation
+   * returns an error whose message includes `Unsupported` when the service does not
+   * advertise `Capability.restoreWithIfNotExists`.
    */
   ifNotExists?: boolean
 }

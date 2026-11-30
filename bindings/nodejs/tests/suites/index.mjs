@@ -41,6 +41,8 @@ import { run as AsyncCopyOptionsTestRun } from './asyncCopyOptions.suite.mjs'
 import { run as SyncCopyOptionsTestRun } from './syncCopyOptions.suite.mjs'
 import { run as AsyncRenameOptionsTestRun } from './asyncRenameOptions.suite.mjs'
 import { run as SyncRenameOptionsTestRun } from './syncRenameOptions.suite.mjs'
+import { run as AsyncRestoreOptionsTestRun } from './asyncRestoreOptions.suite.mjs'
+import { run as SyncRestoreOptionsTestRun } from './syncRestoreOptions.suite.mjs'
 
 export function runner(testName, scheme) {
   if (!scheme) {
@@ -90,5 +92,7 @@ export function runner(testName, scheme) {
     SyncCopyOptionsTestRun(operator)
     AsyncRenameOptionsTestRun(operator)
     SyncRenameOptionsTestRun(operator)
+    AsyncRestoreOptionsTestRun(operator)
+    SyncRestoreOptionsTestRun(operator)
   })
 }

@@ -1169,6 +1169,9 @@ impl Operator {
     ///     Whether to list versions.
     /// deleted : bool, optional
     ///     Whether to list deleted entries.
+    /// glob : str, optional
+    ///     Filter entries with a case-sensitive Unix shell style glob pattern.
+    ///     `opendal.options.ListKwargs` describes the pattern syntax.
     ///
     /// Returns
     /// -------
@@ -1180,7 +1183,8 @@ impl Operator {
         start_after=None,
         recursive=None,
         versions=None,
-        deleted=None) -> "collections.abc.Iterable[Entry]")]
+        deleted=None,
+        glob=None) -> "collections.abc.Iterable[Entry]")]
     pub fn list(
         &self,
         py: Python<'_>,
@@ -1190,6 +1194,7 @@ impl Operator {
         recursive: Option<bool>,
         versions: Option<bool>,
         deleted: Option<bool>,
+        glob: Option<String>,
     ) -> PyResult<BlockingLister> {
         let path = path.to_string_lossy().to_string();
 
@@ -1199,6 +1204,7 @@ impl Operator {
             recursive,
             versions,
             deleted,
+            glob,
         };
 
         check_runtime_process()?;
@@ -1249,7 +1255,16 @@ impl Operator {
         versions: Option<bool>,
         deleted: Option<bool>,
     ) -> PyResult<BlockingLister> {
-        self.list(py, path, limit, start_after, Some(true), versions, deleted)
+        self.list(
+            py,
+            path,
+            limit,
+            start_after,
+            Some(true),
+            versions,
+            deleted,
+            None,
+        )
     }
 
     /// Get all capabilities of this operator.
@@ -2185,6 +2200,9 @@ impl AsyncOperator {
     ///     Whether to list versions.
     /// deleted : bool, optional
     ///     Whether to list deleted entries.
+    /// glob : str, optional
+    ///     Filter entries with a case-sensitive Unix shell style glob pattern.
+    ///     `opendal.options.ListKwargs` describes the pattern syntax.
     ///
     /// Returns
     /// -------
@@ -2196,7 +2214,8 @@ impl AsyncOperator {
         start_after=None,
         recursive=None,
         versions=None,
-        deleted=None) -> "collections.abc.Awaitable[collections.abc.AsyncIterable[Entry]]")]
+        deleted=None,
+        glob=None) -> "collections.abc.Awaitable[collections.abc.AsyncIterable[Entry]]")]
     pub fn list<'p>(
         &'p self,
         py: Python<'p>,
@@ -2206,6 +2225,7 @@ impl AsyncOperator {
         recursive: Option<bool>,
         versions: Option<bool>,
         deleted: Option<bool>,
+        glob: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
@@ -2215,6 +2235,7 @@ impl AsyncOperator {
             recursive,
             versions,
             deleted,
+            glob,
         };
 
         future_into_py(py, async move {
@@ -2268,7 +2289,16 @@ impl AsyncOperator {
         versions: Option<bool>,
         deleted: Option<bool>,
     ) -> PyResult<Bound<'p, PyAny>> {
-        self.list(py, path, limit, start_after, Some(true), versions, deleted)
+        self.list(
+            py,
+            path,
+            limit,
+            start_after,
+            Some(true),
+            versions,
+            deleted,
+            None,
+        )
     }
 
     /// Create a presigned request for a stat operation.

@@ -493,6 +493,24 @@ class ListKwargs(TypedDict, total=False):
 
     Requires `op.capability().list_with_deleted`.
     """
+    glob: str
+    """Filter entries with a case-sensitive Unix shell style glob pattern.
+
+    The pattern is relative to the listed directory, or to the parent
+    directory when the list path is a prefix without a trailing slash.
+    Entries must also satisfy the list prefix. The pattern determines which
+    depths can match, independently of `recursive`.
+
+    - `*` matches zero or more characters within one path component.
+    - `?` matches one Unicode scalar value within one path component.
+    - `**` matches zero or more path components and must occupy a whole component.
+    - `{a,b}` matches either alternative within a component.
+    - `[ab]`, `[a-z]`, and `[!a-z]` match character sets, ranges, and negated sets.
+    - A backslash escapes the next character within a component.
+    - A trailing slash restricts matches to directories.
+
+    Requires `op.capability().list_with_glob`. Services with native glob support handle patterns directly; otherwise OpenDAL evaluates patterns client-side. Combining a multi-directory pattern with `start_after`, `versions`, or `deleted` during client-side simulation also requires `op.capability().list_with_recursive`. Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.
+    """
 
 
 class StatKwargs(TypedDict, total=False):

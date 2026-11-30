@@ -708,10 +708,18 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ("recursive", "recursive", OptionKind::Bool, "Option<bool>"),
             ("versions", "versions", OptionKind::Bool, "Option<bool>"),
             ("deleted", "deleted", OptionKind::Bool, "Option<bool>"),
+            ("glob", "glob", OptionKind::OptionString, "Option<String>"),
         ],
         unmirrored: &[],
         docs: &[],
-        rewrites: &[],
+        // Python drops the core sentence that names `SimulateLayer`, which
+        // the next sentence relies on.
+        rewrites: &[(
+            "`op.capability().list_with_glob`. Combining",
+            "`op.capability().list_with_glob`. Services with native glob support \
+             handle patterns directly; otherwise OpenDAL evaluates patterns \
+             client-side. Combining",
+        )],
     },
     PyOptions {
         name: "StatOptions",
@@ -1253,7 +1261,9 @@ impl PyNames {
 /// - Code spans that name a core capability, error kind (with or without
 ///   `ErrorKind::`), or renamed field use the Python check, exception, or
 ///   keyword argument instead (see [`py_code_span`]); other code spans stay
-///   as written.
+///   as written. A `Self::` code span that names a field Python does not
+///   expose fails generation, because that name means nothing to Python
+///   callers.
 /// - Core returns an error kind where Python raises the exception, so a
 ///   `returns` right before an exception reads `raises`.
 /// - A sentence that names a Rust layer (a `crate::layers::` code span) is
@@ -1281,6 +1291,10 @@ fn py_doc(
         .iter()
         .map(|line| rewrite_code_spans(line, |code| py_code_span(code, names, renames)))
         .collect();
+    if let Some(reference) = lines.iter().find_map(|line| line.split("`Self::").nth(1)) {
+        let field = reference.split('`').next().unwrap_or_default();
+        bail!("core {item} docs name `Self::{field}`, which Python does not expose");
+    }
 
     let mut out = Vec::with_capacity(lines.len());
     for paragraph in lines.split(|line| line.is_empty()) {
@@ -1384,7 +1398,9 @@ fn raises(text: &str) -> String {
 ///   sentence already named the kind.
 /// - A core field listed in `renames`, like `override_content_type`, becomes
 ///   the keyword argument that sets it, like `content_type`. Other keyword
-///   arguments keep their core names, like `start_after`.
+///   arguments keep their core names, like `start_after`. A path to a field
+///   that Python exposes, like `Self::recursive`, becomes its keyword
+///   argument too.
 /// - A Rust `Some(value)`, like `Some(0)`, becomes the Python value `0`;
 ///   `None` is already the Python value of an omitted option.
 fn py_code_span(code: &str, names: &PyNames, renames: &[(&str, &str)]) -> Option<String> {
@@ -1435,13 +1451,19 @@ fn py_class(spec: &PyOptions, parsed: &[OptionsStruct], names: &PyNames) -> Resu
         }
     }
 
-    // Core field names and `Class::field` paths read as the keyword argument.
-    // `offset` and `size` both set a range, so neither renames it.
+    // Core field names and `Class::field` or `Self::field` paths read as the
+    // keyword argument. `offset` and `size` both set a range, so neither
+    // renames it.
     let paths: Vec<(String, &str)> = spec
         .options
         .iter()
         .filter(|&&(_, core, kind, _)| kind != OptionKind::BytesRange && !core.contains("::"))
-        .map(|&(name, core, ..)| (format!("{class}::{core}"), name))
+        .flat_map(|&(name, core, ..)| {
+            [
+                (format!("{class}::{core}"), name),
+                (format!("Self::{core}"), name),
+            ]
+        })
         .collect();
     let renames: Vec<(&str, &str)> = spec
         .options
@@ -2042,6 +2064,29 @@ mod tests {
     const WRITE_CHECKSUM_DOC: &str = "The algorithm the service uses to verify the full object before committing.\n\
          `None` preserves the service default.";
 
+    /// The Python wording of the `ListOptions` docs for core text that does
+    /// not hold for Python, as `(core, Python)`. Python drops the core
+    /// sentence that names `SimulateLayer`.
+    const LIST_REWRITES: [(&str, &str); 1] = [(
+        "`op.capability().list_with_glob`. Combining",
+        "`op.capability().list_with_glob`. Services with native glob support handle \
+         patterns directly; otherwise OpenDAL evaluates patterns client-side. Combining",
+    )];
+
+    /// `py_doc` of a core `ListOptions` doc, with the Python wording.
+    fn list_doc(core_doc: &[String], item: &str) -> Vec<String> {
+        let renames = [("Self::recursive", "recursive")];
+        let text = py_doc(core_doc, item, &py_names(), &renames)
+            .unwrap()
+            .join("\n");
+        LIST_REWRITES
+            .iter()
+            .fold(text, |text, (from, to)| text.replace(from, to))
+            .split('\n')
+            .map(String::from)
+            .collect()
+    }
+
     /// The Python wording of the `CopyOptions` docs for core text that does
     /// not hold for Python, as `(core, Python)`.
     const COPY_REWRITES: [(&str, &str); 1] = [(
@@ -2132,10 +2177,10 @@ print(json.dumps(docs))
     }
 
     /// The `ListOptions` surface on main (4ae8e6122), copied from
-    /// `bindings/python/src/options.rs`, and the Python checks its docs
-    /// name, copied from the capability each field requires in
-    /// `core/core/src/types/options.rs`. The doc wording itself is core's,
-    /// so a core reword passes.
+    /// `bindings/python/src/options.rs`, plus `glob`, and the Python checks
+    /// and exceptions its docs name, copied from the capabilities and error
+    /// kinds of each field in `core/core/src/types/options.rs`. The doc
+    /// wording itself is core's, so a core reword passes.
     fn assert_list_surface(class: &PyClass) {
         let fields: Vec<String> = class
             .fields
@@ -2150,6 +2195,7 @@ print(json.dumps(docs))
                 "recursive: Option<bool>",
                 "versions: Option<bool>",
                 "deleted: Option<bool>",
+                "glob: Option<String>",
             ]
         );
 
@@ -2159,25 +2205,27 @@ print(json.dumps(docs))
             "{:?}",
             class.doc
         );
-        let checks: Vec<String> = class
+        let references: Vec<String> = class
             .fields
             .iter()
             .map(|f| {
                 format!(
-                    "{}: {}",
+                    "{}: {} / {}",
                     f.name,
-                    spans(&f.doc, "op.capability().").join(" ")
+                    spans(&f.doc, "op.capability().").join(" "),
+                    spans(&f.doc, "opendal.exceptions.").join(" ")
                 )
             })
             .collect();
         assert_eq!(
-            checks,
+            references,
             [
-                "limit: ",
-                "start_after: list_with_start_after",
-                "recursive: list_with_recursive",
-                "versions: list_with_versions",
-                "deleted: list_with_deleted",
+                "limit:  / ",
+                "start_after: list_with_start_after / ",
+                "recursive: list_with_recursive / ",
+                "versions: list_with_versions / ",
+                "deleted: list_with_deleted / ",
+                "glob: list_with_glob list_with_recursive / ConfigInvalid",
             ]
         );
 
@@ -2187,7 +2235,14 @@ print(json.dumps(docs))
             .iter()
             .chain(class.fields.iter().flat_map(|f| &f.doc))
         {
-            for rust in ["crate::", "Capability::", "ErrorKind::", "auto-simulate"] {
+            for rust in [
+                "crate::",
+                "Capability::",
+                "ErrorKind::",
+                "Self::",
+                "SimulateLayer",
+                "auto-simulate",
+            ] {
                 assert!(!line.contains(rust), "{line}");
             }
         }
@@ -2740,36 +2795,40 @@ print(json.dumps(docs))
     }
 
     /// The `ListOptions` API on main (4ae8e6122), copied from
-    /// `bindings/python/src/options.rs`, with docstrings taken from core.
+    /// `bindings/python/src/options.rs`, plus `glob`, with docstrings taken
+    /// from core.
     #[test]
     fn test_list_options_match_main() {
         let parsed = core_options();
         let class = generated_class(&parsed, "ListOptions");
         assert_list_surface(&class);
 
-        // Each docstring is its own core doc comment.
+        // Each docstring is its own core doc comment, with the Python
+        // wording.
         let core = parsed.iter().find(|o| o.name == "ListOptions").unwrap();
-        let names = py_names();
-        assert_eq!(
-            class.doc,
-            py_doc(&core.doc, "ListOptions", &names, &[]).unwrap()
-        );
+        assert_eq!(class.doc, list_doc(&core.doc, "ListOptions"));
         for field in &class.fields {
             let core = core.fields.iter().find(|f| f.name == field.name).unwrap();
-            assert_eq!(
-                field.doc,
-                py_doc(&core.doc, field.name, &names, &[]).unwrap()
-            );
+            assert_eq!(field.doc, list_doc(&core.doc, field.name), "{}", field.name);
+        }
+        let glob = class.fields.iter().find(|f| f.name == "glob").unwrap();
+        let glob = glob.doc.join(" ");
+        for text in [
+            "The pattern determines which depths can match, independently of `recursive`.",
+            "Requires `op.capability().list_with_glob`. Services with native glob support \
+             handle patterns directly; otherwise OpenDAL evaluates patterns client-side. \
+             Combining",
+        ] {
+            assert!(glob.contains(text), "{glob}");
         }
 
-        // An explicit `limit`, including `0`, passes through, and an omitted
-        // flag is `false`. Every other core field, such as `glob`, keeps the
-        // default that main's `..Default::default()` gave it.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // An explicit `limit`, including `0`, passes through, an omitted
+        // flag is `false`, and an omitted `glob` is `None`.
+        let set: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
+            .collect();
         assert_eq!(
             set,
             [
@@ -2778,16 +2837,9 @@ print(json.dumps(docs))
                 "recursive: opts.recursive.unwrap_or(false)",
                 "versions: opts.versions.unwrap_or(false)",
                 "deleted: opts.deleted.unwrap_or(false)",
+                "glob: opts.glob",
             ]
         );
-        assert!(defaulted.contains(&"glob: None".to_string()));
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
 
         // `FromPyObject` reads each key and ignores any other key.
         let rs = render_options_rs(&[class]).unwrap();
@@ -2811,6 +2863,7 @@ print(json.dumps(docs))
                 "recursive: extract_optional(&dict, \"recursive\")?,",
                 "versions: extract_optional(&dict, \"versions\")?,",
                 "deleted: extract_optional(&dict, \"deleted\")?,",
+                "glob: extract_optional(&dict, \"glob\")?,",
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
@@ -2836,6 +2889,7 @@ print(json.dumps(docs))
                 "pub recursive: Option<bool>,",
                 "pub versions: Option<bool>,",
                 "pub deleted: Option<bool>,",
+                "pub glob: Option<String>,",
             ]
         );
         assert!(body.starts_with("    /// "), "{body}");
@@ -3920,6 +3974,7 @@ print(json.dumps(docs))
                 "recursive: bool",
                 "versions: bool",
                 "deleted: bool",
+                "glob: str",
             ]
         );
         assert_eq!(
@@ -3985,11 +4040,13 @@ print(json.dumps(docs))
     }
 
     /// The `list` and `scan` keyword arguments and defaults on main
-    /// (4ae8e6122), copied from `python/opendal/operator.pyi`.
+    /// (4ae8e6122), copied from `python/opendal/operator.pyi`, plus `glob`
+    /// on `list`.
     #[test]
     fn test_list_signatures_match_main() {
         let methods = operator_kwargs();
-        let list = "limit=None start_after=None recursive=None versions=None deleted=None";
+        let list =
+            "limit=None start_after=None recursive=None versions=None deleted=None glob=None";
         let scan = "limit=None start_after=None versions=None deleted=None";
         for (ty, method, kwargs) in [
             ("Operator", "list", list),
@@ -4118,15 +4175,26 @@ print(json.dumps(docs))
     fn test_signatures_match_options_table() {
         let parsed = core_options();
         let methods = operator_kwargs();
-        // `scan` is `list` with `recursive=True`, `presign_stat` cannot
+        // `scan` is the deprecated `list` with `recursive=True` and no
+        // `glob`, `presign_stat` cannot
         // request a checksum, `presign_delete` takes only a version,
         // `presign_read` takes no range or read tuning, and `presign_write`
         // takes no write mode, tuning, or checksum.
         for (ty, method, class, omitted) in [
             ("Operator", "list", "ListOptions", &[][..]),
-            ("Operator", "scan", "ListOptions", &["recursive"][..]),
+            (
+                "Operator",
+                "scan",
+                "ListOptions",
+                &["recursive", "glob"][..],
+            ),
             ("AsyncOperator", "list", "ListOptions", &[][..]),
-            ("AsyncOperator", "scan", "ListOptions", &["recursive"][..]),
+            (
+                "AsyncOperator",
+                "scan",
+                "ListOptions",
+                &["recursive", "glob"][..],
+            ),
             ("Operator", "stat", "StatOptions", &[][..]),
             ("AsyncOperator", "stat", "StatOptions", &[][..]),
             (
@@ -4254,7 +4322,7 @@ print(json.dumps(docs))
             options.fields.iter().position(|f| f.name == name).unwrap()
         }
         type Mutation = fn(&mut OptionsStruct);
-        let cases: [(&str, Mutation, &str); 48] = [
+        let cases: [(&str, Mutation, &str); 49] = [
             (
                 "ListOptions",
                 |list| {
@@ -4281,6 +4349,15 @@ print(json.dumps(docs))
                 },
                 "core ListOptions::start_after has kind Bool; \
                  Python ListOptions.start_after requires OptionString",
+            ),
+            (
+                "ListOptions",
+                |list| {
+                    let i = position(list, "glob");
+                    list.fields[i].kind = OptionKind::Bool;
+                },
+                "core ListOptions::glob has kind Bool; \
+                 Python ListOptions.glob requires OptionString",
             ),
             (
                 "ListOptions",
@@ -4998,15 +5075,19 @@ print(json.dumps(docs))
             "and [`Self::checksum`][crate::StatOptions::checksum]; [rfc](https://example.com), [x] and `v[0]` stay.",
         ]
         .map(String::from);
+        let renames = [
+            ("Self::recursive", "recursive"),
+            ("Self::checksum", "checksum"),
+        ];
         assert_eq!(
-            py_doc(&lines, "Test", &py_names(), &[]).unwrap(),
+            py_doc(&lines, "Test", &py_names(), &renames).unwrap(),
             [
-                "Use `crate::Operator::list_with` and `Self::recursive`.",
+                "Use `crate::Operator::list_with` and `recursive`.",
                 "",
                 "A [plain](https://opendal.apache.org) link and `code` stay.",
                 "",
                 "See the checksum specification, the guide,",
-                "and `Self::checksum`; [rfc](https://example.com), [x] and `v[0]` stay.",
+                "and `checksum`; [rfc](https://example.com), [x] and `v[0]` stay.",
             ]
         );
     }
@@ -5036,19 +5117,33 @@ print(json.dumps(docs))
             ]
         );
 
-        // A core field that a keyword argument of another name sets reads
-        // as that keyword argument.
+        // A core field that a keyword argument of another name sets, or a
+        // `Self::` path to it, reads as that keyword argument.
         let lines = [
             "Conflicts with [`override_content_type`](Self::override_content_type) and `override_cache_control`,",
-            "not `override_content_disposition`, `Self::override_content_type`, or override_content_type.",
+            "not `override_content_disposition`, [`Self::override_cache_control`], or override_content_type.",
         ]
         .map(String::from);
+        let renames = [
+            STAT_RENAMES[0],
+            STAT_RENAMES[1],
+            ("Self::override_cache_control", "cache_control"),
+        ];
         assert_eq!(
-            py_doc(&lines, "Test", &py_names(), &STAT_RENAMES[..2]).unwrap(),
+            py_doc(&lines, "Test", &py_names(), &renames).unwrap(),
             [
                 "Conflicts with `content_type` and `cache_control`,",
-                "not `override_content_disposition`, `Self::override_content_type`, or override_content_type.",
+                "not `override_content_disposition`, `cache_control`, or override_content_type.",
             ]
+        );
+
+        // A `Self::` path to a field that Python does not expose fails.
+        let lines = ["Independent of [`Self::recursive`].".to_string()];
+        assert_eq!(
+            py_doc(&lines, "Test", &py_names(), &[])
+                .unwrap_err()
+                .to_string(),
+            "core Test docs name `Self::recursive`, which Python does not expose"
         );
     }
 
@@ -5178,6 +5273,16 @@ print(json.dumps(docs))
             r#"Needs [`Capability::list_with_deleted`](crate::Capability::list_with_deleted) and \ "x""#
                 .to_string(),
         ];
+        // The Python rewrite replaces the dropped `SimulateLayer` sentence.
+        *field(list, "glob") = [
+            "Reworded glob doc, independent of [`Self::recursive`].",
+            "",
+            "Needs [`Capability::list_with_glob`](crate::Capability::list_with_glob). Uses",
+            "[`crate::layers::SimulateLayer`] otherwise. Combining it needs `Capability::list_with_recursive`.",
+            "Bad patterns fail with [`crate::ErrorKind::ConfigInvalid`].",
+        ]
+        .map(String::from)
+        .to_vec();
 
         let generated = generated_classes(&parsed, &py_names()).unwrap();
         let class = &generated[0];
@@ -5187,6 +5292,17 @@ print(json.dumps(docs))
             class.fields[1].doc,
             [
                 r#"Reworded "start_after" doc. Needs `op.capability().list_with_start_after`. Keys match \d+."#
+            ]
+        );
+        assert_eq!(
+            class.fields[5].doc,
+            [
+                "Reworded glob doc, independent of `recursive`.",
+                "",
+                "Needs `op.capability().list_with_glob`. Services with native glob support \
+                 handle patterns directly; otherwise OpenDAL evaluates patterns client-side. \
+                 Combining it needs `op.capability().list_with_recursive`. Bad patterns fail \
+                 with `opendal.exceptions.ConfigInvalid`.",
             ]
         );
 
@@ -6037,8 +6153,10 @@ print(json.dumps(docs))
                     "list_with_recursive",
                     "list_with_versions",
                     "list_with_deleted",
+                    "list_with_glob",
+                    "list_with_recursive",
                 ][..],
-                &["Unsupported"][..],
+                &["ConfigInvalid", "Unsupported"][..],
             ),
             (
                 "StatOptions",

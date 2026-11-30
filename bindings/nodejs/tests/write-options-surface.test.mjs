@@ -26,11 +26,10 @@ import { Operator } from '../index.mjs'
 
 const content = '0123456789abcdef'
 
-// `WriteOptions` and the write methods as `generated.d.ts` declared them
-// before `WriteOptions` was generated from core. Callers pass these options
-// as object literals or implement the interface structurally, so each member
-// must stay with its type and stay optional, and a new member must be added
-// here on purpose.
+// `WriteOptions` and the write methods as `generated.d.ts` declares them.
+// Callers pass these options as object literals or implement the interface
+// structurally, so each member must stay with its type and stay optional, and
+// a new member must be added here on purpose.
 //
 // Each member comes with a value of its type and the core option it sets.
 // When core checks a capability for that option, the capability is listed
@@ -48,6 +47,8 @@ const FROZEN_MEMBERS = [
   ['ifNoneMatch?: string', '"etag"', 'if_none_match', 'writeWithIfNoneMatch'],
   ['ifNotExists?: boolean', true, 'if_not_exists', 'writeWithIfNotExists'],
   ['concurrent?: number', 4, 'concurrent', null],
+  ['contentLanguage?: string', 'fr-CA, en', 'content_language', null],
+  ['expires?: number', 60, 'expires', 'writeWithExpires'],
 ]
 
 const FROZEN_SIGNATURES = [
@@ -140,6 +141,7 @@ describe('WriteOptions keeps its historical surface', () => {
         contentDisposition: 'attachment; filename="probe.txt"',
         cacheControl: 'max-age=60',
         contentEncoding: 'identity',
+        contentLanguage: 'fr-CA, en',
         userMetadata,
       })
       // `stat` and `statSync` return what the write stored.
@@ -148,6 +150,7 @@ describe('WriteOptions keeps its historical surface', () => {
         assert.equal(metadata.contentDisposition, 'attachment; filename="probe.txt"')
         assert.equal(metadata.cacheControl, 'max-age=60')
         assert.equal(metadata.contentEncoding, 'identity')
+        assert.equal(metadata.contentLanguage, 'fr-CA, en')
         assert.deepEqual(metadata.userMetadata, userMetadata)
       }
     })
@@ -183,6 +186,14 @@ describe('WriteOptions keeps its historical surface', () => {
       for (const concurrent of [1.5, -1, 2 ** 32]) {
         await expect(write(op, fresh(), content, { concurrent })).rejects.toThrowError(
           'concurrent must be an integer between 0 and 4294967295',
+        )
+      }
+    })
+
+    test(`${method} rejects an invalid expires as presign does`, async () => {
+      for (const expires of [0, 1.5, -1, 2 ** 32]) {
+        await expect(write(op, fresh(), content, { expires })).rejects.toThrowError(
+          'expires must be an integer between 1 and 4294967295',
         )
       }
     })

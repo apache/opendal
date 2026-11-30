@@ -2021,4 +2021,28 @@ export interface WriteOptions {
    * The value must be an integer between 0 and 4294967295.
    */
   concurrent?: number
+  /**
+   * Sets Content-Language system metadata on the object being written.
+   *
+   * Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+   * Check `Capability.writeWithContentLanguage` for support. A
+   * subsequent `stat()` or `statSync()` can retrieve the stored value as
+   * `contentLanguage`.
+   * Services without support may ignore this option.
+   */
+  contentLanguage?: string
+  /**
+   * Sets how long the new file lives after the write commits.
+   *
+   * A supplied duration overrides the service's default TTL. When unset,
+   * the service uses its usual expiration policy. Services round positive
+   * durations up to their supported precision.
+   *
+   * Returns an error whose message includes `Unsupported` when the service does not
+   * advertise `Capability.writeWithExpires`. A duration that
+   * the service cannot represent produces an error whose message includes `ConfigInvalid`.
+   *
+   * The unit is seconds. The value must be an integer between 1 and 4294967295.
+   */
+  expires?: number
 }

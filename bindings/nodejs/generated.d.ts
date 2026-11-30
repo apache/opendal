@@ -1366,8 +1366,8 @@ export interface PresignedRequest {
  * condition. Without a positive `chunk`, `reader()` and `readerSync()` check the
  * options and capabilities without accessing storage, so a missing file or a
  * failed condition surfaces when reading from the returned reader. With a
- * positive `chunk`, they first stat the file, so either can fail `reader()`
- * and `readerSync()` instead.
+ * positive `chunk` and no `contentLengthHint`, they first stat the file, so
+ * either can fail `reader()` and `readerSync()` instead.
  *
  * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
  * for the complete cross-operation contract.
@@ -1406,7 +1406,7 @@ export interface ReaderOptions {
    * `0` has the same behavior as omitting it.
    *
    * `reader()` and `readerSync()` with a positive `chunk` first stat the file
-   * to learn its length.
+   * to learn its length, unless `contentLengthHint` is set.
    * That stat carries the reader's version and conditions, so each of them
    * also needs its stat capability, such as
    * `Capability.statWithIfModifiedSince` for
@@ -1493,6 +1493,42 @@ export interface ReaderOptions {
    * the operation.
    */
   ifUnmodifiedSince?: string
+  /**
+   * Read only when the file has this exact version.
+   *
+   * The condition succeeds when the file exists and its version equals
+   * this value. A file with a different version produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Read only when the file does not have this version.
+   *
+   * The condition succeeds when the file exists with a different version.
+   * A file whose version equals this value produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
+  /**
+   * Known content length of the object.
+   *
+   * This is an execution hint that allows OpenDAL to avoid extra metadata
+   * requests while planning reads. It must not be used as an object identity
+   * or consistency condition.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  contentLengthHint?: bigint
 }
 
 /**
@@ -1505,7 +1541,7 @@ export interface ReaderOptions {
  * fails a condition produces an error whose message includes `ConditionNotMatch`, and a
  * condition the service does not advertise through its capability returns
  * an error whose message includes `Unsupported`; OpenDAL never silently drops a
- * condition. A read with `{ size: 0n }` validates the read
+ * condition. A read with `{ limit: 0n }` or `{ size: 0n }` validates the read
  * options and capabilities, then returns an empty buffer without accessing
  * storage or evaluating conditions against the file.
  *
@@ -1546,7 +1582,7 @@ export interface ReadOptions {
    * `0` has the same behavior as omitting it.
    *
    * A read with a positive `chunk` and no `size` first
-   * stats the file to learn its length.
+   * stats the file to learn its length, unless `contentLengthHint` is set.
    * That stat carries the read's version and conditions, so each of them
    * also needs its stat capability, such as
    * `Capability.statWithIfModifiedSince` for
@@ -1650,6 +1686,58 @@ export interface ReadOptions {
    * that support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
    */
   contentDisposition?: string
+  /**
+   * Return at most this many bytes from the start of the selected range,
+   * accepting EOF after a valid starting byte.
+   *
+   * A non-zero `limit` with an `offset` at or beyond the end of the file
+   * produces an error whose message includes `RangeNotSatisfied`. A zero limit returns
+   * an empty buffer after option and capability validation, without
+   * accessing storage. Without a `limit`, a read with a `size` requires the
+   * full requested length.
+   *
+   * Setting a `limit` with a positive `chunk` or with `concurrent` greater
+   * than one produces an error whose message includes `ConfigInvalid`.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  limit?: bigint
+  /**
+   * Read only when the file has this exact version.
+   *
+   * The condition succeeds when the file exists and its version equals
+   * this value. A file with a different version produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Read only when the file does not have this version.
+   *
+   * The condition succeeds when the file exists with a different version.
+   * A file whose version equals this value produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
+  /**
+   * Known content length of the object.
+   *
+   * This is an execution hint that allows OpenDAL to avoid extra metadata
+   * requests while planning reads. It must not be used as an object identity
+   * or consistency condition.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  contentLengthHint?: bigint
 }
 
 /**

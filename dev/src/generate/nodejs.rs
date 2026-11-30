@@ -228,6 +228,8 @@ enum Js {
     /// A `BytesRange` as the `offset` and `size` `bigint`s, which
     /// `bigint_to_u64` checks.
     OffsetSize,
+    /// An `Option<u64>` as a `bigint` that `bigint_to_u64` checks.
+    U64BigInt,
 }
 
 impl Js {
@@ -242,6 +244,7 @@ impl Js {
             Js::StringMap => OptionKind::OptionStringMap,
             Js::Seconds => OptionKind::OptionDuration,
             Js::OffsetSize => OptionKind::BytesRange,
+            Js::U64BigInt => OptionKind::OptionU64,
         }
     }
 }
@@ -319,6 +322,10 @@ const READ_OPTIONS: JsOptions = JsOptions {
         ("override_content_type", Js::String),
         ("override_cache_control", Js::String),
         ("override_content_disposition", Js::String),
+        ("limit", Js::U64BigInt),
+        ("if_version_match", Js::String),
+        ("if_version_not_match", Js::String),
+        ("content_length_hint", Js::U64BigInt),
     ],
     renamed: &[
         ("override_content_type", "content_type"),
@@ -357,19 +364,40 @@ const READ_OPTIONS: JsOptions = JsOptions {
             ],
         ),
     ],
-    // JS reads take an `offset` and a `size`, but no `limit`, suffix range,
-    // or `content_length_hint`, and `presignRead(path, expires)` takes no
+    // JS reads take an `offset` and a `size` but no suffix range, JS has no
+    // `Writer::copy_from_options`, and `presignRead(path, expires)` takes no
     // options.
     rewrites: &[
         (
             "A read with a zero limit or an empty range validates",
-            "A read with `{ size: 0n }` validates",
+            "A read with `{ limit: 0n }` or `{ size: 0n }` validates",
+        ),
+        (
+            "A non-zero limit on a forward selection starting at or beyond EOF\n",
+            "A non-zero `limit` with an `offset` at or beyond the end of the file\n",
+        ),
+        (
+            "Without a limit, bounded forward ranges require the\nfull requested length.",
+            "Without a `limit`, a read with a `size` requires the\nfull requested length.",
+        ),
+        (
+            concat!(
+                "Setting a limit with a positive `chunk`, with `concurrent` greater\n",
+                "than one, or when presigning a read produces",
+            ),
+            "Setting a `limit` with a positive `chunk` or with `concurrent` greater\nthan one produces",
+        ),
+        (
+            concat!(
+                "\n\n`crate::Writer::copy_from_options` copies at most the same number of\n",
+                "bytes from the start of the selected range.",
+            ),
+            "",
         ),
         (
             "and an open-ended or nonempty suffix range first",
             "and no `size` first",
         ),
-        (", unless `content_length_hint` is set.", "."),
         (
             ", including for presigned read requests.",
             ". `presignRead(path, expires)` takes no options, so presigned reads cannot request one.",
@@ -390,6 +418,9 @@ const READER_OPTIONS: JsOptions = JsOptions {
         ("if_none_match", Js::String),
         ("if_modified_since", Js::Timestamp),
         ("if_unmodified_since", Js::Timestamp),
+        ("if_version_match", Js::String),
+        ("if_version_not_match", Js::String),
+        ("content_length_hint", Js::U64BigInt),
     ],
     renamed: &[],
     // Core documents how `Reader::fetch` merges ranges, which JS does not
@@ -421,19 +452,19 @@ const READER_OPTIONS: JsOptions = JsOptions {
                 "Without a positive `chunk`, `reader()` and `readerSync()` check the\n",
                 "options and capabilities without accessing storage, so a missing file or a\n",
                 "failed condition surfaces when reading from the returned reader. With a\n",
-                "positive `chunk`, they first stat the file, so either can fail `reader()`\n",
-                "and `readerSync()` instead.",
+                "positive `chunk` and no `contentLengthHint`, they first stat the file, so\n",
+                "either can fail `reader()` and `readerSync()` instead.",
             ),
         ),
         (
             concat!(
                 "A read with a positive `chunk` and an open-ended or suffix range first\n",
-                "stats the file to learn its length, unless `content_length_hint` is set\n",
+                "stats the file to learn its length, unless `contentLengthHint` is set\n",
                 "or an earlier read from this reader observed the length. Unlike with\n",
                 "`ReadOptions::chunk`, an empty suffix range also stats the file.",
             ),
             "`reader()` and `readerSync()` with a positive `chunk` first stat the file\n\
-             to learn its length.",
+             to learn its length, unless `contentLengthHint` is set.",
         ),
         (
             "`ifModifiedSince`; otherwise the read returns",
@@ -776,6 +807,17 @@ fn js_type(name: &str, form: Js) -> JsType {
             fallible: true,
             note: &[],
         },
+        Js::U64BigInt => JsType {
+            rs_type: "Option<napi::bindgen_prelude::BigInt>",
+            expr: format!(
+                "value\n                .{name}\n                \
+                 .map(|v| super::bigint_to_u64(&v, \"{}\"))\n                \
+                 .transpose()?",
+                heck::AsLowerCamelCase(name)
+            ),
+            fallible: true,
+            note: &["A negative value, or one above `2^64 - 1`, fails the operation."],
+        },
     }
 }
 
@@ -824,7 +866,13 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
         }
     }
 
-    for kind in ["NotFound", "ConditionNotMatch", "Conflict", "ConfigInvalid"] {
+    for kind in [
+        "NotFound",
+        "ConditionNotMatch",
+        "Conflict",
+        "ConfigInvalid",
+        "RangeNotSatisfied",
+    ] {
         let reference = format!("`crate::ErrorKind::{kind}`");
         let error = format!("an error whose message includes `{kind}`");
         doc = doc
@@ -1144,6 +1192,14 @@ mod tests {
                 OptionKind::OptionString,
                 "DeleteOptions::recursive is OptionString",
             ),
+            // The `bigint` members must keep the core integer that they
+            // check.
+            (
+                &READ_OPTIONS,
+                "limit",
+                OptionKind::OptionUsize,
+                "ReadOptions::limit is OptionUsize",
+            ),
             // The read `concurrent` must stay a checked count, `chunk` and
             // `gap` must keep their `number` and `bigint` types, `range` must
             // keep its `offset` and `size`, and the renamed overrides must
@@ -1379,8 +1435,9 @@ mod tests {
              an error whose message includes `NotFound` for a missing file",
             "condition. Without a positive `chunk`, `reader()` and `readerSync()` check the \
              options and capabilities without accessing storage, so a missing file or a failed \
-             condition surfaces when reading from the returned reader. With a positive `chunk`, \
-             they first stat the file, so either can fail `reader()` and `readerSync()` instead.",
+             condition surfaces when reading from the returned reader. With a positive `chunk` \
+             and no `contentLengthHint`, they first stat the file, so either can fail `reader()` \
+             and `readerSync()` instead.",
         ] {
             assert!(struct_text.contains(expected), "{struct_text}");
         }
@@ -1395,7 +1452,7 @@ mod tests {
         let chunk = field_doc(&rendered, "chunk").join(" ");
         for expected in [
             "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn \
-             its length.",
+             its length, unless `contentLengthHint` is set.",
             "such as `Capability.statWithIfModifiedSince` for `ifModifiedSince`; otherwise \
              creating the reader fails with an error whose message includes `Unsupported`.",
         ] {
@@ -1531,14 +1588,15 @@ mod tests {
         for expected in [
             "Once the option and capability checks pass, a read that reaches storage fails with \
              an error whose message includes `NotFound` for a missing file",
-            "condition. A read with `{ size: 0n }` validates the read options and capabilities, \
-             then returns an empty buffer without accessing storage",
+            "condition. A read with `{ limit: 0n }` or `{ size: 0n }` validates the read options \
+             and capabilities, then returns an empty buffer without accessing storage",
         ] {
             assert!(struct_text.contains(expected), "{struct_text}");
         }
         let chunk = field_doc(&rendered, "chunk").join(" ");
         for expected in [
-            "A read with a positive `chunk` and no `size` first stats the file to learn its length.",
+            "A read with a positive `chunk` and no `size` first stats the file to learn its \
+             length, unless `contentLengthHint` is set.",
             "such as `Capability.statWithIfModifiedSince` for `ifModifiedSince`; otherwise the read \
              returns an error whose message includes `Unsupported`.",
         ] {
@@ -1560,9 +1618,23 @@ mod tests {
             .lines()
             .filter(|line| line.trim_start().starts_with("///"))
             .collect();
+        // JS reads select a forward range with `offset` and `size`, and JS has
+        // no `Writer::copy_from_options` or presigned read options.
+        let limit = field_doc(&rendered, "limit").join(" ");
+        for expected in [
+            "A non-zero `limit` with an `offset` at or beyond the end of the file produces an \
+             error whose message includes `RangeNotSatisfied`.",
+            "Without a `limit`, a read with a `size` requires the full requested length.",
+            "Setting a `limit` with a positive `chunk` or with `concurrent` greater than one \
+             produces an error whose message includes `ConfigInvalid`.",
+        ] {
+            assert!(limit.contains(expected), "{limit}");
+        }
         for rust in [
             "presigned read requests",
-            "zero limit",
+            "presigning",
+            "copy_from_options",
+            "forward",
             "suffix",
             "content_length_hint",
         ] {
@@ -1639,14 +1711,12 @@ mod tests {
                     "content_type: Option<String>,",
                     "cache_control: Option<String>,",
                     "content_disposition: Option<String>,",
+                    "limit: Option<napi::bindgen_prelude::BigInt>,",
+                    "if_version_match: Option<String>,",
+                    "if_version_not_match: Option<String>,",
+                    "content_length_hint: Option<napi::bindgen_prelude::BigInt>,",
                 ][..],
-                &[
-                    "limit",
-                    "if_version_match",
-                    "if_version_not_match",
-                    "content_length_hint",
-                    "checksum",
-                ][..],
+                &["checksum"][..],
             ),
             (
                 &READER_OPTIONS,
@@ -1660,13 +1730,11 @@ mod tests {
                     "if_none_match: Option<String>,",
                     "if_modified_since: Option<String>,",
                     "if_unmodified_since: Option<String>,",
+                    "if_version_match: Option<String>,",
+                    "if_version_not_match: Option<String>,",
+                    "content_length_hint: Option<napi::bindgen_prelude::BigInt>,",
                 ][..],
-                &[
-                    "if_version_match",
-                    "if_version_not_match",
-                    "content_length_hint",
-                    "checksum",
-                ][..],
+                &["checksum"][..],
             ),
             (
                 &WRITE_OPTIONS,
@@ -1746,16 +1814,33 @@ mod tests {
             "            override_content_type: value.content_type,\n",
             "            override_cache_control: value.cache_control,\n",
             "            override_content_disposition: value.content_disposition,\n",
+            "            if_version_match: value.if_version_match,\n",
+            "            if_version_not_match: value.if_version_not_match,\n",
+            concat!(
+                "            limit: value\n",
+                "                .limit\n",
+                "                .map(|v| super::bigint_to_u64(&v, \"limit\"))\n",
+                "                .transpose()?,\n",
+            ),
+            concat!(
+                "            content_length_hint: value\n",
+                "                .content_length_hint\n",
+                "                .map(|v| super::bigint_to_u64(&v, \"contentLengthHint\"))\n",
+                "                .transpose()?,\n",
+            ),
         ] {
             assert!(rendered.contains(line), "{line}");
         }
         // Main converts `offset` and `size` first, then the timestamps, then
         // `concurrent`, so a call with several invalid values reports the
-        // same one.
+        // same one. The new `limit` and `contentLengthHint` follow core's
+        // field order.
         let order: Vec<usize> = [
             "range:",
+            "limit:",
             "if_modified_since:",
             "if_unmodified_since:",
+            "content_length_hint:",
             "concurrent:",
         ]
         .iter()
@@ -1799,6 +1884,14 @@ mod tests {
             "            chunk: value.chunk.map(|v| v as usize),\n",
             "            gap: value.gap.map(|v| v.get_u64().1 as usize),\n",
             "            prefetch: value.prefetch.unwrap_or_default() as usize,\n",
+            "            if_version_match: value.if_version_match,\n",
+            "            if_version_not_match: value.if_version_not_match,\n",
+            concat!(
+                "            content_length_hint: value\n",
+                "                .content_length_hint\n",
+                "                .map(|v| super::bigint_to_u64(&v, \"contentLengthHint\"))\n",
+                "                .transpose()?,\n",
+            ),
         ] {
             assert!(rendered.contains(line), "{line}");
         }
@@ -2014,6 +2107,7 @@ mod tests {
             "[`crate::ErrorKind::ConditionNotMatch`]. Some calls also return `Unsupported`.",
             "A service conflict surfaces as [`crate::ErrorKind::Conflict`].",
             "A bad pattern returns [`crate::ErrorKind::ConfigInvalid`].",
+            "A read past the end returns [`crate::ErrorKind::RangeNotSatisfied`].",
             "An unrelated `crate::ErrorKind::PermissionDenied` stays.",
         ]
         .map(String::from);
@@ -2027,6 +2121,7 @@ mod tests {
                     "an error whose message includes `ConditionNotMatch`. Some calls also return `Unsupported`.",
                     "A service conflict surfaces as an error whose message includes `Conflict`.",
                     "A bad pattern produces an error whose message includes `ConfigInvalid`.",
+                    "A read past the end produces an error whose message includes `RangeNotSatisfied`.",
                     "An unrelated `crate::ErrorKind::PermissionDenied` stays.",
                 ],
                 "{}",
@@ -2294,12 +2389,12 @@ mod tests {
                 }
             });
         let text = Regex::new(
-            r"returns(\s+)`crate::ErrorKind::(NotFound|ConditionNotMatch|Conflict|ConfigInvalid)`",
+            r"returns(\s+)`crate::ErrorKind::(NotFound|ConditionNotMatch|Conflict|ConfigInvalid|RangeNotSatisfied)`",
         )
         .unwrap()
         .replace_all(&text, "produces${1}`crate::ErrorKind::$2`");
         let text = Regex::new(
-            r"`crate::ErrorKind::(Unsupported|NotFound|ConditionNotMatch|Conflict|ConfigInvalid)`",
+            r"`crate::ErrorKind::(Unsupported|NotFound|ConditionNotMatch|Conflict|ConfigInvalid|RangeNotSatisfied)`",
         )
         .unwrap()
         .replace_all(&text, "an error whose message includes `$1`")
@@ -2325,13 +2420,31 @@ mod tests {
             "ReadOptions" => &[
                 (
                     "A read with a zero limit or an empty range validates",
-                    "A read with `{ size: 0n }` validates",
+                    "A read with `{ limit: 0n }` or `{ size: 0n }` validates",
                 ),
                 (
                     "and an open-ended or nonempty suffix range first",
                     "and no `size` first",
                 ),
-                (", unless `content_length_hint` is set.", "."),
+                (
+                    "`crate::Writer::copy_from_options` copies at most the same number of bytes \
+                     from the start of the selected range.",
+                    "",
+                ),
+                (
+                    "A non-zero limit on a forward selection starting at or beyond EOF",
+                    "A non-zero `limit` with an `offset` at or beyond the end of the file",
+                ),
+                (
+                    "Without a limit, bounded forward ranges require the full requested length.",
+                    "Without a `limit`, a read with a `size` requires the full requested length.",
+                ),
+                (
+                    "Setting a limit with a positive `chunk`, with `concurrent` greater than one, or \
+                     when presigning a read produces",
+                    "Setting a `limit` with a positive `chunk` or with `concurrent` greater than one \
+                     produces",
+                ),
                 (
                     ", including for presigned read requests.",
                     ". `presignRead(path, expires)` takes no options, so presigned reads \
@@ -2349,16 +2462,17 @@ mod tests {
                      storage.",
                     "Without a positive `chunk`, `reader()` and `readerSync()` check the options and \
                      capabilities without accessing storage, so a missing file or a failed condition \
-                     surfaces when reading from the returned reader. With a positive `chunk`, they \
-                     first stat the file, so either can fail `reader()` and `readerSync()` instead.",
+                     surfaces when reading from the returned reader. With a positive `chunk` and no \
+                     `contentLengthHint`, they first stat the file, so either can fail `reader()` and \
+                     `readerSync()` instead.",
                 ),
                 (
                     "A read with a positive `chunk` and an open-ended or suffix range first stats \
-                     the file to learn its length, unless `content_length_hint` is set or an \
+                     the file to learn its length, unless `contentLengthHint` is set or an \
                      earlier read from this reader observed the length. Unlike with \
                      `ReadOptions::chunk`, an empty suffix range also stats the file.",
                     "`reader()` and `readerSync()` with a positive `chunk` first stat the file to \
-                     learn its length.",
+                     learn its length, unless `contentLengthHint` is set.",
                 ),
                 (
                     "`ifModifiedSince`; otherwise the read returns",
@@ -2416,6 +2530,7 @@ mod tests {
                     .iter()
                     .fold(paragraph, |text, (from, to)| text.replace(from, to))
             })
+            .filter(|paragraph| !paragraph.is_empty())
             .collect()
     }
 
@@ -2428,6 +2543,7 @@ mod tests {
         let count_note = "The value must be an integer between 0 and 4294967295.";
         let seconds_note =
             "The unit is seconds. The value must be an integer between 1 and 4294967295.";
+        let bigint_note = "A negative value, or one above `2^64 - 1`, fails the operation.";
         // Members whose core doc does not hold for JS, with their JS doc.
         let js_only: &[(&str, &str, &[&str])] = &[
             (
@@ -2513,6 +2629,7 @@ mod tests {
                             Js::Timestamp => expected.push(timestamp_note.to_string()),
                             Js::Count => expected.push(count_note.to_string()),
                             Js::Seconds => expected.push(seconds_note.to_string()),
+                            Js::U64BigInt => expected.push(bigint_note.to_string()),
                             _ => {}
                         }
                         expected

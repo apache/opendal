@@ -26,11 +26,10 @@ import { Operator } from '../index.mjs'
 
 const content = '0123456789abcdef'
 
-// `ReadOptions` and the read methods as `generated.d.ts` declared them before
-// `ReadOptions` was generated from core. Callers pass these options as object
-// literals or implement the interface structurally, so each member must stay
-// with its type and stay optional, and a new member must be added here on
-// purpose.
+// `ReadOptions` and the read methods as `generated.d.ts` declares them.
+// Callers pass these options as object literals or implement the interface
+// structurally, so each member must stay with its type and stay optional, and
+// a new member must be added here on purpose.
 //
 // Each member comes with a value of its type and the core option it sets.
 // When core checks a capability for that option, the capability is listed
@@ -50,6 +49,10 @@ const FROZEN_MEMBERS = [
   ['contentType?: string', 'text/plain', 'override_content_type', null, content],
   ['cacheControl?: string', 'no-cache', 'override_cache_control', null, content],
   ['contentDisposition?: string', 'attachment', 'override_content_disposition', null, content],
+  ['limit?: bigint', 4n, 'limit', null, '0123'],
+  ['ifVersionMatch?: string', '7', 'if_version_match', 'readWithIfVersionMatch', content],
+  ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'readWithIfVersionNotMatch', content],
+  ['contentLengthHint?: bigint', 16n, 'content_length_hint', null, content],
 ]
 
 const FROZEN_SIGNATURES = [
@@ -133,19 +136,39 @@ describe('ReadOptions keeps its historical surface', () => {
       assert.equal((await read(op, `${file}-missing`, { size: 0n })).length, 0)
     })
 
+    test(`${method} applies limit and contentLengthHint as core documents`, async () => {
+      // `limit` accepts EOF after a valid starting byte, and a zero `limit`
+      // returns no bytes without accessing storage.
+      assert.equal((await read(op, file, { offset: 14n, limit: 4n })).toString(), 'ef')
+      assert.equal((await read(op, file, { offset: 2n, size: 6n, limit: 3n })).toString(), '234')
+      assert.equal((await read(op, `${file}-missing`, { limit: 0n })).length, 0)
+      await expect(read(op, file, { offset: 16n, limit: 1n })).rejects.toThrowError(/^RangeNotSatisfied \(permanent\)/)
+      for (const options of [{ chunk: 4 }, { concurrent: 2 }]) {
+        await expect(read(op, file, { limit: 2n, ...options })).rejects.toThrowError(
+          /^ConfigInvalid \(permanent\) .* read limit cannot be combined with chunk or concurrent reads/,
+        )
+      }
+      // A chunked read trusts `contentLengthHint` instead of stating the file.
+      assert.equal((await read(op, file, { chunk: 4, contentLengthHint: 8n })).toString(), '01234567')
+    })
+
     test(`${method} rejects invalid values in main's order`, async () => {
       const invalid = {
         offset: -1n,
         size: 1n << 64n,
+        limit: -1n,
         ifModifiedSince: 'not-a-date',
         ifUnmodifiedSince: 'not-a-date',
+        contentLengthHint: 1n << 64n,
         concurrent: 1.5,
       }
       for (const [field, message] of [
         ['offset', 'offset must not be negative'],
         ['size', 'size must not be greater than 18446744073709551615'],
+        ['limit', 'limit must not be negative'],
         ['ifModifiedSince', 'ifModifiedSince must be an ISO 8601 timestamp'],
         ['ifUnmodifiedSince', 'ifUnmodifiedSince must be an ISO 8601 timestamp'],
+        ['contentLengthHint', 'contentLengthHint must not be greater than 18446744073709551615'],
         ['concurrent', 'concurrent must be an integer between 0 and 4294967295'],
       ]) {
         await expect(read(op, file, invalid)).rejects.toThrowError(message)

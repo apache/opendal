@@ -61,7 +61,7 @@ class ReadKwargs(TypedDict, total=False):
     fails a condition raises `opendal.exceptions.ConditionNotMatch`, and a
     condition the service does not advertise through its capability raises
     `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
-    condition. A read with `size=0` validates the read
+    condition. A read with `limit=0` or `size=0` validates the read
     options and capabilities, then returns empty bytes without accessing
     storage or evaluating conditions against the file.
 
@@ -98,7 +98,7 @@ class ReadKwargs(TypedDict, total=False):
     `0` has the same behavior as `None`.
 
     A read with a positive `chunk` and no `size` first
-    stats the file to learn its length.
+    stats the file to learn its length, unless `content_length_hint` is set.
     That stat carries the read's version and conditions, so each of them
     also needs its stat capability, such as
     `op.capability().stat_with_if_modified_since` for
@@ -128,7 +128,7 @@ class ReadKwargs(TypedDict, total=False):
     chunks free their slots, so up to `concurrent` plus `prefetch` chunks can
     be in flight or waiting, at the cost of memory.
 
-    A positive `prefetch` cannot be combined with `content_type`,
+    A positive `prefetch` cannot be combined with `limit`, `content_type`,
     `cache_control`, or `content_disposition` in `read()`. Combining them
     raises `ValueError`.
     """
@@ -139,6 +139,20 @@ class ReadKwargs(TypedDict, total=False):
     A `size` of `0` validates the other options, then returns empty bytes
     without accessing storage. When `size` is positive, a file that ends
     before `offset` plus `size` fails the read.
+    """
+    limit: int | None
+    """Return at most this many bytes from the start of the selected range,
+    accepting EOF after a valid starting byte.
+
+    A non-zero limit on a forward selection starting at or beyond EOF
+    raises `opendal.exceptions.RangeNotSatisfied`. A zero limit returns
+    empty bytes after option and capability validation, without
+    accessing storage. Without a limit, bounded forward ranges require the
+    full requested length.
+
+    Setting a limit with a positive `chunk` or with `concurrent` greater
+    than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises
+    `TypeError` for a `limit` other than `None`.
     """
     if_match: str
     """Read only when the file has this exact ETag.
@@ -165,6 +179,30 @@ class ReadKwargs(TypedDict, total=False):
     service does not advertise
     `op.capability().read_with_if_none_match`.
     """
+    if_version_match: str | None
+    """Read only when the file has this exact version.
+
+    The condition succeeds when the file exists and its version equals
+    this value. A file with a different version raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Read only when the file does not have this version.
+
+    The condition succeeds when the file exists with a different version.
+    A file whose version equals this value raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_version_not_match`.
+    """
     if_modified_since: datetime
     """Read only when the file was modified after this timestamp.
 
@@ -188,6 +226,13 @@ class ReadKwargs(TypedDict, total=False):
     The operation raises `opendal.exceptions.Unsupported` when the
     service does not advertise
     `op.capability().read_with_if_unmodified_since`.
+    """
+    content_length_hint: int | None
+    """Known content length of the object.
+
+    This is an execution hint that allows OpenDAL to avoid extra metadata
+    requests while planning reads. It must not be used as an object identity
+    or consistency condition.
     """
     content_type: str
     """Request a `content-type` response header override from services that
@@ -786,11 +831,13 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     apply only when writing, appending, or creating. In read mode, `open()`
     ignores each of them when its value is `None` and raises `TypeError` for
     any other value. Use the operator's `read()` method to supply response
-    header overrides.
+    header overrides. `limit` applies only to `read()`: `open()` ignores it
+    when its value is `None` and raises `TypeError` for any other value.
 
     In read mode, `open()` raises `opendal.exceptions.Unsupported` for an
-    option that the service does not support. With a positive `chunk` and
-    no `size`, `open()` first stats the file, so it also raises the
+    option that the service does not support. With a positive `chunk`, no
+    `size`, and no `content_length_hint`, `open()` first stats the file, so
+    it also raises the
     `opendal.exceptions` class that the read options name for a missing file
     or a failed condition. Otherwise those errors occur later and raise
     `OSError` from the file's read methods, or from `seek()` when seeking

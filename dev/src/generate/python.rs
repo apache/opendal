@@ -842,6 +842,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<usize>",
             ),
             ("size", "range", OptionKind::BytesRange, "Option<u64>"),
+            ("limit", "limit", OptionKind::OptionU64, "Option<u64>"),
             (
                 "if_match",
                 "if_match",
@@ -851,6 +852,18 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             (
                 "if_none_match",
                 "if_none_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
                 OptionKind::OptionString,
                 "Option<String>",
             ),
@@ -865,6 +878,12 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "if_unmodified_since",
                 OptionKind::OptionTimestamp,
                 "Option<jiff::Timestamp>",
+            ),
+            (
+                "content_length_hint",
+                "content_length_hint",
+                OptionKind::OptionU64,
+                "Option<u64>",
             ),
             (
                 "content_type",
@@ -921,7 +940,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                     "chunks free their slots, so up to `concurrent` plus `prefetch` chunks can",
                     "be in flight or waiting, at the cost of memory.",
                     "",
-                    "A positive `prefetch` cannot be combined with `content_type`,",
+                    "A positive `prefetch` cannot be combined with `limit`, `content_type`,",
                     "`cache_control`, or `content_disposition` in `read()`. Combining them",
                     "raises `ValueError`.",
                 ],
@@ -938,22 +957,37 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 ],
             ),
         ],
-        // Python has no `limit`, `content_length_hint`, or suffix range, and
-        // `read` returns `bytes`.
+        // Python has no suffix range or `Writer`, presigns a read without a
+        // `limit`, takes `limit` only in `read()`, and `read` returns `bytes`.
         rewrites: &[
             (
                 "A read with a zero limit or an empty range validates",
-                "A read with `size=0` validates",
+                "A read with `limit=0` or `size=0` validates",
             ),
             (
                 "then returns an empty buffer without accessing",
                 "then returns empty bytes without accessing",
             ),
             (
+                "A zero limit returns\nan empty buffer after",
+                "A zero limit returns\nempty bytes after",
+            ),
+            (
+                "Setting a limit with a positive `chunk`, with `concurrent` greater\n\
+                 than one, or when presigning a read raises `opendal.exceptions.ConfigInvalid`.",
+                "Setting a limit with a positive `chunk` or with `concurrent` greater\n\
+                 than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises\n\
+                 `TypeError` for a `limit` other than `None`.",
+            ),
+            (
+                "\n\n`crate::Writer::copy_from_options` copies at most the same number of\n\
+                 bytes from the start of the selected range.",
+                "",
+            ),
+            (
                 "and an open-ended or nonempty suffix range first",
                 "and no `size` first",
             ),
-            (", unless `content_length_hint` is set.", "."),
         ],
     },
     PyOptions {
@@ -1159,6 +1193,10 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("WriteOptions", "expires"),
     ("StatOptions", "if_version_match"),
     ("StatOptions", "if_version_not_match"),
+    ("ReadOptions", "limit"),
+    ("ReadOptions", "if_version_match"),
+    ("ReadOptions", "if_version_not_match"),
+    ("ReadOptions", "content_length_hint"),
 ];
 
 /// Render model of one generated Python options class.
@@ -1208,6 +1246,7 @@ fn lowering(kind: OptionKind, rust_type: &str) -> Option<(OptionType, &'static s
     Some(match (kind, rust_type) {
         (OptionKind::OptionString, "Option<String>") => (OptionType::Str, "", ""),
         (OptionKind::OptionUsize, "Option<usize>") => (OptionType::Int, "", ""),
+        (OptionKind::OptionU64, "Option<u64>") => (OptionType::Int, "", ""),
         // A count whose keyword argument defaults to `None`, such as
         // `read(concurrent=None)`. An omitted count is `0`.
         (OptionKind::Usize, "Option<usize>") => (OptionType::Int, "", ".unwrap_or_default()"),
@@ -1817,7 +1856,7 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     // TypedDict inherits both.
     exports.push("OpenKwargs".to_string());
     out.push_str(
-        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options. `Operator.open()` and\n    `AsyncOperator.open()` ignore an option of the other mode when its value\n    is `None`, and raise `TypeError` for any other value, such as `offset=0`\n    in write mode.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating. In read mode, `open()`\n    ignores each of them when its value is `None` and raises `TypeError` for\n    any other value. Use the operator's `read()` method to supply response\n    header overrides.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk` and\n    no `size`, `open()` first stats the file, so it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n\n    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when\n    `chunk` is unset or `0` and the service has no\n    `op.capability().write_multi_min_size`. `open()` raises\n    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,\n    or a `checksum` that the service does not support. Errors while writing\n    surface from the file: its `write()`, and the `flush()` of a file from\n    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed\n    condition and `OSError` for any other error, while `close()` raises each\n    error as its `opendal.exceptions` class.\n    \"\"\"\n",
+        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options. `Operator.open()` and\n    `AsyncOperator.open()` ignore an option of the other mode when its value\n    is `None`, and raise `TypeError` for any other value, such as `offset=0`\n    in write mode.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating. In read mode, `open()`\n    ignores each of them when its value is `None` and raises `TypeError` for\n    any other value. Use the operator's `read()` method to supply response\n    header overrides. `limit` applies only to `read()`: `open()` ignores it\n    when its value is `None` and raises `TypeError` for any other value.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk`, no\n    `size`, and no `content_length_hint`, `open()` first stats the file, so\n    it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n\n    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when\n    `chunk` is unset or `0` and the service has no\n    `op.capability().write_multi_min_size`. `open()` raises\n    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,\n    or a `checksum` that the service does not support. Errors while writing\n    surface from the file: its `write()`, and the `flush()` of a file from\n    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed\n    condition and `OSError` for any other error, while `close()` raises each\n    error as its `opendal.exceptions` class.\n    \"\"\"\n",
     );
 
     out.push_str("\n\n__all__ = [\n");
@@ -1975,32 +2014,47 @@ mod tests {
 
     /// The Python wording of the `ReadOptions` docs for core text that names
     /// what Python does not expose, as `(core, Python)`.
-    const READ_REWRITES: [(&str, &str); 4] = [
+    const READ_REWRITES: [(&str, &str); 6] = [
         (
             "A read with a zero limit or an empty range validates",
-            "A read with `size=0` validates",
+            "A read with `limit=0` or `size=0` validates",
         ),
         (
             "then returns an empty buffer without accessing",
             "then returns empty bytes without accessing",
         ),
         (
+            "A zero limit returns\nan empty buffer after",
+            "A zero limit returns\nempty bytes after",
+        ),
+        (
+            "Setting a limit with a positive `chunk`, with `concurrent` greater\n\
+             than one, or when presigning a read raises `opendal.exceptions.ConfigInvalid`.",
+            "Setting a limit with a positive `chunk` or with `concurrent` greater\n\
+             than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises\n\
+             `TypeError` for a `limit` other than `None`.",
+        ),
+        (
+            "\n\n`crate::Writer::copy_from_options` copies at most the same number of\n\
+             bytes from the start of the selected range.",
+            "",
+        ),
+        (
             "and an open-ended or nonempty suffix range first",
             "and no `size` first",
         ),
-        (", unless `content_length_hint` is set.", "."),
     ];
 
     /// `py_doc` of a core `ReadOptions` doc, with the Python wording.
     fn read_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        py_doc(core_doc, item, &py_names(), &READ_RENAMES)
+        let text = py_doc(core_doc, item, &py_names(), &READ_RENAMES)
             .unwrap()
-            .into_iter()
-            .map(|line| {
-                READ_REWRITES
-                    .iter()
-                    .fold(line, |line, (from, to)| line.replace(from, to))
-            })
+            .join("\n");
+        READ_REWRITES
+            .iter()
+            .fold(text, |text, (from, to)| text.replace(from, to))
+            .split('\n')
+            .map(String::from)
             .collect()
     }
 
@@ -2033,7 +2087,7 @@ mod tests {
              chunks free their slots, so up to `concurrent` plus `prefetch` chunks can\n\
              be in flight or waiting, at the cost of memory.\n\
              \n\
-             A positive `prefetch` cannot be combined with `content_type`,\n\
+             A positive `prefetch` cannot be combined with `limit`, `content_type`,\n\
              `cache_control`, or `content_disposition` in `read()`. Combining them\n\
              raises `ValueError`.",
         ),
@@ -2507,10 +2561,14 @@ print(json.dumps(docs))
                 "offset: Option<u64>",
                 "prefetch: Option<usize>",
                 "size: Option<u64>",
+                "limit: Option<u64>",
                 "if_match: Option<String>",
                 "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
                 "if_modified_since: Option<jiff::Timestamp>",
                 "if_unmodified_since: Option<jiff::Timestamp>",
+                "content_length_hint: Option<u64>",
                 "content_type: Option<String>",
                 "cache_control: Option<String>",
                 "content_disposition: Option<String>",
@@ -2546,10 +2604,14 @@ print(json.dumps(docs))
                 "offset:  / RangeNotSatisfied".to_string(),
                 "prefetch:  / ".to_string(),
                 "size:  / ".to_string(),
+                "limit:  / RangeNotSatisfied ConfigInvalid".to_string(),
                 format!("if_match: read_with_if_match / {condition}"),
                 format!("if_none_match: read_with_if_none_match / {condition}"),
+                format!("if_version_match: read_with_if_version_match / {condition}"),
+                format!("if_version_not_match: read_with_if_version_not_match / {condition}"),
                 format!("if_modified_since: read_with_if_modified_since / {condition}"),
                 format!("if_unmodified_since: read_with_if_unmodified_since / {condition}"),
+                "content_length_hint:  / ".to_string(),
                 "content_type:  / ".to_string(),
                 "cache_control:  / ".to_string(),
                 "content_disposition:  / ".to_string(),
@@ -2573,9 +2635,9 @@ print(json.dumps(docs))
                 "Reader",
                 "BytesRange",
                 "performance guide",
-                "limit",
                 "suffix",
-                "content_length_hint",
+                "Writer",
+                "presigning a read",
                 "empty buffer",
             ] {
                 assert!(!text.contains(rust), "{rust} in {text}");
@@ -3279,9 +3341,9 @@ print(json.dumps(docs))
         let text = |doc: &[String]| doc.join(" ");
         assert!(
             text(&class.doc).contains(
-                "A read with `size=0` validates the read options and capabilities, \
-                 then returns empty bytes without accessing storage or evaluating \
-                 conditions against the file."
+                "A read with `limit=0` or `size=0` validates the read options and \
+                 capabilities, then returns empty bytes without accessing storage or \
+                 evaluating conditions against the file."
             ),
             "{:?}",
             class.doc
@@ -3290,10 +3352,21 @@ print(json.dumps(docs))
         assert!(
             text(&chunk.doc).contains(
                 "A read with a positive `chunk` and no `size` first stats the file to \
-                 learn its length. That stat carries the read's version and conditions"
+                 learn its length, unless `content_length_hint` is set. That stat \
+                 carries the read's version and conditions"
             ),
             "{:?}",
             chunk.doc
+        );
+        let limit = class.fields.iter().find(|f| f.name == "limit").unwrap();
+        assert!(
+            text(&limit.doc).ends_with(
+                "Setting a limit with a positive `chunk` or with `concurrent` greater \
+                 than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises \
+                 `TypeError` for a `limit` other than `None`."
+            ),
+            "{:?}",
+            limit.doc
         );
         // `prefetch` sets a field of core `ReaderOptions` and documents it.
         let prefetch = class.fields.iter().find(|f| f.name == "prefetch").unwrap();
@@ -3302,47 +3375,35 @@ print(json.dumps(docs))
 
         // Each keyword sets the core field main's `From` impl set it to,
         // `offset` and `size` set the range through `make_range`, an omitted
-        // `concurrent` is `0`, `prefetch` sets no `ReadOptions` field, and
-        // every other core field, such as `limit`, keeps the default that
-        // main's `..Default::default()` gave it.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // `concurrent` is `0`, `prefetch` sets no `ReadOptions` field, the
+        // new keywords set theirs, and only `checksum` keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
+            .collect();
         assert_eq!(
-            set,
+            conversion,
             [
                 "range: opts.make_range()",
+                "limit: opts.limit",
                 "version: opts.version",
                 "if_match: opts.if_match",
                 "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
                 "if_modified_since: opts.if_modified_since.map(crate::utils::timestamp_from_jiff)",
                 "if_unmodified_since: opts.if_unmodified_since.map(crate::utils::timestamp_from_jiff)",
+                "content_length_hint: opts.content_length_hint",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
                 "gap: opts.gap",
                 "override_content_type: opts.content_type",
                 "override_cache_control: opts.cache_control",
                 "override_content_disposition: opts.content_disposition",
+                "checksum: false",
             ]
         );
-        for field in [
-            "limit: None",
-            "if_version_match: None",
-            "if_version_not_match: None",
-            "content_length_hint: None",
-            "checksum: false",
-        ] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
 
         // `FromPyObject` reads each key as main did, and any other key is
         // ignored; `open` rejects unknown keys before it extracts.
@@ -3369,10 +3430,14 @@ print(json.dumps(docs))
                 "offset: extract_optional(&dict, \"offset\")?,",
                 "prefetch: extract_optional(&dict, \"prefetch\")?,",
                 "size: extract_optional(&dict, \"size\")?,",
+                "limit: extract_optional(&dict, \"limit\")?,",
                 "if_match: extract_optional(&dict, \"if_match\")?,",
                 "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
+                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
+                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
                 "if_modified_since: extract_optional(&dict, \"if_modified_since\")?,",
                 "if_unmodified_since: extract_optional(&dict, \"if_unmodified_since\")?,",
+                "content_length_hint: extract_optional(&dict, \"content_length_hint\")?,",
                 "content_type: extract_optional(&dict, \"content_type\")?,",
                 "cache_control: extract_optional(&dict, \"cache_control\")?,",
                 "content_disposition: extract_optional(&dict, \"content_disposition\")?,",
@@ -3824,10 +3889,11 @@ print(json.dumps(docs))
     }
 
     /// `open` in read mode accepts the `ReadOptions` keyword arguments
-    /// except the response header overrides, and `reject_unknown_kwargs`
-    /// treats every `ReadOptions` keyword argument as a read option. The
-    /// lists in `bindings/python/src/options.rs` match main (f47ec7c1f) and
-    /// the table.
+    /// except `limit` and the response header overrides, and
+    /// `reject_unknown_kwargs` treats every `ReadOptions` keyword argument as
+    /// a read option. The lists in `bindings/python/src/options.rs` match
+    /// main (f47ec7c1f) plus the version conditions and
+    /// `content_length_hint`, and `limit` for `read`, and the table.
     #[test]
     fn test_open_read_keys_match_main() {
         let path = crate::workspace_dir().join("bindings/python/src/options.rs");
@@ -3859,7 +3925,7 @@ print(json.dumps(docs))
                 })
                 .collect()
         };
-        let open = [
+        let read = [
             "version",
             "concurrent",
             "chunk",
@@ -3867,28 +3933,54 @@ print(json.dumps(docs))
             "offset",
             "prefetch",
             "size",
+            "limit",
             "if_match",
             "if_none_match",
+            "if_version_match",
+            "if_version_not_match",
             "if_modified_since",
             "if_unmodified_since",
+            "content_length_hint",
+            "content_type",
+            "cache_control",
+            "content_disposition",
         ];
-        let overrides = ["content_type", "cache_control", "content_disposition"];
-        assert_eq!(list("OPEN_READ_OPTION_KEYS"), open);
-        let read: Vec<&str> = open.iter().chain(&overrides).copied().collect();
+        let rejected = [
+            "limit",
+            "content_type",
+            "cache_control",
+            "content_disposition",
+        ];
         assert_eq!(list("READ_OPTION_KEYS"), read);
+        let open: Vec<&str> = read
+            .iter()
+            .filter(|name| !rejected.contains(name))
+            .copied()
+            .collect();
+        assert_eq!(list("OPEN_READ_OPTION_KEYS"), open);
 
         let class = generated_class(&core_options(), "ReadOptions");
         let names: Vec<&str> = class.fields.iter().map(|f| f.name).collect();
         assert_eq!(names, read);
-        // The keys `open` rejects are the response header overrides, which
-        // core `ReaderOptions` cannot carry.
-        let overridden: Vec<&str> = class
+        // The keys `open` rejects are the ones core `ReaderOptions` cannot
+        // carry: `limit` and the response header overrides.
+        let reader = core_options()
+            .into_iter()
+            .find(|o| o.name == "ReaderOptions")
+            .unwrap();
+        let uncarried: Vec<&str> = class
             .fields
             .iter()
-            .filter(|f| f.core.starts_with("override_"))
+            .filter(|f| {
+                f.kind != Some(OptionKind::BytesRange)
+                    && !reader
+                        .fields
+                        .iter()
+                        .any(|r| r.name == f.core.strip_prefix("ReaderOptions::").unwrap_or(f.core))
+            })
             .map(|f| f.name)
             .collect();
-        assert_eq!(overridden, overrides);
+        assert_eq!(uncarried, rejected);
     }
 
     /// `open` and `read` with a positive `prefetch` convert the class to
@@ -3989,8 +4081,11 @@ print(json.dumps(docs))
                 "prefetch",
                 "if_match",
                 "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
                 "if_modified_since",
                 "if_unmodified_since",
+                "content_length_hint",
             ]
         );
     }
@@ -4053,10 +4148,14 @@ print(json.dumps(docs))
                 "offset: int",
                 "prefetch: int",
                 "size: int",
+                "limit: int | None",
                 "if_match: str",
                 "if_none_match: str",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
                 "if_modified_since: datetime",
                 "if_unmodified_since: datetime",
+                "content_length_hint: int | None",
                 "content_type: str",
                 "cache_control: str",
                 "content_disposition: str",
@@ -4126,7 +4225,10 @@ print(json.dumps(docs))
         for name in [
             "`opendal.exceptions.Unsupported`",
             "`OSError`",
-            "With a positive `chunk` and no `size`, `open()` first stats the file",
+            "With a positive `chunk`, no `size`, and no `content_length_hint`, `open()` \
+             first stats the file",
+            "`limit` applies only to `read()`: `open()` ignores it when its value is \
+             `None` and raises `TypeError` for any other value.",
             "or from `seek()` when seeking from the end needs the file's size",
             "`Operator.open()` and `AsyncOperator.open()` ignore an option of the other \
              mode when its value is `None`, and raise `TypeError` for any other value, \
@@ -4235,13 +4337,16 @@ print(json.dumps(docs))
     }
 
     /// The `read` and `presign_read` keyword arguments and defaults on main
-    /// (f47ec7c1f), copied from `python/opendal/operator.pyi`.
+    /// (f47ec7c1f), copied from `python/opendal/operator.pyi`, plus `limit`,
+    /// the version conditions, and `content_length_hint` on `read`.
     #[test]
     fn test_read_signatures_match_main() {
         let methods = operator_kwargs();
         let read = "version=None concurrent=None chunk=None gap=None offset=None \
-                    prefetch=None size=None if_match=None if_none_match=None \
-                    if_modified_since=None if_unmodified_since=None content_type=None \
+                    prefetch=None size=None limit=None if_match=None if_none_match=None \
+                    if_version_match=None if_version_not_match=None \
+                    if_modified_since=None if_unmodified_since=None \
+                    content_length_hint=None content_type=None \
                     cache_control=None content_disposition=None";
         let presign = "version=None if_match=None if_none_match=None \
                        if_modified_since=None if_unmodified_since=None content_type=None \
@@ -4317,7 +4422,8 @@ print(json.dumps(docs))
         // `scan` is the deprecated `list` with `recursive=True` and no
         // `glob`, `presign_stat` takes no version condition or checksum,
         // `presign_delete` takes only a version,
-        // `presign_read` takes no range or read tuning, and `presign_write`
+        // `presign_read` takes no range, `limit`, read tuning, or version
+        // condition, and `presign_write`
         // takes no write mode, tuning, or checksum.
         for (ty, method, class, omitted) in [
             ("Operator", "list", "ListOptions", &[][..]),
@@ -4356,7 +4462,18 @@ print(json.dumps(docs))
                 "AsyncOperator",
                 "presign_read",
                 "ReadOptions",
-                &["concurrent", "chunk", "gap", "offset", "prefetch", "size"][..],
+                &[
+                    "concurrent",
+                    "chunk",
+                    "gap",
+                    "offset",
+                    "prefetch",
+                    "size",
+                    "limit",
+                    "if_version_match",
+                    "if_version_not_match",
+                    "content_length_hint",
+                ][..],
             ),
             ("Operator", "write", "WriteOptions", &[][..]),
             ("AsyncOperator", "write", "WriteOptions", &[][..]),
@@ -4701,14 +4818,14 @@ print(json.dumps(docs))
             (
                 "ReadOptions",
                 |read| {
-                    let i = position(read, "chunk");
+                    let i = position(read, "limit");
                     for line in &mut read.fields[i].doc {
-                        *line =
-                            line.replace("unless `content_length_hint` is set", "unless hinted");
+                        *line = line.replace("when presigning a read", "when presigning");
                     }
                 },
                 "core ReadOptions docs no longer contain \
-                 `, unless `content_length_hint` is set.`; \
+                 `Setting a limit with a positive `chunk`, with `concurrent` greater\n\
+                 than one, or when presigning a read raises `opendal.exceptions.ConfigInvalid`.`; \
                  update its Python rewrite in dev/src/generate/python.rs",
             ),
             (
@@ -5724,6 +5841,25 @@ print(json.dumps(docs))
                     doc.push(format!("[`crate::ErrorKind::{name}`]."));
                 }
             }
+            if field.name == "limit" {
+                doc.truncate(1);
+                doc.push("A non-zero limit at EOF returns".into());
+                doc.push("[`crate::ErrorKind::RangeNotSatisfied`].".into());
+                doc.push("A zero limit returns".into());
+                doc.push("an empty buffer after validation.".into());
+                doc.push(
+                    "Setting a limit with a positive `chunk`, with `concurrent` greater".into(),
+                );
+                doc.push(
+                    "than one, or when presigning a read returns [`crate::ErrorKind::ConfigInvalid`]."
+                        .into(),
+                );
+                doc.push(String::new());
+                doc.push(
+                    "[`crate::Writer::copy_from_options`] copies at most the same number of".into(),
+                );
+                doc.push("bytes from the start of the selected range.".into());
+            }
             if field.name == "chunk" {
                 doc.push("`Some(0)` equals `None`.".into());
                 doc.push(
@@ -5764,7 +5900,7 @@ print(json.dumps(docs))
              `opendal.exceptions.ConditionNotMatch`,\n\
              and a missing capability raises `opendal.exceptions.Unsupported`.\n\
              \n\
-             A read with `size=0` validates \"its\" options,\n\
+             A read with `limit=0` or `size=0` validates \"its\" options,\n\
              then returns empty bytes without accessing storage."
         );
         assert_eq!(
@@ -5774,7 +5910,18 @@ print(json.dumps(docs))
              It raises\n\
              `opendal.exceptions.Unsupported`.\n\
              `0` equals `None`.\n\
-             A positive `chunk` and no `size` first stat."
+             A positive `chunk` and no `size` first stat, unless `content_length_hint` is set."
+        );
+        assert_eq!(
+            docs["ReadKwargs.limit"],
+            "Reworded \"limit\" doc, see the spec.\n\
+             A non-zero limit at EOF raises\n\
+             `opendal.exceptions.RangeNotSatisfied`.\n\
+             A zero limit returns\n\
+             empty bytes after validation.\n\
+             Setting a limit with a positive `chunk` or with `concurrent` greater\n\
+             than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises\n\
+             `TypeError` for a `limit` other than `None`."
         );
         assert_eq!(
             docs["ReadKwargs.content_type"],
@@ -6123,12 +6270,18 @@ print(json.dumps(docs))
             .collect();
         assert_eq!(
             rejected,
-            ["content_type", "cache_control", "content_disposition"]
+            [
+                "limit",
+                "content_type",
+                "cache_control",
+                "content_disposition"
+            ]
         );
 
         let prefetch = doc("prefetch");
-        let notes = "A positive `prefetch` cannot be combined with `content_type`,\n    \
-                     /// `cache_control`, or `content_disposition`. Combining them raises `ValueError`.";
+        let notes = "A positive `prefetch` cannot be combined with `limit`, `content_type`,\n    \
+                     /// `cache_control`, or `content_disposition`. Combining them raises\n    \
+                     /// `ValueError`.";
         assert_eq!(
             operator.matches(notes).count(),
             2,
@@ -6358,11 +6511,14 @@ print(json.dumps(docs))
                     "stat_with_if_modified_since",
                     "read_with_if_match",
                     "read_with_if_none_match",
+                    "read_with_if_version_match",
+                    "read_with_if_version_not_match",
                     "read_with_if_modified_since",
                     "read_with_if_unmodified_since",
                 ][..],
                 &[
                     "ConditionNotMatch",
+                    "ConfigInvalid",
                     "NotFound",
                     "RangeNotSatisfied",
                     "Unsupported",

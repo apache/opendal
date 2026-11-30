@@ -94,7 +94,7 @@ class ReadOptions:
     fails a condition raises `opendal.exceptions.ConditionNotMatch`, and a
     condition the service does not advertise through its capability raises
     `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
-    condition. A read with `size=0` validates the read
+    condition. A read with `limit=0` or `size=0` validates the read
     options and capabilities, then returns empty bytes without accessing
     storage or evaluating conditions against the file.
 

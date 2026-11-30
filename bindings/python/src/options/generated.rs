@@ -352,7 +352,7 @@ impl From<DeleteOptions> for ocore::options::DeleteOptions {
 /// fails a condition raises `opendal.exceptions.ConditionNotMatch`, and a
 /// condition the service does not advertise through its capability raises
 /// `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
-/// condition. A read with `size=0` validates the read
+/// condition. A read with `limit=0` or `size=0` validates the read
 /// options and capabilities, then returns empty bytes without accessing
 /// storage or evaluating conditions against the file.
 ///
@@ -387,7 +387,7 @@ pub struct ReadOptions {
     /// `0` has the same behavior as `None`.
     ///
     /// A read with a positive `chunk` and no `size` first
-    /// stats the file to learn its length.
+    /// stats the file to learn its length, unless `content_length_hint` is set.
     /// That stat carries the read's version and conditions, so each of them
     /// also needs its stat capability, such as
     /// `op.capability().stat_with_if_modified_since` for
@@ -414,7 +414,7 @@ pub struct ReadOptions {
     /// chunks free their slots, so up to `concurrent` plus `prefetch` chunks can
     /// be in flight or waiting, at the cost of memory.
     ///
-    /// A positive `prefetch` cannot be combined with `content_type`,
+    /// A positive `prefetch` cannot be combined with `limit`, `content_type`,
     /// `cache_control`, or `content_disposition` in `read()`. Combining them
     /// raises `ValueError`.
     pub prefetch: Option<usize>,
@@ -425,6 +425,19 @@ pub struct ReadOptions {
     /// without accessing storage. When `size` is positive, a file that ends
     /// before `offset` plus `size` fails the read.
     pub size: Option<u64>,
+    /// Return at most this many bytes from the start of the selected range,
+    /// accepting EOF after a valid starting byte.
+    ///
+    /// A non-zero limit on a forward selection starting at or beyond EOF
+    /// raises `opendal.exceptions.RangeNotSatisfied`. A zero limit returns
+    /// empty bytes after option and capability validation, without
+    /// accessing storage. Without a limit, bounded forward ranges require the
+    /// full requested length.
+    ///
+    /// Setting a limit with a positive `chunk` or with `concurrent` greater
+    /// than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises
+    /// `TypeError` for a `limit` other than `None`.
+    pub limit: Option<u64>,
     /// Read only when the file has this exact ETag.
     ///
     /// The condition succeeds when the file exists and its ETag equals this
@@ -448,6 +461,28 @@ pub struct ReadOptions {
     /// service does not advertise
     /// `op.capability().read_with_if_none_match`.
     pub if_none_match: Option<String>,
+    /// Read only when the file has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().read_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Read only when the file does not have this version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().read_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
     /// Read only when the file was modified after this timestamp.
     ///
     /// The condition succeeds when the file exists and was modified after
@@ -470,6 +505,12 @@ pub struct ReadOptions {
     /// service does not advertise
     /// `op.capability().read_with_if_unmodified_since`.
     pub if_unmodified_since: Option<jiff::Timestamp>,
+    /// Known content length of the object.
+    ///
+    /// This is an execution hint that allows OpenDAL to avoid extra metadata
+    /// requests while planning reads. It must not be used as an object identity
+    /// or consistency condition.
+    pub content_length_hint: Option<u64>,
     /// Request a `content-type` response header override from services that
     /// support it, including for presigned read requests.
     pub content_type: Option<String>,
@@ -495,10 +536,14 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {
             offset: extract_optional(&dict, "offset")?,
             prefetch: extract_optional(&dict, "prefetch")?,
             size: extract_optional(&dict, "size")?,
+            limit: extract_optional(&dict, "limit")?,
             if_match: extract_optional(&dict, "if_match")?,
             if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
             if_modified_since: extract_optional(&dict, "if_modified_since")?,
             if_unmodified_since: extract_optional(&dict, "if_unmodified_since")?,
+            content_length_hint: extract_optional(&dict, "content_length_hint")?,
             content_type: extract_optional(&dict, "content_type")?,
             cache_control: extract_optional(&dict, "cache_control")?,
             content_disposition: extract_optional(&dict, "content_disposition")?,
@@ -510,19 +555,19 @@ impl From<ReadOptions> for ocore::options::ReadOptions {
     fn from(opts: ReadOptions) -> Self {
         Self {
             range: opts.make_range(),
-            limit: None,
+            limit: opts.limit,
             version: opts.version,
             if_match: opts.if_match,
             if_none_match: opts.if_none_match,
-            if_version_match: None,
-            if_version_not_match: None,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
             if_modified_since: opts
                 .if_modified_since
                 .map(crate::utils::timestamp_from_jiff),
             if_unmodified_since: opts
                 .if_unmodified_since
                 .map(crate::utils::timestamp_from_jiff),
-            content_length_hint: None,
+            content_length_hint: opts.content_length_hint,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,
             gap: opts.gap,

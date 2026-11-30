@@ -64,8 +64,11 @@ const OPEN_READ_OPTION_KEYS: &[&str] = &[
     "size",
     "if_match",
     "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
     "if_modified_since",
     "if_unmodified_since",
+    "content_length_hint",
 ];
 
 const READ_OPTION_KEYS: &[&str] = &[
@@ -76,10 +79,14 @@ const READ_OPTION_KEYS: &[&str] = &[
     "offset",
     "prefetch",
     "size",
+    "limit",
     "if_match",
     "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
     "if_modified_since",
     "if_unmodified_since",
+    "content_length_hint",
     "content_type",
     "cache_control",
     "content_disposition",
@@ -128,11 +135,11 @@ fn reject_unknown_kwargs(
 impl ReadOptions {
     /// Extract reader options for `open(..., "rb")`.
     ///
-    /// Rejects non-None response header overrides because reader options
-    /// cannot forward them. Use `read()` for response header overrides.
+    /// Rejects a non-None `limit` and non-None response header overrides
+    /// because reader options cannot carry them. Use `read()` for both.
     pub fn from_open_kwargs(dict: &pyo3::Bound<'_, PyDict>) -> PyResult<Self> {
         reject_unknown_kwargs(dict, OPEN_READ_OPTION_KEYS, true)?;
-        // The overrides are now absent or `None`, so they stay unset.
+        // `limit` and the overrides are now absent or `None`, so they stay unset.
         dict.extract()
     }
 
@@ -152,6 +159,11 @@ impl ReadOptions {
         {
             return Err(PyValueError::new_err(
                 "prefetch cannot be combined with response header overrides",
+            ));
+        }
+        if enabled && self.limit.is_some() {
+            return Err(PyValueError::new_err(
+                "prefetch cannot be combined with limit",
             ));
         }
         Ok(enabled)
@@ -196,13 +208,15 @@ impl From<ReadOptions> for ocore::options::ReaderOptions {
             version: opts.version,
             if_match: opts.if_match,
             if_none_match: opts.if_none_match,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
             if_modified_since: opts
                 .if_modified_since
                 .map(crate::utils::timestamp_from_jiff),
             if_unmodified_since: opts
                 .if_unmodified_since
                 .map(crate::utils::timestamp_from_jiff),
-            content_length_hint: None,
+            content_length_hint: opts.content_length_hint,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,
             gap: opts.gap,

@@ -72,6 +72,64 @@ pub struct DeleteOptions {
     /// The operation returns an error whose message includes `Unsupported` when the
     /// service does not advertise `Capability.deleteWithIfMatch`.
     pub if_match: Option<String>,
+
+    /// Delete only when the file at the delete path does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file has
+    /// a different ETag or does not exist; deleting a missing file is then a
+    /// successful no-op. A file whose ETag equals this value fails the
+    /// delete with an error whose message includes `ConditionNotMatch`. Only concrete
+    /// ETag values are portable; a wildcard such as `"*"` has no portable
+    /// meaning here.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not advertise
+    /// `Capability.deleteWithIfNoneMatch`.
+    pub if_none_match: Option<String>,
+
+    /// Delete only when the file at the delete path has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version, or a missing file, fails
+    /// the delete with an error whose message includes `ConditionNotMatch`.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not advertise
+    /// `Capability.deleteWithIfVersionMatch`.
+    pub if_version_match: Option<String>,
+
+    /// Delete only when the file at the delete path does not have this
+    /// version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value fails the delete with
+    /// an error whose message includes `ConditionNotMatch`. When no file exists at the
+    /// delete path, no portable behavior is defined.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not advertise
+    /// `Capability.deleteWithIfVersionNotMatch`.
+    pub if_version_not_match: Option<String>,
+
+    #[napi(ts_type = "Metadata")]
+    /// Delete only when the file at the delete path still has the identity
+    /// recorded in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the same path.
+    /// OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing file fails the delete
+    /// with an error whose message includes `ConditionNotMatch`, as does combining this
+    /// option with a conflicting `ifMatch` or `ifVersionMatch` value.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not support the derived primitive condition, and
+    /// an error whose message includes `ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    ///
+    /// Pass a `Metadata` that this binding returned, such as the result of
+    /// `stat()` or `statSync()`. Another value fails the operation.
+    pub if_not_changed: Option<super::MetadataArg>,
 }
 
 impl From<DeleteOptions> for opendal::options::DeleteOptions {
@@ -80,10 +138,10 @@ impl From<DeleteOptions> for opendal::options::DeleteOptions {
             version: value.version,
             recursive: value.recursive.unwrap_or_default(),
             if_match: value.if_match,
-            if_none_match: Default::default(),
-            if_version_match: Default::default(),
-            if_version_not_match: Default::default(),
-            if_not_changed: Default::default(),
+            if_none_match: value.if_none_match,
+            if_version_match: value.if_version_match,
+            if_version_not_match: value.if_version_not_match,
+            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
         }
     }
 }

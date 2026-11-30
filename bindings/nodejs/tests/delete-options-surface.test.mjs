@@ -24,11 +24,10 @@ import { assert, describe, expect, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
 
-// `DeleteOptions` and the delete methods as `generated.d.ts` declared them
-// before `DeleteOptions` was generated from core. Callers pass these options
-// as object literals or implement the interface structurally, so each member
-// must stay with its type and stay optional, and a new member must be added
-// here on purpose.
+// `DeleteOptions` and the delete methods as `generated.d.ts` declares them.
+// Callers pass these options as object literals or implement the interface
+// structurally, so each member must stay with its type and stay optional, and
+// a new member must be added here on purpose.
 //
 // Each member comes with a value of its type, the core option it sets, and
 // the capability that core checks for that option. A service without the
@@ -37,6 +36,11 @@ const FROZEN_MEMBERS = [
   ['version?: string', 'v1', 'version', 'deleteWithVersion'],
   ['recursive?: boolean', true, 'recursive', 'deleteWithRecursive'],
   ['ifMatch?: string', '"etag"', 'if_match', 'deleteWithIfMatch'],
+  ['ifNoneMatch?: string', '"etag"', 'if_none_match', 'deleteWithIfNoneMatch'],
+  ['ifVersionMatch?: string', '7', 'if_version_match', 'deleteWithIfVersionMatch'],
+  ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'deleteWithIfVersionNotMatch'],
+  // Core derives a condition from `ifNotChanged`; its own test below covers it.
+  ['ifNotChanged?: Metadata', null, 'if_not_changed', null],
 ]
 
 const FROZEN_SIGNATURES = [
@@ -75,7 +79,7 @@ describe('DeleteOptions keeps its historical surface', () => {
     })
   }
 
-  for (const [member, value, coreOption, capability] of FROZEN_MEMBERS) {
+  for (const [member, value, coreOption, capability] of FROZEN_MEMBERS.filter(([, value]) => value !== null)) {
     const [, field] = member.match(/^(\w+)\?: /)
     const options = { [field]: value }
 
@@ -106,6 +110,22 @@ describe('DeleteOptions keeps its historical surface', () => {
   }
 
   for (const [method, del] of DELETES) {
+    test(`${method} passes ifNotChanged to core`, async () => {
+      const file = `delete-options-surface/${method}-if-not-changed`
+      const metadata = op.writeSync(file, 'content')
+      // Memory metadata has neither a version nor an ETag, so core cannot
+      // derive a condition from it.
+      await expect(del(op, file, { ifNotChanged: metadata })).rejects.toThrowError(
+        /^ConfigInvalid \(permanent\) at delete\b.* if_not_changed requires a version or a non-weak ETag/,
+      )
+      // A value that is not a `Metadata` fails before core sees it. napi
+      // converts it before `delete` returns a promise, so `delete` throws.
+      await expect((async () => del(op, file, { ifNotChanged: { etag: '"etag"' } }))()).rejects.toThrowError(
+        'Failed to recover `Metadata` type',
+      )
+      assert.isTrue(op.existsSync(file))
+    })
+
     test(`${method} deletes descendants only with recursive`, async () => {
       const dir = `delete-options-surface/${method}-dir/`
       op.writeSync(`${dir}child`, 'content')

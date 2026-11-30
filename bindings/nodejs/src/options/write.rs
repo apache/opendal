@@ -26,7 +26,9 @@
 /// an error whose message includes `ConditionNotMatch` and leaves the previously
 /// visible file unchanged. `writer()` and `writerSync()` do not access storage, so depending on
 /// the service, a check against the stored file fails the returned
-/// writer's `write()` or `close()`.
+/// writer's `write()` or `close()`. Combining `ifNotChanged` with a
+/// conflicting `ifMatch` or `ifVersionMatch` fails `writer()` and
+/// `writerSync()` before a writer exists, without accessing storage.
 /// - A condition the service does not advertise through its capability fails
 /// the write with an error whose message includes `Unsupported`; OpenDAL never
 /// silently drops a condition. A service that cannot preserve a
@@ -291,6 +293,50 @@ pub struct WriteOptions {
     ///
     /// The unit is seconds. The value must be an integer between 1 and 4294967295.
     pub expires: Option<f64>,
+
+    /// Write only when the file at the write path has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version, or a missing file, fails
+    /// the write with an error whose message includes `ConditionNotMatch`.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not advertise
+    /// `Capability.writeWithIfVersionMatch`.
+    pub if_version_match: Option<String>,
+
+    /// Write only when the file at the write path does not have this
+    /// version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value fails the write with
+    /// an error whose message includes `ConditionNotMatch`. When no file exists at the
+    /// write path, no portable behavior is defined.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not advertise
+    /// `Capability.writeWithIfVersionNotMatch`.
+    pub if_version_not_match: Option<String>,
+
+    #[napi(ts_type = "Metadata")]
+    /// Write only when the file at the write path still has the identity
+    /// recorded in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the same path.
+    /// OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing file fails the write
+    /// with an error whose message includes `ConditionNotMatch`, as does combining this
+    /// option with a conflicting `ifMatch` or `ifVersionMatch` value.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not support the derived primitive condition, and
+    /// an error whose message includes `ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    ///
+    /// Pass a `Metadata` that this binding returned, such as the result of
+    /// `stat()` or `statSync()`. Another value fails the operation.
+    pub if_not_changed: Option<super::MetadataArg>,
 }
 
 impl TryFrom<WriteOptions> for opendal::options::WriteOptions {
@@ -311,10 +357,10 @@ impl TryFrom<WriteOptions> for opendal::options::WriteOptions {
                 .transpose()?,
             if_match: value.if_match,
             if_none_match: value.if_none_match,
-            if_version_match: Default::default(),
-            if_version_not_match: Default::default(),
+            if_version_match: value.if_version_match,
+            if_version_not_match: value.if_version_not_match,
             if_not_exists: value.if_not_exists.unwrap_or_default(),
-            if_not_changed: Default::default(),
+            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),
             concurrent: value
                 .concurrent
                 .map(|v| crate::validate::parse_count(v, "concurrent", 0))

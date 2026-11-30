@@ -223,5 +223,52 @@ export function run(op) {
 
       await op.delete(filename)
     })
+
+    test.runIf(capability.writeWithIfVersionMatch && capability.writeWithIfVersionNotMatch)(
+      'write with version conditions',
+      async () => {
+        const filename = `random_file_${randomUUID()}`
+        await op.write(filename, generateBytes())
+        const stale = (await op.stat(filename)).version
+        expect(stale).toBeTypeOf('string')
+        await op.write(filename, generateBytes())
+        const current = (await op.stat(filename)).version
+        expect(current).toBeTypeOf('string')
+
+        await expect(op.write(filename, generateBytes(), { ifVersionMatch: stale })).rejects.toThrowError(
+          'ConditionNotMatch',
+        )
+        await expect(op.write(filename, generateBytes(), { ifVersionNotMatch: current })).rejects.toThrowError(
+          'ConditionNotMatch',
+        )
+        await op.write(filename, generateBytes(), { ifVersionNotMatch: stale })
+        const latest = (await op.stat(filename)).version
+        const content = generateBytes()
+        await op.write(filename, content, { ifVersionMatch: latest })
+        assert.equal(Buffer.compare(await op.read(filename), content), 0)
+
+        await op.delete(filename)
+      },
+    )
+
+    test.runIf(capability.writeWithIfMatch || capability.writeWithIfVersionMatch)(
+      'write with if not changed',
+      async () => {
+        const filename = `random_file_${randomUUID()}`
+        await op.write(filename, generateBytes())
+        const stale = await op.stat(filename)
+        await op.write(filename, generateBytes())
+        const current = await op.stat(filename)
+
+        await expect(op.write(filename, generateBytes(), { ifNotChanged: stale })).rejects.toThrowError(
+          'ConditionNotMatch',
+        )
+        const content = generateBytes()
+        await op.write(filename, content, { ifNotChanged: current })
+        assert.equal(Buffer.compare(await op.read(filename), content), 0)
+
+        await op.delete(filename)
+      },
+    )
   })
 }

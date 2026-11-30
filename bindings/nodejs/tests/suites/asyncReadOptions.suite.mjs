@@ -34,6 +34,11 @@ export function run(op) {
   const readerWithIfNoneMatch = capability.readWithIfNoneMatch && capability.statWithIfNoneMatch
   const readerWithIfModifiedSince = capability.readWithIfModifiedSince && capability.statWithIfModifiedSince
   const readerWithIfUnmodifiedSince = capability.readWithIfUnmodifiedSince && capability.statWithIfUnmodifiedSince
+  const readerWithVersionConditions =
+    capability.readWithIfVersionMatch &&
+    capability.readWithIfVersionNotMatch &&
+    capability.statWithIfVersionMatch &&
+    capability.statWithIfVersionNotMatch
 
   describe.runIf(capability.read && capability.write)('async read options', () => {
     test('read with range', async () => {
@@ -182,6 +187,27 @@ export function run(op) {
       await op.delete(filename)
       await op.delete(filename2)
     })
+
+    test.runIf(capability.readWithIfVersionMatch && capability.readWithIfVersionNotMatch)(
+      'read with version conditions',
+      async () => {
+        const filename = `random_file_${randomUUID()}`
+        const content = generateBytes()
+        await op.write(filename, generateBytes())
+        const stale = (await op.stat(filename)).version
+        expect(stale).toBeTypeOf('string')
+        await op.write(filename, content)
+        const current = (await op.stat(filename)).version
+        expect(current).toBeTypeOf('string')
+
+        assert.equal(Buffer.compare(await op.read(filename, { ifVersionMatch: current }), content), 0)
+        await expect(op.read(filename, { ifVersionMatch: stale })).rejects.toThrowError('ConditionNotMatch')
+        assert.equal(Buffer.compare(await op.read(filename, { ifVersionNotMatch: stale }), content), 0)
+        await expect(op.read(filename, { ifVersionNotMatch: current })).rejects.toThrowError('ConditionNotMatch')
+
+        await op.delete(filename)
+      },
+    )
   })
 
   describe.runIf(capability.read && capability.write)('async reader options', () => {
@@ -323,6 +349,33 @@ export function run(op) {
       await finished(rs)
       const bs2 = Buffer.concat(chunks)
       assert.equal(Buffer.compare(bs2, content), 0)
+
+      await op.delete(filename)
+    })
+
+    test.runIf(readerWithVersionConditions)('reader with version conditions', async () => {
+      const filename = `random_file_${randomUUID()}`
+      const content = generateBytes()
+      await op.write(filename, generateBytes())
+      const stale = (await op.stat(filename)).version
+      expect(stale).toBeTypeOf('string')
+      await op.write(filename, content)
+      const current = (await op.stat(filename)).version
+      expect(current).toBeTypeOf('string')
+
+      for (const options of [{ ifVersionMatch: stale }, { ifVersionNotMatch: current }]) {
+        const reader = await op.reader(filename, options)
+        await expect(reader.read(Buffer.alloc(1))).rejects.toThrowError('ConditionNotMatch')
+      }
+      for (const options of [{ ifVersionMatch: current }, { ifVersionNotMatch: stale }]) {
+        const reader = await op.reader(filename, options)
+        const buf = Buffer.alloc(content.length)
+        let n = 0
+        for (let read; (read = Number(await reader.read(buf.subarray(n)))) > 0; ) {
+          n += read
+        }
+        assert.equal(Buffer.compare(buf.subarray(0, n), content), 0)
+      }
 
       await op.delete(filename)
     })

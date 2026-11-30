@@ -676,18 +676,20 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * await op.copy("path/to/file", "path/to/dest");
+   * await op.copy("path/to/file", "path/to/new", { ifNotExists: true });
    * ```
    */
-  copy(from: string, to: string): Promise<void>
+  copy(from: string, to: string, options?: CopyOptions | undefined | null): Promise<void>
   /**
    * Copy file according to given `from` and `to` path synchronously.
    *
    * ### Example
    * ```javascript
    * op.copySync("path/to/file", "path/to/dest");
+   * op.copySync("path/to/file", "path/to/new", { ifNotExists: true });
    * ```
    */
-  copySync(from: string, to: string): void
+  copySync(from: string, to: string, options?: CopyOptions | undefined | null): void
   /**
    * Rename file according to given `from` and `to` path.
    *
@@ -696,9 +698,10 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * await op.rename("path/to/file", "path/to/dest");
+   * await op.rename("path/to/other", "path/to/new", { ifNotExists: true });
    * ```
    */
-  rename(from: string, to: string): Promise<void>
+  rename(from: string, to: string, options?: RenameOptions | undefined | null): Promise<void>
   /**
    * Rename file according to given `from` and `to` path synchronously.
    *
@@ -707,9 +710,64 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * op.renameSync("path/to/file", "path/to/dest");
+   * op.renameSync("path/to/other", "path/to/new", { ifNotExists: true });
    * ```
    */
-  renameSync(from: string, to: string): void
+  renameSync(from: string, to: string, options?: RenameOptions | undefined | null): void
+  /**
+   * Restore the given path from its latest deleted state.
+   *
+   * With `version`, restore that historical version as the current version
+   * instead. Without it, restoring a live path succeeds, and restoring a path
+   * with no live file and no recoverable deletion state fails with an error
+   * whose message includes `NotFound`.
+   *
+   * ### Example
+   * ```javascript
+   * await op.delete("path/to/file");
+   * await op.restore("path/to/file");
+   * ```
+   *
+   * Restoring a version needs a service that reports versions, such as `s3`
+   * with bucket versioning:
+   *
+   * ```javascript
+   * const { version } = await op.stat("path/to/file");
+   * if (version === null) {
+   *   throw new Error("this service does not report versions");
+   * }
+   * await op.write("path/to/file", "new content");
+   * await op.restore("path/to/file", { version });
+   * ```
+   */
+  restore(path: string, options?: RestoreOptions | undefined | null): Promise<void>
+  /**
+   * Restore the given path from its latest deleted state synchronously.
+   *
+   * With `version`, restore that historical version as the current version
+   * instead. Without it, restoring a live path succeeds, and restoring a path
+   * with no live file and no recoverable deletion state fails with an error
+   * whose message includes `NotFound`.
+   *
+   * ### Example
+   * ```javascript
+   * op.deleteSync("path/to/file");
+   * op.restoreSync("path/to/file");
+   * ```
+   *
+   * Restoring a version needs a service that reports versions, such as `s3`
+   * with bucket versioning:
+   *
+   * ```javascript
+   * const { version } = op.statSync("path/to/file");
+   * if (version === null) {
+   *   throw new Error("this service does not report versions");
+   * }
+   * op.writeSync("path/to/file", "new content");
+   * op.restoreSync("path/to/file", { version });
+   * ```
+   */
+  restoreSync(path: string, options?: RestoreOptions | undefined | null): void
   /**
    * Delete the given path.
    *
@@ -740,9 +798,10 @@ export declare class Operator {
    * ### Examples
    * ```javascript
    * await op.remove(["abc", "def"]);
+   * await op.remove(["abc", "def"], { concurrent: 4 });
    * ```
    */
-  remove(paths: Array<string>): Promise<void>
+  remove(paths: Array<string>, options?: DeleterOptions | undefined | null): Promise<void>
   /**
    * Remove given paths.
    *
@@ -752,9 +811,10 @@ export declare class Operator {
    * ### Examples
    * ```javascript
    * op.removeSync(["abc", "def"]);
+   * op.removeSync(["abc", "def"], { concurrent: 4 });
    * ```
    */
-  removeSync(paths: Array<string>): void
+  removeSync(paths: Array<string>, options?: DeleterOptions | undefined | null): void
   /**
    * Remove the path and all nested dirs and files recursively.
    *
@@ -1208,6 +1268,219 @@ export declare class Writer {
 }
 
 /**
+ * Options for copy operations.
+ *
+ * Each condition checks the destination file, never the source, and every
+ * condition must hold for the copy to proceed:
+ *
+ * - A false condition fails the copy with
+ * an error whose message includes `ConditionNotMatch`.
+ * - A condition the service does not advertise through its capability fails
+ * the copy with an error whose message includes `Unsupported`; OpenDAL never silently
+ * drops a condition.
+ * - A missing source fails the copy with an error whose message includes `NotFound`;
+ * when a condition error applies at the same time, which error the copy
+ * returns is unspecified.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ * an error whose message includes `Conflict`.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
+export interface CopyOptions {
+  /**
+   * Copy only when no file exists at the destination path.
+   *
+   * The condition succeeds when the destination path is empty, so the
+   * copy creates the destination file. An existing destination file fails
+   * the copy with an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithIfNotExists`.
+   */
+  ifNotExists?: boolean
+  /**
+   * Copy only when the destination file has this exact ETag.
+   *
+   * The condition succeeds when the destination file exists and its ETag
+   * equals this value. A destination file with a different ETag, or a
+   * missing destination file, fails the copy with
+   * an error whose message includes `ConditionNotMatch`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.copyWithIfMatch`.
+   */
+  ifMatch?: string
+  /**
+   * Copy only when the destination file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the
+   * destination file has a different ETag or does not exist; the copy
+   * then replaces or creates the destination file. A destination file
+   * whose ETag equals this value fails the copy with
+   * an error whose message includes `ConditionNotMatch`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithIfNoneMatch`.
+   */
+  ifNoneMatch?: string
+  /**
+   * Copy only when the destination file has this exact version.
+   *
+   * The condition succeeds when the destination file exists and its
+   * version equals this value. A destination file with a different
+   * version, or a missing destination file, fails the copy with
+   * an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Copy only when the destination file does not have this version.
+   *
+   * The condition succeeds when the destination file exists with a
+   * different version. A destination file whose version equals this value
+   * fails the copy with an error whose message includes `ConditionNotMatch`. When no
+   * destination file exists, no portable behavior is defined.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
+  /**
+   * Copy only when the destination file still has the identity recorded
+   * in this metadata.
+   *
+   * Pass metadata previously returned by OpenDAL for the destination
+   * path. OpenDAL derives a version match when the service supports version
+   * conditions and the metadata contains a version. Otherwise it uses a
+   * non-weak ETag if present. A changed or missing destination file
+   * fails the copy with an error whose message includes `ConditionNotMatch`, as does
+   * combining this option with a conflicting `ifMatch` or
+   * `ifVersionMatch` value.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not support the derived primitive condition, and
+   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * a version nor a non-weak ETag.
+   *
+   * Pass a `Metadata` that this binding returned, such as the result of
+   * `stat()` or `statSync()`. Another value fails the operation.
+   */
+  ifNotChanged?: Metadata
+  /**
+   * Copy from a specific source file version.
+   *
+   * This selects which stored version of the source the copy reads; it is
+   * not a condition on the destination file. Destination behavior follows
+   * normal copy semantics.
+   *
+   * Check `Capability.copyWithSourceVersion` before using
+   * this option.
+   */
+  sourceVersion?: string
+  /**
+   * Replaces the destination's whole metadata set and stores exactly these
+   * user metadata entries; every field left unset takes the service default.
+   *
+   * Setting this option, `contentType` or `contentLanguage`
+   * replaces the destination's whole metadata set. The destination gets exactly the values given here
+   * and inherits nothing from the source: every field left unset, including
+   * user metadata, Content-Type, Content-Language and other system metadata
+   * such as Cache-Control, takes the service default. To change one field
+   * and keep the others, pass the complete target set. Only these three
+   * fields can be passed back; other source headers such as Cache-Control,
+   * Content-Disposition and Content-Encoding reset. Setting any of them also
+   * allows `from` and `to` to be the same path, which updates metadata
+   * without rewriting the content. On S3 this is `CopyObject` with
+   * `x-amz-metadata-directive: REPLACE`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithUserMetadata`.
+   */
+  userMetadata?: Record<string, string>
+  /**
+   * Replaces the destination's whole metadata set and stores this
+   * Content-Type; omitted user metadata and other fields take the service
+   * default.
+   *
+   * Follows the same replacement rules as `userMetadata`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithContentType`.
+   */
+  contentType?: string
+  /**
+   * Replaces the destination's whole metadata set and stores this
+   * Content-Language; omitted user metadata and other fields take the
+   * service default.
+   *
+   * Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+   * Follows the same replacement rules as `userMetadata`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithContentLanguage`.
+   */
+  contentLanguage?: string
+  /**
+   * Asserted complete content length of the source object.
+   *
+   * OpenDAL may trust this value without reading source metadata. It can use
+   * the value to plan copied ranges. An incorrect value can therefore cause
+   * incomplete copy planning or failed requests.
+   *
+   * A service can ignore this value when its copy operation already reports
+   * an authoritative copied size.
+   *
+   * This option does not pin the source object or protect the copy from a
+   * concurrent source change. Set it only when the caller can guarantee that
+   * the value describes the object that the service will copy, for example by
+   * selecting an immutable `sourceVersion`. Otherwise omit it if the
+   * source can change.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  sourceContentLengthHint?: bigint
+  /**
+   * Sets concurrent copy operations for this copy.
+   *
+   * This is a best-effort execution option. Services that cannot split copy
+   * into concurrent server-side tasks can ignore it. `0` has the same
+   * behavior as `1`.
+   *
+   * The value must be an integer between 0 and 4294967295.
+   */
+  concurrent?: number
+  /**
+   * Sets chunk size for segmented copy operations.
+   *
+   * ### Capability
+   *
+   * Check `Capability.copyCanMulti`,
+   * `Capability.copyMultiMinSize` and
+   * `Capability.copyMultiMaxSize` before using this feature.
+   *
+   * This is a best-effort execution option. Services that support
+   * server-side segmented copy can use it as the target size for each copy
+   * step. Services that cannot split copy operations can ignore it.
+   * `0n` has the same behavior as omitting it.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  chunk?: bigint
+}
+
+/**
  * Options for delete operations.
  *
  * Each condition checks the file currently stored at the delete path, and
@@ -1266,6 +1539,87 @@ export interface DeleteOptions {
    * service does not advertise `Capability.deleteWithIfMatch`.
    */
   ifMatch?: string
+  /**
+   * Delete only when the file at the delete path does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file has
+   * a different ETag or does not exist; deleting a missing file is then a
+   * successful no-op. A file whose ETag equals this value fails the
+   * delete with an error whose message includes `ConditionNotMatch`. Only concrete
+   * ETag values are portable; a wildcard such as `"*"` has no portable
+   * meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.deleteWithIfNoneMatch`.
+   */
+  ifNoneMatch?: string
+  /**
+   * Delete only when the file at the delete path has this exact version.
+   *
+   * The condition succeeds when the file exists and its version equals
+   * this value. A file with a different version, or a missing file, fails
+   * the delete with an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.deleteWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Delete only when the file at the delete path does not have this
+   * version.
+   *
+   * The condition succeeds when the file exists with a different version.
+   * A file whose version equals this value fails the delete with
+   * an error whose message includes `ConditionNotMatch`. When no file exists at the
+   * delete path, no portable behavior is defined.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.deleteWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
+  /**
+   * Delete only when the file at the delete path still has the identity
+   * recorded in this metadata.
+   *
+   * Pass metadata previously returned by OpenDAL for the same path.
+   * OpenDAL derives a version match when the service supports version
+   * conditions and the metadata contains a version. Otherwise it uses a
+   * non-weak ETag if present. A changed or missing file fails the delete
+   * with an error whose message includes `ConditionNotMatch`, as does combining this
+   * option with a conflicting `ifMatch` or `ifVersionMatch` value.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not support the derived primitive condition, and
+   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * a version nor a non-weak ETag.
+   *
+   * Pass a `Metadata` that this binding returned, such as the result of
+   * `stat()` or `statSync()`. Another value fails the operation.
+   */
+  ifNotChanged?: Metadata
+}
+
+/**
+ * Options for `remove()` and `removeSync()`.
+ *
+ * # Groups
+ * - Execution: `concurrent`.
+ */
+export interface DeleterOptions {
+  /**
+   * Maximum number of in-flight backend tasks.
+   *
+   * Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+   * task handles an individual deletion or one batch when the service
+   * supports batching. A service can use multiple requests to process a
+   * single task.
+   *
+   * The value must be an integer between 0 and 4294967295.
+   */
+  concurrent?: number
 }
 
 export declare const enum EntryMode {
@@ -1366,8 +1720,8 @@ export interface PresignedRequest {
  * condition. Without a positive `chunk`, `reader()` and `readerSync()` check the
  * options and capabilities without accessing storage, so a missing file or a
  * failed condition surfaces when reading from the returned reader. With a
- * positive `chunk`, they first stat the file, so either can fail `reader()`
- * and `readerSync()` instead.
+ * positive `chunk` and no `contentLengthHint`, they first stat the file, so
+ * either can fail `reader()` and `readerSync()` instead.
  *
  * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
  * for the complete cross-operation contract.
@@ -1406,7 +1760,7 @@ export interface ReaderOptions {
    * `0` has the same behavior as omitting it.
    *
    * `reader()` and `readerSync()` with a positive `chunk` first stat the file
-   * to learn its length.
+   * to learn its length, unless `contentLengthHint` is set.
    * That stat carries the reader's version and conditions, so each of them
    * also needs its stat capability, such as
    * `Capability.statWithIfModifiedSince` for
@@ -1493,6 +1847,42 @@ export interface ReaderOptions {
    * the operation.
    */
   ifUnmodifiedSince?: string
+  /**
+   * Read only when the file has this exact version.
+   *
+   * The condition succeeds when the file exists and its version equals
+   * this value. A file with a different version produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Read only when the file does not have this version.
+   *
+   * The condition succeeds when the file exists with a different version.
+   * A file whose version equals this value produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
+  /**
+   * Known content length of the object.
+   *
+   * This is an execution hint that allows OpenDAL to avoid extra metadata
+   * requests while planning reads. It must not be used as an object identity
+   * or consistency condition.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  contentLengthHint?: bigint
 }
 
 /**
@@ -1505,7 +1895,7 @@ export interface ReaderOptions {
  * fails a condition produces an error whose message includes `ConditionNotMatch`, and a
  * condition the service does not advertise through its capability returns
  * an error whose message includes `Unsupported`; OpenDAL never silently drops a
- * condition. A read with `{ size: 0n }` validates the read
+ * condition. A read with `{ limit: 0n }` or `{ size: 0n }` validates the read
  * options and capabilities, then returns an empty buffer without accessing
  * storage or evaluating conditions against the file.
  *
@@ -1546,7 +1936,7 @@ export interface ReadOptions {
    * `0` has the same behavior as omitting it.
    *
    * A read with a positive `chunk` and no `size` first
-   * stats the file to learn its length.
+   * stats the file to learn its length, unless `contentLengthHint` is set.
    * That stat carries the read's version and conditions, so each of them
    * also needs its stat capability, such as
    * `Capability.statWithIfModifiedSince` for
@@ -1650,6 +2040,122 @@ export interface ReadOptions {
    * that support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
    */
   contentDisposition?: string
+  /**
+   * Return at most this many bytes from the start of the selected range,
+   * accepting EOF after a valid starting byte.
+   *
+   * A non-zero `limit` with an `offset` at or beyond the end of the file
+   * produces an error whose message includes `RangeNotSatisfied`. A zero limit returns
+   * an empty buffer after option and capability validation, without
+   * accessing storage. Without a `limit`, a read with a `size` requires the
+   * full requested length.
+   *
+   * Setting a `limit` with a positive `chunk` or with `concurrent` greater
+   * than one produces an error whose message includes `ConfigInvalid`.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  limit?: bigint
+  /**
+   * Read only when the file has this exact version.
+   *
+   * The condition succeeds when the file exists and its version equals
+   * this value. A file with a different version produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Read only when the file does not have this version.
+   *
+   * The condition succeeds when the file exists with a different version.
+   * A file whose version equals this value produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
+  /**
+   * Known content length of the object.
+   *
+   * This is an execution hint that allows OpenDAL to avoid extra metadata
+   * requests while planning reads. It must not be used as an object identity
+   * or consistency condition.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  contentLengthHint?: bigint
+}
+
+/**
+ * Options for rename operations.
+ *
+ * The condition checks the destination file, never the source. A missing
+ * source fails the rename with an error whose message includes `NotFound`; when a
+ * condition error applies at the same time, which error the rename returns
+ * is unspecified.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
+export interface RenameOptions {
+  /**
+   * Rename only when no file exists at the destination path.
+   *
+   * The condition succeeds when the destination path is empty. An
+   * existing destination file fails the rename with
+   * an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.renameWithIfNotExists`.
+   */
+  ifNotExists?: boolean
+}
+
+/**
+ * Options for restore operations.
+ *
+ * The condition checks the file currently stored at the restore path. The
+ * selected version remains the source of the restore, and the restore may
+ * still fail because that version does not exist.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
+export interface RestoreOptions {
+  /**
+   * Restore this historical version as the current version.
+   *
+   * This selects which stored version the restore promotes; it is not a
+   * condition on the file at the restore path.
+   *
+   * Check `Capability.restoreWithVersion` before using this
+   * option.
+   */
+  version?: string
+  /**
+   * Restore the selected version only when no file currently exists at
+   * the restore path.
+   *
+   * The condition succeeds when the restore path is empty. An existing
+   * file fails the restore with an error whose message includes `ConditionNotMatch`,
+   * which protects recovery workflows from overwriting a file recreated
+   * after the version to restore was selected.
+   *
+   * This option requires `version`; setting it without
+   * a version produces an error whose message includes `ConfigInvalid`. The operation
+   * returns an error whose message includes `Unsupported` when the service does not
+   * advertise `Capability.restoreWithIfNotExists`.
+   */
+  ifNotExists?: boolean
 }
 
 /**
@@ -1755,6 +2261,32 @@ export interface StatOptions {
    * that support it, including for presigned stat requests.
    */
   overrideContentDisposition?: string
+  /**
+   * Stat only when the file has this exact version.
+   *
+   * The condition succeeds when the file exists and its version equals
+   * this value. A file with a different version produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Stat only when the file does not have this version.
+   *
+   * The condition succeeds when the file exists with a different version.
+   * A file whose version equals this value produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
 }
 
 /**
@@ -1767,7 +2299,9 @@ export interface StatOptions {
  * an error whose message includes `ConditionNotMatch` and leaves the previously
  * visible file unchanged. `writer()` and `writerSync()` do not access storage, so depending on
  * the service, a check against the stored file fails the returned
- * writer's `write()` or `close()`.
+ * writer's `write()` or `close()`. Combining `ifNotChanged` with a
+ * conflicting `ifMatch` or `ifVersionMatch` fails `writer()` and
+ * `writerSync()` before a writer exists, without accessing storage.
  * - A condition the service does not advertise through its capability fails
  * the write with an error whose message includes `Unsupported`; OpenDAL never
  * silently drops a condition. A service that cannot preserve a
@@ -2045,4 +2579,50 @@ export interface WriteOptions {
    * The unit is seconds. The value must be an integer between 1 and 4294967295.
    */
   expires?: number
+  /**
+   * Write only when the file at the write path has this exact version.
+   *
+   * The condition succeeds when the file exists and its version equals
+   * this value. A file with a different version, or a missing file, fails
+   * the write with an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.writeWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Write only when the file at the write path does not have this
+   * version.
+   *
+   * The condition succeeds when the file exists with a different version.
+   * A file whose version equals this value fails the write with
+   * an error whose message includes `ConditionNotMatch`. When no file exists at the
+   * write path, no portable behavior is defined.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.writeWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
+  /**
+   * Write only when the file at the write path still has the identity
+   * recorded in this metadata.
+   *
+   * Pass metadata previously returned by OpenDAL for the same path.
+   * OpenDAL derives a version match when the service supports version
+   * conditions and the metadata contains a version. Otherwise it uses a
+   * non-weak ETag if present. A changed or missing file fails the write
+   * with an error whose message includes `ConditionNotMatch`, as does combining this
+   * option with a conflicting `ifMatch` or `ifVersionMatch` value.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not support the derived primitive condition, and
+   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * a version nor a non-weak ETag.
+   *
+   * Pass a `Metadata` that this binding returned, such as the result of
+   * `stat()` or `statSync()`. Another value fails the operation.
+   */
+  ifNotChanged?: Metadata
 }

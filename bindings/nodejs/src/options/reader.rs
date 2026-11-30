@@ -30,8 +30,8 @@
 /// condition. Without a positive `chunk`, `reader()` and `readerSync()` check the
 /// options and capabilities without accessing storage, so a missing file or a
 /// failed condition surfaces when reading from the returned reader. With a
-/// positive `chunk`, they first stat the file, so either can fail `reader()`
-/// and `readerSync()` instead.
+/// positive `chunk` and no `contentLengthHint`, they first stat the file, so
+/// either can fail `reader()` and `readerSync()` instead.
 ///
 /// See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
 /// for the complete cross-operation contract.
@@ -68,7 +68,7 @@ pub struct ReaderOptions {
     /// `0` has the same behavior as omitting it.
     ///
     /// `reader()` and `readerSync()` with a positive `chunk` first stat the file
-    /// to learn its length.
+    /// to learn its length, unless `contentLengthHint` is set.
     /// That stat carries the reader's version and conditions, so each of them
     /// also needs its stat capability, such as
     /// `Capability.statWithIfModifiedSince` for
@@ -148,6 +148,39 @@ pub struct ReaderOptions {
     /// of `Date.prototype.toISOString()`. A string that does not parse fails
     /// the operation.
     pub if_unmodified_since: Option<String>,
+
+    /// Read only when the file has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version produces
+    /// an error whose message includes `ConditionNotMatch`; a missing file produces
+    /// an error whose message includes `NotFound`.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not advertise
+    /// `Capability.readWithIfVersionMatch`.
+    pub if_version_match: Option<String>,
+
+    /// Read only when the file does not have this version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value produces
+    /// an error whose message includes `ConditionNotMatch`; a missing file produces
+    /// an error whose message includes `NotFound`.
+    ///
+    /// The operation returns an error whose message includes `Unsupported` when the
+    /// service does not advertise
+    /// `Capability.readWithIfVersionNotMatch`.
+    pub if_version_not_match: Option<String>,
+
+    /// Known content length of the object.
+    ///
+    /// This is an execution hint that allows OpenDAL to avoid extra metadata
+    /// requests while planning reads. It must not be used as an object identity
+    /// or consistency condition.
+    ///
+    /// A negative value, or one above `2^64 - 1`, fails the operation.
+    pub content_length_hint: Option<napi::bindgen_prelude::BigInt>,
 }
 
 impl TryFrom<ReaderOptions> for opendal::options::ReaderOptions {
@@ -158,8 +191,8 @@ impl TryFrom<ReaderOptions> for opendal::options::ReaderOptions {
             version: value.version,
             if_match: value.if_match,
             if_none_match: value.if_none_match,
-            if_version_match: Default::default(),
-            if_version_not_match: Default::default(),
+            if_version_match: value.if_version_match,
+            if_version_not_match: value.if_version_not_match,
             if_modified_since: value
                 .if_modified_since
                 .map(|v| super::parse_timestamp(&v, "ifModifiedSince"))
@@ -168,7 +201,10 @@ impl TryFrom<ReaderOptions> for opendal::options::ReaderOptions {
                 .if_unmodified_since
                 .map(|v| super::parse_timestamp(&v, "ifUnmodifiedSince"))
                 .transpose()?,
-            content_length_hint: Default::default(),
+            content_length_hint: value
+                .content_length_hint
+                .map(|v| super::bigint_to_u64(&v, "contentLengthHint"))
+                .transpose()?,
             concurrent: value
                 .concurrent
                 .map(|v| crate::validate::parse_count(v, "concurrent", 0))

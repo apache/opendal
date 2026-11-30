@@ -16,22 +16,74 @@
 // under the License.
 
 use napi::Status;
-use napi::bindgen_prelude::BigInt;
+use napi::bindgen_prelude::{BigInt, FromNapiValue, ToNapiValue, TypeName, ValidateNapiValue};
+use napi::sys;
 use opendal::BytesRange;
 use opendal::raw::Timestamp;
 
+mod copy;
 mod delete;
+mod deleter;
 mod list;
 mod read;
 mod reader;
+mod rename;
+mod restore;
 mod stat;
 mod write;
+pub use copy::CopyOptions;
 pub use delete::DeleteOptions;
+pub use deleter::DeleterOptions;
 pub use list::ListOptions;
 pub use read::ReadOptions;
 pub use reader::ReaderOptions;
+pub use rename::RenameOptions;
+pub use restore::RestoreOptions;
 pub use stat::StatOptions;
 pub use write::WriteOptions;
+
+/// A JS `Metadata` passed as an option. It copies the core metadata when the
+/// options convert from JS, so the options can move to another thread.
+#[derive(Debug)]
+pub struct MetadataArg(opendal::Metadata);
+
+impl MetadataArg {
+    fn into_inner(self) -> opendal::Metadata {
+        self.0
+    }
+}
+
+impl TypeName for MetadataArg {
+    fn type_name() -> &'static str {
+        crate::Metadata::type_name()
+    }
+
+    fn value_type() -> napi::ValueType {
+        crate::Metadata::value_type()
+    }
+}
+
+impl ValidateNapiValue for MetadataArg {
+    unsafe fn validate(
+        env: sys::napi_env,
+        napi_val: sys::napi_value,
+    ) -> napi::Result<sys::napi_value> {
+        unsafe { <&crate::Metadata>::validate(env, napi_val) }
+    }
+}
+
+impl FromNapiValue for MetadataArg {
+    unsafe fn from_napi_value(env: sys::napi_env, napi_val: sys::napi_value) -> napi::Result<Self> {
+        let metadata = unsafe { <&crate::Metadata>::from_napi_value(env, napi_val)? };
+        Ok(Self(metadata.inner().clone()))
+    }
+}
+
+impl ToNapiValue for MetadataArg {
+    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
+        unsafe { crate::Metadata::to_napi_value(env, crate::Metadata::new(val.0)) }
+    }
+}
 
 /// Convert a JavaScript `BigInt` into a `u64` offset or size.
 ///
@@ -56,6 +108,16 @@ fn bigint_to_u64(value: &BigInt, field: &str) -> napi::Result<u64> {
     }
 
     Ok(word)
+}
+
+fn bigint_to_usize(value: &BigInt, field: &str) -> napi::Result<usize> {
+    let value = bigint_to_u64(value, field)?;
+    usize::try_from(value).map_err(|_| {
+        napi::Error::new(
+            Status::InvalidArg,
+            format!("{field} must not be greater than {}", usize::MAX),
+        )
+    })
 }
 
 /// Convert the JavaScript `offset` and `size` of a read into a byte range.

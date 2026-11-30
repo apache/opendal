@@ -29,7 +29,8 @@ use futures::TryStreamExt;
 use futures::future;
 use napi::bindgen_prelude::*;
 use opendal::options::{
-    DeleteOptions, ListOptions, ReadOptions, ReaderOptions, StatOptions, WriteOptions,
+    CopyOptions, DeleteOptions, DeleterOptions, ListOptions, ReadOptions, ReaderOptions,
+    RenameOptions, RestoreOptions, StatOptions, WriteOptions,
 };
 use tokio::sync::Mutex;
 use tokio::sync::watch;
@@ -464,6 +465,7 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// await op.copy("path/to/file", "path/to/dest");
+    /// await op.copy("path/to/file", "path/to/new", { ifNotExists: true });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
     pub fn copy<'env>(
@@ -471,11 +473,13 @@ impl Operator {
         env: &'env Env,
         from: String,
         to: String,
+        options: Option<options::CopyOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.copy(&from, &to)
+            let options = CopyOptions::try_from(options.unwrap_or_default())?;
+            op.copy_options(&from, &to, options)
                 .await
                 .map(|_| ())
                 .map_err(format_napi_error)
@@ -487,11 +491,18 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// op.copySync("path/to/file", "path/to/dest");
+    /// op.copySync("path/to/file", "path/to/new", { ifNotExists: true });
     /// ```
     #[napi]
-    pub fn copy_sync(&self, from: String, to: String) -> Result<()> {
+    pub fn copy_sync(
+        &self,
+        from: String,
+        to: String,
+        options: Option<options::CopyOptions>,
+    ) -> Result<()> {
+        let options = CopyOptions::try_from(options.unwrap_or_default())?;
         self.blocking_op
-            .copy(&from, &to)
+            .copy_options(&from, &to, options)
             .map(|_| ())
             .map_err(format_napi_error)
     }
@@ -503,6 +514,7 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// await op.rename("path/to/file", "path/to/dest");
+    /// await op.rename("path/to/other", "path/to/new", { ifNotExists: true });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
     pub fn rename<'env>(
@@ -510,11 +522,15 @@ impl Operator {
         env: &'env Env,
         from: String,
         to: String,
+        options: Option<options::RenameOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.rename(&from, &to).await.map_err(format_napi_error)
+            let options = options.map_or_else(RenameOptions::default, RenameOptions::from);
+            op.rename_options(&from, &to, options)
+                .await
+                .map_err(format_napi_error)
         }))
     }
 
@@ -525,11 +541,95 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// op.renameSync("path/to/file", "path/to/dest");
+    /// op.renameSync("path/to/other", "path/to/new", { ifNotExists: true });
     /// ```
     #[napi]
-    pub fn rename_sync(&self, from: String, to: String) -> Result<()> {
+    pub fn rename_sync(
+        &self,
+        from: String,
+        to: String,
+        options: Option<options::RenameOptions>,
+    ) -> Result<()> {
+        let options = options.map_or_else(RenameOptions::default, RenameOptions::from);
         self.blocking_op
-            .rename(&from, &to)
+            .rename_options(&from, &to, options)
+            .map_err(format_napi_error)
+    }
+
+    /// Restore the given path from its latest deleted state.
+    ///
+    /// With `version`, restore that historical version as the current version
+    /// instead. Without it, restoring a live path succeeds, and restoring a path
+    /// with no live file and no recoverable deletion state fails with an error
+    /// whose message includes `NotFound`.
+    ///
+    /// ### Example
+    /// ```javascript
+    /// await op.delete("path/to/file");
+    /// await op.restore("path/to/file");
+    /// ```
+    ///
+    /// Restoring a version needs a service that reports versions, such as `s3`
+    /// with bucket versioning:
+    ///
+    /// ```javascript
+    /// const { version } = await op.stat("path/to/file");
+    /// if (version === null) {
+    ///   throw new Error("this service does not report versions");
+    /// }
+    /// await op.write("path/to/file", "new content");
+    /// await op.restore("path/to/file", { version });
+    /// ```
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn restore<'env>(
+        &self,
+        env: &'env Env,
+        path: String,
+        options: Option<options::RestoreOptions>,
+    ) -> Result<PromiseRaw<'env, ()>> {
+        let op = self.async_op.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = options.map_or_else(RestoreOptions::default, RestoreOptions::from);
+            op.restore_options(&path, options)
+                .await
+                .map_err(format_napi_error)
+        }))
+    }
+
+    /// Restore the given path from its latest deleted state synchronously.
+    ///
+    /// With `version`, restore that historical version as the current version
+    /// instead. Without it, restoring a live path succeeds, and restoring a path
+    /// with no live file and no recoverable deletion state fails with an error
+    /// whose message includes `NotFound`.
+    ///
+    /// ### Example
+    /// ```javascript
+    /// op.deleteSync("path/to/file");
+    /// op.restoreSync("path/to/file");
+    /// ```
+    ///
+    /// Restoring a version needs a service that reports versions, such as `s3`
+    /// with bucket versioning:
+    ///
+    /// ```javascript
+    /// const { version } = op.statSync("path/to/file");
+    /// if (version === null) {
+    ///   throw new Error("this service does not report versions");
+    /// }
+    /// op.writeSync("path/to/file", "new content");
+    /// op.restoreSync("path/to/file", { version });
+    /// ```
+    #[napi]
+    pub fn restore_sync(
+        &self,
+        path: String,
+        options: Option<options::RestoreOptions>,
+    ) -> Result<()> {
+        let options = options.map_or_else(RestoreOptions::default, RestoreOptions::from);
+        self.blocking_op
+            .restore_options(&path, options)
             .map_err(format_napi_error)
     }
 
@@ -581,13 +681,28 @@ impl Operator {
     /// ### Examples
     /// ```javascript
     /// await op.remove(["abc", "def"]);
+    /// await op.remove(["abc", "def"], { concurrent: 4 });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
-    pub fn remove<'env>(&self, env: &'env Env, paths: Vec<String>) -> Result<PromiseRaw<'env, ()>> {
+    pub fn remove<'env>(
+        &self,
+        env: &'env Env,
+        paths: Vec<String>,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.delete_iter(paths).await.map_err(format_napi_error)
+            let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+            let mut deleter = op
+                .deleter_options(options)
+                .await
+                .map_err(format_napi_error)?;
+            deleter
+                .delete_iter(paths)
+                .await
+                .map_err(format_napi_error)?;
+            deleter.close().await.map_err(format_napi_error)
         }))
     }
 
@@ -599,12 +714,21 @@ impl Operator {
     /// ### Examples
     /// ```javascript
     /// op.removeSync(["abc", "def"]);
+    /// op.removeSync(["abc", "def"], { concurrent: 4 });
     /// ```
     #[napi]
-    pub fn remove_sync(&self, paths: Vec<String>) -> Result<()> {
-        self.blocking_op
-            .delete_iter(paths)
-            .map_err(format_napi_error)
+    pub fn remove_sync(
+        &self,
+        paths: Vec<String>,
+        options: Option<options::DeleterOptions>,
+    ) -> Result<()> {
+        let options = DeleterOptions::try_from(options.unwrap_or_default())?;
+        let mut deleter = self
+            .blocking_op
+            .deleter_options(options)
+            .map_err(format_napi_error)?;
+        deleter.delete_iter(paths).map_err(format_napi_error)?;
+        deleter.close().map_err(format_napi_error)
     }
 
     /// Remove the path and all nested dirs and files recursively.

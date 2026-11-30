@@ -26,11 +26,10 @@ import { Operator } from '../index.mjs'
 
 const content = '0123456789abcdef'
 
-// `ReaderOptions` and the reader methods as `generated.d.ts` declared them
-// before `ReaderOptions` was generated from core. Callers pass these options
-// as object literals or implement the interface structurally, so each member
-// must stay with its type and stay optional, and a new member must be added
-// here on purpose.
+// `ReaderOptions` and the reader methods as `generated.d.ts` declares them.
+// Callers pass these options as object literals or implement the interface
+// structurally, so each member must stay with its type and stay optional, and
+// a new member must be added here on purpose.
 //
 // Each member comes with a value of its type and the core option it sets.
 // When core checks a capability for that option, the capability is listed
@@ -46,6 +45,9 @@ const FROZEN_MEMBERS = [
   ['ifNoneMatch?: string', '"etag"', 'if_none_match', 'readWithIfNoneMatch'],
   ['ifModifiedSince?: string', new Date(0).toISOString(), 'if_modified_since', 'readWithIfModifiedSince'],
   ['ifUnmodifiedSince?: string', '2100-01-01T00:00:00Z', 'if_unmodified_since', 'readWithIfUnmodifiedSince'],
+  ['ifVersionMatch?: string', '7', 'if_version_match', 'readWithIfVersionMatch'],
+  ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'readWithIfVersionNotMatch'],
+  ['contentLengthHint?: bigint', 16n, 'content_length_hint', null],
 ]
 
 const FROZEN_SIGNATURES = [
@@ -141,15 +143,23 @@ describe('ReaderOptions keeps its historical surface', () => {
       assert.equal(await readAll(await open(op, file, { gap: 1n << 64n })), content)
     })
 
+    test(`${method} with chunk trusts contentLengthHint instead of stating the file`, async () => {
+      assert.equal(await readAll(await open(op, file, { chunk: 4, contentLengthHint: 8n })), '01234567')
+      const reader = await open(op, missing, { chunk: 4, contentLengthHint: 8n })
+      await expect(readAll(reader)).rejects.toThrowError(/^NotFound \(permanent\) at read\b/)
+    })
+
     test(`${method} rejects invalid values in main's order`, async () => {
       const invalid = {
         ifModifiedSince: 'not-a-date',
         ifUnmodifiedSince: 'not-a-date',
+        contentLengthHint: -1n,
         concurrent: 1.5,
       }
       for (const [field, message] of [
         ['ifModifiedSince', 'ifModifiedSince must be an ISO 8601 timestamp'],
         ['ifUnmodifiedSince', 'ifUnmodifiedSince must be an ISO 8601 timestamp'],
+        ['contentLengthHint', 'contentLengthHint must not be negative'],
         ['concurrent', 'concurrent must be an integer between 0 and 4294967295'],
       ]) {
         await expect(open(op, file, invalid)).rejects.toThrowError(message)

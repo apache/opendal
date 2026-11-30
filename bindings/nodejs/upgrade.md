@@ -63,6 +63,9 @@ wraps:
  }
 ```
 
+When upgrading from `opendal@0.49.13` to 0.50, wrappers that implement the full
+`Operator` also need to forward `restore()` and `restoreSync()` from #9420.
+
 A test double can instead share a narrower type with the code under test, such
 as `Pick<Operator, 'read' | 'write'>` when that code only calls those methods.
 

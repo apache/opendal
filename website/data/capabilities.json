@@ -256,7 +256,7 @@
       "short": "can_copy_from",
       "group": "write",
       "kind": "bool",
-      "doc": "Indicates if a non-append writer can natively copy source ranges into an in-progress write."
+      "doc": "Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability."
     },
     {
       "name": "write_with_content_type",
@@ -347,7 +347,7 @@
       "short": "with_checksum",
       "group": "write",
       "kind": "bool",
-      "doc": "Indicates if non-append writes support native checksum verification."
+      "doc": "Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O."
     },
     {
       "name": "write_multi_max_size",
@@ -867,19 +867,6 @@
       }
     },
     {
-      "name": "alluxio",
-      "scheme": "alluxio",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "list": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_multi": true
-      }
-    },
-    {
       "name": "azblob",
       "scheme": "azblob",
       "native": {
@@ -893,8 +880,8 @@
         "delete_with_if_none_match": true,
         "list": true,
         "list_with_recursive": true,
-        "presign": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
-        "presign_read": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
+        "presign": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled",
+        "presign_read": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled",
         "presign_stat": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
         "presign_write": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
         "read": true,
@@ -989,6 +976,7 @@
         "copy": true,
         "delete": true,
         "list": true,
+        "list_with_deleted": true,
         "list_with_limit": true,
         "list_with_recursive": true,
         "list_with_start_after": true,
@@ -1285,6 +1273,9 @@
         "read_with_if_modified_since": true,
         "read_with_if_none_match": true,
         "read_with_if_unmodified_since": true,
+        "read_with_override_cache_control": true,
+        "read_with_override_content_disposition": true,
+        "read_with_override_content_type": true,
         "read_with_suffix": true,
         "read_with_version": true,
         "restore": true,
@@ -1945,9 +1936,11 @@
         "list_with_recursive": true,
         "read": true,
         "read_with_suffix": true,
+        "read_with_version": true,
         "rename": true,
         "shared": true,
         "stat": true,
+        "stat_with_version": true,
         "write": true,
         "write_can_multi": true
       }
@@ -2178,8 +2171,7 @@
         "stat": true,
         "write": true,
         "write_can_empty": true,
-        "write_can_multi": true,
-        "write_with_if_not_exists": true
+        "write_can_multi": true
       }
     },
     {
@@ -3180,7 +3172,9 @@
         "shared": true,
         "stat": true,
         "stat_with_if_match": true,
+        "stat_with_if_modified_since": true,
         "stat_with_if_none_match": true,
+        "stat_with_if_unmodified_since": true,
         "stat_with_override_cache_control": true,
         "stat_with_override_content_disposition": true,
         "stat_with_version": true,
@@ -3633,6 +3627,18 @@
         "write": true,
         "write_can_empty": true,
         "write_with_expires": true
+      }
+    },
+    {
+      "name": "remotestorage",
+      "scheme": "remotestorage",
+      "native": {
+        "list": true,
+        "read": true,
+        "read_with_if_none_match": true,
+        "read_with_suffix": true,
+        "shared": true,
+        "stat": true
       }
     },
     {

@@ -26,6 +26,9 @@ on:
       - main
     paths:
       - "core/core/src/types/capability.rs"
+      - "core/core/src/types/error.rs"
+      - "core/core/src/types/metadata.rs"
+      - "core/core/src/types/options.rs"
       - "dev/src/generate/**"
       - "bindings/cpp/**"
       - "examples/cpp/**"
@@ -64,6 +67,10 @@ jobs:
         working-directory: "bindings/cpp"
         run: cargo clippy -- -D warnings
 
+      - name: Run Rust unit tests
+        working-directory: "bindings/cpp"
+        run: cargo test
+
       - name: Regenerate code from core
         run: |
           cargo run --manifest-path=dev/Cargo.toml -- generate -l cpp
@@ -77,7 +84,7 @@ jobs:
         run: |
           mkdir build
           cd build
-          cmake -GNinja -DOPENDAL_DEV=ON -DFEATURES=opendal/services-memory ..
+          cmake -GNinja -DOPENDAL_DEV=ON ..
           ninja
           ./opendal_cpp_test
 
@@ -86,7 +93,7 @@ jobs:
         run: |
           mkdir build-valgrind
           cd build-valgrind
-          cmake -GNinja -DOPENDAL_ENABLE_TESTING=ON -DFEATURES=opendal/services-memory ..
+          cmake -GNinja -DOPENDAL_ENABLE_TESTING=ON ..
           ninja
           valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --verbose ./opendal_cpp_test
 
@@ -95,7 +102,7 @@ jobs:
         run: |
           mkdir build-async
           cd build-async
-          cmake -GNinja -DOPENDAL_DEV=ON -DOPENDAL_ENABLE_ASYNC=ON -DFEATURES=opendal/services-memory -DCMAKE_CXX_COMPILER=clang++-18 ..
+          cmake -GNinja -DOPENDAL_DEV=ON -DOPENDAL_ENABLE_ASYNC=ON -DCMAKE_CXX_COMPILER=clang++-18 ..
           ninja
           ./opendal_cpp_test
 
@@ -104,7 +111,7 @@ jobs:
         run: |
           mkdir build-valgrind-async
           cd build-valgrind-async
-          cmake -GNinja -DOPENDAL_ENABLE_ASYNC=ON -DFEATURES=opendal/services-memory -DOPENDAL_ENABLE_TESTING=ON -DCMAKE_CXX_COMPILER=clang++-18 ..
+          cmake -GNinja -DOPENDAL_ENABLE_ASYNC=ON -DOPENDAL_ENABLE_TESTING=ON -DCMAKE_CXX_COMPILER=clang++-18 ..
           ninja
           valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --verbose ./opendal_cpp_test
 

@@ -42,7 +42,7 @@ method's keyword arguments.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal, TypeAlias, TypedDict
 
 ChecksumAlgorithm: TypeAlias = Literal[
@@ -52,63 +52,427 @@ ChecksumAlgorithm: TypeAlias = Literal[
 
 
 class ReadKwargs(TypedDict, total=False):
-    """Options for `read` operations."""
+    """Options for read operations.
+
+    Each condition checks the file being read, and every condition must hold
+    for the read to proceed. Once the option and capability checks pass, a
+    read that reaches storage fails with `opendal.exceptions.NotFound` for a
+    missing file, no matter which conditions are set. An existing file that
+    fails a condition raises `opendal.exceptions.ConditionNotMatch`, and a
+    condition the service does not advertise through its capability raises
+    `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+    condition. A read with `size=0` validates the read
+    options and capabilities, then returns empty bytes without accessing
+    storage or evaluating conditions against the file.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     version: str
-    """The version of the file."""
+    """Read the given version of the file instead of the current one.
+
+    This selects which stored version the read returns; it is not a
+    condition on the file. A version that does not exist raises
+    `opendal.exceptions.NotFound`.
+
+    Check `op.capability().read_with_version` before using this
+    option.
+    """
     concurrent: int
-    """The number of concurrent readers."""
+    """Set `concurrent` for the operation.
+
+    OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    files concurrently on supported storage services.
+
+    By setting `concurrent`, opendal will fetch chunks concurrently with
+    the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    `0` has the same behavior as `1`.
+    """
     chunk: int
-    """The size of each chunk."""
+    """Set `chunk` for the operation.
+
+    By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+    based on their own needs.
+    `0` has the same behavior as `None`.
+
+    A read with a positive `chunk` and no `size` first
+    stats the file to learn its length.
+    That stat carries the read's version and conditions, so each of them
+    also needs its stat capability, such as
+    `op.capability().stat_with_if_modified_since` for
+    `if_modified_since`; otherwise the read raises
+    `opendal.exceptions.Unsupported`.
+    """
     gap: int
-    """The gap between each chunk."""
+    """Each call to `read()` reads a single byte range, and so does each read
+    from a file that `open()` returns, so `gap` has no effect.
+    """
     offset: int
-    """The offset of the file."""
+    """Read from this byte offset instead of from the start of the file.
+
+    An offset at or beyond the end of the file can return empty bytes or
+    raise `opendal.exceptions.RangeNotSatisfied`, depending on the service
+    and on `chunk`.
+    """
     prefetch: int
-    """The number of completed chunks to buffer during concurrent reads."""
+    """The number of completed chunks that stop counting against `concurrent`
+    while they wait to be consumed, in a read with `chunk` and a `concurrent`
+    above one.
+
+    With the default `prefetch` of `0`, such a read keeps at most `concurrent`
+    chunks in flight or waiting. Completed chunks keep their slots until
+    consumed. Once all slots are occupied, a new request starts only after
+    a chunk is consumed. A positive `prefetch` lets up to that many waiting
+    chunks free their slots, so up to `concurrent` plus `prefetch` chunks can
+    be in flight or waiting, at the cost of memory.
+
+    A positive `prefetch` cannot be combined with `content_type`,
+    `cache_control`, or `content_disposition` in `read()`. Combining them
+    raises `ValueError`.
+    """
     size: int
-    """The size of the file."""
+    """Read this many bytes from `offset`. Without `size`, the read continues to
+    the end of the file.
+
+    A `size` of `0` validates the other options, then returns empty bytes
+    without accessing storage. When `size` is positive, a file that ends
+    before `offset` plus `size` fails the read.
+    """
     if_match: str
-    """The ETag of the file."""
+    """Read only when the file has this exact ETag.
+
+    The condition succeeds when the file exists and its ETag equals this
+    value. A file with a different ETag raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`. Only concrete ETag values are
+    portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise `op.capability().read_with_if_match`.
+    """
     if_none_match: str
-    """The ETag of the file."""
+    """Read only when the file does not have this ETag.
+
+    With a concrete ETag value, the condition succeeds when the file
+    exists with a different ETag. A file whose ETag equals this value
+    raises `opendal.exceptions.ConditionNotMatch`; a missing file
+    raises `opendal.exceptions.NotFound`. Only concrete ETag values
+    are portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_none_match`.
+    """
     if_modified_since: datetime
-    """The last modified time of the file."""
+    """Read only when the file was modified after this timestamp.
+
+    The condition succeeds when the file exists and was modified after
+    this time. A file not modified since this time raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_modified_since`.
+    """
     if_unmodified_since: datetime
-    """The last modified time of the file."""
+    """Read only when the file was not modified after this timestamp.
+
+    The condition succeeds when the file exists and was not modified
+    after this time. A file modified after this time raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_unmodified_since`.
+    """
     content_type: str
-    """The Content-Type response header override, where supported."""
+    """Request a `content-type` response header override from services that
+    support it, including for presigned read requests.
+    """
     cache_control: str
-    """The Cache-Control response header override, where supported."""
+    """Request a `cache-control` response header override from services that
+    support it, including for presigned read requests.
+    """
     content_disposition: str
-    """The Content-Disposition response header override, where supported."""
+    """Request a `content-disposition` response header override from services
+    that support it, including for presigned read requests.
+    """
 
 
 class WriteKwargs(TypedDict, total=False):
-    """Options for `write` operations."""
+    """Options for write operations.
+
+    Each condition checks the file currently stored at the write path, and
+    the service evaluates it atomically with the write's visible commit:
+
+    - A false condition fails the write with
+    `opendal.exceptions.ConditionNotMatch` and leaves the previously
+    visible file unchanged. In a write mode, `open()` does not access storage,
+    so depending on the service, a check against the stored file fails
+    while writing to the file or when closing it.
+    - A condition the service does not advertise through its capability fails
+    the write with `opendal.exceptions.Unsupported`; OpenDAL never
+    silently drops a condition. A service that cannot preserve a
+    combination of conditions also raises `opendal.exceptions.Unsupported`.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`, or as `OSError` from the `write()` or
+    `flush()` of a file from `open()`.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     append: bool
-    """Whether to append to the file instead of overwriting it."""
+    """Sets append mode for this operation.
+
+    ### Capability
+
+    Check `op.capability().write_can_append` before using this option.
+
+    ### Behavior
+
+    - By default, write operations overwrite existing files
+    - When append is set to true:
+      - New data will be appended to the end of existing file
+      - If file doesn't exist, it will be created
+    - If not supported, raises `opendal.exceptions.Unsupported`
+
+    This operation allows adding data to existing files instead of overwriting them.
+    """
     chunk: int
-    """The chunk size to use when writing the file."""
+    """Sets chunk size for buffered writes.
+
+    ### Capability
+
+    Check `op.capability().write_multi_min_size` and `op.capability().write_multi_max_size` for size limits.
+
+    ### Behavior
+
+    - By default, OpenDAL buffers data until it reaches the service's
+    `op.capability().write_multi_min_size` and then writes everything
+    buffered at once. Without that minimum, `write()` passes its bytes to
+    the service writer as one write, and `open()` sets `chunk` to 256 KiB
+    - `0` has the same behavior as `None`
+    - When chunk size is set:
+      - Data will be buffered until reaching chunk size
+      - Each chunk reaches the service writer as one write; a service may
+    add requests, such as the ones that start and complete an S3
+    multipart upload
+      - Last chunk may be smaller than chunk size
+    - Important considerations:
+      - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+    size below `op.capability().write_multi_min_size` to that minimum
+    and lowers one above `op.capability().write_multi_max_size` to
+    that maximum
+      - Smaller chunks increase API calls and costs
+      - Larger chunks increase memory usage, but improve performance and reduce costs
+
+    ### Performance Impact
+
+    Setting appropriate chunk size can:
+    - Reduce number of API calls
+    - Improve overall throughput
+    - Lower operation costs
+    - Better utilize network bandwidth
+    """
     concurrent: int
-    """The number of concurrent requests to make when writing the file."""
+    """Sets concurrent write operations for `write()` or a file from `open()`.
+
+    ## Behavior
+
+    - By default, OpenDAL writes files sequentially
+    - `0` has the same behavior as `1`
+    - When concurrent is greater than `1`:
+      - Multiple write operations can execute in parallel
+      - Write operations return immediately without waiting if tasks space are available
+      - Close operation ensures all writes complete in order
+      - Memory usage increases with concurrency level
+    - If not supported, falls back to sequential writes
+
+    `write()` without `chunk` passes its bytes to the service writer as one
+    write. A service that splits the buffer internally, such as `fs` with
+    `direct_io` on Linux, can write the parts concurrently.
+
+    This feature significantly improves performance when:
+    - Writing large files
+    - Network latency is high
+    - Storage service supports concurrent uploads like multipart uploads
+
+    ## Performance Impact
+
+    Setting appropriate concurrency can:
+    - Increase write throughput
+    - Reduce total write time
+    - Better utilize available bandwidth
+    - Trade memory for performance
+    """
     cache_control: str
-    """The cache control header to set on the file."""
+    """Sets Cache-Control header for this write operation.
+
+    ### Capability
+
+    Check `op.capability().write_with_cache_control` before using this feature.
+
+    ### Behavior
+
+    - If supported, sets Cache-Control as system metadata on the target file
+    - The value should follow HTTP Cache-Control header format
+    - If not supported, the value will be ignored
+
+    This operation allows controlling caching behavior for the written content.
+
+    ### Use Cases
+
+    - Setting browser cache duration
+    - Configuring CDN behavior
+    - Optimizing content delivery
+    - Managing cache invalidation
+
+    ### References
+
+    - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
+    - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
+    """
     content_type: str
-    """The content type header to set on the file."""
+    """Sets `Content-Type` header for this write operation.
+
+    ## Capability
+
+    Check `op.capability().write_with_content_type` before using this feature.
+
+    ### Behavior
+
+    - If supported, sets Content-Type as system metadata on the target file
+    - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
+    - If not supported, the value will be ignored
+
+    This operation allows specifying the media type of the content being written.
+    """
     content_disposition: str
-    """The content disposition header to set on the file."""
+    """Sets Content-Disposition header for this write request.
+
+    ### Capability
+
+    Check `op.capability().write_with_content_disposition` before using this feature.
+
+    ### Behavior
+
+    - If supported, sets Content-Disposition as system metadata on the target file
+    - The value should follow HTTP Content-Disposition header format
+    - Common values include:
+      - `inline` - Content displayed within browser
+      - `attachment` - Content downloaded as file
+      - `attachment; filename="example.jpg"` - Downloaded with specified filename
+    - If not supported, the value will be ignored
+
+    This operation allows controlling how the content should be displayed or downloaded.
+    """
     content_encoding: str
-    """The content encoding header to set on the file."""
+    """Sets Content-Encoding header for this write request.
+
+    ### Capability
+
+    Check `op.capability().write_with_content_encoding` before using this feature.
+
+    ### Behavior
+
+    - If supported, sets Content-Encoding as system metadata on the target file
+    - The value should follow HTTP Content-Encoding header format
+    - Common values include:
+      - `gzip` - Content encoded using gzip compression
+      - `deflate` - Content encoded using deflate compression
+      - `br` - Content encoded using Brotli compression
+      - `identity` - No encoding applied (default value)
+    - If not supported, the value will be ignored
+
+    This operation allows specifying the encoding applied to the content being written.
+    """
+    content_language: str | None
+    """Sets Content-Language system metadata on the object being written.
+
+    Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+    Check `op.capability().write_with_content_language` for support. A
+    subsequent stat can retrieve the stored value with `Metadata.content_language`.
+    Services without support may ignore this option.
+    """
     if_match: str
-    """The ETag to match when writing the file."""
+    """Write only when the file at the write path has this exact ETag.
+
+    The condition succeeds when the file exists and its ETag equals this
+    value. A file with a different ETag, or a missing file, fails the
+    write with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    ETag values are portable; a wildcard such as `"*"` has no portable
+    meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise `op.capability().write_with_if_match`.
+    """
     if_none_match: str
-    """The ETag to not match when writing the file."""
+    """Write only when the file at the write path does not have this ETag.
+
+    With a concrete ETag value, the condition succeeds when the file has
+    a different ETag or does not exist; the write then replaces or
+    creates the file. A file whose ETag equals this value fails the write
+    with `opendal.exceptions.ConditionNotMatch`. Only concrete ETag
+    values are portable; a wildcard such as `"*"` has no portable meaning
+    here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().write_with_if_none_match`. Some services, such
+    as `s3`, support `if_not_exists` but not `if_none_match`; use
+    `if_not_exists` when you only need to guard against
+    an existing file.
+    """
     if_not_exists: bool
-    """Whether to fail if the file already exists."""
+    """Write only when no file exists at the write path.
+
+    The condition succeeds when the path is empty, so the write creates
+    the file. An existing file fails the write with
+    `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().write_with_if_not_exists`.
+    """
     user_metadata: dict[str, str]
-    """The user metadata to set on the file."""
+    """Sets user metadata for this write request.
+
+    ### Capability
+
+    Check `op.capability().write_with_user_metadata` before using this feature.
+
+    ### Behavior
+
+    - If supported, the user metadata will be attached to the object during write
+    - Accepts key-value pairs where both key and value are strings
+    - Some services, such as `s3`, return keys in lowercase
+    - Services may have limitations for user metadata, for example:
+      - Key length is typically limited (e.g., 1024 bytes)
+      - Value length is typically limited (e.g., 4096 bytes)
+      - Total metadata size might be limited
+      - Some characters might be forbidden in keys
+    - If not supported, the metadata will be ignored
+
+    User metadata provides a way to attach custom metadata to objects during write operations.
+    A later `stat()` returns this metadata as `user_metadata` when the
+    service exposes user metadata.
+    """
+    expires: timedelta | None
+    """Sets how long the new file lives after the write commits.
+
+    A supplied duration overrides the service's default TTL. When unset,
+    the service uses its usual expiration policy. Services round positive
+    durations up to their supported precision.
+
+    Raises `opendal.exceptions.Unsupported` when the service does not
+    advertise `op.capability().write_with_expires`. A zero or
+    unrepresentable duration raises `opendal.exceptions.ConfigInvalid`.
+    """
     checksum: ChecksumAlgorithm | None
     """The algorithm the service uses to verify the full object before committing.
     `None` preserves the service default.
@@ -116,80 +480,307 @@ class WriteKwargs(TypedDict, total=False):
 
 
 class ListKwargs(TypedDict, total=False):
-    """Options for `list` operations."""
+    """Options for list operations.
+
+    # Groups
+    - Traversal: `recursive`.
+    - Pagination: `limit`, `start_after`.
+    - Versioning: `versions`, `deleted`.
+
+    The operation fails with `opendal.exceptions.Unsupported` when an option
+    requires a capability that the operator lacks.
+    """
 
     limit: int
-    """The maximum number of entries to return."""
+    """Maximum results per request (backend hint) to control memory and throttling."""
     start_after: str
-    """The entry to start after."""
+    """Start listing after this key, excluding the key itself.
+
+    Setting this requires `op.capability().list_with_start_after`.
+    """
     recursive: bool
-    """Whether to list recursively."""
+    """Whether to list recursively under the prefix; default `false`.
+
+    Setting this option to `true` requires the operator's effective
+    `op.capability().list_with_recursive` capability.
+    """
     versions: bool
-    """Whether to list versions."""
+    """Include object versions; default `false`.
+
+    Requires `op.capability().list_with_versions`.
+    """
     deleted: bool
-    """Whether to list deleted entries."""
+    """Include delete markers; default `false`.
+
+    Requires `op.capability().list_with_deleted`.
+    """
+    glob: str
+    """Filter entries with a case-sensitive Unix shell style glob pattern.
+
+    The pattern is relative to the listed directory, or to the parent
+    directory when the list path is a prefix without a trailing slash.
+    Entries must also satisfy the list prefix. The pattern determines which
+    depths can match, independently of `recursive`.
+
+    - `*` matches zero or more characters within one path component.
+    - `?` matches one Unicode scalar value within one path component.
+    - `**` matches zero or more path components and must occupy a whole component.
+    - `{a,b}` matches either alternative within a component.
+    - `[ab]`, `[a-z]`, and `[!a-z]` match character sets, ranges, and negated sets.
+    - A backslash escapes the next character within a component.
+    - A trailing slash restricts matches to directories.
+
+    Requires `op.capability().list_with_glob`. Services with native glob support handle patterns directly; otherwise OpenDAL evaluates patterns client-side. Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.
+    """
 
 
 class StatKwargs(TypedDict, total=False):
-    """Options for `stat` operations."""
+    """Options for stat operations.
+
+    Each condition checks the file being observed, and every condition must
+    hold for the stat to return metadata. With valid, supported options, stat
+    raises `opendal.exceptions.NotFound` for a missing file. An existing
+    file that fails a condition raises
+    `opendal.exceptions.ConditionNotMatch`, and a condition the service does
+    not advertise through its capability raises
+    `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+    condition.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     version: str
-    """The version of the file."""
+    """Stat the given version of the file instead of the current one.
+
+    This selects which stored version the stat describes; it is not a
+    condition on the file. A version that does not exist raises
+    `opendal.exceptions.NotFound`.
+
+    Check `op.capability().stat_with_version` before using this
+    option.
+    """
     if_match: str
-    """The ETag of the file."""
+    """Stat only when the file has this exact ETag.
+
+    The condition succeeds when the file exists and its ETag equals this
+    value. A file with a different ETag raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`. Only concrete ETag values are
+    portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise `op.capability().stat_with_if_match`.
+    """
     if_none_match: str
-    """The ETag of the file."""
+    """Stat only when the file does not have this ETag.
+
+    With a concrete ETag value, the condition succeeds when the file
+    exists with a different ETag. A file whose ETag equals this value
+    raises `opendal.exceptions.ConditionNotMatch`; a missing file
+    raises `opendal.exceptions.NotFound`. Only concrete ETag values
+    are portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_none_match`.
+    """
     if_modified_since: datetime
-    """The last modified time of the file."""
+    """Stat only when the file was modified after this timestamp.
+
+    The condition succeeds when the file exists and was modified after
+    this time. A file not modified since this time raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_modified_since`.
+    """
     if_unmodified_since: datetime
-    """The last modified time of the file."""
+    """Stat only when the file was not modified after this timestamp.
+
+    The condition succeeds when the file exists and was not modified
+    after this time. A file modified after this time raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_unmodified_since`.
+    """
     content_type: str
-    """The content type of the file."""
+    """Request a `content-type` response header override from services that
+    support it, including for presigned stat requests.
+    """
     cache_control: str
-    """The cache control of the file."""
+    """Request a `cache-control` response header override from services that
+    support it, including for presigned stat requests.
+    """
     content_disposition: str
-    """The content disposition of the file."""
+    """Request a `content-disposition` response header override from services
+    that support it, including for presigned stat requests.
+    """
+    checksum: bool
+    """Request full-file checksum metadata when the service can provide it.
+
+    This hint defaults to `false`. Services can ignore it or return checksum
+    metadata by default. OpenDAL does not read object data to obtain it.
+
+    See the checksum specification.
+    """
 
 
 class CopyKwargs(TypedDict, total=False):
-    """Options for `copy` operations."""
+    """Options for copy operations.
+
+    Each condition checks the destination file, never the source, and every
+    condition must hold for the copy to proceed:
+
+    - A false condition fails the copy with
+    `opendal.exceptions.ConditionNotMatch`.
+    - A condition the service does not advertise through its capability fails
+    the copy with `opendal.exceptions.Unsupported`; OpenDAL never silently
+    drops a condition.
+    - A missing source fails the copy with `opendal.exceptions.NotFound`;
+    when a condition error applies at the same time, which exception the copy
+    raises is unspecified.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     if_not_exists: bool
-    """Whether to fail if a file already exists at the target path."""
+    """Copy only when no file exists at the destination path.
+
+    The condition succeeds when the destination path is empty, so the
+    copy creates the destination file. An existing destination file fails
+    the copy with `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().copy_with_if_not_exists`.
+    """
 
 
 class RenameKwargs(TypedDict, total=False):
-    """Options for `rename` operations."""
+    """Options for rename operations.
+
+    The condition checks the destination file, never the source. A missing
+    source fails the rename with `opendal.exceptions.NotFound`; when a
+    condition error applies at the same time, which exception the rename raises
+    is unspecified.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     if_not_exists: bool
-    """Whether to fail if a file already exists at the target path."""
+    """Rename only when no file exists at the destination path.
+
+    The condition succeeds when the destination path is empty. An
+    existing destination file fails the rename with
+    `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().rename_with_if_not_exists`.
+    """
 
 
 class DeleteKwargs(TypedDict, total=False):
-    """Options for `delete` operations."""
+    """Options for delete operations.
+
+    Each condition checks the file currently stored at the delete path, and
+    every condition must hold for the delete to proceed:
+
+    - A false condition fails the delete with
+    `opendal.exceptions.ConditionNotMatch`.
+    - A condition the service does not advertise through its capability fails
+    the delete with `opendal.exceptions.Unsupported`; OpenDAL never
+    silently drops a condition. A service that cannot preserve a
+    combination of conditions also raises `opendal.exceptions.Unsupported`.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`.
+
+    With valid, supported options, deleting a missing file remains a
+    successful no-op once every condition holds.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
     version: str
-    """The version of the file to delete. Only supported on version-aware backends."""
-    recursive: bool
-    """If True, delete the path recursively.
+    """Delete the given version of the file instead of the current one.
 
-    Only supported on backends that support recursive delete.
+    This selects which stored version the delete removes; it is not a
+    condition on the file.
+
+    Check `op.capability().delete_with_version` before using this
+    option.
+    """
+    recursive: bool
+    """Whether to delete the target recursively.
+
+    The default, `false`, deletes a single object. With `true`, a trailing
+    slash (for example, `"a/"`) scopes deletion to a directory and its
+    descendants across services. Prefix matching for paths without a
+    trailing slash is service-specific. On prefix-based services such as
+    `memory`, `"a"` also matches entries under `"ab/"`.
+
+    With `true`, the operation raises `opendal.exceptions.Unsupported`
+    when the service does not advertise
+    `op.capability().delete_with_recursive`.
     """
     if_match: str
-    """The ETag that the object must match before deletion."""
+    """Delete only when the file at the delete path has this exact ETag.
+
+    The condition succeeds when the file exists and its ETag equals this
+    value. A file with a different ETag, or a missing file, fails the
+    delete with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    ETag values are portable; a wildcard such as `"*"` has no portable
+    meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise `op.capability().delete_with_if_match`.
+    """
 
 
 class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     """Keyword arguments for `Operator.open` and `AsyncOperator.open`.
 
     Accepted keys depend on `mode`: read modes (`"r"`, `"rb"`, `"br"`) accept
-    reader options only, while write, append, and create modes (`"w"`, `"wb"`,
-    `"ab"`, `"xb"`, etc.) accept writer options only.
+    reader options, while write, append, and create modes (`"w"`, `"wb"`,
+    `"ab"`, `"xb"`, etc.) accept writer options. `Operator.open()` and
+    `AsyncOperator.open()` ignore an option of the other mode when its value
+    is `None`, and raise `TypeError` for any other value, such as `offset=0`
+    in write mode.
 
     The `content_type`, `cache_control`, and `content_disposition` options
-    apply only when writing, appending, or creating and raise `TypeError` in
-    read mode. Use the operator's `read()` method to supply response header
-    overrides.
+    apply only when writing, appending, or creating. In read mode, `open()`
+    ignores each of them when its value is `None` and raises `TypeError` for
+    any other value. Use the operator's `read()` method to supply response
+    header overrides.
+
+    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an
+    option that the service does not support. With a positive `chunk` and
+    no `size`, `open()` first stats the file, so it also raises the
+    `opendal.exceptions` class that the read options name for a missing file
+    or a failed condition. Otherwise those errors occur later and raise
+    `OSError` from the file's read methods, or from `seek()` when seeking
+    from the end needs the file's size.
+
+    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when
+    `chunk` is unset or `0` and the service has no
+    `op.capability().write_multi_min_size`. `open()` raises
+    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,
+    or a `checksum` that the service does not support. Errors while writing
+    surface from the file: its `write()`, and the `flush()` of a file from
+    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed
+    condition and `OSError` for any other error, while `close()` raises each
+    error as its `opendal.exceptions` class.
     """
 
 

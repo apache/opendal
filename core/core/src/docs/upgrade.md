@@ -1,5 +1,26 @@
 # Unreleased
 
+## Native Alluxio service removal
+
+OpenDAL removes the native Alluxio REST service, including the
+`services-alluxio` Cargo feature, the Rust builder `opendal::services::Alluxio`
+and `AlluxioConfig`, and the `opendal-service-alluxio` crate. The built-in
+registry no longer resolves the `alluxio` scheme. In Rust, `Operator::via_iter`
+and `Operator::from_uri` now return `ErrorKind::Unsupported` for that scheme.
+Java, Python, Node.js, and .NET also drop support for the scheme. Java, Python,
+and .NET remove their typed Alluxio configuration APIs.
+
+To keep using the Alluxio REST API, pin to an earlier OpenDAL release that
+includes the service (such as `opendal` 0.59.5 for Rust) or use a client that
+supports your Alluxio deployment. If your application can access the
+underlying storage directly through a supported OpenDAL service, configure
+that service with its own endpoint, credentials, and root. Verify that the
+paths resolve to the intended data and that the service supports the
+operations your application needs before switching.
+
+Python applications that compare `Scheme` members to integers or store their
+integer values need to migrate before upgrading. See the [Python upgrade guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#native-alluxio-service-removal).
+
 ## Deprecation of `FoyerLayer`
 
 `FoyerLayer` (`layers-foyer`) is deprecated in favor of `CacheLayer` (`layers-cache`) backed by `services::Foyer` (`services-foyer`):
@@ -261,6 +282,23 @@ separately when constructing a `MultipartCopier`.
 
 ## Services
 
+### 3FS conditional writes
+
+`Hf3fs` no longer advertises `Capability::write_with_if_not_exists`. Earlier
+revisions of `main` used `if_not_exists` to open the final path with exclusive
+creation. An existing file caused `ErrorKind::ConditionNotMatch`. A new file
+could become visible before the write finished, and a failed or aborted write
+could leave a partial file.
+
+`write_with(...).if_not_exists(true)` and `writer_with(...).if_not_exists(true)`
+now return `ErrorKind::Unsupported` before any service I/O, regardless of whether
+the target exists.
+
+To publish a complete file atomically only when the target is absent, switch to
+a service whose operator advertises `write_with_if_not_exists` and keep
+`if_not_exists(true)`. Use a plain 3FS write only if overwriting is acceptable.
+A separate existence check leaves a race between the check and the write.
+
 ### Redb requires `redb` 5
 
 `RedbBuilder::database` takes an `Arc<redb::Database>`, so the `redb` version OpenDAL builds
@@ -274,6 +312,25 @@ process that keeps the file open.
 Existing databases need no data migration. `redb` 5 changed the encoding of `Option<&str>`,
 `Option<String>`, `Option<bool>`, and `Option<char>` only, and the Redb service stores entries
 in a `TableDefinition<&str, &[u8]>` table.
+
+### RocksDB on-disk compatibility
+
+The bundled native RocksDB version changed from 10.4.2 to 11.8.1. If you
+supply an external RocksDB library, check the version your build links to.
+RocksDB 11.8.1 cannot read block-based SST files in format 0 or 1, so it can
+fail to open a database that still uses either format. It writes new
+block-based SST files in format 7 by default.
+
+Before opening an existing directory with the upgraded build, keep a
+restorable pre-upgrade copy and test the upgrade on a separate copy. For
+format 0 or 1 files, follow the full-compaction upgrade path in the
+[RocksDB release history](https://github.com/facebook/rocksdb/blob/v11.8.1/HISTORY.md#L155-L188).
+
+In a native rollback test, RocksDB 9.11.2 rejected the format-7 SST file
+written by 11.8.1. To roll back to 9.11.2 after format-7 files have been
+written, use a pre-upgrade copy verified with 9.11.2. RocksDB 10.4.2
+supports format 7 and read data written by 11.8.1 in a separate native
+rollback test.
 
 ## Zig binding
 

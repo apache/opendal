@@ -791,10 +791,10 @@ func TestReadWithOptions(t *testing.T) {
 	if o.ifNoneMatch != "etag-b" {
 		t.Fatalf("ifNoneMatch = %q, want etag-b", o.ifNoneMatch)
 	}
-	if o.ifModifiedSince == nil || *o.ifModifiedSince != modified.UnixMilli() {
+	if o.ifModifiedSince == nil || o.ifModifiedSince.UnixMilli() != modified.UnixMilli() {
 		t.Fatalf("ifModifiedSince = %v, want %d", o.ifModifiedSince, modified.UnixMilli())
 	}
-	if o.ifUnmodifiedSince == nil || *o.ifUnmodifiedSince != unmodified.UnixMilli() {
+	if o.ifUnmodifiedSince == nil || o.ifUnmodifiedSince.UnixMilli() != unmodified.UnixMilli() {
 		t.Fatalf("ifUnmodifiedSince = %v, want %d", o.ifUnmodifiedSince, unmodified.UnixMilli())
 	}
 	if o.concurrent != 4 {
@@ -869,10 +869,10 @@ func TestReaderWithOptions(t *testing.T) {
 	if o.ifNoneMatch != "etag-b" {
 		t.Fatalf("ifNoneMatch = %q, want etag-b", o.ifNoneMatch)
 	}
-	if o.ifModifiedSince == nil || *o.ifModifiedSince != modified.UnixMilli() {
+	if o.ifModifiedSince == nil || o.ifModifiedSince.UnixMilli() != modified.UnixMilli() {
 		t.Fatalf("ifModifiedSince = %v, want %d", o.ifModifiedSince, modified.UnixMilli())
 	}
-	if o.ifUnmodifiedSince == nil || *o.ifUnmodifiedSince != unmodified.UnixMilli() {
+	if o.ifUnmodifiedSince == nil || o.ifUnmodifiedSince.UnixMilli() != unmodified.UnixMilli() {
 		t.Fatalf("ifUnmodifiedSince = %v, want %d", o.ifUnmodifiedSince, unmodified.UnixMilli())
 	}
 	if o.contentLengthHint == nil || *o.contentLengthHint != 4096 {

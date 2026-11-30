@@ -523,10 +523,10 @@ impl AzblobBuilder {
             .sas_token
             .as_deref()
             .is_some_and(|token| !token.trim_start_matches('?').is_empty());
-        let is_path_style_endpoint = match endpoint.parse::<http::Uri>() {
-            Ok(uri) => uri.authority().is_none() || !uri.path().trim_matches('/').is_empty(),
-            Err(_) => true,
-        };
+        let endpoint_uri = endpoint.parse::<http::Uri>().ok();
+        let is_path_style_endpoint = endpoint_uri.as_ref().is_none_or(|uri| {
+            uri.authority().is_none() || !uri.path().trim_matches('/').is_empty()
+        });
 
         if let (Some(account_name), Some(account_key)) =
             (account_name.as_deref(), self.config.account_key.as_deref())
@@ -540,6 +540,24 @@ impl AzblobBuilder {
             credential_providers =
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
+
+        let user_delegation_account = account_name.filter(|account| {
+            has_explicit_client_secret
+                && !self.config.skip_signature
+                && self.config.sas_token.is_none()
+                && self.config.account_key.is_none()
+                && self.credential_providers.is_none()
+                && endpoint_uri.as_ref().is_some_and(|uri| {
+                    uri.scheme_str() == Some("https")
+                        && uri.path() == "/"
+                        && uri.query().is_none()
+                        && uri.authority().is_some_and(|authority| {
+                            endpoint.strip_prefix("https://") == Some(authority.as_str())
+                                && !authority.as_str().contains('@')
+                                && authority.host().split('.').next() == Some(account.as_str())
+                        })
+                })
+        });
 
         if let Some(customized_credential_chain) = self.credential_providers {
             credential_providers = customized_credential_chain;
@@ -555,6 +573,7 @@ impl AzblobBuilder {
         // require a pre-generated `sas_token` for presigning.
         let azblob_can_presign = !self.config.skip_signature
             && (has_sas_token || (has_shared_key && !is_path_style_endpoint));
+        let azblob_can_presign_read = azblob_can_presign || user_delegation_account.is_some();
 
         // Restrict transactional CRC64 to the Azure Blob endpoints that enforce it.
         let azblob_can_checksum = endpoint
@@ -611,9 +630,9 @@ impl AzblobBuilder {
             list: true,
             list_with_recursive: true,
 
-            presign: azblob_can_presign,
+            presign: azblob_can_presign_read,
             presign_stat: azblob_can_presign,
-            presign_read: azblob_can_presign,
+            presign_read: azblob_can_presign_read,
             presign_write: azblob_can_presign,
 
             shared: true,
@@ -635,7 +654,9 @@ impl AzblobBuilder {
                 sign_ctx: ctx,
                 credential_provider,
                 request_signer,
+                user_delegation_account,
                 signers: HttpTransportCache::new(),
+                user_delegation_granters: HttpTransportCache::new(),
             }),
         })
     }
@@ -815,29 +836,46 @@ impl Service for AzblobBackend {
         }
 
         let req = match args.operation() {
-            PresignOperation::Stat(v) => self.core.azblob_head_blob_request(path, v),
-            PresignOperation::Read(range, v) => self.core.azblob_get_blob_request(path, *range, v),
-            PresignOperation::Write(v) if v.checksum().is_some() => Err(Error::new(
-                ErrorKind::Unsupported,
-                "azblob does not support checksums on presigned writes",
-            )
-            .with_operation(Operation::Presign)),
-            PresignOperation::Write(v) => {
-                self.core
-                    .azblob_put_blob_request(path, None, v, Buffer::new())
+            PresignOperation::Stat(v) if self.core.capability.presign_stat => {
+                self.core.azblob_head_blob_request(path, v)?
             }
-            PresignOperation::Delete(_) => Err(Error::new(
-                ErrorKind::Unsupported,
-                "operation is not supported",
-            )),
-            _ => Err(Error::new(
-                ErrorKind::Unsupported,
-                "presign operation is not supported",
-            )),
+            PresignOperation::Read(range, v) if self.core.capability.presign_read => {
+                self.core.azblob_get_blob_request(path, *range, v)?
+            }
+            PresignOperation::Write(v) if self.core.capability.presign_write => {
+                if v.checksum().is_some() {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "azblob does not support checksums on presigned writes",
+                    )
+                    .with_operation(Operation::Presign));
+                }
+                self.core
+                    .azblob_put_blob_request(path, None, v, Buffer::new())?
+            }
+            PresignOperation::Delete(_) => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "operation is not supported",
+                ));
+            }
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "presign operation is not supported",
+                ));
+            }
         };
 
-        let req = req?;
-        let req = self.core.sign_query(ctx, req, args.expire()).await?;
+        let req = if matches!(args.operation(), PresignOperation::Read(..))
+            && let Some(account) = &self.core.user_delegation_account
+        {
+            self.core
+                .sign_read_with_user_delegation(ctx, req, account, path, args.expire())
+                .await?
+        } else {
+            self.core.sign_query(ctx, req, args.expire()).await?
+        };
 
         let (parts, _) = req.into_parts();
 
@@ -984,7 +1022,7 @@ mod tests {
             assert!(cap.presign_write);
             assert!(!cap.presign_delete);
 
-            for req in [
+            let mut requests = vec![
                 op.presign_stat("path/to/file.txt", std::time::Duration::from_secs(120))
                     .await
                     .unwrap(),
@@ -994,7 +1032,44 @@ mod tests {
                 op.presign_write("path/to/file.txt", std::time::Duration::from_secs(120))
                     .await
                     .unwrap(),
+            ];
+
+            let disposition = "attachment; filename=\"test.txt\"";
+            for (encoding, language) in [
+                (Some("gzip"), Some("fr-CA")),
+                (Some("gzip"), None),
+                (None, Some("fr-CA")),
+                (None, None),
             ] {
+                let upload = op
+                    .presign_write_options(
+                        "path/to/file.txt",
+                        std::time::Duration::from_secs(120),
+                        options::WriteOptions {
+                            content_disposition: Some(disposition.to_owned()),
+                            content_encoding: encoding.map(str::to_owned),
+                            content_language: language.map(str::to_owned),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+
+                for (name, expected) in [
+                    ("x-ms-blob-content-disposition", Some(disposition)),
+                    ("x-ms-blob-content-encoding", encoding),
+                    ("x-ms-blob-content-language", language),
+                ] {
+                    assert_eq!(
+                        upload.header().get(name).map(http::HeaderValue::as_bytes),
+                        expected.map(str::as_bytes),
+                        "{name} with encoding={encoding:?}, language={language:?}"
+                    );
+                }
+                requests.push(upload);
+            }
+
+            for req in requests {
                 assert_eq!(req.uri().path(), "/test/path/to/file.txt");
                 assert!(
                     !req.header()
@@ -1106,18 +1181,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
 
-        // Entra ID client credentials alone must not claim presign support.
-        let entra_op = Operator::new(
-            AzblobBuilder::default()
-                .container("test")
-                .endpoint("https://myaccount.blob.core.windows.net")
-                .client_id("client-123")
-                .client_secret("secret-123")
-                .tenant_id("tenant-123"),
-        )
-        .unwrap();
-        assert!(!entra_op.info().capability().presign);
-
         // Empty or "?" sas_token and skip_signature must not enable presign.
         for sas_token in ["", "?"] {
             let op = Operator::from_config(AzblobConfig {
@@ -1139,6 +1202,231 @@ mod tests {
         )
         .unwrap();
         assert!(!skipped_op.info().capability().presign);
+    }
+
+    #[derive(Clone)]
+    struct DelegationTransport {
+        identity: &'static str,
+        key: [u8; 32],
+        requests: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl DelegationTransport {
+        fn new(identity: &'static str, key: [u8; 32]) -> Self {
+            Self {
+                identity,
+                key,
+                requests: Arc::default(),
+            }
+        }
+    }
+
+    impl HttpTransport for DelegationTransport {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+            assert_eq!(req.method(), http::Method::POST);
+            let body = match req.uri().host() {
+                Some("login.example.com") => {
+                    assert_eq!(req.uri().path(), "/test-tenant/oauth2/v2.0/token");
+                    self.requests.lock().unwrap().push("token");
+                    Buffer::from(format!(
+                        r#"{{"access_token":"{}","expires_in":3600}}"#,
+                        self.identity
+                    ))
+                }
+                Some("account1.blob.core.windows.net") => {
+                    self.requests.lock().unwrap().push("delegation key");
+                    assert_eq!(req.uri().path(), "/");
+                    let query = parse_query_params(req.uri());
+                    assert_eq!(query.get("restype").map(String::as_str), Some("service"));
+                    assert_eq!(
+                        query.get("comp").map(String::as_str),
+                        Some("userdelegationkey")
+                    );
+                    assert_eq!(
+                        req.headers()[http::header::AUTHORIZATION],
+                        format!("Bearer {}", self.identity)
+                    );
+                    let now = reqsign_core::time::Timestamp::now();
+                    let start = (now - Duration::from_secs(60)).format_rfc3339_zulu();
+                    let expiry = (now + Duration::from_secs(3600)).format_rfc3339_zulu();
+                    let version = req.headers()["x-ms-version"].to_str().unwrap();
+                    let key = BASE64_STANDARD.encode(self.key);
+                    let identity = self.identity;
+                    Buffer::from(format!(
+                        "<UserDelegationKey><SignedOid>{identity}</SignedOid><SignedTid>test-tid</SignedTid>\
+                        <SignedStart>{start}</SignedStart><SignedExpiry>{expiry}</SignedExpiry>\
+                        <SignedService>b</SignedService><SignedVersion>{version}</SignedVersion>\
+                        <Value>{key}</Value></UserDelegationKey>"
+                    ))
+                }
+                host => panic!("unexpected request host: {host:?}"),
+            };
+            let size = body.len() as u64;
+            Ok(http::Response::new(HttpBody::new(
+                futures::stream::iter([Ok(body)]),
+                Some(size),
+            )))
+        }
+    }
+
+    fn assert_delegation_read(
+        request: &PresignedRequest,
+        transport: &DelegationTransport,
+        wire_path: &str,
+        blob: &str,
+    ) -> std::collections::HashMap<String, String> {
+        assert_eq!(request.method(), http::Method::GET);
+        assert_eq!(request.uri().scheme_str(), Some("https"));
+        assert_eq!(request.uri().host(), Some("account1.blob.core.windows.net"));
+        assert_eq!(request.uri().path(), wire_path);
+        assert!(!request.header().contains_key(http::header::AUTHORIZATION));
+        let params = parse_query_params(request.uri());
+        assert_eq!(params["sr"], "b");
+        assert_eq!(params["sp"], "r");
+        assert_eq!(params["spr"], "https");
+        assert_eq!(params["skoid"], transport.identity);
+
+        // Verify Azure's signature over the expected decoded resource name.
+        let resource = format!("/blob/account1/test/{blob}");
+        let string_to_sign = [
+            "r",
+            "",
+            &params["se"],
+            &resource,
+            transport.identity,
+            "test-tid",
+            &params["skt"],
+            &params["ske"],
+            "b",
+            &params["skv"],
+            "",
+            "",
+            "",
+            "",
+            "https",
+            &params["sv"],
+            "b",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+        ]
+        .join("\n");
+        let signing_context = opendal_core::raw::reqsign_context();
+        let expected_signature = reqsign_core::hash::base64_hmac_sha256(
+            signing_context.crypto_provider().unwrap(),
+            &transport.key,
+            string_to_sign.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(params["sig"], expected_signature);
+        params
+    }
+
+    #[tokio::test]
+    async fn client_secret_presigns_only_blob_reads() {
+        let transport = DelegationTransport::new("first-principal", [42; 32]);
+        let op = Operator::new(
+            AzblobBuilder::default()
+                .root("/root path/")
+                .container("test")
+                .endpoint("https://account1.blob.core.windows.net/")
+                .tenant_id("test-tenant")
+                .client_id("test-client")
+                .client_secret("test-secret")
+                .authority_host("https://login.example.com"),
+        )
+        .unwrap()
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
+        );
+        let cap = op.info().capability();
+        assert!(cap.presign);
+        assert!(cap.presign_read);
+        assert!(!cap.presign_stat);
+        assert!(!cap.presign_write);
+        assert!(!cap.presign_delete);
+
+        let path = "folder/blob %.txt";
+        let expiry = Duration::from_secs(120);
+        for err in [
+            op.presign_stat(path, expiry).await.unwrap_err(),
+            op.presign_write(path, expiry).await.unwrap_err(),
+            op.presign_delete(path, expiry).await.unwrap_err(),
+            op.presign_read_with(path, expiry)
+                .override_content_disposition("attachment")
+                .await
+                .unwrap_err(),
+        ] {
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+        assert!(transport.requests.lock().unwrap().is_empty());
+
+        let before = reqsign_core::time::Timestamp::now();
+        let request = op
+            .presign_read_with(path, expiry)
+            .if_match("\"etag\"")
+            .await
+            .unwrap();
+        let after = reqsign_core::time::Timestamp::now();
+        assert_eq!(request.header()[http::header::IF_MATCH], "\"etag\"");
+        let params = assert_delegation_read(
+            &request,
+            &transport,
+            "/test/root%20path/folder/blob%20%25.txt",
+            "root path/folder/blob %.txt",
+        );
+        let signed_expiry = params["se"]
+            .parse::<reqsign_core::time::Timestamp>()
+            .unwrap();
+        assert!(signed_expiry >= before + expiry - Duration::from_secs(1));
+        assert!(signed_expiry <= after + expiry);
+        assert_eq!(
+            *transport.requests.lock().unwrap(),
+            ["token", "delegation key"]
+        );
+
+        let second = op
+            .presign_read("folder/other.txt", Duration::from_secs(60))
+            .await
+            .unwrap();
+        let second_params = assert_delegation_read(
+            &second,
+            &transport,
+            "/test/root%20path/folder/other.txt",
+            "root path/folder/other.txt",
+        );
+        assert_ne!(params["sig"], second_params["sig"]);
+        assert_eq!(
+            *transport.requests.lock().unwrap(),
+            ["token", "delegation key"]
+        );
+        assert_eq!(params["ske"], second_params["ske"]);
+
+        let other_transport = DelegationTransport::new("second-principal", [43; 32]);
+        let other_ctx = op
+            .context()
+            .with_http_transport(HttpTransporter::new(other_transport.clone()));
+        let other = op.clone().with_context(other_ctx);
+        let request = other.presign_read(path, expiry).await.unwrap();
+        let other_params = assert_delegation_read(
+            &request,
+            &other_transport,
+            "/test/root%20path/folder/blob%20%25.txt",
+            "root path/folder/blob %.txt",
+        );
+        assert_ne!(params["sig"], other_params["sig"]);
+        assert_eq!(
+            *other_transport.requests.lock().unwrap(),
+            ["token", "delegation key"]
+        );
+        assert_eq!(
+            *transport.requests.lock().unwrap(),
+            ["token", "delegation key"]
+        );
     }
 
     #[tokio::test]
@@ -1225,7 +1513,7 @@ mod tests {
             .build_backend()
             .unwrap();
 
-        assert!(!backend.capability().presign);
+        assert!(backend.capability().presign_read);
 
         let http = MockTokenHttpSend::default();
         let ctx = opendal_core::raw::reqsign_context()

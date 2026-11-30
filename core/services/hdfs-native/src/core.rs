@@ -281,6 +281,8 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
         HdfsError::RPCError(msg0, msg1) => {
             if msg0.contains("java.io.FileNotFoundException") {
                 (ErrorKind::NotFound, false, msg1.clone())
+            } else if msg0.contains("org.apache.hadoop.security.AccessControlException") {
+                (ErrorKind::PermissionDenied, false, msg1.clone())
             } else {
                 (ErrorKind::Unexpected, false, msg1.clone())
             }
@@ -302,4 +304,25 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
     }
 
     err
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_hdfs_error_maps_access_control_exception_to_permission_denied() {
+        // Class and message as a MiniDFS NameNode returns them for a denied read.
+        let err = parse_hdfs_error(HdfsError::RPCError(
+            "org.apache.hadoop.security.AccessControlException".to_string(),
+            "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------".to_string(),
+        ));
+
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(
+            err.message(),
+            "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------"
+        );
+        assert!(!err.is_temporary());
+    }
 }

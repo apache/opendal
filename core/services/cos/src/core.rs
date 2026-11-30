@@ -23,6 +23,7 @@ use http::Request;
 use http::Response;
 use http::header::CACHE_CONTROL;
 use http::header::CONTENT_DISPOSITION;
+use http::header::CONTENT_ENCODING;
 use http::header::CONTENT_LENGTH;
 use http::header::CONTENT_TYPE;
 use http::header::IF_MATCH;
@@ -150,6 +151,24 @@ impl CosCore {
                 percent_decode_path(version)
             ))
         }
+        if let Some(cache_control) = args.override_cache_control() {
+            query_args.push(format!(
+                "response-cache-control={}",
+                percent_encode_path(cache_control)
+            ));
+        }
+        if let Some(disposition) = args.override_content_disposition() {
+            query_args.push(format!(
+                "response-content-disposition={}",
+                percent_encode_path(disposition)
+            ));
+        }
+        if let Some(content_type) = args.override_content_type() {
+            query_args.push(format!(
+                "response-content-type={}",
+                percent_encode_path(content_type)
+            ));
+        }
         if !query_args.is_empty() {
             url.push_str(&format!("?{}", query_args.join("&")));
         }
@@ -209,6 +228,9 @@ impl CosCore {
         }
         if let Some(mime) = args.content_type() {
             req = req.header(CONTENT_TYPE, mime)
+        }
+        if let Some(encoding) = args.content_encoding() {
+            req = req.header(CONTENT_ENCODING, encoding)
         }
 
         // For a bucket which has never enabled versioning, you may use it to

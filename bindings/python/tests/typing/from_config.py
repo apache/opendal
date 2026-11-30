@@ -65,3 +65,17 @@ Operator.from_config(service, context={"http": {"prox": "bad-key"}})  # type: ig
 AsyncOperator.from_config(service, layers=[{"name": "concurrent_limit"}])  # type: ignore
 AsyncOperator.from_config(service, layers=[{"name": "retry", "factor": "1.5"}])  # type: ignore
 AsyncOperator.from_config(service, layers=[{"name": "throttle"}])  # type: ignore
+
+
+def open_with_optional_write_options(
+    op: Operator, ttl: timedelta | None, lang: str | None
+) -> None:
+    op.open("page", "wb", expires=ttl, content_language=lang).close()
+    op.open("page", "wb", expires=5)  # type: ignore
+
+
+async def async_open_with_optional_write_options(
+    op: AsyncOperator, ttl: timedelta | None, lang: str | None
+) -> None:
+    await (await op.open("page", "wb", expires=ttl, content_language=lang)).close()
+    await op.open("page", "wb", content_language=1)  # type: ignore

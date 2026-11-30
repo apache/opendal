@@ -264,6 +264,19 @@ def extract_outcomes(
         first_res = _step_state(first_step) or str(conclusion or status or "unknown")
         retry_res = _step_state(retry_step)
 
+        # The Jobs API reports the conclusion after continue-on-error. These
+        # matching retries only run when the first test's outcome is failure.
+        if (
+            tier == "tier-b"
+            and first_step is not None
+            and first_step.get("conclusion") == "success"
+            and retry_step is not None
+            and retry_step["name"] == f"Retry {first_step['name']}"
+            and retry_step.get("status") == "completed"
+            and retry_res in ("success", "failure")
+        ):
+            first_res = "failure"
+
         failed_step = next(
             (
                 str(s.get("name"))

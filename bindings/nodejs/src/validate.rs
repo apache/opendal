@@ -39,11 +39,12 @@ pub(crate) fn parse_count(value: f64, field: &str, min: u32) -> Result<usize> {
     Ok(value as usize)
 }
 
-/// Parse the `expires` argument of a presign call, which is given in seconds.
+/// Parse an `expires` value in seconds, as the presign methods and
+/// `WriteOptions.expires` take it.
 ///
 /// The value must be a whole number of seconds between 1 and 4294967295.
-/// N-API used to wrap a negative value into a request that stays valid for
-/// more than a century, so an invalid expiry is reported instead.
+/// N-API wraps a negative value into an expiry of more than a century, so
+/// an invalid expiry is reported instead.
 pub(crate) fn parse_expires_secs(value: f64) -> Result<Duration> {
     let seconds = parse_count(value, "expires", 1)?;
     Ok(Duration::from_secs(seconds as u64))

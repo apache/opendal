@@ -214,7 +214,6 @@ jobs:
         working-directory: core
         run: |
           FEATURES=(
-            services-alluxio
             services-azblob
             services-azdls
             services-cacache

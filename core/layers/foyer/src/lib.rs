@@ -802,7 +802,7 @@ impl DeletedKeys {
 ///
 /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 /// let cache = HybridCacheBuilder::new()
-///     .memory(64 * 1024 * 1024) // 64MB memory cache
+///     .memory(1024) // 1,024 entries with Foyer's default weighter
 ///     .with_shards(4)
 ///     .storage()
 ///     .build()

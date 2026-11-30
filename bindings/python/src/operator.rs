@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -180,7 +181,7 @@ fn config_scalar_to_string(value: &Bound<PyAny>) -> PyResult<String> {
         Ok(format!("{micros}us"))
     } else if value.cast::<PyDict>().is_ok() {
         Err(Unsupported::new_err(
-            "a map-valued config field cannot be built via from_config; leave it unset",
+            "a dict config value is accepted only for a service's map-valued options, such as S3Config.assume_role_session_tags",
         ))
     } else if value.hasattr(pyo3::intern!(py, "__fspath__"))? {
         let fspath = py
@@ -201,13 +202,34 @@ fn config_scalar_to_string(value: &Bound<PyAny>) -> PyResult<String> {
     }
 }
 
+/// Convert a `dict` given for a service's map-valued option into the JSON
+/// object string core parses for map options. Keys are sorted so equal dicts
+/// store the same string.
+fn config_map_to_json(dict: &Bound<PyDict>) -> PyResult<String> {
+    let mut map = BTreeMap::new();
+    for (key, value) in dict.iter() {
+        let (Ok(key), Ok(value)) = (key.extract::<String>(), value.extract::<String>()) else {
+            return Err(Unsupported::new_err(
+                "a dict config value must map str keys to str values",
+            ));
+        };
+        // Only reachable with `str` subclasses whose `__eq__`/`__hash__`
+        // differ from their string content.
+        if map.insert(key, value).is_some() {
+            return Err(ConfigInvalid::new_err("a dict config value repeats a key"));
+        }
+    }
+    serde_json::to_string(&map).map_err(|e| Unexpected::new_err(e.to_string()))
+}
+
 /// Convert a config value into the string form core's config deserializer
 /// consumes.
 ///
 /// Accepts the native types the `opendal.config` TypedDicts declare: `str`,
 /// `bool`, `int`, finite `float`, `datetime.timedelta`, `os.PathLike[str]`,
 /// and flat `list`/`tuple` of those (`,`-joined, as core parses `Vec`). Nested
-/// collections and mappings have no flat-map form and are rejected.
+/// collections and mappings have no flat-map form and are rejected; a service's
+/// map-valued options go through [`config_map_to_json`] instead.
 fn config_value_to_string(value: &Bound<PyAny>) -> PyResult<String> {
     if let Ok(list) = value.cast::<PyList>() {
         let parts = list
@@ -245,11 +267,18 @@ fn extract_typed_config(
         .ok_or_else(|| Unsupported::new_err("config is missing the required 'scheme' key"))?
         .extract::<String>()?;
 
+    // Core matches the scheme and option keys case-insensitively.
+    let map_fields = crate::services::map_config_fields(&scheme.to_ascii_lowercase());
     let mut map = HashMap::with_capacity(dict.len());
     for (k, v) in dict.iter() {
         let key = k.extract::<String>()?;
         if key != "scheme" {
-            let value = config_value_to_string(&v)?;
+            let value = match v.cast::<PyDict>() {
+                Ok(field) if map_fields.contains(&key.to_ascii_lowercase().as_str()) => {
+                    config_map_to_json(field)?
+                }
+                _ => config_value_to_string(&v)?,
+            };
             map.insert(key, value);
         }
     }
@@ -449,9 +478,11 @@ impl Operator {
     /// A static type checker validates the service scheme and the options for
     /// the service, context, and layers. The binding converts non-string values
     /// such as booleans, integers, finite floats, durations, paths, and flat
-    /// lists or tuples to the strings the registry consumes.
-    /// Service config values such as bytes, mappings, and nested sequences
-    /// raise ``Unsupported``.
+    /// lists or tuples to the strings the registry consumes. For a service
+    /// option that takes a map, such as ``S3Config.assume_role_session_tags``,
+    /// a ``dict`` with ``str`` keys and values becomes a JSON object string.
+    /// A ``dict`` for any other option, and values such as bytes, other
+    /// mappings, and nested sequences, raise ``Unsupported``.
     ///
     /// Construction options are stored when pickling the operator and may
     /// include credentials. Reapply layers added via ``.layer()`` after unpickling.
@@ -547,21 +578,34 @@ impl Operator {
     /// ------
     /// TypeError
     ///     If `**kwargs` contains an unknown keyword argument, an option with a
-    ///     non-`None` value that does not apply to `mode`, or a value with an
-    ///     incompatible type.
+    ///     non-`None` value that does not apply to `mode`, or a value that the
+    ///     option cannot take, such as a negative `chunk` or `expires`.
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
     ///     `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
     /// ConditionNotMatch
-    ///     If create mode (`"x"`) targets an existing file. The failure can
-    ///     surface from `write()`, `flush()`, or `close()`.
+    ///     If create mode (`"x"`) targets an existing file, or another write
+    ///     condition fails. The failure can surface from `write()`, `flush()`,
+    ///     or `close()`.
     /// Unsupported
-    ///     If the service does not support the requested write options, including
-    ///     the selected checksum algorithm. Append writes cannot request a checksum.
+    ///     If the service does not support the requested read or write options,
+    ///     including the selected checksum algorithm. Append writes cannot request
+    ///     a checksum.
     /// ChecksumMismatch
     ///     If the checksum fails verification. The failure can surface from
     ///     `write()`, `flush()`, or `close()`.
+    /// OSError
+    ///     In read mode, if reading fails, for example because the file is
+    ///     missing or a condition fails. The failure surfaces from the file's
+    ///     read methods, or from `seek()` when seeking from the end needs the
+    ///     file size. With a positive `chunk` and no `size`, `open()` stats the
+    ///     file first and raises such errors as `opendal.exceptions` classes
+    ///     itself.
+    ///     In write, append, or create mode, if writing fails other than by a
+    ///     failed condition. The failure surfaces from the file's `write()` or
+    ///     `flush()`, while `close()` raises such errors as `opendal.exceptions`
+    ///     classes.
     ///
     /// Returns
     /// -------
@@ -595,7 +639,7 @@ impl Operator {
             Ok(File::new_reader(r))
         } else {
             let mut writer_opts = kwargs
-                .map(|v| v.extract::<WriteOptions>())
+                .map(WriteOptions::from_open_kwargs)
                 .transpose()?
                 .unwrap_or_default();
             mode.apply_write_options(&mut writer_opts)?;
@@ -631,17 +675,22 @@ impl Operator {
     /// version : str, optional
     ///     The version of the file.
     /// concurrent : int, optional
-    ///     The number of concurrent readers.
+    ///     The number of chunks to read concurrently. Has no effect without
+    ///     `chunk`.
     /// chunk : int, optional
     ///     The size of each chunk.
     /// gap : int, optional
-    ///     The gap between each chunk.
+    ///     Has no effect, because `read()` reads a single byte range.
     /// offset : int, optional
-    ///     The offset of the file.
+    ///     The byte offset to start reading from. Defaults to the start of
+    ///     the file.
     /// prefetch : int, optional
-    ///     The number of completed chunks to buffer during concurrent reads.
+    ///     The number of completed chunks that stop counting against
+    ///     `concurrent` while they wait to be consumed, in a read with `chunk`
+    ///     and a `concurrent` above one.
     /// size : int, optional
-    ///     The size of the file.
+    ///     The number of bytes to read from `offset`. Defaults to the rest of
+    ///     the file.
     /// if_match : str, optional
     ///     The ETag of the file.
     /// if_none_match : str, optional
@@ -746,7 +795,9 @@ impl Operator {
     /// chunk : int, optional
     ///     The chunk size to use when writing the file.
     /// concurrent : int, optional
-    ///     The number of concurrent requests to make when writing the file.
+    ///     The number of writes to run concurrently. Without `chunk`, `write()`
+    ///     passes its bytes to the service writer as one write, which only a
+    ///     service that splits it internally can write concurrently.
     /// cache_control : str, optional
     ///     The cache control header to set on the file.
     /// content_type : str, optional
@@ -755,6 +806,8 @@ impl Operator {
     ///     The content disposition header to set on the file.
     /// content_encoding : str, optional
     ///     The content encoding header to set on the file.
+    /// content_language : str, optional
+    ///     The content language to set on the file, such as `fr-CA, en`.
     /// if_match : str, optional
     ///     The ETag to match when writing the file.
     /// if_none_match : str, optional
@@ -763,6 +816,9 @@ impl Operator {
     ///     Whether to fail if the file already exists.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
+    /// expires : datetime.timedelta, optional
+    ///     How long the file lives after the write commits. It overrides the
+    ///     service's default TTL.
     /// checksum : ChecksumAlgorithm | None, optional
     ///     The algorithm the service uses to verify the full object before
     ///     committing. Omit it or pass `None` to use the service default.
@@ -770,10 +826,15 @@ impl Operator {
     /// Raises
     /// ------
     /// ValueError
-    ///     If the checksum name is unrecognized.
+    ///     If the checksum name is unrecognized, or if `expires` is negative.
+    /// ConfigInvalid
+    ///     If `expires` is zero or too large for the service.
+    /// ConditionNotMatch
+    ///     If `if_match`, `if_none_match`, or `if_not_exists` fails.
     /// Unsupported
-    ///     If the service cannot verify the write with the selected algorithm,
-    ///     including when appending.
+    ///     If the service does not support `append`, `expires`, a requested
+    ///     condition, or the selected checksum algorithm. Append writes cannot
+    ///     request a checksum.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     #[allow(clippy::too_many_arguments)]
@@ -785,10 +846,12 @@ impl Operator {
         content_type = None,
         content_disposition = None,
         content_encoding = None,
+        content_language = None,
         if_match = None,
         if_none_match = None,
         if_not_exists = None,
         user_metadata = None,
+        expires = None,
         checksum: "ChecksumAlgorithm | None" = None))]
     pub fn write(
         &self,
@@ -802,10 +865,12 @@ impl Operator {
         content_type: Option<String>,
         content_disposition: Option<String>,
         content_encoding: Option<String>,
+        content_language: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
         if_not_exists: Option<bool>,
         user_metadata: Option<HashMap<String, String>>,
+        expires: Option<Duration>,
         checksum: Option<&str>,
     ) -> PyResult<()> {
         let path = path.to_string_lossy().to_string();
@@ -818,10 +883,12 @@ impl Operator {
             content_type,
             content_disposition,
             content_encoding,
+            content_language,
             if_match,
             if_none_match,
             if_not_exists,
             user_metadata,
+            expires,
             checksum: checksum.map(parse_checksum_algorithm).transpose()?,
         };
 
@@ -854,6 +921,9 @@ impl Operator {
     ///     The cache control of the file.
     /// content_disposition : str, optional
     ///     The content disposition of the file.
+    /// checksum : bool, optional
+    ///     Request the service's full-object checksum when available.
+    ///     Defaults to False. See `Metadata.checksum` for the returned value.
     ///
     /// Returns
     /// -------
@@ -868,7 +938,8 @@ impl Operator {
         if_unmodified_since=None,
         content_type=None,
         cache_control=None,
-        content_disposition=None))]
+        content_disposition=None,
+        checksum=false))]
     pub fn stat(
         &self,
         py: Python<'_>,
@@ -881,6 +952,7 @@ impl Operator {
         content_type: Option<String>,
         cache_control: Option<String>,
         content_disposition: Option<String>,
+        checksum: bool,
     ) -> PyResult<Metadata> {
         let path = path.to_string_lossy().to_string();
         let opts = StatOptions {
@@ -892,6 +964,7 @@ impl Operator {
             content_type,
             cache_control,
             content_disposition,
+            checksum,
         };
         check_runtime_process()?;
         let this = self.core.clone();
@@ -1006,7 +1079,8 @@ impl Operator {
     ///
     /// Notes
     /// -----
-    /// This operation will not return an error if the path does not exist.
+    /// Deleting a path that does not exist succeeds only when the supplied
+    /// options are valid and supported and all supplied conditions hold.
     ///
     /// Parameters
     /// ----------
@@ -1032,13 +1106,12 @@ impl Operator {
         check_runtime_process()?;
         let this = self.core.clone();
         if version.is_some() || recursive.is_some() || if_match.is_some() {
-            let opts = ocore::options::DeleteOptions {
+            let opts = DeleteOptions {
                 version,
-                recursive: recursive.unwrap_or(false),
+                recursive,
                 if_match,
-                ..Default::default()
             };
-            py.detach(move || this.delete_options(&path, opts))
+            py.detach(move || this.delete_options(&path, opts.into()))
                 .map_err(format_pyerr)
         } else {
             py.detach(move || this.delete(&path)).map_err(format_pyerr)
@@ -1097,7 +1170,10 @@ impl Operator {
     /// path : str
     ///     The path to the directory.
     /// limit : int, optional
-    ///     The maximum number of entries to return.
+    ///     The maximum number of entries the service returns per request, as
+    ///     a hint. It does not cap the total: iteration continues across
+    ///     pages until every entry is returned. Some services, such as fs
+    ///     and memory, ignore it.
     /// start_after : str, optional
     ///     The entry to start after.
     /// recursive : bool, optional
@@ -1106,6 +1182,9 @@ impl Operator {
     ///     Whether to list versions.
     /// deleted : bool, optional
     ///     Whether to list deleted entries.
+    /// glob : str, optional
+    ///     Filter entries with a case-sensitive Unix shell style glob pattern.
+    ///     `opendal.options.ListKwargs` describes the pattern syntax.
     ///
     /// Returns
     /// -------
@@ -1117,7 +1196,8 @@ impl Operator {
         start_after=None,
         recursive=None,
         versions=None,
-        deleted=None) -> "collections.abc.Iterable[Entry]")]
+        deleted=None,
+        glob=None) -> "collections.abc.Iterable[Entry]")]
     pub fn list(
         &self,
         py: Python<'_>,
@@ -1127,6 +1207,7 @@ impl Operator {
         recursive: Option<bool>,
         versions: Option<bool>,
         deleted: Option<bool>,
+        glob: Option<String>,
     ) -> PyResult<BlockingLister> {
         let path = path.to_string_lossy().to_string();
 
@@ -1136,6 +1217,7 @@ impl Operator {
             recursive,
             versions,
             deleted,
+            glob,
         };
 
         check_runtime_process()?;
@@ -1157,7 +1239,10 @@ impl Operator {
     /// path : str
     ///     The path to the directory.
     /// limit : int, optional
-    ///     The maximum number of entries to return.
+    ///     The maximum number of entries the service returns per request, as
+    ///     a hint. It does not cap the total: iteration continues across
+    ///     pages until every entry is returned. Some services, such as fs
+    ///     and memory, ignore it.
     /// start_after : str, optional
     ///     The entry to start after.
     /// versions : bool, optional
@@ -1183,7 +1268,16 @@ impl Operator {
         versions: Option<bool>,
         deleted: Option<bool>,
     ) -> PyResult<BlockingLister> {
-        self.list(py, path, limit, start_after, Some(true), versions, deleted)
+        self.list(
+            py,
+            path,
+            limit,
+            start_after,
+            Some(true),
+            versions,
+            deleted,
+            None,
+        )
     }
 
     /// Get all capabilities of this operator.
@@ -1363,9 +1457,11 @@ impl AsyncOperator {
     /// A static type checker validates the service scheme and the options for
     /// the service, context, and layers. The binding converts non-string values
     /// such as booleans, integers, finite floats, durations, paths, and flat
-    /// lists or tuples to the strings the registry consumes.
-    /// Service config values such as bytes, mappings, and nested sequences
-    /// raise ``Unsupported``.
+    /// lists or tuples to the strings the registry consumes. For a service
+    /// option that takes a map, such as ``S3Config.assume_role_session_tags``,
+    /// a ``dict`` with ``str`` keys and values becomes a JSON object string.
+    /// A ``dict`` for any other option, and values such as bytes, other
+    /// mappings, and nested sequences, raise ``Unsupported``.
     ///
     /// Construction options are stored when pickling the operator and may
     /// include credentials. Reapply layers added via ``.layer()`` after unpickling.
@@ -1457,21 +1553,32 @@ impl AsyncOperator {
     /// ------
     /// TypeError
     ///     If `**kwargs` contains an unknown keyword argument, an option with a
-    ///     non-`None` value that does not apply to `mode`, or a value with an
-    ///     incompatible type.
+    ///     non-`None` value that does not apply to `mode`, or a value that the
+    ///     option cannot take, such as a negative `chunk` or `expires`.
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
     ///     `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
     /// ConditionNotMatch
-    ///     If create mode (`"x"`) targets an existing file. The failure can
-    ///     surface from `write()` or `close()`.
+    ///     If create mode (`"x"`) targets an existing file, or another write
+    ///     condition fails. The failure can surface from `write()` or `close()`.
     /// Unsupported
-    ///     If the service does not support the requested write options, including
-    ///     the selected checksum algorithm. Append writes cannot request a checksum.
+    ///     If the service does not support the requested read or write options,
+    ///     including the selected checksum algorithm. Append writes cannot request
+    ///     a checksum.
     /// ChecksumMismatch
     ///     If the checksum fails verification. The failure can surface from
     ///     `write()` or `close()`.
+    /// OSError
+    ///     In read mode, if reading fails, for example because the file is
+    ///     missing or a condition fails. The failure surfaces from the file's
+    ///     read methods, or from `seek()` when seeking from the end needs the
+    ///     file size. With a positive `chunk` and no `size`, `open()` stats the
+    ///     file first and raises such errors as `opendal.exceptions` classes
+    ///     itself.
+    ///     In write, append, or create mode, if writing fails other than by a
+    ///     failed condition. The failure surfaces from the file's `write()`,
+    ///     while `close()` raises such errors as `opendal.exceptions` classes.
     ///
     /// Returns
     /// -------
@@ -1510,7 +1617,7 @@ impl AsyncOperator {
             })
         } else {
             let mut writer_opts = kwargs
-                .map(|v| v.extract::<WriteOptions>())
+                .map(WriteOptions::from_open_kwargs)
                 .transpose()?
                 .unwrap_or_default();
             mode.apply_write_options(&mut writer_opts)?;
@@ -1544,17 +1651,22 @@ impl AsyncOperator {
     /// version : str, optional
     ///     The version of the file.
     /// concurrent : int, optional
-    ///     The number of concurrent readers.
+    ///     The number of chunks to read concurrently. Has no effect without
+    ///     `chunk`.
     /// chunk : int, optional
     ///     The size of each chunk.
     /// gap : int, optional
-    ///     The gap between each chunk.
+    ///     Has no effect, because `read()` reads a single byte range.
     /// offset : int, optional
-    ///     The offset of the file.
+    ///     The byte offset to start reading from. Defaults to the start of
+    ///     the file.
     /// prefetch : int, optional
-    ///     The number of completed chunks to buffer during concurrent reads.
+    ///     The number of completed chunks that stop counting against
+    ///     `concurrent` while they wait to be consumed, in a read with `chunk`
+    ///     and a `concurrent` above one.
     /// size : int, optional
-    ///     The size of the file.
+    ///     The number of bytes to read from `offset`. Defaults to the rest of
+    ///     the file.
     /// if_match : str, optional
     ///     The ETag of the file.
     /// if_none_match : str, optional
@@ -1659,7 +1771,9 @@ impl AsyncOperator {
     /// chunk : int, optional
     ///     The chunk size to use when writing the file.
     /// concurrent : int, optional
-    ///     The number of concurrent requests to make when writing the file.
+    ///     The number of writes to run concurrently. Without `chunk`, `write()`
+    ///     passes its bytes to the service writer as one write, which only a
+    ///     service that splits it internally can write concurrently.
     /// cache_control : str, optional
     ///     The cache control header to set on the file.
     /// content_type : str, optional
@@ -1668,6 +1782,8 @@ impl AsyncOperator {
     ///     The content disposition header to set on the file.
     /// content_encoding : str, optional
     ///     The content encoding header to set on the file.
+    /// content_language : str, optional
+    ///     The content language to set on the file, such as `fr-CA, en`.
     /// if_match : str, optional
     ///     The ETag to match when writing the file.
     /// if_none_match : str, optional
@@ -1676,6 +1792,9 @@ impl AsyncOperator {
     ///     Whether to fail if the file already exists.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
+    /// expires : datetime.timedelta, optional
+    ///     How long the file lives after the write commits. It overrides the
+    ///     service's default TTL.
     /// checksum : ChecksumAlgorithm | None, optional
     ///     The algorithm the service uses to verify the full object before
     ///     committing. Omit it or pass `None` to use the service default.
@@ -1683,10 +1802,15 @@ impl AsyncOperator {
     /// Raises
     /// ------
     /// ValueError
-    ///     If the checksum name is unrecognized.
+    ///     If the checksum name is unrecognized, or if `expires` is negative.
+    /// ConfigInvalid
+    ///     If `expires` is zero or too large for the service.
+    /// ConditionNotMatch
+    ///     If `if_match`, `if_none_match`, or `if_not_exists` fails.
     /// Unsupported
-    ///     If the service cannot verify the write with the selected algorithm,
-    ///     including when appending.
+    ///     If the service does not support `append`, `expires`, a requested
+    ///     condition, or the selected checksum algorithm. Append writes cannot
+    ///     request a checksum.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     ///
@@ -1703,10 +1827,12 @@ impl AsyncOperator {
         content_type = None,
         content_disposition = None,
         content_encoding = None,
+        content_language = None,
         if_match = None,
         if_none_match = None,
         if_not_exists = None,
         user_metadata = None,
+        expires = None,
         checksum: "ChecksumAlgorithm | None" = None) -> "collections.abc.Awaitable[None]")]
     pub fn write<'p>(
         &'p self,
@@ -1720,10 +1846,12 @@ impl AsyncOperator {
         content_type: Option<String>,
         content_disposition: Option<String>,
         content_encoding: Option<String>,
+        content_language: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
         if_not_exists: Option<bool>,
         user_metadata: Option<HashMap<String, String>>,
+        expires: Option<Duration>,
         checksum: Option<&str>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let opts = WriteOptions {
@@ -1734,10 +1862,12 @@ impl AsyncOperator {
             content_type,
             content_disposition,
             content_encoding,
+            content_language,
             if_match,
             if_none_match,
             if_not_exists,
             user_metadata,
+            expires,
             checksum: checksum.map(parse_checksum_algorithm).transpose()?,
         };
         let this = self.core.clone();
@@ -1773,6 +1903,9 @@ impl AsyncOperator {
     ///     The cache control of the file.
     /// content_disposition : str, optional
     ///     The content disposition of the file.
+    /// checksum : bool, optional
+    ///     Request the service's full-object checksum when available.
+    ///     Defaults to False. See `Metadata.checksum` for the returned value.
     ///
     /// Returns
     /// -------
@@ -1787,7 +1920,8 @@ impl AsyncOperator {
         if_unmodified_since=None,
         content_type=None,
         cache_control=None,
-        content_disposition=None) -> "collections.abc.Awaitable[Metadata]")]
+        content_disposition=None,
+        checksum=false) -> "collections.abc.Awaitable[Metadata]")]
     pub fn stat<'p>(
         &'p self,
         py: Python<'p>,
@@ -1800,6 +1934,7 @@ impl AsyncOperator {
         content_type: Option<String>,
         cache_control: Option<String>,
         content_disposition: Option<String>,
+        checksum: bool,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
@@ -1812,6 +1947,7 @@ impl AsyncOperator {
             content_type,
             cache_control,
             content_disposition,
+            checksum,
         };
 
         future_into_py(py, async move {
@@ -1968,17 +2104,13 @@ impl AsyncOperator {
     ///
     /// Notes
     /// -----
-    /// This operation will not return an error if the path does not exist.
+    /// Deleting a path that does not exist succeeds only when the supplied
+    /// options are valid and supported and all supplied conditions hold.
     ///
     /// Parameters
     /// ----------
     /// path : str
     ///     The path to the file.
-    ///
-    /// Returns
-    /// -------
-    /// coroutine
-    ///     An awaitable that completes when the file is deleted.
     /// version : str, optional
     ///     The version of the file to delete. Only supported on version-aware backends.
     /// recursive : bool, optional
@@ -1986,6 +2118,11 @@ impl AsyncOperator {
     ///     Only supported on backends that support recursive delete.
     /// if_match : str, optional
     ///     If set, only delete when the existing object's ETag matches.
+    ///
+    /// Returns
+    /// -------
+    /// coroutine
+    ///     An awaitable that completes when the file is deleted.
     #[pyo3(signature = (path, *, version=None, recursive=None, if_match=None) -> "collections.abc.Awaitable[None]")]
     pub fn delete<'p>(
         &'p self,
@@ -1999,13 +2136,14 @@ impl AsyncOperator {
         let path = path.to_string_lossy().to_string();
         future_into_py(py, async move {
             if version.is_some() || recursive.is_some() || if_match.is_some() {
-                let opts = ocore::options::DeleteOptions {
+                let opts = DeleteOptions {
                     version,
-                    recursive: recursive.unwrap_or(false),
+                    recursive,
                     if_match,
-                    ..Default::default()
                 };
-                this.delete_options(&path, opts).await.map_err(format_pyerr)
+                this.delete_options(&path, opts.into())
+                    .await
+                    .map_err(format_pyerr)
             } else {
                 this.delete(&path).await.map_err(format_pyerr)
             }
@@ -2076,7 +2214,10 @@ impl AsyncOperator {
     /// path : str
     ///     The path to the directory.
     /// limit : int, optional
-    ///     The maximum number of entries to return.
+    ///     The maximum number of entries the service returns per request, as
+    ///     a hint. It does not cap the total: iteration continues across
+    ///     pages until every entry is returned. Some services, such as fs
+    ///     and memory, ignore it.
     /// start_after : str, optional
     ///     The entry to start after.
     /// recursive : bool, optional
@@ -2085,6 +2226,9 @@ impl AsyncOperator {
     ///     Whether to list versions.
     /// deleted : bool, optional
     ///     Whether to list deleted entries.
+    /// glob : str, optional
+    ///     Filter entries with a case-sensitive Unix shell style glob pattern.
+    ///     `opendal.options.ListKwargs` describes the pattern syntax.
     ///
     /// Returns
     /// -------
@@ -2096,7 +2240,8 @@ impl AsyncOperator {
         start_after=None,
         recursive=None,
         versions=None,
-        deleted=None) -> "collections.abc.Awaitable[collections.abc.AsyncIterable[Entry]]")]
+        deleted=None,
+        glob=None) -> "collections.abc.Awaitable[collections.abc.AsyncIterable[Entry]]")]
     pub fn list<'p>(
         &'p self,
         py: Python<'p>,
@@ -2106,6 +2251,7 @@ impl AsyncOperator {
         recursive: Option<bool>,
         versions: Option<bool>,
         deleted: Option<bool>,
+        glob: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
@@ -2115,6 +2261,7 @@ impl AsyncOperator {
             recursive,
             versions,
             deleted,
+            glob,
         };
 
         future_into_py(py, async move {
@@ -2139,7 +2286,10 @@ impl AsyncOperator {
     /// path : str
     ///     The path to the directory.
     /// limit : int, optional
-    ///     The maximum number of entries to return.
+    ///     The maximum number of entries the service returns per request, as
+    ///     a hint. It does not cap the total: iteration continues across
+    ///     pages until every entry is returned. Some services, such as fs
+    ///     and memory, ignore it.
     /// start_after : str, optional
     ///     The entry to start after.
     /// versions : bool, optional
@@ -2165,7 +2315,16 @@ impl AsyncOperator {
         versions: Option<bool>,
         deleted: Option<bool>,
     ) -> PyResult<Bound<'p, PyAny>> {
-        self.list(py, path, limit, start_after, Some(true), versions, deleted)
+        self.list(
+            py,
+            path,
+            limit,
+            start_after,
+            Some(true),
+            versions,
+            deleted,
+            None,
+        )
     }
 
     /// Create a presigned request for a stat operation.
@@ -2232,6 +2391,7 @@ impl AsyncOperator {
             content_type,
             cache_control,
             content_disposition,
+            checksum: false,
         };
         future_into_py(py, async move {
             let res = this

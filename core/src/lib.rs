@@ -137,9 +137,6 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(feature = "services-aliyun-drive")]
     opendal_service_aliyun_drive::register_aliyun_drive_service(registry);
 
-    #[cfg(feature = "services-alluxio")]
-    opendal_service_alluxio::register_alluxio_service(registry);
-
     #[cfg(feature = "services-azblob")]
     opendal_service_azblob::register_azblob_service(registry);
 
@@ -298,6 +295,9 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "services-redb")]
     opendal_service_redb::register_redb_service(registry);
+
+    #[cfg(feature = "services-remotestorage")]
+    opendal_service_remotestorage::register_remotestorage_service(registry);
 
     #[cfg(feature = "services-rocksdb")]
     opendal_service_rocksdb::register_rocksdb_service(registry);
@@ -469,8 +469,6 @@ pub mod services {
     pub use opendal_core::services::*;
     #[cfg(feature = "services-aliyun-drive")]
     pub use opendal_service_aliyun_drive::*;
-    #[cfg(feature = "services-alluxio")]
-    pub use opendal_service_alluxio::*;
     #[cfg(feature = "services-azblob")]
     pub use opendal_service_azblob::*;
     #[cfg(feature = "services-azdls")]
@@ -569,6 +567,8 @@ pub mod services {
     pub use opendal_service_redb::*;
     #[cfg(feature = "services-redis")]
     pub use opendal_service_redis::*;
+    #[cfg(feature = "services-remotestorage")]
+    pub use opendal_service_remotestorage::*;
     #[cfg(feature = "services-rocksdb")]
     pub use opendal_service_rocksdb::*;
     #[cfg(feature = "services-akamai")]

@@ -78,10 +78,17 @@ try (OperatorReader reader = op.createReader("path/to/file", options)) {
 }
 ```
 
-A positive `chunk` enables internal range requests; `concurrent` limits those
-requests and `prefetch` counts completed chunks buffered ahead. Setting
-`concurrent` alone keeps unchunked streaming. A reader does not snapshot the
-file, so subsequent reads may observe changes.
+A positive `chunk` enables internal range requests, and `concurrent` limits
+how many run in parallel. Setting `concurrent` alone keeps unchunked streaming.
+
+During concurrent chunked reads, `prefetch` lets up to that many finished
+reads free slots for additional requests before OpenDAL collects their
+results. The default, `0`, disables these extra slots. Reads already
+submitted can still finish and wait to be collected. Serial reads collect
+each result before starting the next read. Higher values can increase memory
+use.
+
+A reader does not snapshot the file, so subsequent reads may observe changes.
 
 `ReaderOptions` omits `gap` because Java does not expose multi-range reads.
 

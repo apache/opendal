@@ -99,6 +99,21 @@ export function run(op, scheme) {
         op.removeAllSync(dirname)
       })
 
+      test.runIf(capability.listWithGlob)('list with glob', () => {
+        const dirname = `random_dir_${randomUUID()}/`
+        op.createDirSync(dirname)
+
+        const given = ['a.txt', 'b.log', 'sub/c.txt']
+        for (const entry of given) {
+          op.writeSync(path.join(dirname, entry), 'content')
+        }
+
+        const lists = op.listSync(dirname, { glob: '*.txt' })
+        expect(lists.map((item) => item.path())).toEqual([path.join(dirname, 'a.txt')])
+
+        op.removeAllSync(dirname)
+      })
+
       test.runIf(capability.listWithVersions)('list with versions', () => {
         const dirname = `random_dir_${randomUUID()}/`
 

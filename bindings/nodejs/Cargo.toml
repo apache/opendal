@@ -77,7 +77,6 @@ default = [
 services-all = [
   "default",
   "services-aliyun-drive",
-  "services-alluxio",
   "services-azfile",
   "services-cacache",
   "services-dashmap",
@@ -168,7 +167,6 @@ services-webdav = ["opendal/services-webdav"]
 services-webhdfs = ["opendal/services-webhdfs"]
 
 # Optional services provided by opendal.
-services-alluxio = ["opendal/services-alluxio"]
 services-azfile = ["opendal/services-azfile"]
 services-b2 = ["opendal/services-b2"]
 services-b2-s3 = ["opendal/services-b2-s3"]
@@ -199,6 +197,7 @@ services-persy = ["opendal/services-persy"]
 services-postgresql = ["opendal/services-postgresql"]
 services-redb = ["opendal/services-redb"]
 services-redis = ["opendal/services-redis"]
+services-remotestorage = ["opendal/services-remotestorage"]
 services-rocksdb = ["opendal/services-rocksdb"]
 services-seafile = ["opendal/services-seafile"]
 services-sftp = ["opendal/services-sftp"]

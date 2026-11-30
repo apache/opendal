@@ -2,7 +2,6 @@
 
 [![GitHub Discussions](https://img.shields.io/github/discussions/apache/opendal)](https://github.com/apache/opendal/discussions)
 [![Discord](https://img.shields.io/discord/1081052318650339399?logo=discord&label=discord)](https://opendal.apache.org/discord)
-[![DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/apache/opendal)
 
 **Apache OpenDAL™** (`/ˈoʊ.pən.dæl/`, pronounced "OH-puhn-dal") is an Open Data Access Layer that keeps application storage code clean, from simple file reads and writes to streaming, byte-range reads, and concurrent uploads.
 
@@ -138,9 +137,9 @@ OpenDAL connects to 50+ services through one `Operator`. A selection by category
 | Category | Services |
 | --- | --- |
 | Object storage | s3, gcs, azblob, oss, cos, obs, tos, b2, swift, vercel-blob, … |
-| File storage | fs, hdfs, hdfs-native, webhdfs, azdls, azfile, alluxio, lakefs, ipfs, dbfs, … |
+| File storage | fs, hdfs, hdfs-native, webhdfs, azdls, azfile, lakefs, ipfs, dbfs, … |
 | Cloud SaaS | gdrive, dropbox, onedrive, hf, github, aliyun-drive, koofr, pcloud, … |
-| Standard protocols | http, ftp, webdav, sftp, git |
+| Standard protocols | http, ftp, webdav, sftp, git, remotestorage |
 | Databases | sqlite, mysql, postgresql, mongodb, surrealdb, d1, … |
 | Key-value and embedded | redis, etcd, tikv, rocksdb, foundationdb, memcached, moka, foyer, … |
 

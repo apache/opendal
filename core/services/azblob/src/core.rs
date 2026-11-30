@@ -38,8 +38,11 @@ use http::header::IF_NONE_MATCH;
 use http::header::IF_UNMODIFIED_SINCE;
 use opendal_service_azure_common::with_azure_error_response_context;
 use quick_xml::de;
-use reqsign_azure_storage::{Credential, RequestSigner};
-use reqsign_core::{Context, ProvideCredentialDyn, Signer};
+use reqsign_azure_storage::{
+    Credential, RequestSigner, UserDelegationSasGrant, UserDelegationSasGranter,
+    UserDelegationSasPermissions,
+};
+use reqsign_core::{Context, Granter, ProvideCredentialDyn, SignRequest, Signer};
 use serde::Deserialize;
 use serde::Serialize;
 use uuid::Uuid;
@@ -97,7 +100,10 @@ pub struct AzblobCore {
     pub sign_ctx: Context,
     pub credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
     pub request_signer: Arc<RequestSigner>,
+    pub user_delegation_account: Option<String>,
     pub signers: HttpTransportCache<Signer<Credential>>,
+    pub user_delegation_granters:
+        HttpTransportCache<(Granter<Credential>, UserDelegationSasGranter)>,
 }
 
 impl Debug for AzblobCore {
@@ -147,6 +153,54 @@ impl AzblobCore {
             .await
             .map_err(|e| new_request_sign_error(e.into()))?;
 
+        Ok(Request::from_parts(parts, body))
+    }
+
+    pub async fn sign_read_with_user_delegation(
+        &self,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+        account: &str,
+        path: &str,
+        duration: Duration,
+    ) -> Result<Request<Buffer>> {
+        // Reqsign's typed grant signs the blob name without response query overrides.
+        if req.uri().query().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "azblob user delegation presign does not support read query options",
+            ));
+        }
+
+        let grant = UserDelegationSasGrant::for_blob(
+            &self.container,
+            build_absolute_path(&self.root, path),
+            UserDelegationSasPermissions::READ,
+        );
+        let (granter, operation) =
+            self.user_delegation_granters
+                .get_or_init(ctx.http_transport(), |transport| {
+                    let operation = UserDelegationSasGranter::new(account, grant.clone())
+                        .with_trusted_endpoint(&self.endpoint);
+                    let granter = Granter::new(
+                        self.sign_ctx.clone().with_http_send(transport),
+                        self.credential_provider.clone(),
+                        operation.clone(),
+                    );
+                    (granter, operation)
+                });
+        // Bind the request's blob while retaining both Reqsign caches.
+        let credential = granter
+            .with_credential_granter(operation.with_grant(grant))
+            .grant(Some(duration))
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+
+        let (mut parts, body) = req.into_parts();
+        self.request_signer
+            .sign_request(&self.sign_ctx, &mut parts, Some(&credential), None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
         Ok(Request::from_parts(parts, body))
     }
 
@@ -325,6 +379,18 @@ impl AzblobCore {
 
         if let Some(ty) = args.content_type() {
             req = req.header(CONTENT_TYPE, ty)
+        }
+
+        if let Some(disposition) = args.content_disposition() {
+            req = req.header("x-ms-blob-content-disposition", disposition);
+        }
+
+        if let Some(encoding) = args.content_encoding() {
+            req = req.header("x-ms-blob-content-encoding", encoding);
+        }
+
+        if let Some(language) = args.content_language() {
+            req = req.header("x-ms-blob-content-language", language);
         }
 
         // Specify the wildcard character (*) to perform the operation only if
@@ -1062,7 +1128,9 @@ mod tests {
             sign_ctx: opendal_core::raw::reqsign_context(),
             credential_provider: Arc::new(StaticCredentialProvider::new_shared_key("acc", "a2V5")),
             request_signer: Arc::new(RequestSigner::new()),
+            user_delegation_account: None,
             signers: HttpTransportCache::new(),
+            user_delegation_granters: HttpTransportCache::new(),
         }
     }
 

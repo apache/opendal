@@ -37,7 +37,7 @@ import lombok.Builder;
  *
  * <p>Optional reference fields default to {@code null}.
  */
-@Builder
+@Builder(toBuilder = true)
 public class ReadOptions {
 
     /**
@@ -140,6 +140,8 @@ public class ReadOptions {
      * Target size of each internal range request in bytes.
      *
      * <p>The default of {@code -1L} keeps unchunked streaming. Positive values enable chunked reads and must fit the native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}.
+     *
+     * @see Capability#statWithIfModifiedSince
      */
     @Builder.Default
     public final long chunk = -1L;
@@ -155,23 +157,29 @@ public class ReadOptions {
     public final long contentLengthHint = -1L;
 
     /**
-     * Specify the content-type header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code content-type} response header override from services that support it, including for presigned read requests.
      */
     public final String overrideContentType;
 
     /**
-     * Specify the {@code cache-control} header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code cache-control} response header override from services that support it, including for presigned read requests.
      */
     public final String overrideCacheControl;
 
     /**
-     * Specify the {@code content-disposition} header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code content-disposition} response header override from services that support it, including for presigned read requests.
      */
     public final String overrideContentDisposition;
+
+    /**
+     * Return at most this many bytes from the start of the selected range, accepting EOF after a valid starting byte.
+     *
+     * <p>The default of {@code -1L} leaves the limit unset. Without a limit, bounded forward ranges require the full requested length. Values below {@code -1L} fail with {@link OpenDALException.Code#ConfigInvalid}.
+     *
+     * <p>On direct whole-buffer reads, {@code 0L} validates options and capabilities, then returns an empty result without accessing storage or evaluating conditions against the file. With a positive limit, a nonempty forward selection starting at or beyond EOF fails with {@link OpenDALException.Code#RangeNotSatisfied}.
+     *
+     * <p>Setting a limit ({@code limit != -1L}) with a positive {@link #chunk}, with {@link #concurrent} greater than {@code 1}, with {@link OperatorInputStream}, or with presigned read requests fails with {@link OpenDALException.Code#ConfigInvalid}.
+     */
+    @Builder.Default
+    public final long limit = -1L;
 }

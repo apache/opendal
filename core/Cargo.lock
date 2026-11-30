@@ -7053,7 +7053,6 @@ dependencies = [
  "opendal-layer-timeout",
  "opendal-layer-tracing",
  "opendal-service-aliyun-drive",
- "opendal-service-alluxio",
  "opendal-service-azblob",
  "opendal-service-azdls",
  "opendal-service-azfile",
@@ -7103,6 +7102,7 @@ dependencies = [
  "opendal-service-postgresql",
  "opendal-service-redb",
  "opendal-service-redis",
+ "opendal-service-remotestorage",
  "opendal-service-rocksdb",
  "opendal-service-s3",
  "opendal-service-seafile",
@@ -7642,19 +7642,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "opendal-service-alluxio"
-version = "0.59.5"
-dependencies = [
- "bytes",
- "http 1.5.0",
- "log",
- "opendal-core",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "opendal-service-azblob"
 version = "0.59.5"
 dependencies = [
@@ -8084,6 +8071,7 @@ dependencies = [
  "asyncband 0.8.0",
  "bytes",
  "futures",
+ "hadoop-native",
  "hdfs-native",
  "log",
  "opendal-core",
@@ -8386,6 +8374,22 @@ dependencies = [
  "opendal-core",
  "redis",
  "serde",
+ "tokio",
+]
+
+[[package]]
+name = "opendal-service-remotestorage"
+version = "0.59.5"
+dependencies = [
+ "futures",
+ "http 1.5.0",
+ "log",
+ "opendal-core",
+ "opendal-executor-tokio",
+ "opendal-layer-retry",
+ "percent-encoding",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -10027,7 +10031,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "reqsign-aliyun-oss"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "757ad86ae5e3787d5832f8b37d2a3388b1ca515c2697b601e4164701c2c930a2"
 dependencies = [
  "anyhow",
  "form_urlencoded",
@@ -10043,7 +10048,8 @@ dependencies = [
 [[package]]
 name = "reqsign-aws-core"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "088172cee5d82bf47ea5b484c80fdb0826a27d434034d43369680235f06b72b6"
 dependencies = [
  "asyncband 0.8.0",
  "bytes",
@@ -10064,7 +10070,8 @@ dependencies = [
 [[package]]
 name = "reqsign-aws-v4"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35fec0b4efcf7863132c3834e751b83efc1c3c8cf4e5e8ed3afeea28c2315241"
 dependencies = [
  "bytes",
  "http 1.5.0",
@@ -10078,7 +10085,8 @@ dependencies = [
 [[package]]
 name = "reqsign-azure-storage"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "517ebd7e7b1b2ecaa7fc082e8c6154aa61baafd1b1648964011a3c2557c7aa1a"
 dependencies = [
  "anyhow",
  "asyncband 0.8.0",
@@ -10097,7 +10105,8 @@ dependencies = [
 [[package]]
 name = "reqsign-command-execute-tokio"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a5f4f45c2c09e9196bd10e1c54c4da1ff5cc8b4475a172a6a980a2bcbf14a53"
 dependencies = [
  "reqsign-core",
  "tokio",
@@ -10106,7 +10115,8 @@ dependencies = [
 [[package]]
 name = "reqsign-core"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d935aaf17bab409aed00d26fc22db7cd6cd9573dc3beb4929a0aaf068176d4d"
 dependencies = [
  "anyhow",
  "asyncband 0.8.0",
@@ -10123,7 +10133,8 @@ dependencies = [
 [[package]]
 name = "reqsign-crypto-rustcrypto"
 version = "1.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df76c72cddf65ed5f5f329a14f045c4a034efaee35618dc609a90aa518b3c196"
 dependencies = [
  "aes-gcm",
  "getrandom 0.4.3",
@@ -10139,7 +10150,8 @@ dependencies = [
 [[package]]
 name = "reqsign-file-read-tokio"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b03a6c8744287e22a6e6ccec9d5a6279ecf19dc82b390b02567b2d8ce6b9243d"
 dependencies = [
  "anyhow",
  "reqsign-core",
@@ -10149,7 +10161,8 @@ dependencies = [
 [[package]]
 name = "reqsign-google"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "770d3f8627dfb8a5dc4f46711d48c3fb73fe099e0f48e8652cf450af0e7bf4e0"
 dependencies = [
  "asyncband 0.8.0",
  "base64 0.23.1",
@@ -10169,7 +10182,8 @@ dependencies = [
 [[package]]
 name = "reqsign-huaweicloud-obs"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0cf0a739c18f41381637815e414451188904a2a747b23c021d66c9cb16794d31"
 dependencies = [
  "anyhow",
  "http 1.5.0",
@@ -10184,7 +10198,8 @@ dependencies = [
 [[package]]
 name = "reqsign-tencent-cos"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59f31f346998c4a851d430d14b13d0753d9f60d4b973c8bd50c50c4b78acf71b"
 dependencies = [
  "anyhow",
  "http 1.5.0",
@@ -10198,7 +10213,8 @@ dependencies = [
 [[package]]
 name = "reqsign-volcengine-tos"
 version = "4.0.0"
-source = "git+https://github.com/apache/reqsign.git?rev=5fad0a9cb4ed97063f171a0c911a67ea57f4a93a#5fad0a9cb4ed97063f171a0c911a67ea57f4a93a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a880b84ebd0f67164da9bb6a72f17007ef671b878e4dd62377bff8c59b47d99"
 dependencies = [
  "anyhow",
  "http 1.5.0",

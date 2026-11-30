@@ -191,17 +191,6 @@ class AliyunDriveConfig(TypedDict):
     """The Root of this backend.  All operations will happen under this root.  Default to `/` if not set."""
 
 
-class AlluxioConfig(TypedDict):
-    """Configuration for the `alluxio` service."""
-
-    scheme: Required[Literal["alluxio"]]
-    """The service scheme; fixed to `"alluxio"`."""
-    endpoint: NotRequired[str]
-    """endpoint of this backend.  Endpoint must be full uri, mostly like `http://127.0.0.1:39999`."""
-    root: NotRequired[str | os.PathLike[str]]
-    """root of this backend.  All operations will happen under this root.  default to `/` if not set."""
-
-
 class AzblobConfig(TypedDict):
     """Configuration for the `azblob` service."""
 
@@ -476,7 +465,7 @@ class FoyerConfig(TypedDict):
     disk_path: NotRequired[str]
     """Disk cache directory path.  If set, enables hybrid cache with disk storage. Data will be persisted to this directory when memory cache is full."""
     memory: NotRequired[int]
-    """Memory capacity in bytes for the cache."""
+    """Memory eviction budget in bytes for the automatically built cache.  Each entry counts the byte length of its stored path plus the logical length of its value, with a minimum charge of one byte. The stored path includes the normalized root and omits the leading slash. Foyer can retain an entry whose weight exceeds its shard's budget. Default is 1 GiB."""
     name: NotRequired[str]
     """Name for this cache instance."""
     recover_mode: NotRequired[str]
@@ -696,14 +685,24 @@ class HdfsNativeConfig(TypedDict):
 
     scheme: Required[Literal["hdfs-native"]]
     """The service scheme; fixed to `"hdfs-native"`."""
+    config_dir: NotRequired[str]
+    """Directory that contains the Hadoop configuration files.  The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and `mapred-site.xml` from one directory: `config_dir` when it is set, otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting `config_dir` stops the client from reading the files in `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override the values from these files.  Building the service fails with `ConfigInvalid` when `config_dir` is not a directory."""
     enable_append: NotRequired[bool]
     """Deprecated: HDFS Native append capability is enabled by default. [Deprecated since 0.57.0] HDFS Native append capability is enabled by default and this option is no longer needed."""
+    kerberos_cache: NotRequired[str]
+    """Kerberos credential cache that the client reads tickets from.  Requires `kerberos_principal`. With `kerberos_keytab`, the client also stores the tickets it obtains from the keytab in this cache."""
+    kerberos_keytab: NotRequired[str]
+    """Path to the keytab that the client obtains Kerberos tickets from.  Requires `kerberos_principal`. The client keeps the tickets in an in-memory credential cache that belongs to this service, unless `kerberos_cache` is set."""
+    kerberos_principal: NotRequired[str]
+    """Kerberos principal that the client authenticates as.  Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through `Operator::new`, fails with `ConfigInvalid` when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation.  Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache."""
     name_node: NotRequired[str]
     """name_node of this backend"""
     options: NotRequired[dict[str, str]]
-    """other options for hdfs client"""
+    """Hadoop configuration properties for the client, such as `dfs.client.socket-timeout`.  These properties override the values from the Hadoop configuration files. See `config_dir` for the files the client reads."""
     root: NotRequired[str | os.PathLike[str]]
     """work dir of this backend"""
+    user: NotRequired[str]
+    """HDFS user that the client acts as.  Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user.  With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal."""
 
 
 class HetznerConfig(TypedDict):
@@ -1882,7 +1881,6 @@ class YandexDiskConfig(TypedDict):
 ServiceConfig = (
     AkamaiConfig
     | AliyunDriveConfig
-    | AlluxioConfig
     | AzblobConfig
     | AzdlsConfig
     | AzfileConfig
@@ -1975,7 +1973,6 @@ __all__ = [
     "ServiceConfig",
     "AkamaiConfig",
     "AliyunDriveConfig",
-    "AlluxioConfig",
     "AzblobConfig",
     "AzdlsConfig",
     "AzfileConfig",

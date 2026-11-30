@@ -17,12 +17,14 @@
  * under the License.
  */
 
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { Readable, Writable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import { setImmediate } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { onTestFinished, test } from 'vitest'
 import { Operator } from '../../index.mjs'
@@ -319,6 +321,47 @@ export function run(op) {
       await memory.delete(filename)
     })
 
+    test('writer.close releases its pending request when its worker terminates', async () => {
+      const server = createServer()
+      server.listen(0, '127.0.0.1')
+      onTestFinished(() => {
+        server.closeAllConnections()
+        server.close()
+      })
+      await once(server, 'listening')
+      const requested = once(server, 'request')
+      const worker = new Worker(
+        `
+          const { workerData } = require('node:worker_threads')
+          import(workerData.entry).then(async ({ Operator }) => {
+            const op = new Operator('webdav', { endpoint: workerData.endpoint })
+            const writer = await op.writer('object')
+            await writer.write('hello')
+            writer.close()
+          })
+        `,
+        {
+          eval: true,
+          workerData: {
+            entry: new URL('../../index.mjs', import.meta.url).href,
+            endpoint: `http://127.0.0.1:${server.address().port}`,
+          },
+        },
+      )
+      onTestFinished(() => worker.terminate())
+
+      // WebDAV buffers the write, so the first request comes from close().
+      const [, response] = await Promise.race([
+        requested,
+        once(worker, 'exit').then(([code]) => {
+          throw new Error(`Worker exited before starting its request (${code})`)
+        }),
+      ])
+      const disconnected = once(response, 'close')
+      expect(await worker.terminate()).toBe(1)
+      await disconnected
+    }, 10000)
+
     test('overlapping lister next calls return every entry exactly once', async () => {
       const memory = new Operator('memory')
       const dirname = `lister_concurrency_${randomUUID()}/`
@@ -337,6 +380,44 @@ export function run(op) {
 
       await memory.removeAll(dirname)
     })
+
+    test('lister.next pending in a terminated worker does not crash the process at exit', async () => {
+      // This process cannot observe its own crash at exit, so a child process runs the scenario.
+      const child = `
+        const { once } = require('node:events')
+        const { createServer } = require('node:http')
+        const { Worker } = require('node:worker_threads')
+        const entry = require.resolve('opendal')
+        require(entry) // The main thread uses OpenDAL too, so the async runtime outlives the worker.
+
+        ;(async () => {
+          const server = createServer()
+          server.listen(0, '127.0.0.1')
+          await once(server, 'listening')
+          const requested = once(server, 'request')
+          const worker = new Worker(
+            "const { workerData } = require('node:worker_threads');" +
+              "const { Operator } = require(workerData.entry);" +
+              "const op = new Operator('webdav', { endpoint: workerData.endpoint });" +
+              "op.lister('dir/').then((lister) => lister.next())",
+            { eval: true, workerData: { entry, endpoint: 'http://127.0.0.1:' + server.address().port } },
+          )
+          await requested
+          await worker.terminate()
+          server.closeAllConnections()
+          server.close()
+        })()
+      `
+      const exit = await new Promise((resolve) => {
+        execFile(
+          process.execPath,
+          ['-e', child],
+          { cwd: fileURLToPath(new URL('../../', import.meta.url)), timeout: 20000 },
+          (error, _stdout, stderr) => resolve({ code: error?.code ?? 0, signal: error?.signal ?? null, stderr }),
+        )
+      })
+      expect({ code: exit.code, signal: exit.signal }, exit.stderr).toEqual({ code: 0, signal: null })
+    }, 30000)
 
     test('read stream pauses at the high water mark and emits a short tail', async () => {
       const memory = new Operator('memory')
@@ -512,6 +593,119 @@ export function run(op) {
         response.writeHead(200, { 'Content-Length': 6 })
         response.write('abc')
         expect(await message).toEqual(['abc'])
+        expect(await worker.terminate()).toBe(1)
+        await disconnected
+      },
+      10000,
+    )
+
+    test('reads pending in a terminated worker leave no borrow on other threads', async () => {
+      const memory = new Operator('memory')
+      memory.writeSync('object', 'hello')
+      const server = createServer()
+      server.listen(0, '127.0.0.1')
+      onTestFinished(() => {
+        server.closeAllConnections()
+        server.close()
+      })
+      await once(server, 'listening')
+      let requests = 0
+      const requested = new Promise((resolve) => {
+        server.on('request', () => {
+          if (++requests === 8) resolve()
+        })
+      })
+      const worker = new Worker(
+        `
+          const { workerData } = require('node:worker_threads')
+          import(workerData.entry).then(async ({ Operator }) => {
+            const op = new Operator('http', { endpoint: workerData.endpoint })
+            for (let i = 0; i < 8; i++) {
+              const reader = await op.reader('object')
+              reader.read(Buffer.alloc(16))
+              reader.readChunk(16)
+            }
+          })
+        `,
+        {
+          eval: true,
+          workerData: {
+            entry: new URL('../../index.mjs', import.meta.url).href,
+            endpoint: `http://127.0.0.1:${server.address().port}`,
+          },
+        },
+      )
+      onTestFinished(() => worker.terminate())
+
+      await Promise.race([
+        requested,
+        once(worker, 'exit').then(([code]) => {
+          throw new Error(`Worker exited before starting its GETs (${code})`)
+        }),
+      ])
+      expect(await worker.terminate()).toBe(1)
+
+      // Terminating the worker frees its Readers, and this thread can reuse their addresses.
+      const readers = []
+      for (let i = 0; i < 1000; i++) {
+        const reader = memory.readerSync('object')
+        readers.push(reader)
+        expect(reader.read(Buffer.alloc(5))).toBe(5n)
+      }
+    })
+
+    test.each([
+      ['read', 'http', ['object']],
+      ['stat', 'http', ['object']],
+      ['exists', 'http', ['object']],
+      ['check', 'webdav', []],
+      ['createDir', 'webdav', ['dir/']],
+      ['write', 'webdav', ['object', 'hello']],
+      ['copy', 'webdav', ['from', 'to']],
+      ['rename', 'webdav', ['from', 'to']],
+      ['delete', 'webdav', ['object']],
+      ['remove', 'webdav', [['object']]],
+      ['removeAll', 'webdav', ['dir/']],
+      ['list', 'webdav', ['dir/']],
+    ])(
+      'op.%s releases its pending request when its worker terminates',
+      async (method, scheme, args) => {
+        const server = createServer()
+        server.listen(0, '127.0.0.1')
+        onTestFinished(() => {
+          server.closeAllConnections()
+          server.close()
+        })
+        await once(server, 'listening')
+        const requested = once(server, 'request')
+        const worker = new Worker(
+          `
+            const { workerData } = require('node:worker_threads')
+            import(workerData.entry).then(({ Operator }) => {
+              const op = new Operator(workerData.scheme, { endpoint: workerData.endpoint })
+              op[workerData.method](...workerData.args)
+            })
+          `,
+          {
+            eval: true,
+            workerData: {
+              entry: new URL('../../index.mjs', import.meta.url).href,
+              endpoint: `http://127.0.0.1:${server.address().port}`,
+              scheme,
+              method,
+              args,
+            },
+          },
+        )
+        onTestFinished(() => worker.terminate())
+
+        const [, response] = await Promise.race([
+          requested,
+          once(worker, 'exit').then(([code]) => {
+            throw new Error(`Worker exited before starting its request (${code})`)
+          }),
+        ])
+        const disconnected = once(response, 'close')
         expect(await worker.terminate()).toBe(1)
         await disconnected
       },

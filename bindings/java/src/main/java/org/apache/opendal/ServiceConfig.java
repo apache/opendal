@@ -46,6 +46,11 @@ public interface ServiceConfig {
     /**
      * Convert the structured config to a type erased config map.
      *
+     * <p>A map-valued field becomes one entry, under the field's option name, whose value is a JSON
+     * object string, such as {@code assume_role_session_tags} = {@code {"Team":"data"}}. The map's
+     * entries are not flattened into top-level entries. Its keys are sorted, an empty map becomes
+     * {@code {}}, and an unset field has no entry.
+     *
      * @return the config map
      */
     Map<String, String> configMap();
@@ -185,43 +190,6 @@ public interface ServiceConfig {
             map.put("drive_type", driveType);
             if (refreshToken != null) {
                 map.put("refresh_token", refreshToken);
-            }
-            if (root != null) {
-                map.put("root", root);
-            }
-            return map;
-        }
-    }
-
-    /**
-     * Configuration for service alluxio.
-     */
-    @Builder
-    @Data
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    class Alluxio implements ServiceConfig {
-        /**
-         * <p>endpoint of this backend.</p>
-         * <p>Endpoint must be full uri, mostly like <code>http://127.0.0.1:39999</code>.</p>
-         */
-        public final String endpoint;
-        /**
-         * <p>root of this backend.</p>
-         * <p>All operations will happen under this root.</p>
-         * <p>default to <code>/</code> if not set.</p>
-         */
-        public final String root;
-
-        @Override
-        public String scheme() {
-            return "alluxio";
-        }
-
-        @Override
-        public Map<String, String> configMap() {
-            final HashMap<String, String> map = new HashMap<>();
-            if (endpoint != null) {
-                map.put("endpoint", endpoint);
             }
             if (root != null) {
                 map.put("root", root);
@@ -1444,7 +1412,11 @@ public interface ServiceConfig {
          */
         public final String diskPath;
         /**
-         * <p>Memory capacity in bytes for the cache.</p>
+         * <p>Memory eviction budget in bytes for the automatically built cache.</p>
+         * <p>Each entry counts the byte length of its stored path plus the logical
+         * length of its value, with a minimum charge of one byte. The stored path
+         * includes the normalized root and omits the leading slash. Foyer can
+         * retain an entry whose weight exceeds its shard's budget. Default is 1 GiB.</p>
          */
         public final Long memory;
         /**
@@ -2236,23 +2208,78 @@ public interface ServiceConfig {
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class HdfsNative implements ServiceConfig {
         /**
+         * <p>Directory that contains the Hadoop configuration files.</p>
+         * <p>The client reads <code>core-site.xml</code>, <code>hdfs-site.xml</code>, <code>yarn-site.xml</code>, and
+         * <code>mapred-site.xml</code> from one directory: <code>config_dir</code> when it is set,
+         * otherwise <code>HADOOP_CONF_DIR</code>, otherwise <code>$HADOOP_HOME/etc/hadoop</code>. Setting
+         * <code>config_dir</code> stops the client from reading the files in
+         * <code>HADOOP_CONF_DIR</code> and <code>HADOOP_HOME</code>. Properties in <code>options</code> override
+         * the values from these files.</p>
+         * <p>Building the service fails with <code>ConfigInvalid</code> when <code>config_dir</code> is
+         * not a directory.</p>
+         */
+        public final String configDir;
+        /**
          * <p>Deprecated: HDFS Native append capability is enabled by default.</p>
          *
          * @deprecated HDFS Native append capability is enabled by default and this option is no longer needed.
          */
         public final Boolean enableAppend;
         /**
+         * <p>Kerberos credential cache that the client reads tickets from.</p>
+         * <p>Requires <code>kerberos_principal</code>. With <code>kerberos_keytab</code>, the client also
+         * stores the tickets it obtains from the keytab in this cache.</p>
+         */
+        public final String kerberosCache;
+        /**
+         * <p>Path to the keytab that the client obtains Kerberos tickets from.</p>
+         * <p>Requires <code>kerberos_principal</code>. The client keeps the tickets in an
+         * in-memory credential cache that belongs to this service, unless
+         * <code>kerberos_cache</code> is set.</p>
+         */
+        public final String kerberosKeytab;
+        /**
+         * <p>Kerberos principal that the client authenticates as.</p>
+         * <p>Set <code>hadoop.security.authentication</code> to <code>kerberos</code> in <code>options</code> or in
+         * the Hadoop configuration files. With any <code>kerberos_*</code> option, building
+         * the service, for example through <code>Operator::new</code>, fails with
+         * <code>ConfigInvalid</code> when the effective value is unset or exactly <code>simple</code>,
+         * because the client would ignore the Kerberos settings and connect with
+         * simple authentication. Other values pass this check, and building does
+         * not connect to the cluster, so other authentication problems surface on
+         * the first operation.</p>
+         * <p>Without <code>kerberos_keytab</code> or <code>kerberos_cache</code>, the client looks up this
+         * principal's tickets in the default credential cache. When no
+         * <code>kerberos_*</code> option is set, a client with Kerberos authentication uses
+         * the default principal of the default credential cache.</p>
+         */
+        public final String kerberosPrincipal;
+        /**
          * <p>name_node of this backend</p>
          */
         public final String nameNode;
         /**
-         * <p>other options for hdfs client</p>
+         * <p>Hadoop configuration properties for the client, such as
+         * <code>dfs.client.socket-timeout</code>.</p>
+         * <p>These properties override the values from the Hadoop configuration
+         * files. See <code>config_dir</code> for the files the client reads.</p>
          */
         public final Map<String, String> options;
         /**
          * <p>work dir of this backend</p>
          */
         public final String root;
+        /**
+         * <p>HDFS user that the client acts as.</p>
+         * <p>Without Kerberos, the NameNode accepts this name as the caller. When
+         * <code>user</code> is unset, the client uses <code>HADOOP_USER_NAME</code>, then the operating
+         * system user.</p>
+         * <p>With Kerberos, the authenticated principal impersonates this user. The
+         * cluster must allow the impersonation through its <code>hadoop.proxyuser.*</code>
+         * settings. When <code>user</code> is unset, the client uses <code>HADOOP_PROXY_USER</code>;
+         * when that is also unset, it acts as the principal.</p>
+         */
+        public final String user;
 
         @Override
         public String scheme() {
@@ -2262,17 +2289,32 @@ public interface ServiceConfig {
         @Override
         public Map<String, String> configMap() {
             final HashMap<String, String> map = new HashMap<>();
+            if (configDir != null) {
+                map.put("config_dir", configDir);
+            }
             if (enableAppend != null) {
                 map.put("enable_append", String.valueOf(enableAppend));
+            }
+            if (kerberosCache != null) {
+                map.put("kerberos_cache", kerberosCache);
+            }
+            if (kerberosKeytab != null) {
+                map.put("kerberos_keytab", kerberosKeytab);
+            }
+            if (kerberosPrincipal != null) {
+                map.put("kerberos_principal", kerberosPrincipal);
             }
             if (nameNode != null) {
                 map.put("name_node", nameNode);
             }
             if (options != null) {
-                map.putAll(options);
+                map.put("options", ConfigJson.encodeObject("options", options));
             }
             if (root != null) {
                 map.put("root", root);
+            }
+            if (user != null) {
+                map.put("user", user);
             }
             return map;
         }
@@ -5046,7 +5088,9 @@ public interface ServiceConfig {
                 map.put("assume_role_duration_seconds", String.valueOf(assumeRoleDurationSeconds));
             }
             if (assumeRoleSessionTags != null) {
-                map.putAll(assumeRoleSessionTags);
+                map.put(
+                        "assume_role_session_tags",
+                        ConfigJson.encodeObject("assume_role_session_tags", assumeRoleSessionTags));
             }
             if (batchMaxOperations != null) {
                 map.put("batch_max_operations", String.valueOf(batchMaxOperations));

@@ -35,7 +35,7 @@ import lombok.Data;
  * <p>Optional reference fields default to {@code null}.
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 public class StatOptions {
 
     /**
@@ -108,23 +108,17 @@ public class StatOptions {
     private String version;
 
     /**
-     * Specify the content-type header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code content-type} response header override from services that support it, including for presigned stat requests.
      */
     private String overrideContentType;
 
     /**
-     * Specify the {@code cache-control} header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code cache-control} response header override from services that support it, including for presigned stat requests.
      */
     private String overrideCacheControl;
 
     /**
-     * Specify the {@code content-disposition} header that should be sent back by the operation.
-     *
-     * <p>This option is only meaningful when used along with presign.
+     * Request a {@code content-disposition} response header override from services that support it, including for presigned stat requests.
      */
     private String overrideContentDisposition;
 }

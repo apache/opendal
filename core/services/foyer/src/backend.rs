@@ -89,7 +89,7 @@ impl FoyerBuilder {
     ///
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// let cache = HybridCacheBuilder::new()
-    ///     .memory(64 * 1024 * 1024)
+    ///     .memory(1024) // 1,024 entries with Foyer's default weighter
     ///     .storage()
     ///     .build()
     ///     .await?;
@@ -115,12 +115,17 @@ impl FoyerBuilder {
         self
     }
 
-    /// Set the memory capacity in bytes for the cache.
+    /// Set the memory eviction budget in bytes for the automatically built cache.
     ///
-    /// This is used when the cache is lazily initialized (i.e., when no pre-built cache
-    /// is provided via [`Self::cache`]).
+    /// Each entry counts the byte length of its stored path plus the logical
+    /// length of its value, with a minimum charge of one byte. The stored path
+    /// includes the normalized root and omits the leading slash. Process memory
+    /// also includes cache bookkeeping and allocator overhead. Foyer can retain
+    /// an entry whose weight exceeds its shard's budget after evicting other
+    /// entries in that shard.
     ///
-    /// Default is 1 GiB (1024 * 1024 * 1024 bytes).
+    /// Default is 1 GiB (1024 * 1024 * 1024 bytes). A cache supplied via
+    /// [`Self::cache`] uses its own memory configuration.
     pub fn memory(mut self, size: usize) -> Self {
         self.config.memory = Some(size);
         self

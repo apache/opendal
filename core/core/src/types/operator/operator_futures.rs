@@ -332,18 +332,23 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
 
     /// Set `concurrent` for the reader.
     ///
-    /// OpenDAL by default to write file without concurrent. This is not efficient for cases when users
-    /// read large chunks of data. By setting `concurrent`, opendal will read files concurrently
-    /// on support storage services.
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the given chunk size.
+    /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    /// `0` has the same behavior as `1`.
     ///
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let r = op.read_with("path/to/file").concurrent(8).await?;
+    /// let r = op
+    ///     .read_with("path/to/file")
+    ///     .chunk(4 * 1024 * 1024)
+    ///     .concurrent(8)
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -352,8 +357,12 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
         self
     }
 
-    /// OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    /// By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+    /// based on their own needs.
     /// Pass `0` to use the default read behavior without an explicit chunk size.
+    ///
+    /// Refer to [`options::ReadOptions::chunk`] for the full contract, including when a chunked
+    /// read first stats the file.
     ///
     /// This following example will make opendal read data in 4MiB chunks:
     ///
@@ -516,18 +525,24 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
 
     /// Set `concurrent` for the reader.
     ///
-    /// OpenDAL by default to write file without concurrent. This is not efficient for cases when users
-    /// read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-    /// on support storage services.
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the give chunk size.
+    /// the given chunk size. Without `chunk`, only [`Reader::fetch`]
+    /// reads concurrently, with one request per merged range.
+    /// `0` has the same behavior as `1`.
     ///
     /// ```
     /// # use opendal_core::Result;
     /// # use opendal_core::Operator;
     /// # async fn test(op: Operator) -> Result<()> {
-    /// let r = op.reader_with("path/to/file").concurrent(8).await?;
+    /// let r = op
+    ///     .reader_with("path/to/file")
+    ///     .chunk(4 * 1024 * 1024)
+    ///     .concurrent(8)
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -536,8 +551,12 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
         self
     }
 
-    /// OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    /// By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
+    /// chunk based on their own needs.
     /// Pass `0` to use the default read behavior without an explicit chunk size.
+    ///
+    /// Refer to [`options::ReaderOptions::chunk`] for the full contract, including when a chunked
+    /// read first stats the file.
     ///
     /// This following example will make opendal read data in 4MiB chunks:
     ///

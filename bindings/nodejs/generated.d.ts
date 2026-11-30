@@ -153,7 +153,7 @@ export declare class Capability {
   get writeCanEmpty(): boolean
   /** Indicates if append operations are supported. */
   get writeCanAppend(): boolean
-  /** Indicates if a non-append writer can natively copy source ranges into an in-progress write. `Writer::copy_from` remains available through streaming fallback when false or when appending. */
+  /** Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability. */
   get writeCanCopyFrom(): boolean
   /** Indicates if Content-Type can be specified during write operations. */
   get writeWithContentType(): boolean
@@ -179,7 +179,7 @@ export declare class Capability {
   get writeWithUserMetadata(): boolean
   /** Indicates if writes can set a lifetime for the new file. */
   get writeWithExpires(): boolean
-  /** Indicates if non-append writes support native checksum verification. A service with this capability supports at least [`crate::WriteChecksum::Any`] and validates each requested intent before performing I/O. */
+  /** Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O. */
   get writeWithChecksum(): boolean
   /** Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads. */
   get writeMultiMaxSize(): bigint | null
@@ -784,7 +784,8 @@ export declare class Operator {
    *
    * This function will return an array of entries.
    *
-   * An error will be returned if given path doesn't end with `/`.
+   * A `path` without a trailing `/` is a prefix: the result holds the entries
+   * whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
    *
    * ### Example
    *
@@ -818,7 +819,8 @@ export declare class Operator {
    *
    * This function will return an array of entries.
    *
-   * An error will be returned if given path doesn't end with `/`.
+   * A `path` without a trailing `/` is a prefix: the result holds the entries
+   * whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
    *
    * ### Example
    *
@@ -854,7 +856,8 @@ export declare class Operator {
    * This function returns a Lister that can be used to iterate over entries
    * in a streaming manner, which is more memory-efficient for large directories.
    *
-   * An error will be returned if given path doesn't end with `/`.
+   * A `path` without a trailing `/` is a prefix: the result holds the entries
+   * whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
    *
    * ### Example
    *
@@ -885,7 +888,8 @@ export declare class Operator {
    * This function returns a BlockingLister that can be used to iterate over entries
    * in a streaming manner, which is more memory-efficient for large directories.
    *
-   * An error will be returned if given path doesn't end with `/`.
+   * A `path` without a trailing `/` is a prefix: the result holds the entries
+   * whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
    *
    * ### Example
    *
@@ -1203,13 +1207,63 @@ export declare class Writer {
   abort(): Promise<void>
 }
 
+/**
+ * Options for delete operations.
+ *
+ * Each condition checks the file currently stored at the delete path, and
+ * every condition must hold for the delete to proceed:
+ *
+ * - A false condition fails the delete with
+ * an error whose message includes `ConditionNotMatch`.
+ * - A condition the service does not advertise through its capability fails
+ * the delete with an error whose message includes `Unsupported`; OpenDAL never
+ * silently drops a condition. A service that cannot preserve a
+ * combination of conditions also returns `Unsupported`.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ * an error whose message includes `Conflict`.
+ *
+ * With valid, supported options, deleting a missing file remains a
+ * successful no-op once every condition holds.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
 export interface DeleteOptions {
+  /**
+   * Delete the given version of the file instead of the current one.
+   *
+   * This selects which stored version the delete removes; it is not a
+   * condition on the file.
+   *
+   * Check `Capability.deleteWithVersion` before using this
+   * option.
+   */
   version?: string
-  /** Whether to delete recursively. */
+  /**
+   * Whether to delete the target recursively.
+   *
+   * The default, `false`, deletes a single object. With `true`, a trailing
+   * slash (for example, `"a/"`) scopes deletion to a directory and its
+   * descendants across services. Prefix matching for paths without a
+   * trailing slash is service-specific. On prefix-based services such as
+   * `memory`, `"a"` also matches entries under `"ab/"`.
+   *
+   * With `true`, the operation returns an error whose message includes `Unsupported`
+   * when the service does not advertise
+   * `Capability.deleteWithRecursive`.
+   */
   recursive?: boolean
-  /** * Sets if-match condition for this operation.
-   * If file exists and its etag does not match, an error of kind
-   * `ConditionNotMatch` will be returned.
+  /**
+   * Delete only when the file at the delete path has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag, or a missing file, fails the
+   * delete with an error whose message includes `ConditionNotMatch`. Only concrete
+   * ETag values are portable; a wildcard such as `"*"` has no portable
+   * meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.deleteWithIfMatch`.
    */
   ifMatch?: string
 }
@@ -1223,43 +1277,69 @@ export declare const enum EntryMode {
   Unknown = 2
 }
 
+/**
+ * Options for list operations.
+ *
+ * # Groups
+ * - Traversal: `recursive`.
+ * - Pagination: `limit`, `startAfter`.
+ * - Versioning: `versions`, `deleted`.
+ *
+ * The operation fails with an error whose message includes `Unsupported` when an option
+ * requires a capability that the operator lacks.
+ */
 export interface ListOptions {
-  /** * The limit passed to underlying service to specify the max results
-   * that could return per-request.
-   *
-   * Users could use this to control the memory usage of list operation.
-   */
+  /** Maximum results per request (backend hint) to control memory and throttling. */
   limit?: number
-  /** * The start_after passed to underlying service to specify the specified key
-   * to start listing from.
+  /**
+   * Start listing after this key, excluding the key itself.
+   *
+   * Setting this requires `Capability.listWithStartAfter`.
    */
   startAfter?: string
-  /** * The recursive is used to control whether the list operation is recursive.
+  /**
+   * Whether to list recursively under the prefix; default `false`.
    *
-   * - If `false`, list operation will only list the entries under the given path.
-   * - If `true`, list operation will list all entries that starts with given path.
-   *
-   * Default to `false`.
+   * Setting this option to `true` requires the operator's effective
+   * `Capability.listWithRecursive` capability.
    */
   recursive?: boolean
-  /** * The versions is used to control whether the object versions should be returned.
+  /**
+   * Include object versions; default `false`.
    *
-   * - If `false`, list operation will not return with object versions
-   * - If `true`, list operation will return with object versions if object versioning is supported
-   *   by the underlying service
-   *
-   * Default to `false`
+   * Requires `Capability.listWithVersions`.
    */
   versions?: boolean
-  /** * The deleted is used to control whether the deleted objects should be returned.
+  /**
+   * Include delete markers; default `false`.
    *
-   * - If `false`, list operation will not return with deleted objects
-   * - If `true`, list operation will return with deleted objects if object versioning is supported
-   *   by the underlying service
-   *
-   * Default to `false`
+   * Requires `Capability.listWithDeleted`.
    */
   deleted?: boolean
+  /**
+   * Filter entries with a case-sensitive Unix shell style glob pattern.
+   *
+   * The pattern is relative to the listed directory, or to the parent
+   * directory when the list path is a prefix without a trailing slash.
+   * Entries must also satisfy the list prefix. The pattern determines which
+   * depths can match, independently of `recursive`.
+   *
+   * - `*` matches zero or more characters within one path component.
+   * - `?` matches one Unicode scalar value within one path component.
+   * - `**` matches zero or more path components and must occupy a whole component.
+   * - `{a,b}` matches either alternative within a component.
+   * - `[ab]`, `[a-z]`, and `[!a-z]` match character sets, ranges, and negated sets.
+   * - A backslash escapes the next character within a component.
+   * - A trailing slash restricts matches to directories.
+   *
+   * Requires `Capability.listWithGlob`. Services with native glob
+   * support handle patterns directly; otherwise OpenDAL evaluates
+   * patterns client-side. Combining a multi-directory pattern with
+   * `startAfter`, `versions`, or `deleted` during client-side simulation
+   * also requires `Capability.listWithRecursive`.
+   * Empty or malformed patterns fail with an error whose message includes `ConfigInvalid`.
+   */
+  glob?: string
 }
 
 /** PresignedRequest is a presigned request return by `presign`. */
@@ -1272,273 +1352,697 @@ export interface PresignedRequest {
   headers: Record<string, string>
 }
 
+/**
+ * Options for reader operations.
+ *
+ * Each condition checks the file being read, and every condition must hold
+ * for the reader to produce data. Once the option and capability checks
+ * pass, a read that reaches storage fails with
+ * an error whose message includes `NotFound` for a missing file, no matter which
+ * conditions are set. An existing file that fails a condition produces
+ * an error whose message includes `ConditionNotMatch`, and a condition the service does
+ * not advertise through its capability returns
+ * an error whose message includes `Unsupported`; OpenDAL never silently drops a
+ * condition. Without a positive `chunk`, `reader()` and `readerSync()` check the
+ * options and capabilities without accessing storage, so a missing file or a
+ * failed condition surfaces when reading from the returned reader. With a
+ * positive `chunk`, they first stat the file, so either can fail `reader()`
+ * and `readerSync()` instead.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
 export interface ReaderOptions {
-  /** * Set `version` for this operation.
+  /**
+   * Read the given version of the file instead of the current one.
    *
-   * This option can be used to retrieve the data of a specified version of the given path.
+   * This selects which stored version the reader returns; it is not a
+   * condition on the file. A version that does not exist produces
+   * an error whose message includes `NotFound`.
+   *
+   * Check `Capability.readWithVersion` before using this
+   * option.
    */
   version?: string
-  /** * Set `concurrent` for the operation.
+  /**
+   * Set `concurrent` for the operation.
    *
-   * OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-   * read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-   * on support storage services.
+   * OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+   * read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+   * files concurrently on supported storage services.
    *
    * By setting `concurrent`, opendal will fetch chunks concurrently with
-   * the give chunk size.
+   * the given chunk size. Without `chunk`, `reader()` and `readerSync()` do not read concurrently.
+   * `0` has the same behavior as `1`.
    *
    * The value must be an integer between 0 and 4294967295.
    */
   concurrent?: number
-  /** * Sets the chunk size for this operation.
+  /**
+   * Set `chunk` for the operation.
    *
-   * OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+   * By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
+   * chunk based on their own needs.
+   * `0` has the same behavior as omitting it.
+   *
+   * `reader()` and `readerSync()` with a positive `chunk` first stat the file
+   * to learn its length.
+   * That stat carries the reader's version and conditions, so each of them
+   * also needs its stat capability, such as
+   * `Capability.statWithIfModifiedSince` for
+   * `ifModifiedSince`; otherwise creating the reader fails with
+   * an error whose message includes `Unsupported`.
    */
   chunk?: number
-  /** Controls the number of prefetched bytes ranges that can be buffered in memory
-   * during concurrent reading.
+  /**
+   * Controls read-ahead during concurrent range reads.
    *
-   * When performing concurrent reads with `Reader`, this option limits how many
-   * completed-but-not-yet-read chunks can be buffered. Once the number of buffered
-   * chunks reaches this limit, no new read tasks will be spawned until some of the
-   * buffered chunks are consumed.
+   * Up to `prefetch` finished reads can each free a slot for another range
+   * read before OpenDAL collects their results.
    *
-   * - Default value: 0 (no prefetching, strict back-pressure control)
-   * - Set to a higher value to allow more aggressive prefetching at the cost of memory
+   * The default, `0`, disables these extra slots. Reads already submitted
+   * under `concurrent` can still finish and wait to be collected.
    *
-   * This option helps prevent memory exhaustion when reading large files with high
-   * concurrency settings.
+   * Serial reads collect each result before starting the next read. Higher
+   * values can increase memory use.
    */
   prefetch?: number
-  /** * Controls the optimization strategy for range reads in [`Reader::fetch`].
-   *
-   * When performing range reads, if the gap between two requested ranges is smaller than
-   * the configured `gap` size, OpenDAL will merge these ranges into a single read request
-   * and discard the unrequested data in between. This helps reduce the number of API calls
-   * to remote storage services.
-   *
-   * This optimization is particularly useful when performing multiple small range reads
-   * that are close to each other, as it reduces the overhead of multiple network requests
-   * at the cost of transferring some additional data.
+  /**
+   * Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
+   * `gap`, which merges nearby ranges, has no effect.
    */
   gap?: bigint
-  /** * Sets if-match condition for this operation.
-   * If file exists and its etag doesn't match, an error will be returned.
+  /**
+   * Read only when the file has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`. Only concrete ETag values are
+   * portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.readWithIfMatch`.
    */
   ifMatch?: string
-  /** * Sets if-none-match condition for this operation.
-   * If file exists and its etag matches, an error will be returned.
+  /**
+   * Read only when the file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file
+   * exists with a different ETag. A file whose ETag equals this value
+   * produces an error whose message includes `ConditionNotMatch`; a missing file
+   * produces an error whose message includes `NotFound`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfNoneMatch`.
    */
   ifNoneMatch?: string
-  /** * Sets if-modified-since condition for this operation.
-   * If file exists and hasn't been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Read only when the file was modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was modified after
+   * this time. A file not modified since this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfModifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifModifiedSince?: string
-  /** * Sets if-unmodified-since condition for this operation.
-   * If file exists and has been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Read only when the file was not modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was not modified
+   * after this time. A file modified after this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfUnmodifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifUnmodifiedSince?: string
 }
 
+/**
+ * Options for read operations.
+ *
+ * Each condition checks the file being read, and every condition must hold
+ * for the read to proceed. Once the option and capability checks pass, a
+ * read that reaches storage fails with an error whose message includes `NotFound` for a
+ * missing file, no matter which conditions are set. An existing file that
+ * fails a condition produces an error whose message includes `ConditionNotMatch`, and a
+ * condition the service does not advertise through its capability returns
+ * an error whose message includes `Unsupported`; OpenDAL never silently drops a
+ * condition. A read with `{ size: 0n }` validates the read
+ * options and capabilities, then returns an empty buffer without accessing
+ * storage or evaluating conditions against the file.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
 export interface ReadOptions {
-  /** * Set `version` for this operation.
+  /**
+   * Read the given version of the file instead of the current one.
    *
-   * This option can be used to retrieve the data of a specified version of the given path.
+   * This selects which stored version the read returns; it is not a
+   * condition on the file. A version that does not exist produces
+   * an error whose message includes `NotFound`.
+   *
+   * Check `Capability.readWithVersion` before using this
+   * option.
    */
   version?: string
-  /** * Set `concurrent` for the operation.
+  /**
+   * Set `concurrent` for the operation.
    *
-   * OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-   * read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-   * on support storage services.
+   * OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+   * read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+   * files concurrently on supported storage services.
    *
    * By setting `concurrent`, opendal will fetch chunks concurrently with
-   * the give chunk size.
+   * the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+   * `0` has the same behavior as `1`.
    *
    * The value must be an integer between 0 and 4294967295.
    */
   concurrent?: number
-  /** * Sets the chunk size for this operation.
+  /**
+   * Set `chunk` for the operation.
    *
-   * OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+   * By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+   * based on their own needs.
+   * `0` has the same behavior as omitting it.
+   *
+   * A read with a positive `chunk` and no `size` first
+   * stats the file to learn its length.
+   * That stat carries the read's version and conditions, so each of them
+   * also needs its stat capability, such as
+   * `Capability.statWithIfModifiedSince` for
+   * `ifModifiedSince`; otherwise the read returns
+   * an error whose message includes `Unsupported`.
    */
   chunk?: number
-  /** * Controls the optimization strategy for range reads in [`Reader::fetch`].
-   *
-   * When performing range reads, if the gap between two requested ranges is smaller than
-   * the configured `gap` size, OpenDAL will merge these ranges into a single read request
-   * and discard the unrequested data in between. This helps reduce the number of API calls
-   * to remote storage services.
-   *
-   * This optimization is particularly useful when performing multiple small range reads
-   * that are close to each other, as it reduces the overhead of multiple network requests
-   * at the cost of transferring some additional data.
-   */
+  /** Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect. */
   gap?: bigint
-  /** * Sets the offset (starting position) for range read operations.
-   * The read will start from this position in the file.
+  /**
+   * Read from this byte offset instead of from the start of the file.
+   *
+   * An offset at or beyond the end of the file can return an empty buffer or
+   * fail the read, depending on the service and on `chunk`. A negative value,
+   * or one above `2^64 - 1`, fails the operation.
    */
   offset?: bigint
-  /** * Sets the size (length) for range read operations.
-   * The read will continue for this many bytes after the offset.
+  /**
+   * Read this many bytes from `offset`. Without `size`, the read continues to
+   * the end of the file.
+   *
+   * A `size` of `0n` validates the other options, then returns an empty buffer
+   * without accessing storage. A file that ends before `offset` plus `size`
+   * fails the read. A negative value, or one above `2^64 - 1`, fails the
+   * operation.
    */
   size?: bigint
-  /** * Sets if-match condition for this operation.
-   * If file exists and its etag doesn't match, an error will be returned.
+  /**
+   * Read only when the file has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`. Only concrete ETag values are
+   * portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.readWithIfMatch`.
    */
   ifMatch?: string
-  /** * Sets if-none-match condition for this operation.
-   * If file exists and its etag matches, an error will be returned.
+  /**
+   * Read only when the file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file
+   * exists with a different ETag. A file whose ETag equals this value
+   * produces an error whose message includes `ConditionNotMatch`; a missing file
+   * produces an error whose message includes `NotFound`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfNoneMatch`.
    */
   ifNoneMatch?: string
-  /** * Sets if-modified-since condition for this operation.
-   * If file exists and hasn't been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Read only when the file was modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was modified after
+   * this time. A file not modified since this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfModifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifModifiedSince?: string
-  /** * Sets if-unmodified-since condition for this operation.
-   * If file exists and has been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Read only when the file was not modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was not modified
+   * after this time. A file modified after this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.readWithIfUnmodifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifUnmodifiedSince?: string
-  /** * Specify the `content-type` header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+  /**
+   * Request a `content-type` response header override from services that
+   * support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
    */
   contentType?: string
-  /** * Specify the `cache-control` header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+  /**
+   * Request a `cache-control` response header override from services that
+   * support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
    */
   cacheControl?: string
-  /** * Specify the `content-disposition` header that should be sent back by the operation.
-   *
-   * This option is only meaningful when used along with presign.
+  /**
+   * Request a `content-disposition` response header override from services
+   * that support it. `presignRead(path, expires)` takes no options, so presigned reads cannot request one.
    */
   contentDisposition?: string
 }
 
+/**
+ * Options for stat operations.
+ *
+ * Each condition checks the file being observed, and every condition must
+ * hold for the stat to return metadata. With valid, supported options, stat
+ * produces an error whose message includes `NotFound` for a missing file. An existing
+ * file that fails a condition produces
+ * an error whose message includes `ConditionNotMatch`, and a condition the service does
+ * not advertise through its capability returns
+ * an error whose message includes `Unsupported`; OpenDAL never silently drops a
+ * condition.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
 export interface StatOptions {
-  /** * Sets version for this operation.
-   * Retrieves data of a specified version of the given path.
+  /**
+   * Stat the given version of the file instead of the current one.
+   *
+   * This selects which stored version the stat describes; it is not a
+   * condition on the file. A version that does not exist produces
+   * an error whose message includes `NotFound`.
+   *
+   * Check `Capability.statWithVersion` before using this
+   * option.
    */
   version?: string
-  /** * Sets if-match condition for this operation.
-   * If file exists and its etag doesn't match, an error will be returned.
+  /**
+   * Stat only when the file has this exact ETag.
+   *
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`. Only concrete ETag values are
+   * portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.statWithIfMatch`.
    */
   ifMatch?: string
-  /** * Sets if-none-match condition for this operation.
-   * If file exists and its etag matches, an error will be returned.
+  /**
+   * Stat only when the file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the file
+   * exists with a different ETag. A file whose ETag equals this value
+   * produces an error whose message includes `ConditionNotMatch`; a missing file
+   * produces an error whose message includes `NotFound`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfNoneMatch`.
    */
   ifNoneMatch?: string
-  /** * Sets if-modified-since condition for this operation.
-   * If file exists and hasn't been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Stat only when the file was modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was modified after
+   * this time. A file not modified since this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfModifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifModifiedSince?: string
-  /** * Sets if-unmodified-since condition for this operation.
-   * If file exists and has been modified since the specified time, an error will be returned.
-   * ISO 8601 formatted date string
-   * https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
+  /**
+   * Stat only when the file was not modified after this timestamp.
+   *
+   * The condition succeeds when the file exists and was not modified
+   * after this time. A file modified after this time produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfUnmodifiedSince`.
+   *
+   * Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the result
+   * of `Date.prototype.toISOString()`. A string that does not parse fails
+   * the operation.
    */
   ifUnmodifiedSince?: string
-  /** * Specifies the content-type header for presigned operations.
-   * Only meaningful when used along with presign.
+  /**
+   * Request a `content-type` response header override from services that
+   * support it, including for presigned stat requests.
    */
   overrideContentType?: string
-  /** * Specifies the cache-control header for presigned operations.
-   * Only meaningful when used along with presign.
+  /**
+   * Request a `cache-control` response header override from services that
+   * support it, including for presigned stat requests.
    */
   overrideCacheControl?: string
-  /** * Specifies the content-disposition header for presigned operations.
-   * Only meaningful when used along with presign.
+  /**
+   * Request a `content-disposition` response header override from services
+   * that support it, including for presigned stat requests.
    */
   overrideContentDisposition?: string
 }
 
+/**
+ * Options for write operations.
+ *
+ * Each condition checks the file currently stored at the write path, and
+ * the service evaluates it atomically with the write's visible commit:
+ *
+ * - A false condition fails the write with
+ * an error whose message includes `ConditionNotMatch` and leaves the previously
+ * visible file unchanged. `writer()` and `writerSync()` do not access storage, so depending on
+ * the service, a check against the stored file fails the returned
+ * writer's `write()` or `close()`.
+ * - A condition the service does not advertise through its capability fails
+ * the write with an error whose message includes `Unsupported`; OpenDAL never
+ * silently drops a condition. A service that cannot preserve a
+ * combination of conditions also returns `Unsupported`.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ * an error whose message includes `Conflict`.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
 export interface WriteOptions {
   /**
-   * Append bytes into a path.
+   * Sets append mode for this operation.
    *
-   * ### Notes
+   * ### Capability
    *
-   * - It always appends content to the end of the file.
-   * - It will create file if the path does not exist.
+   * Check `Capability.writeCanAppend` before using this option.
+   *
+   * ### Behavior
+   *
+   * - By default, write operations overwrite existing files
+   * - When append is set to true:
+   *   - New data will be appended to the end of existing file
+   *   - If file doesn't exist, it will be created
+   * - If not supported, will return an error
+   *
+   * This operation allows adding data to existing files instead of overwriting them.
    */
   append?: boolean
   /**
-   * Set the chunk of op.
+   * Sets chunk size for buffered writes.
    *
-   * If chunk is set, the data will be chunked by the underlying writer.
+   * ### Capability
    *
-   * ## NOTE
+   * Check `Capability.writeMultiMinSize` and `Capability.writeMultiMaxSize` for size limits.
    *
-   * A service could have their own minimum chunk size while perform write
-   * operations like multipart uploads. So the chunk size may be larger than
-   * the given buffer size.
+   * ### Behavior
+   *
+   * - By default, OpenDAL buffers data until it reaches the service's
+   * `Capability.writeMultiMinSize` and then writes everything
+   * buffered at once; a service without that minimum receives each write
+   * as it arrives
+   * - `0n` has the same behavior as omitting it
+   * - When chunk size is set:
+   *   - Data will be buffered until reaching chunk size
+   *   - Each chunk reaches the service writer as one write; a service may
+   * add requests, such as the ones that start and complete an S3
+   * multipart upload
+   *   - Last chunk may be smaller than chunk size
+   * - Important considerations:
+   *   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+   * size below `Capability.writeMultiMinSize` to that minimum
+   * and lowers one above `Capability.writeMultiMaxSize` to
+   * that maximum
+   *   - Smaller chunks increase API calls and costs
+   *   - Larger chunks increase memory usage, but improve performance and reduce costs
+   *
+   * ### Performance Impact
+   *
+   * Setting appropriate chunk size can:
+   * - Reduce number of API calls
+   * - Improve overall throughput
+   * - Lower operation costs
+   * - Better utilize network bandwidth
    */
   chunk?: bigint
-  /** Set the [Content-Type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Type) of op. */
+  /**
+   * Sets `Content-Type` header for this write operation.
+   *
+   * ## Capability
+   *
+   * Check `Capability.writeWithContentType` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Type as system metadata on the target file
+   * - The value should follow MIME type format (e.g. "text/plain", "image/jpeg")
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows specifying the media type of the content being written.
+   */
   contentType?: string
-  /** Set the [Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Disposition) of op. */
+  /**
+   * Sets Content-Disposition header for this write request.
+   *
+   * ### Capability
+   *
+   * Check `Capability.writeWithContentDisposition` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Disposition as system metadata on the target file
+   * - The value should follow HTTP Content-Disposition header format
+   * - Common values include:
+   *   - `inline` - Content displayed within browser
+   *   - `attachment` - Content downloaded as file
+   *   - `attachment; filename="example.jpg"` - Downloaded with specified filename
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows controlling how the content should be displayed or downloaded.
+   */
   contentDisposition?: string
-  /** Set the [Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control) of op. */
+  /**
+   * Sets Cache-Control header for this write operation.
+   *
+   * ### Capability
+   *
+   * Check `Capability.writeWithCacheControl` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Cache-Control as system metadata on the target file
+   * - The value should follow HTTP Cache-Control header format
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows controlling caching behavior for the written content.
+   *
+   * ### Use Cases
+   *
+   * - Setting browser cache duration
+   * - Configuring CDN behavior
+   * - Optimizing content delivery
+   * - Managing cache invalidation
+   *
+   * ### References
+   *
+   * - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
+   * - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
+   */
   cacheControl?: string
-  /** Set the [Content-Encoding] https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Encoding of op. */
+  /**
+   * Sets Content-Encoding header for this write request.
+   *
+   * ### Capability
+   *
+   * Check `Capability.writeWithContentEncoding` before using this feature.
+   *
+   * ### Behavior
+   *
+   * - If supported, sets Content-Encoding as system metadata on the target file
+   * - The value should follow HTTP Content-Encoding header format
+   * - Common values include:
+   *   - `gzip` - Content encoded using gzip compression
+   *   - `deflate` - Content encoded using deflate compression
+   *   - `br` - Content encoded using Brotli compression
+   *   - `identity` - No encoding applied (default value)
+   * - If not supported, the value will be ignored
+   *
+   * This operation allows specifying the encoding applied to the content being written.
+   */
   contentEncoding?: string
   /**
-   * Sets user metadata of op.
+   * Sets user metadata for this write request.
    *
-   * If chunk is set, the user metadata will be attached to the object during write.
+   * ### Capability
    *
-   * ## NOTE
+   * Check `Capability.writeWithUserMetadata` before using this feature.
    *
+   * ### Behavior
+   *
+   * - If supported, the user metadata will be attached to the object during write
+   * - Accepts key-value pairs where both key and value are strings
+   * - Some services, such as `s3`, return keys in lowercase
    * - Services may have limitations for user metadata, for example:
    *   - Key length is typically limited (e.g., 1024 bytes)
    *   - Value length is typically limited (e.g., 4096 bytes)
    *   - Total metadata size might be limited
    *   - Some characters might be forbidden in keys
+   * - If not supported, the metadata will be ignored
+   *
+   * User metadata provides a way to attach custom metadata to objects during write operations.
+   * A later `stat()` or `statSync()` returns this metadata as `userMetadata`
+   * when the service exposes user metadata.
    */
   userMetadata?: Record<string, string>
   /**
-   * Sets if-match condition of op.
+   * Write only when the file at the write path has this exact ETag.
    *
-   * This operation provides conditional write functionality based on ETag matching,
-   * helping prevent unintended overwrites in concurrent scenarios.
+   * The condition succeeds when the file exists and its ETag equals this
+   * value. A file with a different ETag, or a missing file, fails the
+   * write with an error whose message includes `ConditionNotMatch`. Only concrete
+   * ETag values are portable; a wildcard such as `"*"` has no portable
+   * meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.writeWithIfMatch`.
    */
   ifMatch?: string
   /**
-   * Sets if-none-match condition of op.
+   * Write only when the file at the write path does not have this ETag.
    *
-   * This operation provides conditional write functionality based on ETag non-matching,
-   * useful for preventing overwriting existing resources or ensuring unique writes.
+   * With a concrete ETag value, the condition succeeds when the file has
+   * a different ETag or does not exist; the write then replaces or
+   * creates the file. A file whose ETag equals this value fails the write
+   * with an error whose message includes `ConditionNotMatch`. Only concrete ETag
+   * values are portable; a wildcard such as `"*"` has no portable meaning
+   * here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.writeWithIfNoneMatch`. Some services, such
+   * as `s3`, support `ifNotExists` but not `ifNoneMatch`; use
+   * `ifNotExists` when you only need to guard against
+   * an existing file.
    */
   ifNoneMatch?: string
   /**
-   * Sets if_not_exists condition of op.
+   * Write only when no file exists at the write path.
    *
-   * This operation provides a way to ensure write operations only create new resources
-   * without overwriting existing ones, useful for implementing "create if not exists" logic.
+   * The condition succeeds when the path is empty, so the write creates
+   * the file. An existing file fails the write with
+   * an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.writeWithIfNotExists`.
    */
   ifNotExists?: boolean
   /**
-   * Sets concurrent of op.
+   * Sets concurrent write operations for this writer.
+   *
+   * ## Behavior
    *
    * - By default, OpenDAL writes files sequentially
-   * - When concurrent is set:
+   * - `0` has the same behavior as `1`
+   * - When concurrent is greater than `1`:
    *   - Multiple write operations can execute in parallel
    *   - Write operations return immediately without waiting if tasks space are available
    *   - Close operation ensures all writes complete in order
    *   - Memory usage increases with concurrency level
+   * - If not supported, falls back to sequential writes
+   *
+   * `write()` and `writeSync()` without `chunk` pass their content to the
+   * service writer as one write. A service that splits the buffer
+   * internally, such as `fs` with `direct_io` on Linux, can write the
+   * parts concurrently.
+   *
+   * This feature significantly improves performance when:
+   * - Writing large files
+   * - Network latency is high
+   * - Storage service supports concurrent uploads like multipart uploads
+   *
+   * ## Performance Impact
+   *
+   * Setting appropriate concurrency can:
+   * - Increase write throughput
+   * - Reduce total write time
+   * - Better utilize available bandwidth
+   * - Trade memory for performance
    *
    * The value must be an integer between 0 and 4294967295.
    */
   concurrent?: number
+  /**
+   * Sets Content-Language system metadata on the object being written.
+   *
+   * Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+   * Check `Capability.writeWithContentLanguage` for support. A
+   * subsequent `stat()` or `statSync()` can retrieve the stored value as
+   * `contentLanguage`.
+   * Services without support may ignore this option.
+   */
+  contentLanguage?: string
+  /**
+   * Sets how long the new file lives after the write commits.
+   *
+   * A supplied duration overrides the service's default TTL. When unset,
+   * the service uses its usual expiration policy. Services round positive
+   * durations up to their supported precision.
+   *
+   * Returns an error whose message includes `Unsupported` when the service does not
+   * advertise `Capability.writeWithExpires`. A duration that
+   * the service cannot represent produces an error whose message includes `ConfigInvalid`.
+   *
+   * The unit is seconds. The value must be an integer between 1 and 4294967295.
+   */
+  expires?: number
 }

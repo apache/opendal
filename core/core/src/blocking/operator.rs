@@ -613,7 +613,10 @@ impl Operator {
     ///
     /// - [`ErrorKind::Unsupported`] if the service does not support
     ///   [`Capability::compose`] or a source option that is set.
-    /// - [`ErrorKind::ConfigInvalid`] if `inputs` is empty.
+    /// - [`ErrorKind::ConfigInvalid`] if `inputs` is empty, or if a source
+    ///   `if_not_changed` has no version and no non-weak ETag.
+    /// - [`ErrorKind::ConditionNotMatch`] if a source `if_not_changed` conflicts
+    ///   with its `version` or `if_match`.
     /// - [`ErrorKind::IsSameFile`] if `to` is one of the inputs.
     /// - [`ErrorKind::IsADirectory`] if `to` or an input is a directory path.
     ///
@@ -646,7 +649,11 @@ impl Operator {
     ///
     /// - [`ErrorKind::Unsupported`] if the service does not support a
     ///   destination option that is set.
-    /// - [`ErrorKind::ConditionNotMatch`] if a destination condition is false.
+    /// - [`ErrorKind::ConfigInvalid`] if `if_not_changed` has no version and no
+    ///   non-weak ETag.
+    /// - [`ErrorKind::ConditionNotMatch`] if a destination condition is false,
+    ///   or if `if_not_changed` conflicts with an explicit `if_match` or
+    ///   `if_version_match`.
     pub fn compose_options<I, D>(
         &self,
         inputs: I,

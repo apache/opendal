@@ -99,6 +99,21 @@ export function run(op, scheme) {
         await op.removeAll(dirname)
       })
 
+      test.runIf(capability.listWithGlob)('list with glob', async () => {
+        const dirname = `random_dir_${randomUUID()}/`
+        await op.createDir(dirname)
+
+        const given = ['a.txt', 'b.log', 'sub/c.txt']
+        for (const entry of given) {
+          await op.write(path.join(dirname, entry), 'content')
+        }
+
+        const lists = await op.list(dirname, { glob: '*.txt' })
+        expect(lists.map((item) => item.path())).toEqual([path.join(dirname, 'a.txt')])
+
+        await op.removeAll(dirname)
+      })
+
       test.runIf(capability.listWithVersions)('list with versions', async () => {
         const dirname = `random_dir_${randomUUID()}/`
 

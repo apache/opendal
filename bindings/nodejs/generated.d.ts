@@ -784,7 +784,8 @@ export declare class Operator {
    *
    * This function will return an array of entries.
    *
-   * An error will be returned if given path doesn't end with `/`.
+   * A `path` without a trailing `/` is a prefix: the result holds the entries
+   * whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
    *
    * ### Example
    *
@@ -818,7 +819,8 @@ export declare class Operator {
    *
    * This function will return an array of entries.
    *
-   * An error will be returned if given path doesn't end with `/`.
+   * A `path` without a trailing `/` is a prefix: the result holds the entries
+   * whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
    *
    * ### Example
    *
@@ -854,7 +856,8 @@ export declare class Operator {
    * This function returns a Lister that can be used to iterate over entries
    * in a streaming manner, which is more memory-efficient for large directories.
    *
-   * An error will be returned if given path doesn't end with `/`.
+   * A `path` without a trailing `/` is a prefix: the result holds the entries
+   * whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
    *
    * ### Example
    *
@@ -885,7 +888,8 @@ export declare class Operator {
    * This function returns a BlockingLister that can be used to iterate over entries
    * in a streaming manner, which is more memory-efficient for large directories.
    *
-   * An error will be returned if given path doesn't end with `/`.
+   * A `path` without a trailing `/` is a prefix: the result holds the entries
+   * whose paths start with it, such as `data/sub/cat.txt` for `data/sub/c`.
    *
    * ### Example
    *
@@ -1312,6 +1316,30 @@ export interface ListOptions {
    * Requires `Capability.listWithDeleted`.
    */
   deleted?: boolean
+  /**
+   * Filter entries with a case-sensitive Unix shell style glob pattern.
+   *
+   * The pattern is relative to the listed directory, or to the parent
+   * directory when the list path is a prefix without a trailing slash.
+   * Entries must also satisfy the list prefix. The pattern determines which
+   * depths can match, independently of `recursive`.
+   *
+   * - `*` matches zero or more characters within one path component.
+   * - `?` matches one Unicode scalar value within one path component.
+   * - `**` matches zero or more path components and must occupy a whole component.
+   * - `{a,b}` matches either alternative within a component.
+   * - `[ab]`, `[a-z]`, and `[!a-z]` match character sets, ranges, and negated sets.
+   * - A backslash escapes the next character within a component.
+   * - A trailing slash restricts matches to directories.
+   *
+   * Requires `Capability.listWithGlob`. Services with native glob
+   * support handle patterns directly; otherwise OpenDAL evaluates
+   * patterns client-side. Combining a multi-directory pattern with
+   * `startAfter`, `versions`, or `deleted` during client-side simulation
+   * also requires `Capability.listWithRecursive`.
+   * Empty or malformed patterns fail with an error whose message includes `ConfigInvalid`.
+   */
+  glob?: string
 }
 
 /** PresignedRequest is a presigned request return by `presign`. */

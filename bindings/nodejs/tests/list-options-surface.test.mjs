@@ -24,17 +24,17 @@ import { assert, describe, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
 
-// `ListOptions` and the list methods as `generated.d.ts` declared them before
-// `ListOptions` was generated from core. Callers pass these options as object
-// literals or implement the interface structurally, so each member must stay
-// with its type and stay optional, and a new member must be added here on
-// purpose.
+// `ListOptions` and the list methods as `generated.d.ts` declares them.
+// Callers pass these options as object literals or implement the interface
+// structurally, so each member must stay with its type and stay optional, and
+// a new member must be added here on purpose.
 const FROZEN_MEMBERS = [
   'limit?: number',
   'startAfter?: string',
   'recursive?: boolean',
   'versions?: boolean',
   'deleted?: boolean',
+  'glob?: string',
 ]
 
 const FROZEN_SIGNATURES = [

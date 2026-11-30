@@ -333,6 +333,7 @@ pub struct ReadOptions {
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
     /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    /// `0` has the same behavior as `1`.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
@@ -503,6 +504,7 @@ pub struct ReaderOptions {
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
     /// the given chunk size. Without `chunk`, only [`crate::Reader::fetch`]
     /// reads concurrently, with one request per merged range.
+    /// `0` has the same behavior as `1`.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
@@ -944,7 +946,8 @@ pub struct WriteOptions {
     /// ## Behavior
     ///
     /// - By default, OpenDAL writes files sequentially
-    /// - When concurrent is set:
+    /// - `0` has the same behavior as `1`
+    /// - When concurrent is greater than `1`:
     ///   - Multiple write operations can execute in parallel
     ///   - Write operations return immediately without waiting if tasks space are available
     ///   - Close operation ensures all writes complete in order
@@ -1244,7 +1247,8 @@ pub struct CopyOptions {
     /// Sets concurrent copy operations for this copier.
     ///
     /// This is a best-effort execution option. Services that cannot split copy
-    /// into concurrent server-side tasks can ignore it.
+    /// into concurrent server-side tasks can ignore it. `0` has the same
+    /// behavior as `1`.
     pub concurrent: usize,
 
     /// Sets chunk size for segmented copy operations.

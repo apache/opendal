@@ -523,19 +523,26 @@ impl Operator {
     /// ```javascript
     /// const chunks = ["first part, ", "second part, ", "last part"];
     /// const parts = chunks.map((_, i) => `upload/part-${i}`);
-    /// await Promise.all(chunks.map((chunk, i) => op.write(parts[i], chunk)));
-    /// const metadata = await op.compose(parts, "upload/result", { contentType: "text/plain" });
-    /// console.log(metadata.contentLength); // 34n
-    /// await op.remove(parts);
+    /// const writes = chunks.map((chunk, i) => op.write(parts[i], chunk));
+    /// try {
+    ///   await Promise.all(writes);
+    ///   const metadata = await op.compose(parts, "upload/result", { contentType: "text/plain" });
+    ///   console.log(metadata.contentLength); // 34n
+    /// } finally {
+    ///   // Delete each written part version, so a versioned bucket keeps no copy.
+    ///   for (const [i, write] of writes.entries()) {
+    ///     const part = await write.catch(() => null);
+    ///     if (part) await op.delete(parts[i], { version: part.version ?? undefined });
+    ///   }
+    /// }
     /// ```
     ///
-    /// Compose the source version that `stat()` returned, and only when no file
-    /// exists at `to`:
+    /// Compose existing files, using the source version that `stat()` returned,
+    /// and only when no file exists at `to`:
     ///
     /// ```javascript
-    /// const head = await op.stat("upload/result");
-    /// await op.write("upload/tail", ", tail");
-    /// await op.compose([{ path: "upload/result", ifNotChanged: head }, "upload/tail"], "upload/joined", {
+    /// const header = await op.stat("reports/header.csv");
+    /// await op.compose([{ path: "reports/header.csv", ifNotChanged: header }, "reports/rows.csv"], "reports/full.csv", {
     ///   ifNotExists: true,
     /// });
     /// ```
@@ -575,19 +582,23 @@ impl Operator {
     /// ```javascript
     /// const chunks = ["first part, ", "second part, ", "last part"];
     /// const parts = chunks.map((_, i) => `upload/part-${i}`);
-    /// chunks.forEach((chunk, i) => op.writeSync(parts[i], chunk));
-    /// const metadata = op.composeSync(parts, "upload/result", { contentType: "text/plain" });
-    /// console.log(metadata.contentLength); // 34n
-    /// op.removeSync(parts);
+    /// const written = [];
+    /// try {
+    ///   for (const [i, chunk] of chunks.entries()) written.push(op.writeSync(parts[i], chunk));
+    ///   const metadata = op.composeSync(parts, "upload/result", { contentType: "text/plain" });
+    ///   console.log(metadata.contentLength); // 34n
+    /// } finally {
+    ///   // Delete each written part version, so a versioned bucket keeps no copy.
+    ///   for (const [i, part] of written.entries()) op.deleteSync(parts[i], { version: part.version ?? undefined });
+    /// }
     /// ```
     ///
-    /// Compose the source version that `statSync()` returned, and only when no
-    /// file exists at `to`:
+    /// Compose existing files, using the source version that `statSync()`
+    /// returned, and only when no file exists at `to`:
     ///
     /// ```javascript
-    /// const head = op.statSync("upload/result");
-    /// op.writeSync("upload/tail", ", tail");
-    /// op.composeSync([{ path: "upload/result", ifNotChanged: head }, "upload/tail"], "upload/joined", {
+    /// const header = op.statSync("reports/header.csv");
+    /// op.composeSync([{ path: "reports/header.csv", ifNotChanged: header }, "reports/rows.csv"], "reports/full.csv", {
     ///   ifNotExists: true,
     /// });
     /// ```

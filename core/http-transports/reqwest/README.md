@@ -245,13 +245,34 @@ access to `www.iana.org` and the [AWS-LC FIPS build prerequisites](https://githu
 cargo run --locked --manifest-path examples/rust/fips-tls/Cargo.toml
 ```
 
-The example covers TLS only. Rustls's `fips` feature can include `aws-lc-sys`
-in the dependency graph even though the provider used here selects
-`aws-lc-fips-sys`. Verify the cryptographic module and version, target platform,
-build configuration, and approved operating mode for your deployment. OpenDAL's
-S3, Azure Blob Storage, and GCS request signing still uses Reqsign 3.x, and
-`opendal-core` still depends on `md-5`. See [#7592](https://github.com/apache/opendal/issues/7592)
-for crate-wide FIPS readiness.
+Rustls's `fips` feature can include `aws-lc-sys` in the dependency graph even
+though the provider used here selects `aws-lc-fips-sys`. Verify the cryptographic
+module and version, target platform, build configuration, and approved operating
+mode for your deployment.
+
+### Request signing with a custom crypto provider
+
+Reqsign 0.21 selects a separate crypto provider for request signing. To use S3
+with the TLS configuration above, keep OpenDAL's default features disabled,
+enable `services-s3`, and add `reqsign-crypto-boring = "1.0"` under
+`[dependencies]`. Install the signing provider before constructing the operator
+and attach the `OperationContext` containing your configured transport.
+
+```rust,ignore
+use opendal::Operator;
+use opendal::reqsign_core::crypto::install_default;
+use opendal::services::S3;
+use reqsign_crypto_boring::BoringCryptoProvider;
+
+install_default(BoringCryptoProvider::new()).expect("install the signing provider once");
+let op = Operator::new(S3::default().bucket("bucket").region("us-east-1"))?
+    .with_context(context);
+```
+
+This configures the providers for TLS and S3 signing. Protocol digests remain
+part of OpenDAL's dependency graph, including `md-5` in `opendal-core`. Follow
+[#7592](https://github.com/apache/opendal/issues/7592) for the broader FIPS
+readiness work.
 
 ## WASM targets
 

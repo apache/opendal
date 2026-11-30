@@ -35,7 +35,12 @@ Foyer service can be configured in two ways:
 
 When using the builder API without providing a pre-built cache, the following options are available:
 
-- `memory`: Memory cache capacity (default: 1 GiB)
+- `memory` sets the memory eviction budget in bytes (default 1 GiB). Each entry
+  counts the byte length of its stored path plus the logical length of its
+  value, with a minimum charge of one byte. The stored path includes the
+  normalized root and omits the leading slash. Foyer can retain an entry whose
+  weight exceeds its shard's budget after evicting other entries in that shard.
+  Process memory also includes cache bookkeeping and allocator overhead.
 - `disk_path`: Directory path for disk cache (enables hybrid caching)
 - `disk_capacity`: Total disk cache capacity
 - `disk_file_size`: Individual cache file size (default: 1 MiB)
@@ -60,7 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_capacity(1024 * 1024 * 1024)
         .build()?;
     let cache = HybridCacheBuilder::new()
-        .memory(64 * 1024 * 1024) // 64MB memory cache
+        .memory(1024) // 1,024 entries with Foyer's default weighter
         .storage()
         .with_engine_config(BlockEngineConfig::new(device))
         .build()
@@ -88,7 +93,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create operator with hybrid cache (memory + disk)
     let op = Operator::new(
         Foyer::new()
-            .memory(64 * 1024 * 1024)           // 64MB memory
+            .memory(64 * 1024 * 1024)           // 64 MiB eviction budget
             .disk_path("/tmp/foyer_cache")      // Enable disk cache
             .disk_capacity(1024 * 1024 * 1024)  // 1GB disk
             .disk_file_size(1024 * 1024)        // 1MB per file

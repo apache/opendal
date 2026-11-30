@@ -248,6 +248,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_auto_cache_memory_budget_counts_path_and_value_bytes() {
+        let op = Operator::new(Foyer::new().root("cache").memory(24)).unwrap();
+        op.write("é", "abc").await.unwrap();
+        assert_eq!(op.read("é").await.unwrap().to_vec(), b"abc");
+
+        // The stored paths "cache/é" and "cache/b" and their values weigh 25 bytes together.
+        op.write("b", "1234567").await.unwrap();
+        assert_eq!(op.read("b").await.unwrap().to_vec(), b"1234567");
+        let err = op
+            .read("é")
+            .await
+            .expect_err("the memory budget must evict the first entry");
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+    }
+
+    #[tokio::test]
     async fn test_hybrid_cache_via_config() {
         let dir = tempfile::tempdir().unwrap();
 

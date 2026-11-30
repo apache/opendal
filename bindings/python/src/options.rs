@@ -109,6 +109,16 @@ const WRITE_OPTION_KEYS: &[&str] = &[
     "checksum",
 ];
 
+const DELETE_OPTION_KEYS: &[&str] = &[
+    "version",
+    "recursive",
+    "if_match",
+    "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
+    "if_not_changed",
+];
+
 fn reject_unknown_kwargs(
     dict: &pyo3::Bound<'_, PyDict>,
     allowed: &[&str],
@@ -167,6 +177,24 @@ impl ReadOptions {
             ));
         }
         Ok(enabled)
+    }
+}
+
+impl DeleteOptions {
+    /// Extract the options of a `delete_many` entry. Rejects unknown keys, so
+    /// a misspelled condition fails instead of being dropped.
+    pub fn from_entry(dict: &pyo3::Bound<'_, PyDict>) -> PyResult<Self> {
+        for key in dict.keys() {
+            let name = key
+                .extract::<String>()
+                .map_err(|_| PyTypeError::new_err("delete option names must be strings"))?;
+            if !DELETE_OPTION_KEYS.contains(&name.as_str()) {
+                return Err(PyTypeError::new_err(format!(
+                    "delete_many() got an unexpected delete option '{name}'"
+                )));
+            }
+        }
+        dict.extract()
     }
 }
 

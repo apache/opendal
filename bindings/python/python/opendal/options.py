@@ -43,7 +43,11 @@ method's keyword arguments.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Literal, TypeAlias, TypedDict
+from os import PathLike
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypedDict
+
+if TYPE_CHECKING:
+    from opendal.types import Metadata
 
 ChecksumAlgorithm: TypeAlias = Literal[
     "crc32c", "crc64nvme", "crc64ecma", "md5", "sha1", "sha256"
@@ -815,6 +819,64 @@ class DeleteKwargs(TypedDict, total=False):
     The operation raises `opendal.exceptions.Unsupported` when the
     service does not advertise `op.capability().delete_with_if_match`.
     """
+    if_none_match: str | None
+    """Delete only when the file at the delete path does not have this ETag.
+
+    With a concrete ETag value, the condition succeeds when the file has
+    a different ETag or does not exist; deleting a missing file is then a
+    successful no-op. A file whose ETag equals this value fails the
+    delete with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    ETag values are portable; a wildcard such as `"*"` has no portable
+    meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().delete_with_if_none_match`.
+    """
+    if_version_match: str | None
+    """Delete only when the file at the delete path has this exact version.
+
+    The condition succeeds when the file exists and its version equals
+    this value. A file with a different version, or a missing file, fails
+    the delete with `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().delete_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Delete only when the file at the delete path does not have this
+    version.
+
+    The condition succeeds when the file exists with a different version.
+    A file whose version equals this value fails the delete with
+    `opendal.exceptions.ConditionNotMatch`. When no file exists at the
+    delete path, no portable behavior is defined.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().delete_with_if_version_not_match`.
+    """
+    if_not_changed: Metadata | None
+    """Delete only when the file at the delete path still has the identity
+    recorded in this metadata.
+
+    Pass metadata previously returned by OpenDAL for the same path.
+    OpenDAL derives a version match when the service supports version
+    conditions and the metadata contains a version. Otherwise it uses a
+    non-weak ETag if present. A changed or missing file fails the delete
+    with `opendal.exceptions.ConditionNotMatch`, as does combining this
+    option with a conflicting `if_match` or `if_version_match` value.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not support the derived primitive condition, and
+    `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    a version nor a non-weak ETag.
+    """
+
+
+DeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]
+"""A path to delete with default options, or a `(path, options)` pair."""
 
 
 class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
@@ -864,5 +926,6 @@ __all__ = [
     "CopyKwargs",
     "RenameKwargs",
     "DeleteKwargs",
+    "DeleteEntry",
     "OpenKwargs",
 ]

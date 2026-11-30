@@ -26,7 +26,7 @@ from .capability import Capability
 from .config import ContextConfig, LayerConfig, ServiceConfig
 from .file import AsyncFile, File
 from .layers import Layer
-from .options import ChecksumAlgorithm, OpenKwargs
+from .options import ChecksumAlgorithm, DeleteEntry, OpenKwargs
 from .services import Scheme
 from .types import Entry, Metadata, PresignedRequest
 
@@ -142,6 +142,10 @@ class AsyncOperator:
         version: str | None = None,
         recursive: bool | None = None,
         if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_changed: Metadata | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
         Delete a file at the given path.
@@ -162,6 +166,16 @@ class AsyncOperator:
             Only supported on backends that support recursive delete.
         if_match : str, optional
             If set, only delete when the existing object's ETag matches.
+        if_none_match : str, optional
+            If set, only delete when the existing object's ETag does not match.
+        if_version_match : str, optional
+            If set, only delete when the existing object has this version.
+        if_version_not_match : str, optional
+            If set, only delete when the existing object does not have this
+            version.
+        if_not_changed : Metadata, optional
+            If set, only delete when the object still has the version or ETag
+            that this `Metadata` from `stat()` or `list()` recorded.
 
         Returns
         -------
@@ -169,10 +183,10 @@ class AsyncOperator:
             An awaitable that completes when the file is deleted.
         """
     def delete_many(
-        self, /, paths: collections.abc.Iterable[str | PathLike[str]]
+        self, /, paths: collections.abc.Iterable[DeleteEntry]
     ) -> collections.abc.Awaitable[None]:
         """
-        Delete an explicit collection of paths with default delete options.
+        Delete a collection of paths, each with its own or default options.
 
         Notes
         -----
@@ -185,8 +199,11 @@ class AsyncOperator:
 
         Parameters
         ----------
-        paths : Iterable[str | PathLike[str]]
-            The paths to delete. A single path is not accepted.
+        paths : Iterable[DeleteEntry]
+            The paths to delete. A `(path, options)` pair deletes `path` with
+            the `delete()` keyword arguments in `options`, such as
+            `{"if_not_changed": metadata}`, and raises `TypeError` for an
+            unknown key. A single path is not accepted.
 
         Returns
         -------
@@ -981,6 +998,10 @@ class Operator:
         version: str | None = None,
         recursive: bool | None = None,
         if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_changed: Metadata | None = None,
     ) -> None:
         """
         Delete a file at the given path.
@@ -1001,12 +1022,20 @@ class Operator:
             Only supported on backends that support recursive delete.
         if_match : str, optional
             If set, only delete when the existing object's ETag matches.
+        if_none_match : str, optional
+            If set, only delete when the existing object's ETag does not match.
+        if_version_match : str, optional
+            If set, only delete when the existing object has this version.
+        if_version_not_match : str, optional
+            If set, only delete when the existing object does not have this
+            version.
+        if_not_changed : Metadata, optional
+            If set, only delete when the object still has the version or ETag
+            that this `Metadata` from `stat()` or `list()` recorded.
         """
-    def delete_many(
-        self, /, paths: collections.abc.Iterable[str | PathLike[str]]
-    ) -> None:
+    def delete_many(self, /, paths: collections.abc.Iterable[DeleteEntry]) -> None:
         """
-        Delete an explicit collection of paths with default delete options.
+        Delete a collection of paths, each with its own or default options.
 
         Notes
         -----
@@ -1019,8 +1048,11 @@ class Operator:
 
         Parameters
         ----------
-        paths : Iterable[str | PathLike[str]]
-            The paths to delete. A single path is not accepted.
+        paths : Iterable[DeleteEntry]
+            The paths to delete. A `(path, options)` pair deletes `path` with
+            the `delete()` keyword arguments in `options`, such as
+            `{"if_not_changed": metadata}`, and raises `TypeError` for an
+            unknown key. A single path is not accepted.
         """
     def exists(self, /, path: str | PathLike[str]) -> bool:
         """

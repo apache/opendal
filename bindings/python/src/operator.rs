@@ -129,7 +129,9 @@ fn normalize_scheme(raw: &str) -> String {
     raw.trim().to_ascii_lowercase().replace('_', "-")
 }
 
-fn extract_delete_paths(paths: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+fn extract_delete_entries(
+    paths: &Bound<'_, PyAny>,
+) -> PyResult<Vec<(String, ocore::options::DeleteOptions)>> {
     // A scalar path must not become an iterable of characters or components.
     if paths.is_instance_of::<PyString>()
         || paths.is_instance_of::<PyBytes>()
@@ -143,8 +145,15 @@ fn extract_delete_paths(paths: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     paths
         .try_iter()?
         .map(|entry| {
-            let path = entry?.extract::<PathBuf>()?;
-            Ok(path.to_string_lossy().into_owned())
+            let entry = entry?;
+            let (path, opts) = match entry.cast::<PyTuple>() {
+                Ok(pair) => {
+                    let (path, opts): (PathBuf, Bound<'_, PyDict>) = pair.extract()?;
+                    (path, DeleteOptions::from_entry(&opts)?.into())
+                }
+                Err(_) => (entry.extract::<PathBuf>()?, Default::default()),
+            };
+            Ok((path.to_string_lossy().into_owned(), opts))
         })
         .collect()
 }
@@ -1128,7 +1137,25 @@ impl Operator {
     ///     Only supported on backends that support recursive delete.
     /// if_match : str, optional
     ///     If set, only delete when the existing object's ETag matches.
-    #[pyo3(signature = (path, *, version=None, recursive=None, if_match=None))]
+    /// if_none_match : str, optional
+    ///     If set, only delete when the existing object's ETag does not match.
+    /// if_version_match : str, optional
+    ///     If set, only delete when the existing object has this version.
+    /// if_version_not_match : str, optional
+    ///     If set, only delete when the existing object does not have this
+    ///     version.
+    /// if_not_changed : Metadata, optional
+    ///     If set, only delete when the object still has the version or ETag
+    ///     that this `Metadata` from `stat()` or `list()` recorded.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (path, *,
+        version=None,
+        recursive=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_changed=None))]
     pub fn delete(
         &self,
         py: Python<'_>,
@@ -1136,24 +1163,28 @@ impl Operator {
         version: Option<String>,
         recursive: Option<bool>,
         if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
     ) -> PyResult<()> {
         let path = path.to_string_lossy().to_string();
+        let opts = DeleteOptions {
+            version,
+            recursive,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+        };
         check_runtime_process()?;
         let this = self.core.clone();
-        if version.is_some() || recursive.is_some() || if_match.is_some() {
-            let opts = DeleteOptions {
-                version,
-                recursive,
-                if_match,
-            };
-            py.detach(move || this.delete_options(&path, opts.into()))
-                .map_err(format_pyerr)
-        } else {
-            py.detach(move || this.delete(&path)).map_err(format_pyerr)
-        }
+        py.detach(move || this.delete_options(&path, opts.into()))
+            .map_err(format_pyerr)
     }
 
-    /// Delete an explicit collection of paths with default delete options.
+    /// Delete a collection of paths, each with its own or default options.
     ///
     /// Notes
     /// -----
@@ -1166,11 +1197,14 @@ impl Operator {
     ///
     /// Parameters
     /// ----------
-    /// paths : Iterable[str | PathLike[str]]
-    ///     The paths to delete. A single path is not accepted.
-    #[pyo3(signature = (paths: "collections.abc.Iterable[str | PathLike[str]]"))]
+    /// paths : Iterable[DeleteEntry]
+    ///     The paths to delete. A `(path, options)` pair deletes `path` with
+    ///     the `delete()` keyword arguments in `options`, such as
+    ///     `{"if_not_changed": metadata}`, and raises `TypeError` for an
+    ///     unknown key. A single path is not accepted.
+    #[pyo3(signature = (paths: "collections.abc.Iterable[DeleteEntry]"))]
     pub fn delete_many(&self, py: Python<'_>, paths: &Bound<'_, PyAny>) -> PyResult<()> {
-        let paths = extract_delete_paths(paths)?;
+        let paths = extract_delete_entries(paths)?;
         if paths.is_empty() {
             return Ok(());
         }
@@ -2188,12 +2222,30 @@ impl AsyncOperator {
     ///     Only supported on backends that support recursive delete.
     /// if_match : str, optional
     ///     If set, only delete when the existing object's ETag matches.
+    /// if_none_match : str, optional
+    ///     If set, only delete when the existing object's ETag does not match.
+    /// if_version_match : str, optional
+    ///     If set, only delete when the existing object has this version.
+    /// if_version_not_match : str, optional
+    ///     If set, only delete when the existing object does not have this
+    ///     version.
+    /// if_not_changed : Metadata, optional
+    ///     If set, only delete when the object still has the version or ETag
+    ///     that this `Metadata` from `stat()` or `list()` recorded.
     ///
     /// Returns
     /// -------
     /// coroutine
     ///     An awaitable that completes when the file is deleted.
-    #[pyo3(signature = (path, *, version=None, recursive=None, if_match=None) -> "collections.abc.Awaitable[None]")]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (path, *,
+        version=None,
+        recursive=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_changed=None) -> "collections.abc.Awaitable[None]")]
     pub fn delete<'p>(
         &'p self,
         py: Python<'p>,
@@ -2201,26 +2253,30 @@ impl AsyncOperator {
         version: Option<String>,
         recursive: Option<bool>,
         if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
+        let opts = DeleteOptions {
+            version,
+            recursive,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+        };
         future_into_py(py, async move {
-            if version.is_some() || recursive.is_some() || if_match.is_some() {
-                let opts = DeleteOptions {
-                    version,
-                    recursive,
-                    if_match,
-                };
-                this.delete_options(&path, opts.into())
-                    .await
-                    .map_err(format_pyerr)
-            } else {
-                this.delete(&path).await.map_err(format_pyerr)
-            }
+            this.delete_options(&path, opts.into())
+                .await
+                .map_err(format_pyerr)
         })
     }
 
-    /// Delete an explicit collection of paths with default delete options.
+    /// Delete a collection of paths, each with its own or default options.
     ///
     /// Notes
     /// -----
@@ -2233,20 +2289,23 @@ impl AsyncOperator {
     ///
     /// Parameters
     /// ----------
-    /// paths : Iterable[str | PathLike[str]]
-    ///     The paths to delete. A single path is not accepted.
+    /// paths : Iterable[DeleteEntry]
+    ///     The paths to delete. A `(path, options)` pair deletes `path` with
+    ///     the `delete()` keyword arguments in `options`, such as
+    ///     `{"if_not_changed": metadata}`, and raises `TypeError` for an
+    ///     unknown key. A single path is not accepted.
     ///
     /// Returns
     /// -------
     /// Awaitable[None]
     ///     An awaitable that completes when deletion finishes.
-    #[pyo3(signature = (paths: "collections.abc.Iterable[str | PathLike[str]]") -> "collections.abc.Awaitable[None]")]
+    #[pyo3(signature = (paths: "collections.abc.Iterable[DeleteEntry]") -> "collections.abc.Awaitable[None]")]
     pub fn delete_many<'p>(
         &'p self,
         py: Python<'p>,
         paths: &Bound<'_, PyAny>,
     ) -> PyResult<Bound<'p, PyAny>> {
-        let paths = extract_delete_paths(paths)?;
+        let paths = extract_delete_entries(paths)?;
         let this = self.core.clone();
         future_into_py(py, async move {
             if paths.is_empty() {

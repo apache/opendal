@@ -19,6 +19,16 @@ from uuid import uuid4
 
 import pytest
 
+from opendal.exceptions import ConditionNotMatch, ConfigInvalid, Unsupported
+
+DELETE_CONDITIONS = ("if_none_match", "if_version_match", "if_version_not_match")
+
+
+def has_identity(meta):
+    return meta.version is not None or (
+        meta.etag is not None and not meta.etag.startswith('W/"')
+    )
+
 
 @pytest.mark.need_capability(
     "write", "delete", "delete_with_version", "stat_with_version"
@@ -69,3 +79,104 @@ async def test_async_delete_accepts_recursive_param(
     path = f"test_async_delete_recursive_{uuid4()}.txt"
     await async_operator.write(path, b"test content")
     await async_operator.delete(path, recursive=True)
+
+
+@pytest.mark.need_capability("write", "stat", "delete")
+def test_delete_with_conditions(operator):
+    path = f"test_delete_conditions_{uuid4()}.txt"
+    operator.write(path, b"test content")
+    try:
+        cap = operator.capability()
+        for name in DELETE_CONDITIONS:
+            if not getattr(cap, f"delete_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    operator.delete(path, **{name: "1"})
+        meta = operator.stat(path)
+        if cap.delete_with_if_none_match and meta.etag is not None:
+            with pytest.raises(ConditionNotMatch):
+                operator.delete(path, if_none_match=meta.etag)
+        if cap.delete_with_if_version_match and meta.version is not None:
+            with pytest.raises(ConditionNotMatch):
+                operator.delete(path, if_version_match=f"{meta.version}0")
+        if cap.delete_with_if_version_not_match and meta.version is not None:
+            with pytest.raises(ConditionNotMatch):
+                operator.delete(path, if_version_not_match=meta.version)
+        assert operator.exists(path)
+    finally:
+        operator.delete(path)
+
+
+@pytest.mark.need_capability("write", "stat", "delete")
+@pytest.mark.asyncio
+async def test_async_delete_with_conditions(async_operator):
+    path = f"test_async_delete_conditions_{uuid4()}.txt"
+    await async_operator.write(path, b"test content")
+    try:
+        cap = async_operator.capability()
+        for name in DELETE_CONDITIONS:
+            if not getattr(cap, f"delete_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    await async_operator.delete(path, **{name: "1"})
+        meta = await async_operator.stat(path)
+        if cap.delete_with_if_none_match and meta.etag is not None:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.delete(path, if_none_match=meta.etag)
+        if cap.delete_with_if_version_match and meta.version is not None:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.delete(path, if_version_match=f"{meta.version}0")
+        if cap.delete_with_if_version_not_match and meta.version is not None:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.delete(path, if_version_not_match=meta.version)
+        assert await async_operator.exists(path)
+    finally:
+        await async_operator.delete(path)
+
+
+@pytest.mark.need_capability("write", "stat", "delete")
+def test_delete_if_not_changed(operator):
+    path = f"test_delete_if_not_changed_{uuid4()}.txt"
+    operator.write(path, b"first")
+    stale = operator.stat(path)
+    operator.write(path, b"second")
+    try:
+        cap = operator.capability()
+        if not has_identity(stale):
+            with pytest.raises(ConfigInvalid):
+                operator.delete(path, if_not_changed=stale)
+        elif not (cap.delete_with_if_match or cap.delete_with_if_version_match):
+            with pytest.raises(Unsupported):
+                operator.delete(path, if_not_changed=stale)
+        else:
+            with pytest.raises(ConditionNotMatch):
+                operator.delete(path, if_not_changed=stale)
+            assert operator.read(path) == b"second"
+            operator.delete(path, if_not_changed=operator.stat(path))
+            assert not operator.exists(path)
+    finally:
+        operator.delete(path)
+
+
+@pytest.mark.need_capability("write", "stat", "delete")
+@pytest.mark.asyncio
+async def test_async_delete_if_not_changed(async_operator):
+    path = f"test_async_delete_if_not_changed_{uuid4()}.txt"
+    await async_operator.write(path, b"first")
+    stale = await async_operator.stat(path)
+    await async_operator.write(path, b"second")
+    try:
+        cap = async_operator.capability()
+        if not has_identity(stale):
+            with pytest.raises(ConfigInvalid):
+                await async_operator.delete(path, if_not_changed=stale)
+        elif not (cap.delete_with_if_match or cap.delete_with_if_version_match):
+            with pytest.raises(Unsupported):
+                await async_operator.delete(path, if_not_changed=stale)
+        else:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.delete(path, if_not_changed=stale)
+            assert await async_operator.read(path) == b"second"
+            fresh = await async_operator.stat(path)
+            await async_operator.delete(path, if_not_changed=fresh)
+            assert not await async_operator.exists(path)
+    finally:
+        await async_operator.delete(path)

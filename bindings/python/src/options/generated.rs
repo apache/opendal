@@ -313,6 +313,56 @@ pub struct DeleteOptions {
     /// The operation raises `opendal.exceptions.Unsupported` when the
     /// service does not advertise `op.capability().delete_with_if_match`.
     pub if_match: Option<String>,
+    /// Delete only when the file at the delete path does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file has
+    /// a different ETag or does not exist; deleting a missing file is then a
+    /// successful no-op. A file whose ETag equals this value fails the
+    /// delete with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    /// ETag values are portable; a wildcard such as `"*"` has no portable
+    /// meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().delete_with_if_none_match`.
+    pub if_none_match: Option<String>,
+    /// Delete only when the file at the delete path has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version, or a missing file, fails
+    /// the delete with `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().delete_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Delete only when the file at the delete path does not have this
+    /// version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value fails the delete with
+    /// `opendal.exceptions.ConditionNotMatch`. When no file exists at the
+    /// delete path, no portable behavior is defined.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().delete_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
+    /// Delete only when the file at the delete path still has the identity
+    /// recorded in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the same path.
+    /// OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing file fails the delete
+    /// with `opendal.exceptions.ConditionNotMatch`, as does combining this
+    /// option with a conflicting `if_match` or `if_version_match` value.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not support the derived primitive condition, and
+    /// `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    pub if_not_changed: Option<ocore::Metadata>,
 }
 
 impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {
@@ -325,6 +375,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {
             version: extract_optional(&dict, "version")?,
             recursive: extract_optional(&dict, "recursive")?,
             if_match: extract_optional(&dict, "if_match")?,
+            if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
+            if_not_changed: extract_optional(&dict, "if_not_changed")?
+                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
         })
     }
 }
@@ -335,10 +390,10 @@ impl From<DeleteOptions> for ocore::options::DeleteOptions {
             version: opts.version,
             recursive: opts.recursive.unwrap_or(false),
             if_match: opts.if_match,
-            if_none_match: None,
-            if_version_match: None,
-            if_version_not_match: None,
-            if_not_changed: None,
+            if_none_match: opts.if_none_match,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
+            if_not_changed: opts.if_not_changed,
         }
     }
 }

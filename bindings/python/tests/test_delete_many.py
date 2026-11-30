@@ -22,7 +22,7 @@ from uuid import uuid4
 import pytest
 
 import opendal
-from opendal.exceptions import NotFound
+from opendal.exceptions import NotFound, Unsupported
 
 
 class StringPath:
@@ -59,6 +59,10 @@ BAD_INPUTS = [
     pytest.param(lambda path: [path, path.encode()], TypeError, id="bytes-item"),
     pytest.param(lambda path: [path, BytesPath()], TypeError, id="bytes-path-like"),
     pytest.param(raising_paths, RuntimeError, id="raising-iterator"),
+    pytest.param(
+        lambda path: [(path, {"if_mach": "etag"})], TypeError, id="unknown-option"
+    ),
+    pytest.param(lambda path: [(path, "etag")], TypeError, id="non-dict-options"),
 ]
 
 
@@ -126,3 +130,42 @@ async def test_async_delete_many_input_error(make_paths, error):
         await operator.delete_many(make_paths("survivor"))
 
     assert await operator.read("survivor") == b"keep"
+
+
+@pytest.mark.need_capability("write", "delete")
+def test_sync_delete_many_with_options(operator):
+    prefix = f"delete_many_options_{uuid4().hex}"
+    names = [f"{prefix}_{suffix}" for suffix in ("pair", "path")]
+    for name in names:
+        operator.write(name, b"batch delete")
+
+    operator.delete_many([(names[0], {"version": None}), Path(names[1])])
+
+    for name in names:
+        assert not operator.exists(name)
+    if not operator.capability().delete_with_if_version_match:
+        operator.write(names[0], b"kept")
+        with pytest.raises(Unsupported, match="if_version_match"):
+            operator.delete_many([(names[0], {"if_version_match": "1"})])
+        assert operator.read(names[0]) == b"kept"
+        operator.delete(names[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("write", "delete")
+async def test_async_delete_many_with_options(async_operator):
+    prefix = f"delete_many_options_{uuid4().hex}"
+    names = [f"{prefix}_{suffix}" for suffix in ("pair", "path")]
+    for name in names:
+        await async_operator.write(name, b"batch delete")
+
+    await async_operator.delete_many([(names[0], {"version": None}), Path(names[1])])
+
+    for name in names:
+        assert not await async_operator.exists(name)
+    if not async_operator.capability().delete_with_if_version_match:
+        await async_operator.write(names[0], b"kept")
+        with pytest.raises(Unsupported, match="if_version_match"):
+            await async_operator.delete_many([(names[0], {"if_version_match": "1"})])
+        assert await async_operator.read(names[0]) == b"kept"
+        await async_operator.delete(names[0])

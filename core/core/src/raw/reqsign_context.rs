@@ -20,22 +20,22 @@ use reqsign_core::Context;
 /// Create a reqsign [`Context`] for a signing service.
 ///
 /// A [`reqsign_core::crypto::CryptoProvider`] installed with
-/// [`reqsign_core::crypto::install_default`] before the operator is built is
-/// used for every signature. Otherwise, with the `reqsign-rustcrypto` feature
-/// enabled, the context is bound to the RustCrypto provider. Without either,
-/// signing fails with [`crate::ErrorKind::ConfigInvalid`].
+/// [`reqsign_core::crypto::install_default`] before the operator is built takes
+/// precedence. The context otherwise uses RustCrypto when enabled by a signing
+/// service with the `opendal` facade defaults or by the `reqsign-rustcrypto`
+/// feature.
 pub fn reqsign_context() -> Context {
     let ctx = Context::new();
-    #[cfg(feature = "reqsign-rustcrypto")]
+    #[cfg(all(feature = "reqsign-default-crypto", feature = "reqsign-service"))]
     let ctx = if reqsign_core::crypto::get_default().is_none() {
-        ctx.with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+        ctx.with_crypto(reqsign::RustCryptoProvider::new())
     } else {
         ctx
     };
     ctx
 }
 
-#[cfg(all(test, feature = "reqsign-rustcrypto"))]
+#[cfg(all(test, feature = "reqsign-default-crypto", feature = "reqsign-service"))]
 mod tests {
     use super::*;
 

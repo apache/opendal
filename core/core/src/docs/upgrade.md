@@ -149,11 +149,17 @@ timestamps before the Unix epoch. Convert a `jiff::Timestamp` directly with
 ## reqsign 0.21 and crypto providers
 
 OpenDAL now uses reqsign 0.21 (`reqsign-core` 4.0). Request signing runs through
-a `reqsign_core::crypto::CryptoProvider`. The new `reqsign-rustcrypto` feature
-binds reqsign's RustCrypto provider to every signing service. The `opendal` crate
-and `object_store_opendal` enable it by default, so default builds keep signing
-requests without code changes. S3 presigning has stricter lifetime limits; see
-below.
+a `reqsign_core::crypto::CryptoProvider`. The `opendal` facade defaults supply
+RustCrypto for the enabled signing services and select the algorithms those
+services use. The `reqsign-rustcrypto` feature enables all of RustCrypto's
+default algorithms for the target. `object_store_opendal` enables this feature
+by default.
+
+If your application uses `opendal::raw::reqsign_context` for its own signing,
+enable `reqsign-rustcrypto` to restore the full RustCrypto provider, or install
+a process-wide provider. For example, facade defaults with only `services-fs`
+supply no RustCrypto provider, and defaults with only `services-s3` supply
+SigV4 HMAC without RSA, P-256, or AES-GCM.
 
 If you build with `default-features = false` and use a signing service such as
 S3, Azure Blob, GCS, or OSS, choose one of the following. Otherwise every signed
@@ -192,8 +198,8 @@ With `default-features = false`, `auto-register-services` is off, so
 `Operator::from_uri("s3://...")` returns `ErrorKind::Unsupported` until you call
 `opendal::init_default_registry()` or register the service yourself.
 
-A provider installed with `install_default` takes precedence over
-`reqsign-rustcrypto`.
+A provider installed with `install_default` before operator construction takes
+precedence over RustCrypto.
 
 If you implement reqsign traits such as `ProvideCredential` or `SignRequest`
 against `opendal::reqsign_core`, update them to the `reqsign-core` 4.0 API, and

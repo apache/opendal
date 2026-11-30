@@ -100,6 +100,23 @@ public class Operator {
         return Data(openDALBytes: data)
     }
 
+    /// Opens a sequential reader for a file. The service must support read.
+    /// Throws `OperatorError` if opening fails or the path contains a NUL
+    /// character (U+0000). A missing file can surface as an error on the
+    /// first nonempty read.
+    public func blockingReader(_ path: String) throws -> BlockingReader {
+        try Self.validatePath(path)
+
+        var result: UnsafeMutablePointer<opendal_reader>? = nil
+        if let err = opendal_operator_reader(nativeOp, path, &result) {
+            throw OperatorError(consuming: err)
+        }
+        guard let reader = result else {
+            throw OperatorError(code: OPENDAL_UNEXPECTED, message: "Open returned no reader.")
+        }
+        return BlockingReader(consuming: reader)
+    }
+
     /// Returns metadata for an existing path.
     /// Use a trailing slash for a named directory. The service must support stat.
     /// Throws `OperatorError` on failure, including a missing path or a path

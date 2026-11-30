@@ -66,6 +66,59 @@ final class OpenDALTests: XCTestCase {
         }
     }
 
+    func testBlockingReaderReadsSequentiallyAfterOperatorRelease() throws {
+        weak var operatorReference: Operator?
+        let reader: BlockingReader
+        do {
+            let op = try Operator(scheme: "memory")
+            operatorReference = op
+            var data = Data([1, 2])
+            try op.blockingWrite(&data, to: "file")
+            reader = try op.blockingReader("file")
+        }
+        XCTAssertNil(operatorReference)
+
+        var byte: UInt8 = 0
+        try withUnsafeMutableBytes(of: &byte) { buffer in
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 1)
+            XCTAssertEqual(try reader.read(into: buffer), 1)
+            XCTAssertEqual(buffer[0], 2)
+            XCTAssertEqual(try reader.read(into: buffer), 0)
+            XCTAssertEqual(try reader.read(into: buffer), 0)
+        }
+    }
+
+    func testBlockingReaderThrowsOnFirstNonemptyReadOfMissingFile() throws {
+        let op = try Operator(scheme: "memory")
+        let reader = try op.blockingReader("missing")
+        XCTAssertEqual(try reader.read(into: .init(start: nil, count: 0)), 0)
+
+        var byte: UInt8 = 0
+        try withUnsafeMutableBytes(of: &byte) { buffer in
+            XCTAssertThrowsError(try reader.read(into: buffer)) { error in
+                XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_NOT_FOUND.rawValue)
+            }
+        }
+    }
+
+    func testBlockingReaderRejectsInvalidPaths() throws {
+        let op = try Operator(scheme: "memory")
+
+        XCTAssertThrowsError(try op.blockingReader("directory/")) { error in
+            XCTAssertEqual((error as? OperatorError)?.code, OPENDAL_IS_A_DIRECTORY.rawValue)
+        }
+        XCTAssertThrowsError(try op.blockingReader("file\0suffix")) { error in
+            guard let opendalError = error as? OperatorError else {
+                XCTFail("expected OperatorError, got \(error)")
+                return
+            }
+            XCTAssertEqual(opendalError.code, OPENDAL_UNEXPECTED.rawValue)
+            let message = String(decoding: opendalError.message, as: UTF8.self)
+            XCTAssertTrue(message.contains("U+0000"), "unexpected error message: \(message)")
+        }
+    }
+
     func testBlockingStatReturnsFileAndDirectoryMetadata() throws {
         let op = try Operator(scheme: "memory")
         let path = "文档/café-🦀"

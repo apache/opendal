@@ -132,7 +132,7 @@ def compose_sources(
     )
     op.compose(["a"], PurePosixPath("t"), if_not_changed=meta, concurrent=None)
     op.compose([{"version": "v1"}], "t")  # type: ignore
-    op.compose([{"path": "a", "versoin": "v1"}], "t")  # type: ignore
+    op.compose([{"path": "a", "generation": "v1"}], "t")  # type: ignore
 
 
 async def async_compose_sources(

@@ -172,7 +172,7 @@ async def test_async_compose_options(async_operator):
         (b"a", "not a single source"),
         (FsPath("a"), "not a single source"),
         ({"path": "a"}, "not a single source"),
-        (["a", {"path": "b", "versoin": "1"}], "unexpected source key 'versoin'"),
+        (["a", {"path": "b", "generation": "1"}], "unexpected source key 'generation'"),
         (["a", {"version": "1"}], "without a 'path' key"),
         (["a", {"path": "b", 1: "1"}], "keys must be strings"),
         (["a", 1], "expected str, bytes or os.PathLike object"),

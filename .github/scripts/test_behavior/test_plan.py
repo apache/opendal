@@ -299,17 +299,25 @@ class BehaviorTestPlan(unittest.TestCase):
             if case["service"] == "remotestorage"
             for setup in case["setups"]
         }
-        self.assertIn("armadietto", core_setups)
-        self.assertIn("rsilo", core_setups)
+        self.assertEqual(core_setups, {"armadietto", "rsilo"})
 
-        bindings = {
-            language
+        binding_setups = {
+            (language, case["setup"])
             for language in LANGUAGE_BINDING
             for target in result[f"binding_{language}"]
             for case in target["cases"]
             if case["service"] == "remotestorage"
         }
-        self.assertEqual(bindings, {"c", "cpp", "go", "nodejs", "python"})
+        self.assertEqual(
+            binding_setups,
+            {
+                ("c", "rsilo"),
+                ("cpp", "rsilo"),
+                ("go", "rsilo"),
+                ("nodejs", "armadietto"),
+                ("python", "armadietto"),
+            },
+        )
 
     def test_nightly_live_ignores_empty_diff_and_excludes_local_setups(self):
         result = plan([], mode="nightly-live")

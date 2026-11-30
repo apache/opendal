@@ -34,6 +34,8 @@ async def test_async_stat_file(service_name, operator, async_operator):
     meta = await async_operator.stat(path)
     assert meta is not None
     assert meta.content_length == len(content)
+    assert meta.etag is None or isinstance(meta.etag, str)
+    assert meta.content_type is None or isinstance(meta.content_type, str)
     assert meta.is_file
     assert not meta.is_dir
 
@@ -68,22 +70,6 @@ async def test_async_stat_dir(service_name, operator, async_operator):
     assert meta is not None
     assert meta.is_dir
     assert not meta.is_file
-
-    await async_operator.delete(path)
-
-
-@pytest.mark.asyncio
-@pytest.mark.need_capability("read", "write", "delete", "stat")
-async def test_async_stat_metadata_fields(service_name, operator, async_operator):
-    path = f"test_async_stat_meta_{uuid4()}.txt"
-    content = b"hello world"
-    await async_operator.write(path, content)
-
-    meta = await async_operator.stat(path)
-    assert meta.content_length == len(content)
-    # etag and content_type may or may not be present depending on backend
-    assert meta.etag is not None or meta.etag is None
-    assert meta.content_type is not None or meta.content_type is None
 
     await async_operator.delete(path)
 

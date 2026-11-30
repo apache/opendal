@@ -16,7 +16,7 @@
 # under the License.
 
 import contextlib
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -311,6 +311,26 @@ NONE_READ_OPTIONS = {
     "content_language": None,
     "expires": None,
 }
+
+
+@pytest.mark.parametrize(
+    ("mode", "option", "value"),
+    [
+        ("rb", "if_modified_since", datetime(2025, 1, 1, tzinfo=UTC)),
+        ("rb", "if_unmodified_since", datetime(2025, 1, 1, tzinfo=UTC)),
+        ("wb", "if_match", "etag"),
+        ("wb", "if_none_match", "etag"),
+    ],
+)
+def test_open_forwards_conditions(local_operator, mode, option, value):
+    operation = "read" if mode == "rb" else "write"
+    op = local_operator.layer(
+        opendal.layers.CapabilityOverrideLayer(f"{operation}_with_{option}=false")
+    )
+    op.write("data", b"before")
+    with pytest.raises(Unsupported, match=option):
+        op.open("data", mode, **{option: value})
+    assert op.read("data") == b"before"
 
 
 def test_sync_open_none_options(local_operator):

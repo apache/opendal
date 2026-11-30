@@ -979,39 +979,14 @@ mod tests {
     }
 
     #[test]
-    fn test_empty_non_contiguous_buffer() {
-        let mut buf = Buffer::from(vec![Bytes::new()]);
-
-        assert_eq!(buf.remaining(), 0);
-        assert_eq!(buf.chunk(), EMPTY_SLICE);
-        assert_eq!(buf.next(), None);
-    }
-
-    #[test]
-    fn test_non_contiguous_buffer_with_empty_chunks() {
-        let mut buf = Buffer::from(vec![Bytes::from("a")]);
-
-        assert_eq!(buf.remaining(), 1);
-        assert_eq!(buf.chunk(), b"a");
-
-        buf.advance(1);
-
-        assert_eq!(buf.remaining(), 0);
-        assert_eq!(buf.chunk(), EMPTY_SLICE);
-    }
-
-    #[test]
-    fn test_non_contiguous_buffer_with_next() {
-        let mut buf = Buffer::from(vec![Bytes::from("a")]);
-
-        assert_eq!(buf.remaining(), 1);
-        assert_eq!(buf.chunk(), b"a");
-
-        let bs = buf.next();
-
-        assert_eq!(bs, Some(Bytes::from("a")));
-        assert_eq!(buf.remaining(), 0);
-        assert_eq!(buf.chunk(), EMPTY_SLICE);
+    fn test_buffer_from_only_empty_parts() {
+        for parts in [vec![Bytes::new()], vec![Bytes::new(), Bytes::new()]] {
+            let mut buf = Buffer::from(parts);
+            assert_eq!(buf.remaining(), 0);
+            assert_eq!(buf.chunk(), EMPTY_SLICE);
+            assert_eq!(buf.current(), Bytes::new());
+            assert_eq!(buf.next(), None);
+        }
     }
 
     /// Every multi-part constructor must drop empty `Bytes` parts so that
@@ -1097,25 +1072,30 @@ mod tests {
         assert_eq!(buf.fill_buf().unwrap(), EMPTY_SLICE);
     }
 
-    /// Views backed by a single non-empty part collapse to contiguous and
-    /// must not pay for an `Arc` or keep empty parts around.
     #[test]
     fn test_buffer_from_single_non_empty_part() {
-        let mut buf = Buffer::from(vec![Bytes::new(), Bytes::from_static(b"a"), Bytes::new()]);
+        let part = Bytes::from_static(b"a");
+        for parts in [
+            vec![part.clone()],
+            vec![Bytes::new(), part.clone(), Bytes::new()],
+        ] {
+            let mut buf = Buffer::from(parts);
+            assert_eq!(buf.remaining(), 1);
+            assert_eq!(Buffer::count(&buf), 1);
+            assert_eq!(buf.chunk(), b"a");
+            assert_eq!(buf.current(), part);
+            assert_eq!(buf.to_bytes(), part);
 
-        assert_eq!(buf.remaining(), 1);
-        assert_eq!(Buffer::count(&buf), 1);
-        assert_eq!(buf.current(), Bytes::from_static(b"a"));
-        assert_eq!(buf.to_bytes(), Bytes::from_static(b"a"));
-        assert_eq!(buf.next(), Some(Bytes::from_static(b"a")));
-        assert_eq!(buf.next(), None);
+            let mut advanced = buf.clone();
+            advanced.advance(1);
+            assert_eq!(advanced.remaining(), 0);
+            assert_eq!(advanced.chunk(), EMPTY_SLICE);
 
-        // Only empty parts: collapses to an empty contiguous buffer.
-        let mut buf = Buffer::from(vec![Bytes::new(), Bytes::new()]);
-        assert_eq!(buf.remaining(), 0);
-        assert_eq!(buf.chunk(), EMPTY_SLICE);
-        assert_eq!(buf.current(), Bytes::new());
-        assert_eq!(buf.next(), None);
+            assert_eq!(buf.next(), Some(part.clone()));
+            assert_eq!(buf.remaining(), 0);
+            assert_eq!(buf.chunk(), EMPTY_SLICE);
+            assert_eq!(buf.next(), None);
+        }
     }
 
     /// `current()` used to index `parts[idx]` unconditionally, panicking on
@@ -1237,6 +1217,7 @@ mod tests {
         assert_eq!(buf.chunk(), b"b");
 
         buf.advance(1);
+        buf.advance(0);
 
         assert_eq!(buf.remaining(), 1);
         assert_eq!(buf.chunk(), b"c");
@@ -1351,12 +1332,8 @@ mod tests {
         assert_eq!(buf.to_bytes(), total_content);
 
         let mut cur = 0;
-        // Loop at most 10000 times.
-        let mut times = 10000;
-        while !buf.is_empty() && times > 0 {
-            times -= 1;
-
-            let cnt = rng.random_range(0..total_size - cur);
+        while cur < total_size {
+            let cnt = rng.random_range(1..=total_size - cur);
             cur += cnt;
             buf.advance(cnt);
 
@@ -1366,72 +1343,21 @@ mod tests {
     }
 
     #[test]
-    fn fuzz_buffer_iter() {
-        let mut rng = rng();
+    fn test_iter_after_advance_and_truncate() {
+        let mut buf = Buffer::from(vec![
+            Bytes::from("ab"),
+            Bytes::from("cde"),
+            Bytes::from("fgh"),
+        ]);
+        buf.advance(1);
+        buf.truncate(5);
 
-        let (mut buf, total_size, total_content) = setup_buffer();
-        assert_eq!(buf.remaining(), total_size);
-        assert_eq!(buf.to_bytes(), total_content);
-
-        let mut cur = 0;
-        while buf.is_empty() {
-            let cnt = rng.random_range(0..total_size - cur);
-            cur += cnt;
-            buf.advance(cnt);
-
-            // Before next
-            assert_eq!(buf.remaining(), total_size - cur);
-            assert_eq!(buf.to_bytes(), total_content.slice(cur..));
-
-            if let Some(bs) = buf.next() {
-                assert_eq!(bs, total_content.slice(cur..cur + bs.len()));
-                cur += bs.len();
-            }
-
-            // After next
-            assert_eq!(buf.remaining(), total_size - cur);
-            assert_eq!(buf.to_bytes(), total_content.slice(cur..));
-        }
-    }
-
-    #[test]
-    fn fuzz_buffer_truncate() {
-        let mut rng = rng();
-
-        let (mut buf, total_size, total_content) = setup_buffer();
-        assert_eq!(buf.remaining(), total_size);
-        assert_eq!(buf.to_bytes(), total_content);
-
-        let mut cur = 0;
-        while buf.is_empty() {
-            let cnt = rng.random_range(0..total_size - cur);
-            cur += cnt;
-            buf.advance(cnt);
-
-            // Before truncate
-            assert_eq!(buf.remaining(), total_size - cur);
-            assert_eq!(buf.to_bytes(), total_content.slice(cur..));
-
-            let truncate_size = rng.random_range(0..total_size - cur);
-            buf.truncate(truncate_size);
-
-            // After truncate
-            assert_eq!(buf.remaining(), truncate_size);
-            assert_eq!(
-                buf.to_bytes(),
-                total_content.slice(cur..cur + truncate_size)
-            );
-
-            // Try next after truncate
-            if let Some(bs) = buf.next() {
-                assert_eq!(bs, total_content.slice(cur..cur + bs.len()));
-                cur += bs.len();
-            }
-
-            // After next
-            assert_eq!(buf.remaining(), total_size - cur);
-            assert_eq!(buf.to_bytes(), total_content.slice(cur..));
-        }
+        assert_eq!(buf.remaining(), 5);
+        assert_eq!(buf.next(), Some(Bytes::from("b")));
+        assert_eq!(buf.next(), Some(Bytes::from("cde")));
+        assert_eq!(buf.next(), Some(Bytes::from("f")));
+        assert_eq!(buf.remaining(), 0);
+        assert_eq!(buf.next(), None);
     }
 
     #[test]
@@ -1517,10 +1443,14 @@ mod tests {
 
     #[test]
     fn test_split_to_contiguous() {
-        let mut buf = Buffer::from(Bytes::from("HelloWorld"));
-        let head = buf.split_to(5);
-        assert_eq!(head.to_bytes(), Bytes::from("Hello"));
-        assert_eq!(buf.to_bytes(), Bytes::from("World"));
+        let data = Bytes::from_static(b"HelloWorld");
+        let mut buf = Buffer::from(data.clone());
+        let head = buf.split_to(5).to_bytes();
+        let tail = buf.to_bytes();
+        assert_eq!(&head[..], b"Hello");
+        assert_eq!(&tail[..], b"World");
+        assert_eq!(head.as_ptr(), data.as_ptr());
+        assert_eq!(tail.as_ptr(), data[5..].as_ptr());
     }
 
     #[test]
@@ -1615,20 +1545,6 @@ mod tests {
         let head = buf.split_to(3); // head=[0-2], buf=[3-6]
         assert_eq!(head.to_bytes(), Bytes::from("012"));
         assert_eq!(buf.to_bytes(), Bytes::from("3456"));
-    }
-
-    #[test]
-    fn test_split_preserves_underlying_storage() {
-        // Verify that split operations share underlying storage
-        let original = Bytes::from("HelloWorld");
-        let mut buf = Buffer::from(original.clone());
-
-        let head = buf.split_to(5);
-
-        // Both should reference the same underlying storage
-        // (This is implicit in Bytes behavior, but good to document)
-        assert_eq!(head.to_bytes(), Bytes::from("Hello"));
-        assert_eq!(buf.to_bytes(), Bytes::from("World"));
     }
 
     #[test]

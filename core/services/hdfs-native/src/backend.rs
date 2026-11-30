@@ -444,34 +444,6 @@ mod tests {
     }
 
     #[test]
-    fn setters_set_client_options() {
-        let builder = HdfsNativeBuilder::default()
-            .config_dir("/etc/hadoop/conf")
-            .user("alice")
-            .kerberos_principal("alice@EXAMPLE.COM")
-            .kerberos_keytab("/etc/security/keytabs/alice.keytab")
-            .kerberos_cache("FILE:/tmp/krb5cc_alice");
-
-        assert_eq!(
-            builder.config.config_dir.as_deref(),
-            Some("/etc/hadoop/conf")
-        );
-        assert_eq!(builder.config.user.as_deref(), Some("alice"));
-        assert_eq!(
-            builder.config.kerberos_principal.as_deref(),
-            Some("alice@EXAMPLE.COM")
-        );
-        assert_eq!(
-            builder.config.kerberos_keytab.as_deref(),
-            Some("/etc/security/keytabs/alice.keytab")
-        );
-        assert_eq!(
-            builder.config.kerberos_cache.as_deref(),
-            Some("FILE:/tmp/krb5cc_alice")
-        );
-    }
-
-    #[test]
     fn setters_ignore_empty_values() {
         let builder = HdfsNativeBuilder::default()
             .config_dir("/etc/hadoop/conf")

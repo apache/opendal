@@ -48,18 +48,30 @@ pub use reqsign_core;
 mod tests {
     use super::*;
 
-    trait AssertSendSync: Send + Sync {}
-    impl AssertSendSync for Entry {}
-    impl AssertSendSync for Capability {}
-    impl AssertSendSync for Error {}
-    impl AssertSendSync for Reader {}
-    impl AssertSendSync for Writer {}
-    impl AssertSendSync for Lister {}
-    impl AssertSendSync for Operator {}
-
-    /// This is used to make sure our public API implement Send + Sync
     #[test]
-    fn test_trait() {
-        let _: Box<dyn AssertSendSync> = Box::new(Capability::default());
+    fn public_types_are_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+
+        assert_send_sync::<Entry>();
+        assert_send_sync::<Capability>();
+        assert_send_sync::<Error>();
+        assert_send_sync::<Reader>();
+        assert_send_sync::<Writer>();
+        assert_send_sync::<Lister>();
+        assert_send_sync::<Operator>();
+    }
+
+    #[test]
+    fn io_adapters_implement_expected_traits() {
+        fn assert_stream<T: Unpin + raw::MaybeSend + 'static>() {}
+        fn assert_sync_adapter<T: Unpin + raw::MaybeSend + Sync + 'static>() {}
+
+        assert_stream::<BufferStream>();
+        assert_sync_adapter::<Reader>();
+        assert_sync_adapter::<FuturesAsyncReader>();
+        assert_sync_adapter::<FuturesBytesStream>();
+        assert_sync_adapter::<BufferSink>();
+        assert_sync_adapter::<FuturesAsyncWriter>();
+        assert_sync_adapter::<FuturesBytesSink>();
     }
 }

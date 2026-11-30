@@ -33,7 +33,6 @@ from bootstrap import PROJECT_DIR
 from bootstrap import REPOSITORY
 from bootstrap import PlannedCrate
 from bootstrap import ReconcileResult
-from bootstrap import _placeholder_manifest
 from bootstrap import discover
 from bootstrap import preflight_authenticated
 from bootstrap import reconcile_crate
@@ -128,20 +127,15 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("    environment: release\n", publish_job)
         self.assertIn("      id-token: write\n", publish_job)
 
-    def test_placeholder_manifest_is_dependency_free(self):
-        manifest = tomllib.loads(_placeholder_manifest("opendal-service-new"))
-
-        self.assertEqual(manifest["package"]["name"], "opendal-service-new")
-        self.assertEqual(manifest["package"]["version"], PLACEHOLDER_VERSION)
-        self.assertNotIn("dependencies", manifest)
-        self.assertNotIn("dev-dependencies", manifest)
-        self.assertNotIn("build-dependencies", manifest)
-
     def test_placeholder_can_be_packaged_offline(self):
         planned = PlannedCrate("opendal-service-new", "core/services/new")
         with tempfile.TemporaryDirectory() as tmpdir:
             package_dir = Path(tmpdir)
             write_placeholder_package(PROJECT_DIR, planned, package_dir)
+            with (package_dir / "Cargo.toml").open("rb") as fp:
+                manifest = tomllib.load(fp)
+            for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+                self.assertNotIn(table, manifest)
 
             process = subprocess.run(
                 [

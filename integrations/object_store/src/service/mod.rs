@@ -225,15 +225,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_object_store_backend_builder() {
-        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-        let builder = ObjectStoreBuilder::new(store);
-
-        let backend = builder.build().expect("build should succeed");
-        assert_eq!(backend.info().scheme(), OBJECT_STORE_SCHEME);
-    }
-
-    #[tokio::test]
     async fn test_object_store_backend_info() {
         let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
         let backend = ObjectStoreBuilder::new(store)

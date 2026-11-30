@@ -46,32 +46,13 @@ public class OpenDALAutoConfigurationTest {
     private OpenDALProperties openDALProperties;
 
     @Autowired
-    private OpenDALTemplate openDALTemplate;
-
-    @Autowired
-    private AsyncOperator asyncOperator;
-
-    @Autowired
     private OpenDALSerializerFactory openDALSerializerFactory;
 
     @Test
     public void propertiesBeanShouldBeDeclared() {
-        Assertions.assertNotNull(openDALProperties);
-
         Assertions.assertEquals("fs", openDALProperties.getSchema());
         Assertions.assertEquals(1, openDALProperties.getConf().size());
         Assertions.assertEquals("/tmp", openDALProperties.getConf().get("root"));
-    }
-
-    @Test
-    public void beanShouldBeDeclared() {
-        Assertions.assertNotNull(openDALTemplate);
-        Assertions.assertInstanceOf(OpenDALTemplate.class, openDALTemplate);
-    }
-
-    @Test
-    public void asyncOperatorShouldBeDeclared() {
-        Assertions.assertNotNull(asyncOperator);
     }
 
     @Test

@@ -2232,153 +2232,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_exact_buf_writer_short_write() -> Result<()> {
+    async fn test_inexact_buf_writer_accepts_entire_writes() -> Result<()> {
         setup();
 
-        let mut rng = rng();
-        let mut expected = vec![0; 5];
-        rng.fill_bytes(&mut expected);
+        let data = b"abcdefghijklmnopqrstuvwxyz0123456789AB";
+        for sizes in [&[15][..], &[15, 5, 15], &[15, 5, 3, 15]] {
+            let buf = Arc::new(Mutex::new(vec![]));
+            let mut writer = WriteState::new(
+                Box::new(MockWriter {
+                    buf: buf.clone(),
+                    write_sizes: Arc::new(Mutex::new(vec![])),
+                }),
+                Some(10),
+                false,
+            );
 
-        let buf = Arc::new(Mutex::new(vec![]));
-        let mut w = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: Arc::new(Mutex::new(vec![])),
-            }),
-            Some(10),
-            true,
-        );
-
-        let mut bs = Bytes::from(expected.clone());
-        while !bs.is_empty() {
-            let n = w.write(bs.clone().into()).await?;
-            bs.advance(n);
+            let mut offset = 0;
+            for &size in sizes {
+                let end = offset + size;
+                assert_eq!(writer.write(Buffer::from(&data[offset..end])).await?, size);
+                offset = end;
+            }
+            writer.close().await?;
+            assert_eq!(buf.lock().await.as_slice(), &data[..offset]);
         }
-
-        w.close().await?;
-
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_inexact_buf_writer_large_write() -> Result<()> {
-        setup();
-
-        let buf = Arc::new(Mutex::new(vec![]));
-        let mut w = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: Arc::new(Mutex::new(vec![])),
-            }),
-            Some(10),
-            false,
-        );
-
-        let mut rng = rng();
-        let mut expected = vec![0; 15];
-        rng.fill_bytes(&mut expected);
-
-        let bs = Bytes::from(expected.clone());
-        // The MockWriter always returns the first chunk size.
-        let n = w.write(bs.into()).await?;
-        assert_eq!(expected.len(), n);
-
-        w.close().await?;
-
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_inexact_buf_writer_combine_small() -> Result<()> {
-        setup();
-
-        let buf = Arc::new(Mutex::new(vec![]));
-        let mut w = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: Arc::new(Mutex::new(vec![])),
-            }),
-            Some(10),
-            false,
-        );
-
-        let mut rng = rng();
-        let mut expected = vec![];
-
-        let mut new_content = |size| {
-            let mut content = vec![0; size];
-            rng.fill_bytes(&mut content);
-            expected.extend_from_slice(&content);
-            Bytes::from(content)
-        };
-
-        // content > chunk size.
-        let content = new_content(15);
-        assert_eq!(15, w.write(content.into()).await?);
-        // content < chunk size.
-        let content = new_content(5);
-        assert_eq!(5, w.write(content.into()).await?);
-        // content > chunk size, but 5 bytes in queue.
-        let content = new_content(15);
-        // The MockWriter can send all 15 bytes together, so we can only advance 5 bytes.
-        assert_eq!(15, w.write(content.clone().into()).await?);
-
-        w.close().await?;
-
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_inexact_buf_writer_queue_remaining() -> Result<()> {
-        setup();
-
-        let buf = Arc::new(Mutex::new(vec![]));
-        let mut w = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: Arc::new(Mutex::new(vec![])),
-            }),
-            Some(10),
-            false,
-        );
-
-        let mut rng = rng();
-        let mut expected = vec![];
-
-        let mut new_content = |size| {
-            let mut content = vec![0; size];
-            rng.fill_bytes(&mut content);
-            expected.extend_from_slice(&content);
-            Bytes::from(content)
-        };
-
-        // content > chunk size.
-        let content = new_content(15);
-        assert_eq!(15, w.write(content.into()).await?);
-        // content < chunk size.
-        let content = new_content(5);
-        assert_eq!(5, w.write(content.into()).await?);
-        // content < chunk size.
-        let content = new_content(3);
-        assert_eq!(3, w.write(content.into()).await?);
-        // content > chunk size, but can send all chunks in the queue.
-        let content = new_content(15);
-        assert_eq!(15, w.write(content.clone().into()).await?);
-
-        w.close().await?;
-
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
         Ok(())
     }
 
@@ -2423,82 +2300,35 @@ mod tests {
         Ok(())
     }
 
-    /// Test that when writing a large buffer in exact mode, it gets split into chunks.
-    ///
-    /// This test verifies that WriteState correctly handles large buffers by
-    /// splitting them into chunks of the configured chunk size, rather than writing
-    /// everything at once.
     #[tokio::test]
-    async fn test_exact_buf_writer_large_buffer_splits_into_chunks() -> Result<()> {
+    async fn test_exact_buf_writer_chunk_sizes() -> Result<()> {
         setup();
 
-        let chunk_size = 10;
-        let large_buffer_size = 25; // 2.5x chunk_size
+        for (data, expected_sizes) in [
+            ("abcde", &[5][..]),
+            ("abcdefghijklmnopqrstuvwxy", &[10, 10, 5]),
+        ] {
+            let buf = Arc::new(Mutex::new(vec![]));
+            let write_sizes = Arc::new(Mutex::new(vec![]));
+            let mut writer = WriteState::new(
+                Box::new(MockWriter {
+                    buf: buf.clone(),
+                    write_sizes: write_sizes.clone(),
+                }),
+                Some(10),
+                true,
+            );
 
-        let buf = Arc::new(Mutex::new(vec![]));
-        let write_sizes = Arc::new(Mutex::new(vec![]));
-        let mut writer = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: write_sizes.clone(),
-            }),
-            Some(chunk_size),
-            true, // exact mode
-        );
-
-        let mut rng = rng();
-        let mut expected = vec![0; large_buffer_size];
-        rng.fill_bytes(&mut expected);
-
-        let bs = Bytes::from(expected.clone());
-        // In exact mode, a large buffer should be written in chunks.
-        // We need to call write multiple times until all data is written.
-        let mut remaining = bs.clone();
-        while !remaining.is_empty() {
-            let n = writer.write(remaining.clone().into()).await?;
-            remaining.advance(n);
-        }
-
-        writer.close().await?;
-
-        // Verify all data was written
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
-
-        // Verify that writes were split into chunks (except possibly the last one)
-        let write_sizes = write_sizes.lock().await;
-        // In exact mode, all writes except the last should be exactly chunk_size
-        // The last write might be smaller if there's a remainder
-        for (i, &size) in write_sizes.iter().enumerate() {
-            if i < write_sizes.len() - 1 {
-                // All writes except the last should be exactly chunk_size
-                assert_eq!(
-                    size, chunk_size,
-                    "Write {} should be exactly chunk_size {}, but was {}",
-                    i, chunk_size, size
-                );
-            } else {
-                // Last write should be <= chunk_size
-                assert!(
-                    size <= chunk_size,
-                    "Last write should be <= chunk_size {}, but was {}",
-                    chunk_size,
-                    size
-                );
+            let mut remaining = Buffer::from(data);
+            while !remaining.is_empty() {
+                let consumed = writer.write(remaining.clone()).await?;
+                assert!(consumed > 0);
+                remaining.advance(consumed);
             }
+            writer.close().await?;
+            assert_eq!(buf.lock().await.as_slice(), data.as_bytes());
+            assert_eq!(write_sizes.lock().await.as_slice(), expected_sizes);
         }
-
-        // Verify we got the expected number of writes
-        let expected_writes = large_buffer_size.div_ceil(chunk_size);
-        assert_eq!(
-            write_sizes.len(),
-            expected_writes,
-            "Expected {} writes, but got {}",
-            expected_writes,
-            write_sizes.len()
-        );
-
         Ok(())
     }
 

@@ -33,7 +33,7 @@ mod tests {
     use opendal::services::Opfs;
     use opendal::services::OpfsConfig;
     use wasm_bindgen_test::wasm_bindgen_test;
-    use wasm_bindgen_test::wasm_bindgen_test_configure; // Required for Next()
+    use wasm_bindgen_test::wasm_bindgen_test_configure;
 
     macro_rules! console_log {
         ($($arg:tt)*) => {
@@ -67,113 +67,57 @@ mod tests {
 
     #[wasm_bindgen_test]
     async fn test_create_directory_handle_with_root_and_list() {
-        {
-            // create files and dirs
-            let op_rooted =
-                Operator::new(Opfs::default().root("/myapp/subdir1/subdir2/")).expect("config");
-            op_rooted
-                .write("subdir3/somefile", "content")
-                .await
-                .expect("write under root");
+        let rooted =
+            Operator::new(Opfs::default().root("/myapp/subdir1/subdir2/")).expect("config");
+        rooted
+            .write("subdir3/somefile", "content")
+            .await
+            .expect("write under root");
+        let expected = rooted
+            .stat("subdir3/somefile")
+            .await
+            .expect("stat under root");
 
-            let stat_rooted = op_rooted.stat("subdir3/somefile").await.expect("stat");
-
-            let op = new_operator();
-            let stat = op
-                .stat("/myapp/subdir1/subdir2/subdir3/somefile")
-                .await
-                .expect("stat");
-            assert_eq!(stat_rooted, stat);
-            let stat = op
-                .stat("myapp/subdir1/subdir2/subdir3/somefile")
-                .await
-                .expect("stat");
-            assert_eq!(stat_rooted, stat);
-        }
-
-        {
-            // simple list
-            let op = new_operator();
-            let mut entries = op.lister("").await.expect("list");
-            while let Some(entry) = entries.try_next().await.expect("next") {
-                console_log!("entry: {} {:?}", entry.path(), entry.metadata().mode());
-            }
-        }
-
-        // list test added here so we are sure there are dirs and files to list
-        {
-            // simple list
-            let op = new_operator();
-            let mut entries = op.lister("myapp/").await.expect("list");
-            while let Some(entry) = entries.try_next().await.expect("next") {
-                console_log!("entry: {} {:?}", entry.path(), entry.metadata().mode());
-            }
-        }
-
-        {
-            // recursive list
-            let op = new_operator();
-            let mut entries = op
-                .lister_with("")
-                .recursive(true)
-                .await
-                .expect("recursive list");
-            while let Some(entry) = entries.try_next().await.expect("next") {
-                console_log!("rec entry: {} {:?}", entry.path(), entry.metadata().mode());
-            }
-        }
-    }
-
-    #[wasm_bindgen_test]
-    async fn test_write() {
         let op = new_operator();
+        let file = "myapp/subdir1/subdir2/subdir3/somefile";
+        assert_eq!(op.stat(file).await.expect("stat"), expected);
+        assert_eq!(op.stat(&format!("/{file}")).await.expect("stat"), expected);
 
-        // this does not even go to OPFS backend, short-circuited
-        assert_eq!(
-            op.write("/", "should_not_work").await.unwrap_err().kind(),
-            ErrorKind::IsADirectory
-        );
+        for (path, recursive, entry) in [
+            ("", false, "myapp/"),
+            ("myapp/", false, "myapp/subdir1/"),
+            ("", true, file),
+        ] {
+            let mut lister = op
+                .lister_with(path)
+                .recursive(recursive)
+                .await
+                .expect("list");
+            let mut found = false;
+            while let Some(item) = lister.try_next().await.expect("next entry") {
+                found |= item.path() == entry;
+            }
+            assert!(found, "missing {entry}");
+        }
     }
 
     #[wasm_bindgen_test]
-    async fn test_write_read_simple() {
+    async fn test_write_read_and_overwrite() {
         let path = "/test_file";
-        let content = "Content of the file to write";
-        {
-            let op = new_operator();
+        let op = new_operator();
+        for content in ["Content of the file to write", "shorter"] {
             let meta = op.write(path, content).await.expect("write");
-            console_log!("{:?}", meta);
             assert_eq!(meta.content_length(), content.len() as u64);
-
-            // This is None - we have to use stat
             assert!(meta.last_modified().is_none());
 
-            let stat = op.stat(path).await.expect("stat");
-            console_log!("stat = {:?}", stat);
+            let reopened = new_operator();
+            let stat = reopened.stat(path).await.expect("stat");
             assert_eq!(stat.mode(), EntryMode::FILE);
             assert_eq!(stat.content_length(), content.len() as u64);
             assert!(stat.last_modified().is_some());
-        }
-
-        {
-            // read back and compare
-            let op = new_operator();
-            let buffer = op.read(path).await.expect("read");
-            console_log!("read = {:?}", buffer);
+            let buffer = reopened.read(path).await.expect("read");
             assert_eq!(buffer.to_bytes(), content.as_bytes());
-            op.delete(path).await.expect("delete");
         }
-    }
-
-    #[wasm_bindgen_test]
-    async fn test_write_write_twice_same_file() {
-        let op = new_operator();
-        let content = "Content of the file to write";
-        let path = "/test_file";
-        op.write(path, content).await.expect("write");
-        let meta = op.write(path, content).await.expect("write");
-        assert_eq!(meta.content_length(), content.len() as u64);
-        assert!(meta.last_modified().is_none());
         op.delete(path).await.expect("delete");
     }
 

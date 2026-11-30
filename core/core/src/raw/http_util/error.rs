@@ -42,8 +42,8 @@ pub fn new_request_credential_error(err: anyhow::Error) -> Error {
 
 /// Wrap a signing failure, preserving reqsign's retryability when available.
 ///
-/// A failure caused by a missing reqsign `CryptoProvider` returns
-/// [`ErrorKind::ConfigInvalid`], as described by
+/// When `err` is the missing-provider error from reqsign, return
+/// [`ErrorKind::ConfigInvalid`] with the remedies described by
 /// [`new_crypto_provider_missing_error`].
 pub fn new_request_sign_error(err: anyhow::Error) -> Error {
     #[cfg(feature = "reqsign")]

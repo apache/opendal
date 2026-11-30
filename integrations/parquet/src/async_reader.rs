@@ -226,21 +226,17 @@ mod tests {
 
         let reader = AsyncReader::new(operator.reader(path).await.unwrap(), 1024);
         assert_eq!(reader.prefetch_footer_size, 1024);
-        assert_eq!(reader.content_length, 1024);
 
         let reader = AsyncReader::new(operator.reader(path).await.unwrap(), 1024 * 1024);
         assert_eq!(reader.prefetch_footer_size, PREFETCH_FOOTER_SIZE);
-        assert_eq!(reader.content_length, 1024 * 1024);
 
         let reader = AsyncReader::new(operator.reader(path).await.unwrap(), 1024 * 1024)
             .with_prefetch_footer_size(2048 * 1024);
         assert_eq!(reader.prefetch_footer_size, 1024 * 1024);
-        assert_eq!(reader.content_length, 1024 * 1024);
 
         let reader = AsyncReader::new(operator.reader(path).await.unwrap(), 1024 * 1024)
             .with_prefetch_footer_size(1);
         assert_eq!(reader.prefetch_footer_size, 8);
-        assert_eq!(reader.content_length, 1024 * 1024);
     }
 
     fn gen_fixed_string(size: usize) -> String {

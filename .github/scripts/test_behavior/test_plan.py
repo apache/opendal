@@ -23,7 +23,6 @@ from plan import (
     CORE_PR_SMOKE_SETUPS,
     INTEGRATIONS,
     LANGUAGE_BINDING,
-    group_cases_by_service,
     plan,
     provided_cases,
     validate_nightly_plan,
@@ -149,48 +148,11 @@ class BehaviorTestPlan(unittest.TestCase):
         for language in ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotnet"]:
             self.assertEqual(result[f"binding_{language}"], [])
 
-    def test_group_core_cases_by_service(self):
-        cases = [
-            {
-                "service": "webdav",
-                "setup": "nginx_with_empty_password",
-                "feature": "services-webdav",
-            },
-            {
-                "service": "webdav",
-                "setup": "nginx_with_password",
-                "feature": "services-webdav",
-            },
-            {
-                "service": "memory",
-                "setup": "memory",
-                "feature": "services-memory",
-            },
-        ]
-
-        self.assertEqual(
-            group_cases_by_service(cases),
-            [
-                {
-                    "service": "webdav",
-                    "feature": "services-webdav",
-                    "setups": [
-                        "nginx_with_empty_password",
-                        "nginx_with_password",
-                    ],
-                },
-                {
-                    "service": "memory",
-                    "feature": "services-memory",
-                    "setups": ["memory"],
-                },
-            ],
-        )
-
     def test_core_groups_multiple_setups(self):
         result = plan(["core/services/webdav/src/lib.rs"])
         cases = result["core"][0]["cases"]
         webdav = next(v for v in cases if v["service"] == "webdav")
+        self.assertEqual(webdav["feature"], "services-webdav")
 
         self.assertIn("nginx_with_empty_password", webdav["setups"])
         self.assertIn("nginx_with_password", webdav["setups"])

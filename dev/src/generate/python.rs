@@ -1452,11 +1452,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         ],
         unmirrored: &[],
         docs: &[],
-        // `ComposeSource` also holds the source path.
-        rewrites: &[(
-            "Options for one complete source object in a composition.",
-            "One complete source object of `compose()`: its `path` and options.",
-        )],
+        rewrites: &[],
     },
 ];
 
@@ -5238,7 +5234,7 @@ print(json.dumps(docs))
     fn test_compose_options_match_core() {
         let parsed = core_options();
         let names = py_names();
-        for (class, fields, conversion, (from, to)) in [
+        for (class, fields, conversion, rewrite) in [
             (
                 "ComposeOptions",
                 &[
@@ -5269,10 +5265,10 @@ print(json.dumps(docs))
                     "if_not_changed: opts.if_not_changed",
                     "concurrent: opts.concurrent.unwrap_or_default()",
                 ][..],
-                (
+                Some((
                     "follow the matching `WriteOptions` contracts.",
                     "follow the contracts of the matching `write()` keyword arguments.",
-                ),
+                )),
             ),
             (
                 "ComposeSourceOptions",
@@ -5286,10 +5282,7 @@ print(json.dumps(docs))
                     "if_match: opts.if_match",
                     "if_not_changed: opts.if_not_changed",
                 ][..],
-                (
-                    "Options for one complete source object in a composition.",
-                    "One complete source object of `compose()`: its `path` and options.",
-                ),
+                None,
             ),
         ] {
             let generated = generated_class(&parsed, class);
@@ -5308,16 +5301,17 @@ print(json.dumps(docs))
 
             let core = parsed.iter().find(|o| o.name == class).unwrap();
             let doc = |core_doc: &[String], item: &str| -> Vec<String> {
-                py_doc(core_doc, item, &names, &[])
-                    .unwrap()
-                    .join("\n")
-                    .replace(from, to)
+                let text = py_doc(core_doc, item, &names, &[]).unwrap().join("\n");
+                rewrite
+                    .map_or(text.clone(), |(from, to)| text.replace(from, to))
                     .split('\n')
                     .map(String::from)
                     .collect()
             };
             assert_eq!(generated.doc, doc(&core.doc, class));
-            assert!(generated.doc.join(" ").contains(to), "{class}");
+            if let Some((_, to)) = rewrite {
+                assert!(generated.doc.join(" ").contains(to), "{class}");
+            }
             for (field, core) in generated.fields.iter().zip(&core.fields) {
                 assert_eq!(
                     field.doc,

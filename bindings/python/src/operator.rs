@@ -196,8 +196,8 @@ fn extract_compose_sources(
         .try_iter()?
         .map(|source| {
             let source = source?;
-            let is_source_dict =
-                source.is_instance_of::<PyDict>() && !type_defines_fspath(&source.get_type())?;
+            let is_source_dict = source.is_exact_instance_of::<PyDict>()
+                || (source.is_instance_of::<PyDict>() && !type_defines_fspath(&source.get_type())?);
             let (path, opts) = if is_source_dict {
                 let (path, opts) = ComposeSourceOptions::from_source(source.cast::<PyDict>()?)?;
                 (path, opts.into())
@@ -1278,16 +1278,20 @@ impl Operator {
     ///     op.delete_many([(e.path, {"if_not_changed": e.metadata}) for e in entries])
     ///
     /// Append to an object. `target` cannot be a source, so compose a copy of
-    /// the current version with the new bytes. `if_version_match` raises
-    /// `ConditionNotMatch` if another writer changed the object first:
+    /// the current version with the new bytes. Unique scratch paths keep
+    /// writers apart, and `if_version_match` raises `ConditionNotMatch` if
+    /// another writer changed the object first:
     ///
     /// .. code-block:: python
     ///
+    ///     from uuid import uuid4
+    ///
     ///     version = op.stat("log").version
-    ///     op.write("log.tail", chunk)
-    ///     op.copy("log", "log.head", source_version=version)
-    ///     meta = op.compose(["log.head", "log.tail"], "log", if_version_match=version)
-    ///     version = meta.version
+    ///     head, tail = f"tmp/{uuid4()}", f"tmp/{uuid4()}"
+    ///     op.write(tail, chunk)
+    ///     op.copy("log", head, source_version=version)
+    ///     version = op.compose([head, tail], "log", if_version_match=version).version
+    ///     op.delete_many([head, tail])
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (sources: "collections.abc.Iterable[str | PathLike[str] | ComposeSource]", target, *,
         cache_control=None,

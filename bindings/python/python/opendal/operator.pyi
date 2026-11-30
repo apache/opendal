@@ -1267,20 +1267,22 @@ class Operator:
             )
 
         Append to an object. `target` cannot be a source, so compose a copy of
-        the current version with the new bytes. `if_version_match` raises
-        `ConditionNotMatch` if another writer changed the object first:
+        the current version with the new bytes. Unique scratch paths keep
+        writers apart, and `if_version_match` raises `ConditionNotMatch` if
+        another writer changed the object first:
 
         .. code-block:: python
 
+            from uuid import uuid4
+
             version = op.stat("log").version
-            op.write("log.tail", chunk)
-            op.copy("log", "log.head", source_version=version)
-            meta = op.compose(
-                ["log.head", "log.tail"],
-                "log",
-                if_version_match=version,
-            )
-            version = meta.version
+            head, tail = f"tmp/{uuid4()}", f"tmp/{uuid4()}"
+            op.write(tail, chunk)
+            op.copy("log", head, source_version=version)
+            version = op.compose(
+                [head, tail], "log", if_version_match=version
+            ).version
+            op.delete_many([head, tail])
         """
     def copy(
         self,

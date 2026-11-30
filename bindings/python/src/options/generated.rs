@@ -1435,7 +1435,7 @@ impl From<ComposeOptions> for ocore::options::ComposeOptions {
     }
 }
 
-/// One complete source object of `compose()`: its `path` and options.
+/// Options for one complete source object in a composition.
 ///
 /// These options select or constrain the source object. They do not apply to
 /// the destination object.

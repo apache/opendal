@@ -8609,6 +8609,8 @@ dependencies = [
  "log",
  "opendal-core",
  "quick-xml",
+ "reqsign-core",
+ "reqsign-vercel",
  "serde",
  "serde_json",
  "tokio",
@@ -10338,6 +10340,17 @@ dependencies = [
  "reqsign-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "reqsign-vercel"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "427c0029e669122f8743c96d7451fc845263831f1bc25efd0d2b31186602e3e8"
+dependencies = [
+ "http 1.5.0",
+ "log",
+ "reqsign-core",
 ]
 
 [[package]]

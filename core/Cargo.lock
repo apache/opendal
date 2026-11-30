@@ -8457,6 +8457,8 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-core",
+ "reqsign-seafile",
  "serde",
  "serde_json",
  "tokio",
@@ -10262,6 +10264,22 @@ dependencies = [
  "log",
  "percent-encoding",
  "reqsign-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "reqsign-seafile"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1c7b12b00df31702ee64f3b23d4390fe9181036a6ac2dfd540371662bca0b7d"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "http 1.5.0",
+ "log",
+ "reqsign-core",
+ "rust-ini",
  "serde",
  "serde_json",
 ]

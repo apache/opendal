@@ -21,7 +21,16 @@ Use [`crate::SeafileConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
 
-Authentication and library lookup are initialized together on first use. Failed or cancelled initialization can be retried by a subsequent operation; successful initialization is shared by an operator and its clones.
+The service logs in with the configured username and password by default. Use
+[`Seafile::credential_provider`](crate::Seafile::credential_provider) to supply
+an account token through Reqsign. The service finds the library by its exact
+name and returns [`opendal_core::ErrorKind::NotFound`] if the account cannot see
+that library.
+
+The service initializes authentication and library lookup together on first use
+of each HTTP transport. A later operation can retry failed or cancelled
+initialization. Operators that share the same transport and service instance
+also share successful initialization.
 
 ## Example
 

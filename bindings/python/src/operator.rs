@@ -1313,6 +1313,40 @@ impl Operator {
         .map_err(format_pyerr)
     }
 
+    /// Restore a file from its latest deleted state, or restore a version.
+    ///
+    /// Restoring a path that is already live succeeds. Without a live file or
+    /// a recoverable deleted state, `restore()` raises `NotFound`.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str
+    ///     The path to the file.
+    /// version : str, optional
+    ///     The version to restore as the current version. Requires
+    ///     `restore_with_version`.
+    /// if_not_exists : bool, optional
+    ///     If True, restore only when no file exists at `path`. Requires
+    ///     `version` and `restore_with_if_not_exists`.
+    #[pyo3(signature = (path, *, version=None, if_not_exists=None))]
+    pub fn restore(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        version: Option<String>,
+        if_not_exists: Option<bool>,
+    ) -> PyResult<()> {
+        let path = path.to_string_lossy().to_string();
+        let opts = RestoreOptions {
+            version,
+            if_not_exists,
+        };
+        check_runtime_process()?;
+        let this = self.core.clone();
+        py.detach(move || this.restore_options(&path, opts.into()))
+            .map_err(format_pyerr)
+    }
+
     /// Check if a path exists.
     ///
     /// Parameters
@@ -2507,6 +2541,47 @@ impl AsyncOperator {
                 .map_err(format_pyerr)?;
             deleter.delete_iter(paths).await.map_err(format_pyerr)?;
             deleter.close().await.map_err(format_pyerr)
+        })
+    }
+
+    /// Restore a file from its latest deleted state, or restore a version.
+    ///
+    /// Restoring a path that is already live succeeds. Without a live file or
+    /// a recoverable deleted state, `restore()` raises `NotFound`.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str
+    ///     The path to the file.
+    /// version : str, optional
+    ///     The version to restore as the current version. Requires
+    ///     `restore_with_version`.
+    /// if_not_exists : bool, optional
+    ///     If True, restore only when no file exists at `path`. Requires
+    ///     `version` and `restore_with_if_not_exists`.
+    ///
+    /// Returns
+    /// -------
+    /// coroutine
+    ///     An awaitable that completes when the file is restored.
+    #[pyo3(signature = (path, *, version=None, if_not_exists=None) -> "collections.abc.Awaitable[None]")]
+    pub fn restore<'p>(
+        &'p self,
+        py: Python<'p>,
+        path: PathBuf,
+        version: Option<String>,
+        if_not_exists: Option<bool>,
+    ) -> PyResult<Bound<'p, PyAny>> {
+        let this = self.core.clone();
+        let path = path.to_string_lossy().to_string();
+        let opts = RestoreOptions {
+            version,
+            if_not_exists,
+        };
+        future_into_py(py, async move {
+            this.restore_options(&path, opts)
+                .await
+                .map_err(format_pyerr)
         })
     }
 

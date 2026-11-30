@@ -765,6 +765,36 @@ class AsyncOperator:
         coroutine
             An awaitable that completes when the rename is finished.
         """
+    def restore(
+        self,
+        /,
+        path: str | PathLike[str],
+        *,
+        version: str | None = None,
+        if_not_exists: bool | None = None,
+    ) -> collections.abc.Awaitable[None]:
+        """
+        Restore a file from its latest deleted state, or restore a version.
+
+        Restoring a path that is already live succeeds. Without a live file or
+        a recoverable deleted state, `restore()` raises `NotFound`.
+
+        Parameters
+        ----------
+        path : str
+            The path to the file.
+        version : str, optional
+            The version to restore as the current version. Requires
+            `restore_with_version`.
+        if_not_exists : bool, optional
+            If True, restore only when no file exists at `path`. Requires
+            `version` and `restore_with_if_not_exists`.
+
+        Returns
+        -------
+        coroutine
+            An awaitable that completes when the file is restored.
+        """
     def scan(
         self,
         /,
@@ -1494,6 +1524,31 @@ class Operator:
             if the service lacks it. Raise `ConditionNotMatch` if the target
             already exists, leaving both files unchanged. Defaults to False,
             which allows overwriting.
+        """
+    def restore(
+        self,
+        /,
+        path: str | PathLike[str],
+        *,
+        version: str | None = None,
+        if_not_exists: bool | None = None,
+    ) -> None:
+        """
+        Restore a file from its latest deleted state, or restore a version.
+
+        Restoring a path that is already live succeeds. Without a live file or
+        a recoverable deleted state, `restore()` raises `NotFound`.
+
+        Parameters
+        ----------
+        path : str
+            The path to the file.
+        version : str, optional
+            The version to restore as the current version. Requires
+            `restore_with_version`.
+        if_not_exists : bool, optional
+            If True, restore only when no file exists at `path`. Requires
+            `version` and `restore_with_if_not_exists`.
         """
     def scan(
         self,

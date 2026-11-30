@@ -1323,6 +1323,26 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             "which exception the rename raises\nis unspecified",
         )],
     },
+    PyOptions {
+        name: "RestoreOptions",
+        options: &[
+            (
+                "version",
+                "version",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_exists",
+                "if_not_exists",
+                OptionKind::Bool,
+                "Option<bool>",
+            ),
+        ],
+        unmirrored: &[],
+        docs: &[],
+        rewrites: &[],
+    },
 ];
 
 /// The class order of `options.py`.
@@ -1335,6 +1355,7 @@ const OPTIONS_PY_ORDER: &[&str] = &[
     "RenameOptions",
     "DeleteOptions",
     "DeleterOptions",
+    "RestoreOptions",
 ];
 
 /// The keyword arguments whose `options.py` type also accepts `None`, as
@@ -1370,6 +1391,8 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("CopyOptions", "concurrent"),
     ("CopyOptions", "chunk"),
     ("DeleterOptions", "concurrent"),
+    ("RestoreOptions", "version"),
+    ("RestoreOptions", "if_not_exists"),
 ];
 
 /// Render model of one generated Python options class.
@@ -2175,7 +2198,8 @@ mod tests {
                 "ReadOptions",
                 "WriteOptions",
                 "CopyOptions",
-                "RenameOptions"
+                "RenameOptions",
+                "RestoreOptions"
             ]
         );
         classes
@@ -3623,6 +3647,61 @@ print(json.dumps(docs))
         }
     }
 
+    /// `RestoreOptions` sets core `version` and `if_not_exists` from the
+    /// `restore` keyword arguments, an omitted `if_not_exists` is `false`,
+    /// and each docstring is the core doc comment.
+    #[test]
+    fn test_restore_options_match_core() {
+        let parsed = core_options();
+        let class = generated_class(&parsed, "RestoreOptions");
+        let fields: Vec<String> = class
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.rust_type))
+            .collect();
+        assert_eq!(
+            fields,
+            ["version: Option<String>", "if_not_exists: Option<bool>"]
+        );
+        let conversion: Vec<String> = class
+            .conversion
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.expr))
+            .collect();
+        assert_eq!(
+            conversion,
+            [
+                "version: opts.version",
+                "if_not_exists: opts.if_not_exists.unwrap_or(false)",
+            ]
+        );
+
+        let core = parsed.iter().find(|o| o.name == "RestoreOptions").unwrap();
+        let names = py_names();
+        let renames = [("RestoreOptions::version", "version")];
+        assert_eq!(
+            class.doc,
+            py_doc(&core.doc, "RestoreOptions", &names, &renames).unwrap()
+        );
+        for (field, core) in class.fields.iter().zip(&core.fields) {
+            assert_eq!(
+                field.doc,
+                py_doc(&core.doc, field.name, &names, &renames).unwrap()
+            );
+        }
+        let if_not_exists = class.fields[1].doc.join(" ");
+        assert!(
+            if_not_exists.contains("This option requires `version`;"),
+            "{if_not_exists}"
+        );
+        for text in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
+            let text = text.join(" ");
+            for rust in ["crate::", "Capability::", "ErrorKind::", "RestoreOptions::"] {
+                assert!(!text.contains(rust), "{rust} in {text}");
+            }
+        }
+    }
+
     /// The `ReadOptions` API on main (f47ec7c1f), copied from
     /// `bindings/python/src/options.rs`, with docstrings taken from core
     /// except for the keyword arguments that core documents for Rust only.
@@ -4480,6 +4559,7 @@ print(json.dumps(docs))
                 "RenameKwargs",
                 "DeleteKwargs",
                 "DeleterKwargs",
+                "RestoreKwargs",
                 "OpenKwargs",
             ]
         );
@@ -4614,7 +4694,7 @@ print(json.dumps(docs))
             .split_once("\n\nclass DeleterKwargs(TypedDict, total=False):\n")
             .unwrap()
             .1
-            .split_once("\n\n\nDeleteEntry: ")
+            .split_once("\n\n\nclass RestoreKwargs(")
             .unwrap()
             .0;
         let deleter_keys: Vec<&str> = deleter
@@ -4623,6 +4703,22 @@ print(json.dumps(docs))
             .map(str::trim)
             .collect();
         assert_eq!(deleter_keys, ["concurrent: int | None"]);
+        let restore = py
+            .split_once("\n\nclass RestoreKwargs(TypedDict, total=False):\n")
+            .unwrap()
+            .1
+            .split_once("\n\n\nDeleteEntry: ")
+            .unwrap()
+            .0;
+        let restore_keys: Vec<&str> = restore
+            .lines()
+            .filter(|line| line.starts_with("    ") && line.contains(" | None"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            restore_keys,
+            ["version: str | None", "if_not_exists: bool | None"]
+        );
 
         // `delete_many` takes a path or a `(path, DeleteKwargs)` pair, the
         // entries that `extract_delete_entries` accepts.
@@ -4930,6 +5026,8 @@ print(json.dumps(docs))
             ("AsyncOperator", "copy", "CopyOptions", &[][..]),
             ("Operator", "rename", "RenameOptions", &[][..]),
             ("AsyncOperator", "rename", "RenameOptions", &[][..]),
+            ("Operator", "restore", "RestoreOptions", &[][..]),
+            ("AsyncOperator", "restore", "RestoreOptions", &[][..]),
         ] {
             let class = generated_class(&parsed, class);
             let mut expected: Vec<String> = class
@@ -4973,6 +5071,7 @@ print(json.dumps(docs))
                 "WriteOptions",
                 "CopyOptions",
                 "RenameOptions",
+                "RestoreOptions",
             ]
             .contains(&o.name.as_str())
         }) {
@@ -4996,6 +5095,8 @@ print(json.dumps(docs))
         assert_eq!(
             added,
             [
+                "            fake_option: None,",
+                "            fake_flag: false,",
                 "            fake_option: None,",
                 "            fake_flag: false,",
                 "            fake_option: None,",
@@ -7079,6 +7180,11 @@ print(json.dumps(docs))
                 "RenameOptions",
                 &["rename_with_if_not_exists"][..],
                 &["ConditionNotMatch", "NotFound", "Unsupported"][..],
+            ),
+            (
+                "RestoreOptions",
+                &["restore_with_version", "restore_with_if_not_exists"][..],
+                &["ConditionNotMatch", "ConfigInvalid", "Unsupported"][..],
             ),
         ] {
             let class = generated_class(&parsed, class);

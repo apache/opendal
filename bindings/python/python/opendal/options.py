@@ -1091,6 +1091,42 @@ class DeleterKwargs(TypedDict, total=False):
     """
 
 
+class RestoreKwargs(TypedDict, total=False):
+    """Options for restore operations.
+
+    The condition checks the file currently stored at the restore path. The
+    selected version remains the source of the restore, and the restore may
+    still fail because that version does not exist.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
+
+    version: str | None
+    """Restore this historical version as the current version.
+
+    This selects which stored version the restore promotes; it is not a
+    condition on the file at the restore path.
+
+    Check `op.capability().restore_with_version` before using this
+    option.
+    """
+    if_not_exists: bool | None
+    """Restore the selected version only when no file currently exists at
+    the restore path.
+
+    The condition succeeds when the restore path is empty. An existing
+    file fails the restore with `opendal.exceptions.ConditionNotMatch`,
+    which protects recovery workflows from overwriting a file recreated
+    after the version to restore was selected.
+
+    This option requires `version`; setting it without
+    a version raises `opendal.exceptions.ConfigInvalid`. The operation
+    raises `opendal.exceptions.Unsupported` when the service does not
+    advertise `op.capability().restore_with_if_not_exists`.
+    """
+
+
 DeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]
 """A path to delete with default options, or a `(path, options)` pair."""
 
@@ -1143,6 +1179,7 @@ __all__ = [
     "RenameKwargs",
     "DeleteKwargs",
     "DeleterKwargs",
+    "RestoreKwargs",
     "DeleteEntry",
     "OpenKwargs",
 ]

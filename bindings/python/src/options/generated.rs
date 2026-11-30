@@ -1292,3 +1292,59 @@ impl From<RenameOptions> for ocore::options::RenameOptions {
         }
     }
 }
+
+/// Options for restore operations.
+///
+/// The condition checks the file currently stored at the restore path. The
+/// selected version remains the source of the restore, and the restore may
+/// still fail because that version does not exist.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct RestoreOptions {
+    /// Restore this historical version as the current version.
+    ///
+    /// This selects which stored version the restore promotes; it is not a
+    /// condition on the file at the restore path.
+    ///
+    /// Check `op.capability().restore_with_version` before using this
+    /// option.
+    pub version: Option<String>,
+    /// Restore the selected version only when no file currently exists at
+    /// the restore path.
+    ///
+    /// The condition succeeds when the restore path is empty. An existing
+    /// file fails the restore with `opendal.exceptions.ConditionNotMatch`,
+    /// which protects recovery workflows from overwriting a file recreated
+    /// after the version to restore was selected.
+    ///
+    /// This option requires `version`; setting it without
+    /// a version raises `opendal.exceptions.ConfigInvalid`. The operation
+    /// raises `opendal.exceptions.Unsupported` when the service does not
+    /// advertise `op.capability().restore_with_if_not_exists`.
+    pub if_not_exists: Option<bool>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for RestoreOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            version: extract_optional(&dict, "version")?,
+            if_not_exists: extract_optional(&dict, "if_not_exists")?,
+        })
+    }
+}
+
+impl From<RestoreOptions> for ocore::options::RestoreOptions {
+    fn from(opts: RestoreOptions) -> Self {
+        Self {
+            version: opts.version,
+            if_not_exists: opts.if_not_exists.unwrap_or(false),
+        }
+    }
+}

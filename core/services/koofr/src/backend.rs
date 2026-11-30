@@ -27,7 +27,6 @@ use log::debug;
 use super::KOOFR_SCHEME;
 use super::config::KoofrConfig;
 use super::core::File;
-use super::core::KoofrSigner;
 use super::core::parse_error;
 use super::core::{ErrorContext, KoofrCore};
 use super::deleter::KoofrDeleter;
@@ -36,7 +35,9 @@ use super::reader::*;
 use super::writer::KoofrWriter;
 use super::writer::KoofrWriters;
 use opendal_core::raw::*;
+use opendal_core::reqsign_core::Context;
 use opendal_core::*;
+use reqsign_koofr::Credential;
 
 /// [Koofr](https://app.koofr.net/) services support.
 #[doc = include_str!("docs.md")]
@@ -139,8 +140,6 @@ impl Builder for KoofrBuilder {
                 .with_context("service", KOOFR_SCHEME)),
         }?;
 
-        let signer = Arc::new(Mutex::new(KoofrSigner::default()));
-
         Ok(KoofrBackend {
             core: Arc::new(KoofrCore {
                 info: ServiceInfo::new(KOOFR_SCHEME, &root, ""),
@@ -171,8 +170,9 @@ impl Builder for KoofrBuilder {
                 endpoint: self.config.endpoint.clone(),
                 email: self.config.email.clone(),
                 password,
+                credential: Mutex::new(Credential::default()),
+                signing_context: Context::new(),
                 mount_id: OnceCell::new(),
-                signer,
             }),
         })
     }

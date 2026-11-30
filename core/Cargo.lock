@@ -8190,6 +8190,7 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-koofr",
  "serde",
  "serde_json",
  "tokio",
@@ -10280,6 +10281,19 @@ dependencies = [
  "jiff 1.0.3",
  "log",
  "percent-encoding",
+ "reqsign-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "reqsign-koofr"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3d35c0c2e394257dfaee75101cf128372f83355133ebe50f11306a7e941bc3a"
+dependencies = [
+ "http 1.5.0",
+ "log",
  "reqsign-core",
  "serde",
  "serde_json",

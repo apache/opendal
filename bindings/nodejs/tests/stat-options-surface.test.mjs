@@ -24,11 +24,10 @@ import { assert, describe, expect, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
 
-// `StatOptions` and the stat methods as `generated.d.ts` declared them before
-// `StatOptions` was generated from core. Callers pass these options as object
-// literals or implement the interface structurally, so each member must stay
-// with its type and stay optional, and a new member must be added here on
-// purpose.
+// `StatOptions` and the stat methods as `generated.d.ts` declares them.
+// Callers pass these options as object literals or implement the interface
+// structurally, so each member must stay with its type and stay optional, and
+// a new member must be added here on purpose.
 //
 // Each member comes with a value of its type and the core option it sets.
 // When core checks a capability for that option, the capability is listed
@@ -42,6 +41,8 @@ const FROZEN_MEMBERS = [
   ['overrideContentType?: string', 'text/plain', 'override_content_type', null],
   ['overrideCacheControl?: string', 'no-cache', 'override_cache_control', null],
   ['overrideContentDisposition?: string', 'attachment', 'override_content_disposition', null],
+  ['ifVersionMatch?: string', '7', 'if_version_match', 'statWithIfVersionMatch'],
+  ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'statWithIfVersionNotMatch'],
 ]
 
 const FROZEN_SIGNATURES = [

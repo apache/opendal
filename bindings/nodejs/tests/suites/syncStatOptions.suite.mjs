@@ -167,5 +167,23 @@ export function run(op) {
       op.deleteSync(filename)
       op.deleteSync(filename2)
     })
+
+    test.runIf(capability.statWithIfVersionMatch && capability.statWithIfVersionNotMatch)(
+      'stat with version conditions',
+      () => {
+        const filename = `random_file_${randomUUID()}`
+        op.writeSync(filename, generateFixedBytes(16))
+        const stale = op.statSync(filename).version
+        op.writeSync(filename, generateFixedBytes(16))
+        const current = op.statSync(filename).version
+
+        expect(op.statSync(filename, { ifVersionMatch: current }).version).toBe(current)
+        expect(() => op.statSync(filename, { ifVersionMatch: stale })).toThrowError('ConditionNotMatch')
+        expect(op.statSync(filename, { ifVersionNotMatch: stale }).version).toBe(current)
+        expect(() => op.statSync(filename, { ifVersionNotMatch: current })).toThrowError('ConditionNotMatch')
+
+        op.deleteSync(filename)
+      },
+    )
   })
 }

@@ -1755,6 +1755,32 @@ export interface StatOptions {
    * that support it, including for presigned stat requests.
    */
   overrideContentDisposition?: string
+  /**
+   * Stat only when the file has this exact version.
+   *
+   * The condition succeeds when the file exists and its version equals
+   * this value. A file with a different version produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Stat only when the file does not have this version.
+   *
+   * The condition succeeds when the file exists with a different version.
+   * A file whose version equals this value produces
+   * an error whose message includes `ConditionNotMatch`; a missing file produces
+   * an error whose message includes `NotFound`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.statWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
 }
 
 /**

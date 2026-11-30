@@ -172,5 +172,23 @@ export function run(op) {
       await op.delete(filename)
       await op.delete(filename2)
     })
+
+    test.runIf(capability.statWithIfVersionMatch && capability.statWithIfVersionNotMatch)(
+      'stat with version conditions',
+      async () => {
+        const filename = `random_file_${randomUUID()}`
+        await op.write(filename, generateFixedBytes(16))
+        const stale = (await op.stat(filename)).version
+        await op.write(filename, generateFixedBytes(16))
+        const current = (await op.stat(filename)).version
+
+        expect((await op.stat(filename, { ifVersionMatch: current })).version).toBe(current)
+        await expect(op.stat(filename, { ifVersionMatch: stale })).rejects.toThrowError('ConditionNotMatch')
+        expect((await op.stat(filename, { ifVersionNotMatch: stale })).version).toBe(current)
+        await expect(op.stat(filename, { ifVersionNotMatch: current })).rejects.toThrowError('ConditionNotMatch')
+
+        await op.delete(filename)
+      },
+    )
   })
 }

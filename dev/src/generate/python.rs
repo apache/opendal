@@ -1187,18 +1187,110 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "CopyOptions",
-        options: &[(
-            "if_not_exists",
-            "if_not_exists",
-            OptionKind::Bool,
-            "Option<bool>",
-        )],
+        options: &[
+            (
+                "if_not_exists",
+                "if_not_exists",
+                OptionKind::Bool,
+                "Option<bool>",
+            ),
+            (
+                "if_match",
+                "if_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_none_match",
+                "if_none_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
+            ),
+            (
+                "source_version",
+                "source_version",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "user_metadata",
+                "user_metadata",
+                OptionKind::OptionStringMap,
+                "Option<std::collections::HashMap<String, String>>",
+            ),
+            (
+                "content_type",
+                "content_type",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_language",
+                "content_language",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "source_content_length_hint",
+                "source_content_length_hint",
+                OptionKind::OptionU64,
+                "Option<u64>",
+            ),
+            (
+                "concurrent",
+                "concurrent",
+                OptionKind::Usize,
+                "Option<usize>",
+            ),
+            ("chunk", "chunk", OptionKind::OptionUsize, "Option<usize>"),
+        ],
         unmirrored: &[],
         docs: &[],
-        rewrites: &[(
-            "which error the copy\nreturns is unspecified",
-            "which exception the copy\nraises is unspecified",
-        )],
+        // Python names the copy arguments `source` and `target`, has no
+        // copier, and `copy()` returns `None`.
+        rewrites: &[
+            (
+                "which error the copy\nreturns is unspecified",
+                "which exception the copy\nraises is unspecified",
+            ),
+            (
+                "allows `from` and `to` to be the same path",
+                "allows `source` and `target` to be the same path",
+            ),
+            (
+                "Sets concurrent copy operations for this copier.",
+                "Sets concurrent copy operations for `copy()`.",
+            ),
+            (
+                concat!(
+                    "the value to plan copied ranges and to construct the returned metadata.\n",
+                    "An incorrect value can therefore cause incomplete copy planning, failed\n",
+                    "requests, or incorrect result metadata.",
+                ),
+                concat!(
+                    "the value to plan copied ranges. An incorrect value can therefore cause\n",
+                    "incomplete copy planning or failed requests.",
+                ),
+            ),
+        ],
     },
     PyOptions {
         name: "RenameOptions",
@@ -1248,6 +1340,18 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("WriteOptions", "if_version_match"),
     ("WriteOptions", "if_version_not_match"),
     ("WriteOptions", "if_not_changed"),
+    ("CopyOptions", "if_match"),
+    ("CopyOptions", "if_none_match"),
+    ("CopyOptions", "if_version_match"),
+    ("CopyOptions", "if_version_not_match"),
+    ("CopyOptions", "if_not_changed"),
+    ("CopyOptions", "source_version"),
+    ("CopyOptions", "user_metadata"),
+    ("CopyOptions", "content_type"),
+    ("CopyOptions", "content_language"),
+    ("CopyOptions", "source_content_length_hint"),
+    ("CopyOptions", "concurrent"),
+    ("CopyOptions", "chunk"),
 ];
 
 /// Render model of one generated Python options class.
@@ -2296,14 +2400,40 @@ mod tests {
 
     /// The Python wording of the `CopyOptions` docs for core text that does
     /// not hold for Python, as `(core, Python)`.
-    const COPY_REWRITES: [(&str, &str); 1] = [(
-        "which error the copy\nreturns is unspecified",
-        "which exception the copy\nraises is unspecified",
-    )];
+    const COPY_REWRITES: [(&str, &str); 4] = [
+        (
+            "which error the copy\nreturns is unspecified",
+            "which exception the copy\nraises is unspecified",
+        ),
+        (
+            "allows `from` and `to` to be the same path",
+            "allows `source` and `target` to be the same path",
+        ),
+        (
+            "Sets concurrent copy operations for this copier.",
+            "Sets concurrent copy operations for `copy()`.",
+        ),
+        (
+            "the value to plan copied ranges and to construct the returned metadata.\n\
+             An incorrect value can therefore cause incomplete copy planning, failed\n\
+             requests, or incorrect result metadata.",
+            "the value to plan copied ranges. An incorrect value can therefore cause\n\
+             incomplete copy planning or failed requests.",
+        ),
+    ];
 
-    /// `py_doc` of a core `CopyOptions` doc, with the Python wording.
+    /// `py_doc` of a core `CopyOptions` doc, with the Python wording and
+    /// `Self::field` paths read as keyword arguments.
     fn copy_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        let text = py_doc(core_doc, item, &py_names(), &[]).unwrap().join("\n");
+        let renames = [
+            ("Self::content_type", "content_type"),
+            ("Self::content_language", "content_language"),
+            ("Self::user_metadata", "user_metadata"),
+            ("Self::source_version", "source_version"),
+        ];
+        let text = py_doc(core_doc, item, &py_names(), &renames)
+            .unwrap()
+            .join("\n");
         COPY_REWRITES
             .iter()
             .fold(text, |text, (from, to)| text.replace(from, to))
@@ -2844,9 +2974,9 @@ print(json.dumps(docs))
     }
 
     /// The `CopyOptions` surface on main (c3dd68eb4), copied from
-    /// `bindings/python/src/options.rs`, and the Python checks and exceptions
-    /// its docs name: the capability is the one `OpCopy::check` in
-    /// `core/core/src/raw/ops.rs` enforces for `if_not_exists`, and the
+    /// `bindings/python/src/options.rs`, plus the remaining fields, and the
+    /// Python checks and exceptions its docs name: the capabilities are the
+    /// ones `OpCopy::check` in `core/core/src/raw/ops.rs` enforces, and the
     /// exceptions are the error kinds in `core/core/src/types/options.rs`.
     /// It pins no core wording.
     fn assert_copy_surface(class: &PyClass) {
@@ -2855,7 +2985,24 @@ print(json.dumps(docs))
             .iter()
             .map(|f| format!("{}: {}", f.name, f.rust_type))
             .collect();
-        assert_eq!(fields, ["if_not_exists: Option<bool>"]);
+        assert_eq!(
+            fields,
+            [
+                "if_not_exists: Option<bool>",
+                "if_match: Option<String>",
+                "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
+                "if_not_changed: Option<ocore::Metadata>",
+                "source_version: Option<String>",
+                "user_metadata: Option<std::collections::HashMap<String, String>>",
+                "content_type: Option<String>",
+                "content_language: Option<String>",
+                "source_content_length_hint: Option<u64>",
+                "concurrent: Option<usize>",
+                "chunk: Option<usize>",
+            ]
+        );
 
         assert_eq!(
             spans(&class.doc, "opendal.exceptions."),
@@ -2875,9 +3022,24 @@ print(json.dumps(docs))
                 )
             })
             .collect();
+        let condition = "ConditionNotMatch Unsupported";
         assert_eq!(
             references,
-            ["if_not_exists: copy_with_if_not_exists / ConditionNotMatch Unsupported"]
+            [
+                format!("if_not_exists: copy_with_if_not_exists / {condition}"),
+                format!("if_match: copy_with_if_match / {condition}"),
+                format!("if_none_match: copy_with_if_none_match / {condition}"),
+                format!("if_version_match: copy_with_if_version_match / {condition}"),
+                format!("if_version_not_match: copy_with_if_version_not_match / {condition}"),
+                format!("if_not_changed:  / {condition} ConfigInvalid"),
+                "source_version: copy_with_source_version / ".to_string(),
+                "user_metadata: copy_with_user_metadata / Unsupported".to_string(),
+                "content_type: copy_with_content_type / Unsupported".to_string(),
+                "content_language: copy_with_content_language / Unsupported".to_string(),
+                "source_content_length_hint:  / ".to_string(),
+                "concurrent:  / ".to_string(),
+                "chunk: copy_can_multi copy_multi_min_size copy_multi_max_size / ".to_string(),
+            ]
         );
 
         // No Rust-only names reach Python callers, no error kind keeps its
@@ -2891,6 +3053,9 @@ print(json.dumps(docs))
                 "ErrorKind::",
                 "returns `opendal.exceptions.",
                 "copy returns",
+                "`from`",
+                "copier",
+                "returned metadata",
             ] {
                 assert!(!text.contains(rust), "{rust} in {text}");
             }
@@ -3750,7 +3915,8 @@ print(json.dumps(docs))
     }
 
     /// The `CopyOptions` API on main (c3dd68eb4), copied from
-    /// `bindings/python/src/options.rs`, with docstrings taken from core.
+    /// `bindings/python/src/options.rs`, plus the remaining fields, with
+    /// docstrings taken from core.
     #[test]
     fn test_copy_options_match_main() {
         let parsed = core_options();
@@ -3776,34 +3942,34 @@ print(json.dumps(docs))
         );
 
         // `if_not_exists` sets the core field main set, an omitted
-        // `if_not_exists` is `false`, and every other core field keeps the
-        // default that main's `..Default::default()` gave it.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // `if_not_exists` is `false`, an omitted `concurrent` is `0`, and the
+        // remaining keywords set theirs, so no core field keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
-        assert_eq!(set, ["if_not_exists: opts.if_not_exists.unwrap_or(false)"]);
-        for field in [
-            "if_match: None",
-            "if_none_match: None",
-            "if_not_changed: None",
-            "source_version: None",
-            "user_metadata: None",
-            "concurrent: 0",
-        ] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
+            .collect();
+        assert_eq!(
+            conversion,
+            [
+                "if_not_exists: opts.if_not_exists.unwrap_or(false)",
+                "if_match: opts.if_match",
+                "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
+                "if_not_changed: opts.if_not_changed",
+                "source_version: opts.source_version",
+                "user_metadata: opts.user_metadata",
+                "content_type: opts.content_type",
+                "content_language: opts.content_language",
+                "source_content_length_hint: opts.source_content_length_hint",
+                "concurrent: opts.concurrent.unwrap_or_default()",
+                "chunk: opts.chunk",
+            ]
+        );
 
-        // `FromPyObject` reads only `if_not_exists` from a dict and ignores
-        // any other key.
+        // `FromPyObject` reads each key from a dict and ignores any other
+        // key.
         let rs = render_options_rs(&generated_classes(&parsed, &py_names()).unwrap()).unwrap();
         let extract = rs
             .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {")
@@ -3817,13 +3983,25 @@ print(json.dumps(docs))
             .map(str::trim)
             .filter(|line| line.contains("extract_optional"))
             .collect();
+        let expected: Vec<String> = class
+            .fields
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}: extract_optional(&dict, \"{}\")?{},",
+                    f.name, f.name, f.extract
+                )
+            })
+            .collect();
+        assert_eq!(reads, expected);
         assert_eq!(
-            reads,
-            ["if_not_exists: extract_optional(&dict, \"if_not_exists\")?,"]
+            reads[5],
+            "if_not_changed: extract_optional(&dict, \"if_not_changed\")?\
+             .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),"
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
 
-        // The pyclass holds the field after its doc comment, which becomes
+        // The pyclass holds each field after its doc comment, which becomes
         // `__doc__`.
         let comment = |doc: &[String], indent: &str| -> String {
             doc.iter()
@@ -3834,13 +4012,19 @@ print(json.dumps(docs))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let field = &class.fields[0];
-        let expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct CopyOptions {{\n{}\n    pub if_not_exists: Option<bool>,\n}}\n",
-            comment(&class.doc, ""),
-            comment(&field.doc, "    "),
+        let mut expected = format!(
+            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct CopyOptions {{\n",
+            comment(&class.doc, "")
         );
-        assert!(rs.contains(&expected), "{rs}");
+        for f in &class.fields {
+            expected += &format!(
+                "{}\n    pub {}: {},\n",
+                comment(&f.doc, "    "),
+                f.name,
+                f.rust_type
+            );
+        }
+        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// The `RenameOptions` API on main (4f064d75f), copied from
@@ -4327,7 +4511,24 @@ print(json.dumps(docs))
                 "checksum: bool",
             ]
         );
-        assert_eq!(keys("CopyKwargs", "RenameKwargs"), ["if_not_exists: bool"]);
+        assert_eq!(
+            keys("CopyKwargs", "RenameKwargs"),
+            [
+                "if_not_exists: bool",
+                "if_match: str | None",
+                "if_none_match: str | None",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
+                "if_not_changed: Metadata | None",
+                "source_version: str | None",
+                "user_metadata: dict[str, str] | None",
+                "content_type: str | None",
+                "content_language: str | None",
+                "source_content_length_hint: int | None",
+                "concurrent: int | None",
+                "chunk: int | None",
+            ]
+        );
         assert_eq!(
             keys("RenameKwargs", "DeleteKwargs"),
             ["if_not_exists: bool"]
@@ -4531,9 +4732,14 @@ print(json.dumps(docs))
     #[test]
     fn test_copy_signatures_match_main() {
         let methods = operator_kwargs();
+        let copy = "if_not_exists=None if_match=None if_none_match=None \
+                    if_version_match=None if_version_not_match=None if_not_changed=None \
+                    source_version=None user_metadata=None content_type=None \
+                    content_language=None source_content_length_hint=None concurrent=None \
+                    chunk=None";
         for ty in ["Operator", "AsyncOperator"] {
             let key = (ty.to_string(), "copy".to_string());
-            assert_eq!(methods[&key].join(" "), "if_not_exists=None", "{ty}.copy");
+            assert_eq!(methods[&key].join(" "), copy, "{ty}.copy");
             let presign = (ty.to_string(), "presign_copy".to_string());
             assert!(!methods.contains_key(&presign), "{ty}.presign_copy");
         }
@@ -6288,6 +6494,23 @@ print(json.dumps(docs))
                     _ => format!("It returns [`crate::ErrorKind::{name}`]."),
                 });
             }
+            match field.name.as_str() {
+                "user_metadata" => {
+                    doc.push("It allows `from` and `to` to be the same path.".into())
+                }
+                "content_type" => doc.push("Pairs with [`Self::content_language`].".into()),
+                "concurrent" => doc.push("Sets concurrent copy operations for this copier.".into()),
+                "source_content_length_hint" => doc.extend(
+                    [
+                        "OpenDAL uses",
+                        "the value to plan copied ranges and to construct the returned metadata.",
+                        "An incorrect value can therefore cause incomplete copy planning, failed",
+                        "requests, or incorrect result metadata.",
+                    ]
+                    .map(String::from),
+                ),
+                _ => {}
+            }
             field.doc = doc;
         }
 
@@ -6314,6 +6537,26 @@ print(json.dumps(docs))
              It raises `opendal.exceptions.ConditionNotMatch`.\n\
              It raises `opendal.exceptions.Unsupported`."
         );
+        assert_eq!(
+            docs["CopyKwargs.content_type"],
+            "Reworded \"content_type\" doc, see the spec.\n\
+             Check `op.capability().copy_with_content_type`.\n\
+             It raises `opendal.exceptions.Unsupported`.\n\
+             Pairs with `content_language`."
+        );
+        assert_eq!(
+            docs["CopyKwargs.source_content_length_hint"],
+            "Reworded \"source_content_length_hint\" doc, see the spec.\n\
+             OpenDAL uses\n\
+             the value to plan copied ranges. An incorrect value can therefore cause\n\
+             incomplete copy planning or failed requests."
+        );
+        for field in &class.fields {
+            assert_eq!(
+                docs[&format!("CopyKwargs.{}", field.name)],
+                field.doc.join("\n")
+            );
+        }
     }
 
     /// Reworded core `RenameOptions` docs, in either markup and with quotes
@@ -6727,8 +6970,27 @@ print(json.dumps(docs))
             ),
             (
                 "CopyOptions",
-                &["copy_with_if_not_exists"][..],
-                &["ConditionNotMatch", "Conflict", "NotFound", "Unsupported"][..],
+                &[
+                    "copy_with_if_not_exists",
+                    "copy_with_if_match",
+                    "copy_with_if_none_match",
+                    "copy_with_if_version_match",
+                    "copy_with_if_version_not_match",
+                    "copy_with_source_version",
+                    "copy_with_user_metadata",
+                    "copy_with_content_type",
+                    "copy_with_content_language",
+                    "copy_can_multi",
+                    "copy_multi_min_size",
+                    "copy_multi_max_size",
+                ][..],
+                &[
+                    "ConditionNotMatch",
+                    "ConfigInvalid",
+                    "Conflict",
+                    "NotFound",
+                    "Unsupported",
+                ][..],
             ),
             (
                 "RenameOptions",

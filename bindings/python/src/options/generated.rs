@@ -1021,6 +1021,151 @@ pub struct CopyOptions {
     /// service does not advertise
     /// `op.capability().copy_with_if_not_exists`.
     pub if_not_exists: Option<bool>,
+    /// Copy only when the destination file has this exact ETag.
+    ///
+    /// The condition succeeds when the destination file exists and its ETag
+    /// equals this value. A destination file with a different ETag, or a
+    /// missing destination file, fails the copy with
+    /// `opendal.exceptions.ConditionNotMatch`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise `op.capability().copy_with_if_match`.
+    pub if_match: Option<String>,
+    /// Copy only when the destination file does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the
+    /// destination file has a different ETag or does not exist; the copy
+    /// then replaces or creates the destination file. A destination file
+    /// whose ETag equals this value fails the copy with
+    /// `opendal.exceptions.ConditionNotMatch`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_if_none_match`.
+    pub if_none_match: Option<String>,
+    /// Copy only when the destination file has this exact version.
+    ///
+    /// The condition succeeds when the destination file exists and its
+    /// version equals this value. A destination file with a different
+    /// version, or a missing destination file, fails the copy with
+    /// `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Copy only when the destination file does not have this version.
+    ///
+    /// The condition succeeds when the destination file exists with a
+    /// different version. A destination file whose version equals this value
+    /// fails the copy with `opendal.exceptions.ConditionNotMatch`. When no
+    /// destination file exists, no portable behavior is defined.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
+    /// Copy only when the destination file still has the identity recorded
+    /// in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the destination
+    /// path. OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing destination file
+    /// fails the copy with `opendal.exceptions.ConditionNotMatch`, as does
+    /// combining this option with a conflicting `if_match` or
+    /// `if_version_match` value.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not support the derived primitive condition, and
+    /// `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    pub if_not_changed: Option<ocore::Metadata>,
+    /// Copy from a specific source file version.
+    ///
+    /// This selects which stored version of the source the copy reads; it is
+    /// not a condition on the destination file. Destination behavior follows
+    /// normal copy semantics.
+    ///
+    /// Check `op.capability().copy_with_source_version` before using
+    /// this option.
+    pub source_version: Option<String>,
+    /// Replaces the destination's whole metadata set and stores exactly these
+    /// user metadata entries; every field left unset takes the service default.
+    ///
+    /// Setting this option, `content_type` or `content_language`
+    /// replaces the destination's whole metadata set. The destination gets exactly the values given here
+    /// and inherits nothing from the source: every field left unset, including
+    /// user metadata, Content-Type, Content-Language and other system metadata
+    /// such as Cache-Control, takes the service default. To change one field
+    /// and keep the others, pass the complete target set. Only these three
+    /// fields can be passed back; other source headers such as Cache-Control,
+    /// Content-Disposition and Content-Encoding reset. Setting any of them also
+    /// allows `source` and `target` to be the same path, which updates metadata
+    /// without rewriting the content. On S3 this is `CopyObject` with
+    /// `x-amz-metadata-directive: REPLACE`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_user_metadata`.
+    pub user_metadata: Option<std::collections::HashMap<String, String>>,
+    /// Replaces the destination's whole metadata set and stores this
+    /// Content-Type; omitted user metadata and other fields take the service
+    /// default.
+    ///
+    /// Follows the same replacement rules as `user_metadata`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_content_type`.
+    pub content_type: Option<String>,
+    /// Replaces the destination's whole metadata set and stores this
+    /// Content-Language; omitted user metadata and other fields take the
+    /// service default.
+    ///
+    /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+    /// Follows the same replacement rules as `user_metadata`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_content_language`.
+    pub content_language: Option<String>,
+    /// Asserted complete content length of the source object.
+    ///
+    /// OpenDAL may trust this value without reading source metadata. It can use
+    /// the value to plan copied ranges. An incorrect value can therefore cause
+    /// incomplete copy planning or failed requests.
+    ///
+    /// A service can ignore this value when its copy operation already reports
+    /// an authoritative copied size.
+    ///
+    /// This option does not pin the source object or protect the copy from a
+    /// concurrent source change. Set it only when the caller can guarantee that
+    /// the value describes the object that the service will copy, for example by
+    /// selecting an immutable `source_version`. Otherwise omit it if the
+    /// source can change.
+    pub source_content_length_hint: Option<u64>,
+    /// Sets concurrent copy operations for `copy()`.
+    ///
+    /// This is a best-effort execution option. Services that cannot split copy
+    /// into concurrent server-side tasks can ignore it. `0` has the same
+    /// behavior as `1`.
+    pub concurrent: Option<usize>,
+    /// Sets chunk size for segmented copy operations.
+    ///
+    /// ### Capability
+    ///
+    /// Check `op.capability().copy_can_multi`,
+    /// `op.capability().copy_multi_min_size` and
+    /// `op.capability().copy_multi_max_size` before using this feature.
+    ///
+    /// This is a best-effort execution option. Services that support
+    /// server-side segmented copy can use it as the target size for each copy
+    /// step. Services that cannot split copy operations can ignore it.
+    /// `0` has the same behavior as `None`.
+    pub chunk: Option<usize>,
 }
 
 impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {
@@ -1031,6 +1176,19 @@ impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {
 
         Ok(Self {
             if_not_exists: extract_optional(&dict, "if_not_exists")?,
+            if_match: extract_optional(&dict, "if_match")?,
+            if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
+            if_not_changed: extract_optional(&dict, "if_not_changed")?
+                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
+            source_version: extract_optional(&dict, "source_version")?,
+            user_metadata: extract_optional(&dict, "user_metadata")?,
+            content_type: extract_optional(&dict, "content_type")?,
+            content_language: extract_optional(&dict, "content_language")?,
+            source_content_length_hint: extract_optional(&dict, "source_content_length_hint")?,
+            concurrent: extract_optional(&dict, "concurrent")?,
+            chunk: extract_optional(&dict, "chunk")?,
         })
     }
 }
@@ -1039,18 +1197,18 @@ impl From<CopyOptions> for ocore::options::CopyOptions {
     fn from(opts: CopyOptions) -> Self {
         Self {
             if_not_exists: opts.if_not_exists.unwrap_or(false),
-            if_match: None,
-            if_none_match: None,
-            if_version_match: None,
-            if_version_not_match: None,
-            if_not_changed: None,
-            source_version: None,
-            user_metadata: None,
-            content_type: None,
-            content_language: None,
-            source_content_length_hint: None,
-            concurrent: 0,
-            chunk: None,
+            if_match: opts.if_match,
+            if_none_match: opts.if_none_match,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
+            if_not_changed: opts.if_not_changed,
+            source_version: opts.source_version,
+            user_metadata: opts.user_metadata,
+            content_type: opts.content_type,
+            content_language: opts.content_language,
+            source_content_length_hint: opts.source_content_length_hint,
+            concurrent: opts.concurrent.unwrap_or_default(),
+            chunk: opts.chunk,
         }
     }
 }

@@ -1047,19 +1047,86 @@ impl Operator {
     ///     If True, require `copy_with_if_not_exists` and raise `Unsupported`
     ///     if the service lacks it. Raise `ConditionNotMatch` if the target
     ///     already exists. Defaults to False, which allows overwriting.
-    #[pyo3(signature = (source, target, *, if_not_exists=None))]
+    /// if_match : str, optional
+    ///     Copy only when the target has this ETag.
+    /// if_none_match : str, optional
+    ///     Copy only when the target does not have this ETag.
+    /// if_version_match : str, optional
+    ///     Copy only when the target has this version.
+    /// if_version_not_match : str, optional
+    ///     Copy only when the target does not have this version.
+    /// if_not_changed : Metadata, optional
+    ///     Copy only when the target still has the version or ETag that this
+    ///     `Metadata` from `stat()` or `list()` recorded.
+    /// source_version : str, optional
+    ///     The version of the source file to copy.
+    /// user_metadata : dict, optional
+    ///     The user metadata of the target. Setting it, `content_type`, or
+    ///     `content_language` replaces all metadata of the target.
+    /// content_type : str, optional
+    ///     The content type of the target. See `user_metadata`.
+    /// content_language : str, optional
+    ///     The content language of the target. See `user_metadata`.
+    /// source_content_length_hint : int, optional
+    ///     The known size of the source file. Set it only when the source
+    ///     cannot change, for example with `source_version`.
+    /// concurrent : int, optional
+    ///     The number of copy steps to run concurrently, where supported.
+    /// chunk : int, optional
+    ///     The size of each copy step, where the service copies in steps.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (source, target, *,
+        if_not_exists=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_changed=None,
+        source_version=None,
+        user_metadata=None,
+        content_type=None,
+        content_language=None,
+        source_content_length_hint=None,
+        concurrent=None,
+        chunk=None))]
     pub fn copy(
         &self,
         py: Python<'_>,
         source: PathBuf,
         target: PathBuf,
         if_not_exists: Option<bool>,
+        if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
+        source_version: Option<String>,
+        user_metadata: Option<HashMap<String, String>>,
+        content_type: Option<String>,
+        content_language: Option<String>,
+        source_content_length_hint: Option<u64>,
+        concurrent: Option<usize>,
+        chunk: Option<usize>,
     ) -> PyResult<()> {
         let source = source.to_string_lossy().to_string();
         let target = target.to_string_lossy().to_string();
+        let opts = CopyOptions {
+            if_not_exists,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+            source_version,
+            user_metadata,
+            content_type,
+            content_language,
+            source_content_length_hint,
+            concurrent,
+            chunk,
+        };
         check_runtime_process()?;
         let this = self.core.clone();
-        let opts = CopyOptions { if_not_exists };
         py.detach(move || this.copy_options(&source, &target, opts.into()))
             .map(|_| ())
             .map_err(format_pyerr)
@@ -2113,23 +2180,90 @@ impl AsyncOperator {
     ///     If True, require `copy_with_if_not_exists` and raise `Unsupported`
     ///     if the service lacks it. Raise `ConditionNotMatch` if the target
     ///     already exists. Defaults to False, which allows overwriting.
+    /// if_match : str, optional
+    ///     Copy only when the target has this ETag.
+    /// if_none_match : str, optional
+    ///     Copy only when the target does not have this ETag.
+    /// if_version_match : str, optional
+    ///     Copy only when the target has this version.
+    /// if_version_not_match : str, optional
+    ///     Copy only when the target does not have this version.
+    /// if_not_changed : Metadata, optional
+    ///     Copy only when the target still has the version or ETag that this
+    ///     `Metadata` from `stat()` or `list()` recorded.
+    /// source_version : str, optional
+    ///     The version of the source file to copy.
+    /// user_metadata : dict, optional
+    ///     The user metadata of the target. Setting it, `content_type`, or
+    ///     `content_language` replaces all metadata of the target.
+    /// content_type : str, optional
+    ///     The content type of the target. See `user_metadata`.
+    /// content_language : str, optional
+    ///     The content language of the target. See `user_metadata`.
+    /// source_content_length_hint : int, optional
+    ///     The known size of the source file. Set it only when the source
+    ///     cannot change, for example with `source_version`.
+    /// concurrent : int, optional
+    ///     The number of copy steps to run concurrently, where supported.
+    /// chunk : int, optional
+    ///     The size of each copy step, where the service copies in steps.
     ///
     /// Returns
     /// -------
     /// coroutine
     ///     An awaitable that completes when the copy is finished.
-    #[pyo3(signature = (source, target, *, if_not_exists=None) -> "collections.abc.Awaitable[None]")]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (source, target, *,
+        if_not_exists=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_changed=None,
+        source_version=None,
+        user_metadata=None,
+        content_type=None,
+        content_language=None,
+        source_content_length_hint=None,
+        concurrent=None,
+        chunk=None) -> "collections.abc.Awaitable[None]")]
     pub fn copy<'p>(
         &'p self,
         py: Python<'p>,
         source: PathBuf,
         target: PathBuf,
         if_not_exists: Option<bool>,
+        if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
+        source_version: Option<String>,
+        user_metadata: Option<HashMap<String, String>>,
+        content_type: Option<String>,
+        content_language: Option<String>,
+        source_content_length_hint: Option<u64>,
+        concurrent: Option<usize>,
+        chunk: Option<usize>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let source = source.to_string_lossy().to_string();
         let target = target.to_string_lossy().to_string();
-        let opts = CopyOptions { if_not_exists };
+        let opts = CopyOptions {
+            if_not_exists,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+            source_version,
+            user_metadata,
+            content_type,
+            content_language,
+            source_content_length_hint,
+            concurrent,
+            chunk,
+        };
         future_into_py(py, async move {
             this.copy_options(&source, &target, opts)
                 .await

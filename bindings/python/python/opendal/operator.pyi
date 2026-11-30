@@ -93,6 +93,18 @@ class AsyncOperator:
         target: str | PathLike[str],
         *,
         if_not_exists: bool | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_changed: Metadata | None = None,
+        source_version: str | None = None,
+        user_metadata: dict[str, str] | None = None,
+        content_type: str | None = None,
+        content_language: str | None = None,
+        source_content_length_hint: SupportsIndex | None = None,
+        concurrent: SupportsIndex | None = None,
+        chunk: SupportsIndex | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
         Copy a file from one path to another.
@@ -107,6 +119,33 @@ class AsyncOperator:
             If True, require `copy_with_if_not_exists` and raise `Unsupported`
             if the service lacks it. Raise `ConditionNotMatch` if the target
             already exists. Defaults to False, which allows overwriting.
+        if_match : str, optional
+            Copy only when the target has this ETag.
+        if_none_match : str, optional
+            Copy only when the target does not have this ETag.
+        if_version_match : str, optional
+            Copy only when the target has this version.
+        if_version_not_match : str, optional
+            Copy only when the target does not have this version.
+        if_not_changed : Metadata, optional
+            Copy only when the target still has the version or ETag that this
+            `Metadata` from `stat()` or `list()` recorded.
+        source_version : str, optional
+            The version of the source file to copy.
+        user_metadata : dict, optional
+            The user metadata of the target. Setting it, `content_type`, or
+            `content_language` replaces all metadata of the target.
+        content_type : str, optional
+            The content type of the target. See `user_metadata`.
+        content_language : str, optional
+            The content language of the target. See `user_metadata`.
+        source_content_length_hint : int, optional
+            The known size of the source file. Set it only when the source
+            cannot change, for example with `source_version`.
+        concurrent : int, optional
+            The number of copy steps to run concurrently, where supported.
+        chunk : int, optional
+            The size of each copy step, where the service copies in steps.
 
         Returns
         -------
@@ -973,6 +1012,18 @@ class Operator:
         target: str | PathLike[str],
         *,
         if_not_exists: bool | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_changed: Metadata | None = None,
+        source_version: str | None = None,
+        user_metadata: dict[str, str] | None = None,
+        content_type: str | None = None,
+        content_language: str | None = None,
+        source_content_length_hint: SupportsIndex | None = None,
+        concurrent: SupportsIndex | None = None,
+        chunk: SupportsIndex | None = None,
     ) -> None:
         """
         Copy a file from one path to another.
@@ -987,6 +1038,33 @@ class Operator:
             If True, require `copy_with_if_not_exists` and raise `Unsupported`
             if the service lacks it. Raise `ConditionNotMatch` if the target
             already exists. Defaults to False, which allows overwriting.
+        if_match : str, optional
+            Copy only when the target has this ETag.
+        if_none_match : str, optional
+            Copy only when the target does not have this ETag.
+        if_version_match : str, optional
+            Copy only when the target has this version.
+        if_version_not_match : str, optional
+            Copy only when the target does not have this version.
+        if_not_changed : Metadata, optional
+            Copy only when the target still has the version or ETag that this
+            `Metadata` from `stat()` or `list()` recorded.
+        source_version : str, optional
+            The version of the source file to copy.
+        user_metadata : dict, optional
+            The user metadata of the target. Setting it, `content_type`, or
+            `content_language` replaces all metadata of the target.
+        content_type : str, optional
+            The content type of the target. See `user_metadata`.
+        content_language : str, optional
+            The content language of the target. See `user_metadata`.
+        source_content_length_hint : int, optional
+            The known size of the source file. Set it only when the source
+            cannot change, for example with `source_version`.
+        concurrent : int, optional
+            The number of copy steps to run concurrently, where supported.
+        chunk : int, optional
+            The size of each copy step, where the service copies in steps.
         """
     def create_dir(self, /, path: str | PathLike[str]) -> None:
         """

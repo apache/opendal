@@ -344,13 +344,13 @@ typedef struct opendal_operator_options {
 typedef struct opendal_write_user_metadata_pair {
   /**
    * The metadata key. A non-null key must point to a nul-terminated UTF-8
-   * string that stays valid until the operation that uses the options
+   * string that stays valid until the function that takes the options
    * returns.
    */
   const char *key;
   /**
    * The metadata value. A non-null value must point to a nul-terminated
-   * UTF-8 string that stays valid until the operation that uses the options
+   * UTF-8 string that stays valid until the function that takes the options
    * returns.
    */
   const char *value;
@@ -684,7 +684,7 @@ typedef struct opendal_write_options {
    * NULL or a `user_metadata_len` of `0` means unset.
    * `opendal_write_options_set_user_metadata()` stores this pointer without copying
    * the pairs or their strings, and `opendal_write_options_free()` does not free
-   * them, so they must stay valid until the operation that uses these options
+   * them, so they must stay valid until the function that takes these options
    * returns. A pair whose `key` or `value` is NULL is skipped, and a later pair
    * replaces an earlier pair with the same key.
    */
@@ -2550,6 +2550,16 @@ struct opendal_error *opendal_operator_write(const struct opendal_operator *op,
 
 /**
  * \brief Blocking write raw bytes to `path` with options.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A non-NULL
+ *   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+ *   key and value in them to a readable, nul-terminated C string, until this function
+ *   returns. A string that is not valid UTF-8 makes this function panic. The
+ *   `opendal_write_options` string and user metadata setters store the caller's
+ *   pointers, not copies.
  */
 struct opendal_error *opendal_operator_write_with(const struct opendal_operator *op,
                                                   const char *path,
@@ -2582,6 +2592,13 @@ struct opendal_error *opendal_operator_write_with(const struct opendal_operator 
  * * The `bytes` provided has valid byte in the `data` field and the `len` field is set
  *   correctly.
  * * `meta` must be a valid, aligned, writable pointer.
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A non-NULL
+ *   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+ *   key and value in them to a readable, nul-terminated C string, until this function
+ *   returns. A string that is not valid UTF-8 makes this function panic. The
+ *   `opendal_write_options` string and user metadata setters store the caller's
+ *   pointers, not copies.
  *
  * # Panic
  *
@@ -2608,6 +2625,16 @@ struct opendal_error *opendal_operator_write_with_metadata(const struct opendal_
  * @param cancel Optional cancel token, or NULL
  * @param meta Optional output pointer receiving the allocated `opendal_metadata *`, or NULL
  * @return NULL if the operation succeeds, or an `opendal_error *` on cancellation or failure.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A non-NULL
+ *   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+ *   key and value in them to a readable, nul-terminated C string, until this function
+ *   returns. A string that is not valid UTF-8 makes this function panic. The
+ *   `opendal_write_options` string and user metadata setters store the caller's
+ *   pointers, not copies.
  */
 struct opendal_error *opendal_operator_write_with_cancel(const struct opendal_operator *op,
                                                          const char *path,
@@ -2857,6 +2884,18 @@ struct opendal_error *opendal_operator_writer(const struct opendal_operator *op,
 
 /**
  * \brief Blocking create a writer for the specified path with options.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A non-NULL
+ *   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+ *   key and value in them to a readable, nul-terminated C string, until this function
+ *   returns. A string that is not valid UTF-8 makes this function panic. The
+ *   `opendal_write_options` string and user metadata setters store the caller's
+ *   pointers, not copies.
+ *   The returned writer does not read `*opts`, so the caller can free the options,
+ *   their strings, and the pairs when this function returns.
  */
 struct opendal_error *opendal_operator_writer_with(const struct opendal_operator *op,
                                                    const char *path,
@@ -2869,6 +2908,18 @@ struct opendal_error *opendal_operator_writer_with(const struct opendal_operator
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
  * On cancellation or failure, writes NULL to `*writer` and returns an `opendal_error *`
  * (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A non-NULL
+ *   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+ *   key and value in them to a readable, nul-terminated C string, until this function
+ *   returns. A string that is not valid UTF-8 makes this function panic. The
+ *   `opendal_write_options` string and user metadata setters store the caller's
+ *   pointers, not copies.
+ *   The returned writer does not read `*opts`, so the caller can free the options,
+ *   their strings, and the pairs when this function returns.
  */
 struct opendal_error *opendal_operator_writer_with_cancel(const struct opendal_operator *op,
                                                           const char *path,
@@ -3751,6 +3802,16 @@ struct opendal_error *opendal_operator_presign_write(const struct opendal_operat
  * writes the request to `*req` and returns NULL; free the request with
  * `opendal_presigned_request_free()`. On failure, writes NULL to `*req` and
  * returns an error that must be freed with `opendal_error_free()`.
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A non-NULL
+ *   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+ *   key and value in them to a readable, nul-terminated C string, until this function
+ *   returns. A string that is not valid UTF-8 makes this function panic. The
+ *   `opendal_write_options` string and user metadata setters store the caller's
+ *   pointers, not copies.
  */
 struct opendal_error *opendal_operator_presign_write_with(const struct opendal_operator *op,
                                                           const char *path,
@@ -3764,6 +3825,16 @@ struct opendal_error *opendal_operator_presign_write_with(const struct opendal_o
  * Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
  * On cancellation or failure, writes NULL to `*req` and returns an `opendal_error *`
  * (`OPENDAL_CANCELLED` on cancellation).
+ *
+ * # Safety
+ *
+ * * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+ *   readable, nul-terminated C string until this function returns. A non-NULL
+ *   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+ *   key and value in them to a readable, nul-terminated C string, until this function
+ *   returns. A string that is not valid UTF-8 makes this function panic. The
+ *   `opendal_write_options` string and user metadata setters store the caller's
+ *   pointers, not copies.
  */
 struct opendal_error *opendal_operator_presign_write_with_cancel(const struct opendal_operator *op,
                                                                  const char *path,
@@ -5095,9 +5166,9 @@ void opendal_write_options_set_chunk(struct opendal_write_options *opts, uintptr
  * on the result of a later `opendal_operator_stat()` returns it.
  *
  * The setter stores `pairs` without copying the pairs or their strings, so they
- * must stay valid until the operation that uses `opts` returns. A pair whose `key`
- * or `value` is NULL is skipped, and a later pair replaces an earlier pair with
- * the same key.
+ * must stay valid until a function that takes `opts`, such as
+ * `opendal_operator_write_with()`, returns. A pair whose `key` or `value` is NULL
+ * is skipped, and a later pair replaces an earlier pair with the same key.
  *
  * @param opts The opendal_write_options to modify.
  * @param pairs The pairs to borrow; NULL unsets it.

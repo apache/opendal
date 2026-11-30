@@ -2413,7 +2413,7 @@ pub struct opendal_write_options {
     /// NULL or a `user_metadata_len` of `0` means unset.
     /// `opendal_write_options_set_user_metadata()` stores this pointer without copying
     /// the pairs or their strings, and `opendal_write_options_free()` does not free
-    /// them, so they must stay valid until the operation that uses these options
+    /// them, so they must stay valid until the function that takes these options
     /// returns. A pair whose `key` or `value` is NULL is skipped, and a later pair
     /// replaces an earlier pair with the same key.
     pub user_metadata: *const opendal_write_user_metadata_pair,
@@ -2823,9 +2823,9 @@ impl opendal_write_options {
     /// on the result of a later `opendal_operator_stat()` returns it.
     ///
     /// The setter stores `pairs` without copying the pairs or their strings, so they
-    /// must stay valid until the operation that uses `opts` returns. A pair whose `key`
-    /// or `value` is NULL is skipped, and a later pair replaces an earlier pair with
-    /// the same key.
+    /// must stay valid until a function that takes `opts`, such as
+    /// `opendal_operator_write_with()`, returns. A pair whose `key` or `value` is NULL
+    /// is skipped, and a later pair replaces an earlier pair with the same key.
     ///
     /// @param opts The opendal_write_options to modify.
     /// @param pairs The pairs to borrow; NULL unsets it.

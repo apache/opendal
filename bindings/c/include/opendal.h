@@ -344,13 +344,13 @@ typedef struct opendal_operator_options {
 typedef struct opendal_write_user_metadata_pair {
   /**
    * The metadata key. A non-null key must point to a nul-terminated UTF-8
-   * string that stays valid until the operation that uses the options
+   * string that stays valid until the function that takes the options
    * returns.
    */
   const char *key;
   /**
    * The metadata value. A non-null value must point to a nul-terminated
-   * UTF-8 string that stays valid until the operation that uses the options
+   * UTF-8 string that stays valid until the function that takes the options
    * returns.
    */
   const char *value;
@@ -684,7 +684,7 @@ typedef struct opendal_write_options {
    * NULL or a `user_metadata_len` of `0` means unset.
    * `opendal_write_options_set_user_metadata()` stores this pointer without copying
    * the pairs or their strings, and `opendal_write_options_free()` does not free
-   * them, so they must stay valid until the operation that uses these options
+   * them, so they must stay valid until the function that takes these options
    * returns. A pair whose `key` or `value` is NULL is skipped, and a later pair
    * replaces an earlier pair with the same key.
    */
@@ -5166,9 +5166,9 @@ void opendal_write_options_set_chunk(struct opendal_write_options *opts, uintptr
  * on the result of a later `opendal_operator_stat()` returns it.
  *
  * The setter stores `pairs` without copying the pairs or their strings, so they
- * must stay valid until the operation that uses `opts` returns. A pair whose `key`
- * or `value` is NULL is skipped, and a later pair replaces an earlier pair with
- * the same key.
+ * must stay valid until a function that takes `opts`, such as
+ * `opendal_operator_write_with()`, returns. A pair whose `key` or `value` is NULL
+ * is skipped, and a later pair replaces an earlier pair with the same key.
  *
  * @param opts The opendal_write_options to modify.
  * @param pairs The pairs to borrow; NULL unsets it.

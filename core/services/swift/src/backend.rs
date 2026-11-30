@@ -20,6 +20,11 @@ use std::sync::Arc;
 
 use http::StatusCode;
 use log::debug;
+use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
+use reqsign_openstack_keystone::Credential;
+use reqsign_openstack_keystone::KeystoneCredentialProvider;
+use reqsign_openstack_keystone::StaticCredentialProvider;
 
 use super::SWIFT_SCHEME;
 use super::SwiftConfig;
@@ -39,6 +44,7 @@ use opendal_core::*;
 #[derive(Debug, Default)]
 pub struct SwiftBuilder {
     pub(super) config: SwiftConfig,
+    pub(super) credential_provider_chain: Option<ProvideCredentialChain<Credential>>,
 }
 
 impl SwiftBuilder {
@@ -52,6 +58,9 @@ impl SwiftBuilder {
     ///
     /// If user inputs endpoint without scheme, we will
     /// prepend `https://` to it.
+    ///
+    /// With Keystone authentication, omitting the endpoint selects the public
+    /// object-store endpoint from the service catalog.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         self.config.endpoint = if endpoint.is_empty() {
             None
@@ -86,13 +95,73 @@ impl SwiftBuilder {
         self
     }
 
-    /// Set the token of this backend.
+    /// Set a pre-issued Swift token for an explicitly configured endpoint.
     ///
-    /// Default to empty string.
+    /// A configured Keystone identity URL or a custom credential chain takes
+    /// precedence.
     pub fn token(mut self, token: &str) -> Self {
         if !token.is_empty() {
             self.config.token = Some(token.to_string());
         }
+        self
+    }
+
+    /// Select Keystone v3 authentication with an identity URL such as
+    /// `https://keystone.example.com/v3`.
+    pub fn auth_url(mut self, auth_url: &str) -> Self {
+        if !auth_url.is_empty() {
+            self.config.auth_url = Some(auth_url.to_string());
+        }
+        self
+    }
+
+    /// Set the Keystone v3 username.
+    pub fn username(mut self, username: &str) -> Self {
+        if !username.is_empty() {
+            self.config.username = Some(username.to_string());
+        }
+        self
+    }
+
+    /// Set the Keystone v3 password.
+    pub fn password(mut self, password: &str) -> Self {
+        if !password.is_empty() {
+            self.config.password = Some(password.to_string());
+        }
+        self
+    }
+
+    /// Set the Keystone user domain name. Defaults to `Default`.
+    pub fn user_domain_name(mut self, name: &str) -> Self {
+        if !name.is_empty() {
+            self.config.user_domain_name = Some(name.to_string());
+        }
+        self
+    }
+
+    /// Set the Keystone project name for project-scoped authentication.
+    pub fn project_name(mut self, name: &str) -> Self {
+        if !name.is_empty() {
+            self.config.project_name = Some(name.to_string());
+        }
+        self
+    }
+
+    /// Set the Keystone project domain name. Defaults to `Default`.
+    pub fn project_domain_name(mut self, name: &str) -> Self {
+        if !name.is_empty() {
+            self.config.project_domain_name = Some(name.to_string());
+        }
+        self
+    }
+
+    /// Use a Reqsign credential provider chain in place of the configured
+    /// token or Keystone identity options.
+    ///
+    /// If the endpoint is omitted, the credentials must include a public
+    /// object-store endpoint in their service catalog.
+    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
+        self.credential_provider_chain = Some(chain);
         self
     }
 
@@ -141,19 +210,13 @@ impl Builder for SwiftBuilder {
                     ));
                 }
                 if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
-                    endpoint.to_string()
+                    Some(endpoint.to_string())
                 } else {
-                    format!("https://{endpoint}")
+                    Some(format!("https://{endpoint}"))
                 }
             }
-            None => {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "missing endpoint for Swift",
-                ));
-            }
+            None => None,
         };
-        debug!("backend use endpoint: {}", endpoint);
 
         let container = match self.config.container {
             Some(container) => container,
@@ -165,7 +228,50 @@ impl Builder for SwiftBuilder {
             }
         };
 
-        let token = self.config.token.unwrap_or_default();
+        let credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>> =
+            if let Some(chain) = self.credential_provider_chain {
+                Some(Arc::new(chain))
+            } else if let Some(auth_url) = self.config.auth_url.filter(|url| !url.is_empty()) {
+                let (Some(username), Some(password), Some(project_name)) = (
+                    self.config.username.filter(|name| !name.is_empty()),
+                    self.config.password.filter(|value| !value.is_empty()),
+                    self.config.project_name.filter(|name| !name.is_empty()),
+                ) else {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "Keystone v3 authentication requires username, password, and project_name",
+                    ));
+                };
+                let user_domain = self
+                    .config
+                    .user_domain_name
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| "Default".to_string());
+                let project_domain = self
+                    .config
+                    .project_domain_name
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| "Default".to_string());
+                Some(Arc::new(
+                    KeystoneCredentialProvider::new(auth_url)
+                        .with_username(username)
+                        .with_password(password)
+                        .with_user_domain_name(user_domain)
+                        .with_project_name(project_name)
+                        .with_project_domain_name(project_domain),
+                ))
+            } else {
+                if endpoint.is_none() {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "missing endpoint for Swift",
+                    ));
+                }
+                self.config
+                    .token
+                    .filter(|token| !token.is_empty())
+                    .map(|token| Arc::new(StaticCredentialProvider::new(token)) as Arc<_>)
+            };
         let temp_url_key = self.config.temp_url_key.unwrap_or_default();
         let has_temp_url_key = !temp_url_key.is_empty();
         let temp_url_hash_algorithm = match &self.config.temp_url_hash_algorithm {
@@ -226,7 +332,8 @@ impl Builder for SwiftBuilder {
                 root,
                 endpoint,
                 container,
-                token,
+                credential_provider,
+                signers: HttpTransportCache::new(),
                 temp_url_key,
                 temp_url_hash_algorithm,
             }),
@@ -348,7 +455,7 @@ impl Service for SwiftBackend {
 
     async fn presign(
         &self,
-        _ctx: &OperationContext,
+        ctx: &OperationContext,
         path: &str,
         args: OpPresign,
     ) -> Result<RpPresign> {
@@ -376,7 +483,10 @@ impl Service for SwiftBackend {
             }
         };
 
-        let url = self.core.swift_temp_url(&method, path, expire)?;
+        let request = self.core.swift_request(ctx).await?;
+        let url = self
+            .core
+            .swift_temp_url(request.endpoint(), &method, path, expire)?;
         let uri: http::Uri = url.parse().map_err(|e| {
             Error::new(ErrorKind::Unexpected, "failed to parse presigned URL").set_source(e)
         })?;

@@ -316,6 +316,7 @@ class AsyncOperator:
         recursive: bool | None = None,
         versions: bool | None = None,
         deleted: bool | None = None,
+        glob: str | None = None,
     ) -> collections.abc.Awaitable[collections.abc.AsyncIterable[Entry]]:
         """
         List entries in the given directory.
@@ -337,6 +338,9 @@ class AsyncOperator:
             Whether to list versions.
         deleted : bool, optional
             Whether to list deleted entries.
+        glob : str, optional
+            Filter entries with a case-sensitive Unix shell style glob pattern.
+            `opendal.options.ListKwargs` describes the pattern syntax.
 
         Returns
         -------
@@ -1107,6 +1111,7 @@ class Operator:
         recursive: bool | None = None,
         versions: bool | None = None,
         deleted: bool | None = None,
+        glob: str | None = None,
     ) -> collections.abc.Iterable[Entry]:
         """
         List entries in the given directory.
@@ -1128,6 +1133,9 @@ class Operator:
             Whether to list versions.
         deleted : bool, optional
             Whether to list deleted entries.
+        glob : str, optional
+            Filter entries with a case-sensitive Unix shell style glob pattern.
+            `opendal.options.ListKwargs` describes the pattern syntax.
 
         Returns
         -------

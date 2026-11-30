@@ -53,7 +53,7 @@ runs:
       shell: bash
       run: |
         curl --location --silent --show-error --fail \
-          https://dlcdn.apache.org/hadoop/common/hadoop-3.3.5/hadoop-3.3.5.tar.gz \
+          https://archive.apache.org/dist/hadoop/common/hadoop-3.3.5/hadoop-3.3.5.tar.gz \
           | tar --gzip --extract --file=- --directory=${{ runner.temp }}
 
     - name: Store hadoop cache

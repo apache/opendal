@@ -8503,6 +8503,8 @@ dependencies = [
  "opendal-core",
  "percent-encoding",
  "quick-xml",
+ "reqsign-core",
+ "reqsign-openstack-keystone",
  "serde",
  "serde_json",
  "sha1 0.11.0",
@@ -10188,6 +10190,20 @@ dependencies = [
  "anyhow",
  "http 1.5.0",
  "jiff 1.0.3",
+ "log",
+ "percent-encoding",
+ "reqsign-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "reqsign-openstack-keystone"
+version = "4.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffc8092c287b5e44c1fed568996dce1a571309258b69f5747f36bd9d30b020d9"
+dependencies = [
+ "http 1.5.0",
  "log",
  "percent-encoding",
  "reqsign-core",

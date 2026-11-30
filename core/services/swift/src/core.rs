@@ -16,6 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::sync::Arc;
 use std::time::Duration;
 use std::time::SystemTime;
 
@@ -30,6 +31,11 @@ use http::header::IF_MATCH;
 use http::header::IF_MODIFIED_SINCE;
 use http::header::IF_NONE_MATCH;
 use http::header::IF_UNMODIFIED_SINCE;
+use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredentialDyn;
+use reqsign_core::Signer;
+use reqsign_openstack_keystone::Credential;
+use reqsign_openstack_keystone::RequestSigner;
 use serde::Deserialize;
 use serde::Serialize;
 use sha1::Sha1;
@@ -107,9 +113,10 @@ pub struct SwiftCore {
     pub info: ServiceInfo,
     pub capability: Capability,
     pub root: String,
-    pub endpoint: String,
+    pub endpoint: Option<String>,
     pub container: String,
-    pub token: String,
+    pub credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
+    pub signers: HttpTransportCache<Signer<Credential>>,
     pub temp_url_key: String,
     pub temp_url_hash_algorithm: TempUrlHashAlgorithm,
 }
@@ -124,7 +131,85 @@ impl Debug for SwiftCore {
     }
 }
 
+pub(super) enum SwiftRequest<'a> {
+    Anonymous(&'a str),
+    ConfiguredEndpoint {
+        endpoint: &'a str,
+        signer: Signer<Credential>,
+    },
+    CatalogEndpoint {
+        endpoint: String,
+        signer: Signer<Credential>,
+        credential: Credential,
+    },
+}
+
+impl SwiftRequest<'_> {
+    pub(super) fn endpoint(&self) -> &str {
+        match self {
+            Self::Anonymous(endpoint) | Self::ConfiguredEndpoint { endpoint, .. } => endpoint,
+            Self::CatalogEndpoint { endpoint, .. } => endpoint,
+        }
+    }
+
+    async fn sign(&self, request: Request<Buffer>) -> Result<Request<Buffer>> {
+        let (mut parts, body) = request.into_parts();
+        let result = match self {
+            Self::Anonymous(_) => Ok(()),
+            Self::ConfiguredEndpoint { signer, .. } => signer.sign(&mut parts, None).await,
+            Self::CatalogEndpoint {
+                signer, credential, ..
+            } => {
+                signer
+                    .sign_with_credential(&mut parts, credential, None)
+                    .await
+            }
+        };
+        result.map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
+    }
+}
+
 impl SwiftCore {
+    pub(super) async fn swift_request(&self, ctx: &OperationContext) -> Result<SwiftRequest<'_>> {
+        let Some(provider) = &self.credential_provider else {
+            let endpoint = self.endpoint.as_deref().ok_or_else(|| {
+                Error::new(ErrorKind::ConfigInvalid, "missing endpoint for Swift")
+            })?;
+            return Ok(SwiftRequest::Anonymous(endpoint));
+        };
+
+        let signer = self.signers.get_or_init(ctx.http_transport(), |transport| {
+            let context = reqsign_context().with_http_send(transport).with_env(OsEnv);
+            Signer::new(context, provider.clone(), RequestSigner)
+        });
+        if let Some(endpoint) = self.endpoint.as_deref() {
+            return Ok(SwiftRequest::ConfiguredEndpoint { endpoint, signer });
+        }
+
+        // The catalog belongs to the token that will sign the request.
+        let credential = signer
+            .credential_for(None)
+            .await
+            .map_err(|err| new_request_credential_error(err.into()))?;
+        let endpoint = credential
+            .endpoint("object-store", "public")
+            .map(|endpoint| endpoint.trim_end_matches('/'))
+            .filter(|endpoint| !endpoint.is_empty())
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "Keystone service catalog has no public object-store endpoint",
+                )
+            })?
+            .to_string();
+        Ok(SwiftRequest::CatalogEndpoint {
+            endpoint,
+            signer,
+            credential,
+        })
+    }
+
     pub async fn swift_delete(
         &self,
         ctx: &OperationContext,
@@ -132,16 +217,15 @@ impl SwiftCore {
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
+        let target = self.swift_request(ctx).await?;
         let url = format!(
             "{}/{}/{}",
-            self.endpoint,
+            target.endpoint(),
             self.container,
             percent_encode_path(&p)
         );
 
-        let mut req = Request::delete(&url);
-
-        req = req.header("X-Auth-Token", &self.token);
+        let req = Request::delete(&url);
 
         let body = Buffer::new();
 
@@ -151,6 +235,7 @@ impl SwiftCore {
             .body(body)
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -163,11 +248,11 @@ impl SwiftCore {
         paths: &[(String, OpDelete)],
     ) -> Result<Response<Buffer>> {
         // The bulk-delete endpoint is on the account URL (the endpoint itself).
-        let url = format!("{}?bulk-delete", self.endpoint);
+        let target = self.swift_request(ctx).await?;
+        let url = format!("{}?bulk-delete", target.endpoint());
 
         let mut req = Request::post(&url);
 
-        req = req.header("X-Auth-Token", &self.token);
         req = req.header(header::CONTENT_TYPE, "text/plain");
         req = req.header(header::ACCEPT, "application/json");
 
@@ -190,6 +275,7 @@ impl SwiftCore {
             .body(Buffer::from(bytes::Bytes::from(body_str)))
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -205,7 +291,8 @@ impl SwiftCore {
 
         // The delimiter is used to disable recursive listing.
         // Swift returns a 200 status code when there is no such pseudo directory in prefix.
-        let mut url = QueryPairsWriter::new(&format!("{}/{}/", self.endpoint, self.container,))
+        let target = self.swift_request(ctx).await?;
+        let mut url = QueryPairsWriter::new(&format!("{}/{}/", target.endpoint(), self.container,))
             .push("prefix", &percent_encode_path(&p))
             .push("delimiter", delimiter)
             .push("format", "json");
@@ -217,9 +304,7 @@ impl SwiftCore {
             url = url.push("marker", &percent_encode_path(marker));
         }
 
-        let mut req = Request::get(url.finish());
-
-        req = req.header("X-Auth-Token", &self.token);
+        let req = Request::get(url.finish());
 
         let req = req
             .extension(Operation::List)
@@ -227,6 +312,7 @@ impl SwiftCore {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -239,9 +325,10 @@ impl SwiftCore {
         body: Buffer,
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
+        let target = self.swift_request(ctx).await?;
         let url = format!(
             "{}/{}/{}",
-            self.endpoint,
+            target.endpoint(),
             self.container,
             percent_encode_path(&p)
         );
@@ -268,7 +355,6 @@ impl SwiftCore {
             }
         }
 
-        req = req.header("X-Auth-Token", &self.token);
         req = req.header(header::CONTENT_LENGTH, length);
 
         let req = req
@@ -277,6 +363,7 @@ impl SwiftCore {
             .body(body)
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -291,16 +378,15 @@ impl SwiftCore {
             .trim_end_matches('/')
             .to_string();
 
+        let target = self.swift_request(ctx).await?;
         let url = format!(
             "{}/{}/{}",
-            self.endpoint,
+            target.endpoint(),
             self.container,
             percent_encode_path(&p)
         );
 
         let mut req = Request::get(&url);
-
-        req = req.header("X-Auth-Token", &self.token);
 
         if !range.is_full() {
             req = req.header(header::RANGE, range.to_header());
@@ -325,6 +411,7 @@ impl SwiftCore {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().fetch(req).await
     }
 
@@ -346,9 +433,10 @@ impl SwiftCore {
             .trim_end_matches('/')
             .to_string();
 
+        let target = self.swift_request(ctx).await?;
         let url = format!(
             "{}/{}/{}",
-            self.endpoint,
+            target.endpoint(),
             self.container,
             percent_encode_path(&dst_p)
         );
@@ -357,7 +445,6 @@ impl SwiftCore {
         // Reference: https://docs.openstack.org/api-ref/object-store/#copy-object
         let mut req = Request::put(&url);
 
-        req = req.header("X-Auth-Token", &self.token);
         req = req.header("X-Copy-From", percent_encode_path(&src_p));
 
         // if use PUT method, we need to set the content-length to 0.
@@ -371,6 +458,7 @@ impl SwiftCore {
             .body(body)
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -382,16 +470,15 @@ impl SwiftCore {
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
+        let target = self.swift_request(ctx).await?;
         let url = format!(
             "{}/{}/{}",
-            self.endpoint,
+            target.endpoint(),
             self.container,
             percent_encode_path(&p)
         );
 
         let mut req = Request::head(&url);
-
-        req = req.header("X-Auth-Token", &self.token);
 
         if let Some(if_match) = args.if_match() {
             req = req.header(IF_MATCH, if_match);
@@ -412,6 +499,7 @@ impl SwiftCore {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -441,15 +529,15 @@ impl SwiftCore {
         body: Buffer,
     ) -> Result<Response<Buffer>> {
         let segment = self.slo_segment_path(path, upload_id, part_number);
+        let target = self.swift_request(ctx).await?;
         let url = format!(
             "{}/{}/{}",
-            self.endpoint,
+            target.endpoint(),
             self.container,
             percent_encode_path(&segment)
         );
 
         let mut req = Request::put(&url);
-        req = req.header("X-Auth-Token", &self.token);
         req = req.header(header::CONTENT_LENGTH, size);
 
         let req = req
@@ -458,6 +546,7 @@ impl SwiftCore {
             .body(body)
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -475,9 +564,10 @@ impl SwiftCore {
         args: &OpWrite,
     ) -> Result<Response<Buffer>> {
         let abs = build_absolute_path(&self.root, path);
+        let target = self.swift_request(ctx).await?;
         let url = format!(
             "{}/{}/{}?multipart-manifest=put",
-            self.endpoint,
+            target.endpoint(),
             self.container,
             percent_encode_path(&abs)
         );
@@ -485,7 +575,6 @@ impl SwiftCore {
         let body = serde_json::to_vec(manifest).map_err(new_json_serialize_error)?;
 
         let mut req = Request::put(&url);
-        req = req.header("X-Auth-Token", &self.token);
         req = req.header(header::CONTENT_LENGTH, body.len());
 
         // Headers on PUT ?multipart-manifest=put become the resulting SLO object's metadata;
@@ -516,6 +605,7 @@ impl SwiftCore {
             .body(Buffer::from(bytes::Bytes::from(body)))
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
@@ -538,13 +628,13 @@ impl SwiftCore {
         let prefix = format!(".segments/{}{}/", abs.trim_end_matches('/'), upload_id);
 
         // List all segments with this prefix.
-        let url = QueryPairsWriter::new(&format!("{}/{}/", self.endpoint, self.container))
+        let target = self.swift_request(ctx).await?;
+        let url = QueryPairsWriter::new(&format!("{}/{}/", target.endpoint(), self.container))
             .push("prefix", &percent_encode_path(&prefix))
             .push("format", "json")
             .finish();
 
-        let mut req = Request::get(&url);
-        req = req.header("X-Auth-Token", &self.token);
+        let req = Request::get(&url);
 
         let req = req
             .extension(Operation::List)
@@ -552,6 +642,7 @@ impl SwiftCore {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
+        let req = target.sign(req).await?;
         let resp = ctx.http_transport().send(req).await?;
         if !resp.status().is_success() {
             return Ok(());
@@ -565,13 +656,12 @@ impl SwiftCore {
             if let ListOpResponse::FileInfo { name, .. } = seg {
                 let seg_url = format!(
                     "{}/{}/{}",
-                    self.endpoint,
+                    target.endpoint(),
                     self.container,
                     percent_encode_path(&name)
                 );
 
-                let mut req = Request::delete(&seg_url);
-                req = req.header("X-Auth-Token", &self.token);
+                let req = Request::delete(&seg_url);
 
                 let req = req
                     .extension(Operation::Delete)
@@ -580,7 +670,9 @@ impl SwiftCore {
                     .map_err(new_request_build_error)?;
 
                 // Best effort — ignore individual segment delete failures.
-                let _ = ctx.http_transport().send(req).await;
+                if let Ok(req) = target.sign(req).await {
+                    let _ = ctx.http_transport().send(req).await;
+                }
             }
         }
 
@@ -593,7 +685,13 @@ impl SwiftCore {
     /// signature format for universal compatibility across Swift deployments.
     ///
     /// Reference: <https://docs.openstack.org/swift/latest/api/temporary_url_middleware.html>
-    pub fn swift_temp_url(&self, method: &Method, path: &str, expire: Duration) -> Result<String> {
+    pub fn swift_temp_url(
+        &self,
+        endpoint: &str,
+        method: &Method,
+        path: &str,
+        expire: Duration,
+    ) -> Result<String> {
         if self.temp_url_key.is_empty() {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
@@ -607,15 +705,14 @@ impl SwiftCore {
         // The endpoint is like "https://host:port/v1/AUTH_account".
         // The signing path must be: /v1/AUTH_account/container/object
         // Find the path by looking for the third '/' (after "https://host").
-        let account_path = self
-            .endpoint
+        let account_path = endpoint
             .find("://")
             .and_then(|scheme_end| {
-                self.endpoint[scheme_end + 3..]
+                endpoint[scheme_end + 3..]
                     .find('/')
                     .map(|i| scheme_end + 3 + i)
             })
-            .map(|path_start| self.endpoint[path_start..].trim_end_matches('/'))
+            .map(|path_start| endpoint[path_start..].trim_end_matches('/'))
             .unwrap_or("");
         let signing_path = format!(
             "{}/{}/{}",
@@ -643,7 +740,7 @@ impl SwiftCore {
 
         Ok(format!(
             "{}/{}/{}?temp_url_sig={}&temp_url_expires={}",
-            self.endpoint,
+            endpoint,
             self.container,
             percent_encode_path(&abs),
             encoded_sig,
@@ -883,15 +980,21 @@ mod tests {
             info: ServiceInfo::new(crate::SWIFT_SCHEME, "/", "container"),
             capability: Capability::default(),
             root: "/".to_string(),
-            endpoint: "https://swift.example.com/v1/AUTH_test".to_string(),
+            endpoint: Some("https://swift.example.com/v1/AUTH_test".to_string()),
             container: "container".to_string(),
-            token: String::new(),
+            credential_provider: None,
+            signers: HttpTransportCache::new(),
             temp_url_key: "secret-key".to_string(),
             temp_url_hash_algorithm: TempUrlHashAlgorithm::Sha256,
         };
 
         let url = core
-            .swift_temp_url(&Method::GET, "dir/file.txt", Duration::MAX)
+            .swift_temp_url(
+                core.endpoint.as_deref().unwrap(),
+                &Method::GET,
+                "dir/file.txt",
+                Duration::MAX,
+            )
             .unwrap();
         assert!(url.contains(&format!("temp_url_expires={}", u64::MAX)));
         assert!(url.parse::<http::Uri>().is_ok());

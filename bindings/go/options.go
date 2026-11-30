@@ -783,6 +783,7 @@ func ReadWithIfUnmodifiedSince(t time.Time) WithReadFn {
 //
 // By setting `ReadWithConcurrent`, opendal will fetch chunks concurrently with
 // the given chunk size. Without `ReadWithChunk`, OpenDAL does not read concurrently.
+// `0` has the same behavior as `1`.
 //
 // A value of 0 leaves it unset.
 func ReadWithConcurrent(concurrent uint) WithReadFn {
@@ -1256,6 +1257,7 @@ func ReaderWithContentLengthHint(length uint64) WithReaderFn {
 // By setting `ReaderWithConcurrent`, opendal will fetch chunks concurrently with
 // the given chunk size. Without `ReaderWithChunk`, a `Reader` from
 // `Operator.Reader` does not read concurrently.
+// `0` has the same behavior as `1`.
 //
 // A value of 0 leaves it unset.
 func ReaderWithConcurrent(concurrent uint) WithReaderFn {
@@ -1691,7 +1693,8 @@ func WriteWithIfNotExists(ifNotExists bool) WithWriteFn {
 // # Behavior
 //
 //   - By default, OpenDAL writes files sequentially
-//   - When concurrent is set:
+//   - `0` has the same behavior as `1`
+//   - When concurrent is greater than `1`:
 //   - Multiple write operations can execute in parallel
 //   - Write operations return immediately without waiting if tasks space are available
 //   - Close operation ensures all writes complete in order
@@ -2142,7 +2145,8 @@ func CopyWithSourceContentLengthHint(length uint64) WithCopyFn {
 // from `Operator.Copier`.
 //
 // This is a best-effort execution option. Services that cannot split copy
-// into concurrent server-side tasks can ignore it.
+// into concurrent server-side tasks can ignore it. `0` has the same
+// behavior as `1`.
 //
 // A value of 0 leaves it unset.
 func CopyWithConcurrent(concurrent uint) WithCopyFn {

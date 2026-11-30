@@ -338,6 +338,7 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
     /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    /// `0` has the same behavior as `1`.
     ///
     /// ```
     /// # use opendal_core::Result;
@@ -531,6 +532,7 @@ impl<F: Future<Output = Result<Reader>>> FutureReader<F> {
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
     /// the given chunk size. Without `chunk`, only [`Reader::fetch`]
     /// reads concurrently, with one request per merged range.
+    /// `0` has the same behavior as `1`.
     ///
     /// ```
     /// # use opendal_core::Result;

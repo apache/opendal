@@ -587,7 +587,8 @@ typedef struct opendal_write_options {
    * ## Behavior
    *
    * - By default, OpenDAL writes files sequentially
-   * - When concurrent is set:
+   * - `0` has the same behavior as `1`
+   * - When concurrent is greater than `1`:
    *   - Multiple write operations can execute in parallel
    *   - Write operations return immediately without waiting if tasks space are available
    *   - Close operation ensures all writes complete in order
@@ -865,6 +866,7 @@ typedef struct opendal_read_options {
    *
    * By setting `concurrent`, opendal will fetch chunks concurrently with
    * the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+   * `0` has the same behavior as `1`.
    *
    * `0` is the default.
    */
@@ -1135,6 +1137,7 @@ typedef struct opendal_reader_options {
    * By setting `concurrent`, opendal will fetch chunks concurrently with
    * the given chunk size. Without `chunk`, a reader from
    * `opendal_operator_reader_with()` does not read concurrently.
+   * `0` has the same behavior as `1`.
    *
    * `0` is the default.
    */
@@ -1614,7 +1617,8 @@ typedef struct opendal_copy_options {
    * the copier from `opendal_operator_copier_with()`.
    *
    * This is a best-effort execution option. Services that cannot split copy
-   * into concurrent server-side tasks can ignore it.
+   * into concurrent server-side tasks can ignore it. `0` has the same
+   * behavior as `1`.
    *
    * `0` is the default.
    */
@@ -4476,6 +4480,7 @@ void opendal_read_options_set_if_unmodified_since(struct opendal_read_options *o
  *
  * By setting `concurrent`, opendal will fetch chunks concurrently with
  * the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+ * `0` has the same behavior as `1`.
  *
  * @param opts The opendal_read_options to modify.
  * @param concurrent The value to set; `0` is the default.
@@ -4750,6 +4755,7 @@ void opendal_reader_options_set_content_length_hint(struct opendal_reader_option
  * By setting `concurrent`, opendal will fetch chunks concurrently with
  * the given chunk size. Without `chunk`, a reader from
  * `opendal_operator_reader_with()` does not read concurrently.
+ * `0` has the same behavior as `1`.
  *
  * @param opts The opendal_reader_options to modify.
  * @param concurrent The value to set; `0` is the default.
@@ -5065,7 +5071,8 @@ void opendal_write_options_set_if_not_exists(struct opendal_write_options *opts,
  * ## Behavior
  *
  * - By default, OpenDAL writes files sequentially
- * - When concurrent is set:
+ * - `0` has the same behavior as `1`
+ * - When concurrent is greater than `1`:
  *   - Multiple write operations can execute in parallel
  *   - Write operations return immediately without waiting if tasks space are available
  *   - Close operation ensures all writes complete in order
@@ -5295,7 +5302,8 @@ void opendal_copy_options_set_source_content_length_hint(struct opendal_copy_opt
  * the copier from `opendal_operator_copier_with()`.
  *
  * This is a best-effort execution option. Services that cannot split copy
- * into concurrent server-side tasks can ignore it.
+ * into concurrent server-side tasks can ignore it. `0` has the same
+ * behavior as `1`.
  *
  * @param opts The opendal_copy_options to modify.
  * @param concurrent The value to set; `0` is the default.

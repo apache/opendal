@@ -241,7 +241,8 @@ pub struct WriteOptions {
     /// ## Behavior
     ///
     /// - By default, OpenDAL writes files sequentially
-    /// - When concurrent is set:
+    /// - `0` has the same behavior as `1`
+    /// - When concurrent is greater than `1`:
     ///   - Multiple write operations can execute in parallel
     ///   - Write operations return immediately without waiting if tasks space are available
     ///   - Close operation ensures all writes complete in order

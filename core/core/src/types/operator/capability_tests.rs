@@ -753,6 +753,63 @@ async fn test_compose() {
     .expect("supported compose options must be forwarded");
 }
 
+#[cfg(feature = "blocking")]
+#[test]
+fn test_blocking_compose_forwards_inputs_and_options() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let op = {
+        let _guard = rt.enter();
+        let srv = MockService {
+            capability: Capability {
+                compose: true,
+                ..Default::default()
+            },
+            calls: calls.clone(),
+            ..Default::default()
+        };
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(srv));
+        crate::blocking::Operator::new(op).unwrap()
+    };
+
+    op.compose(["a", "b"], "to")
+        .expect("compose capability must compose");
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        3,
+        "one composer, two sources"
+    );
+
+    let err = op
+        .compose(
+            [(
+                "a",
+                options::ComposeSourceOptions {
+                    version: Some("version".to_string()),
+                    ..Default::default()
+                },
+            )],
+            "to",
+        )
+        .expect_err("source version must require a capability");
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+    let err = op
+        .compose_options(
+            ["a"],
+            "to",
+            options::ComposeOptions {
+                content_type: Some("text/plain".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect_err("destination content type must require a capability");
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+}
+
 #[tokio::test]
 async fn test_copy_with_metadata_replacement() {
     let op = new_test_operator(Capability {

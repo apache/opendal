@@ -275,7 +275,7 @@ services-wasabi = ["dep:opendal-service-s3"]
 services-webdav = ["dep:opendal-service-webdav"]
 services-webhdfs = ["dep:opendal-service-webhdfs"]
 services-yandex-disk = ["dep:opendal-service-yandex-disk"]
-tests = ["opendal-testkit"]
+tests = ["blocking", "opendal-testkit"]
 
 [lib]
 bench = false

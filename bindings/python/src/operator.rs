@@ -1253,20 +1253,30 @@ impl Operator {
     ///
     /// Examples
     /// --------
+    /// The examples keep scratch objects under a unique prefix. In `finally`,
+    /// they delete the listed version of each scratch object, so neither a
+    /// failure nor a versioned bucket leaves scratch data behind.
+    ///
     /// Upload parts in parallel, then compose them into one object:
     ///
     /// .. code-block:: python
     ///
     ///     from concurrent.futures import ThreadPoolExecutor
+    ///     from uuid import uuid4
     ///
-    ///     parts = [f"upload/part-{i:05}" for i in range(len(chunks))]
-    ///     with ThreadPoolExecutor() as pool:
-    ///         list(pool.map(op.write, parts, chunks))
-    ///     op.compose(parts, "data.bin")
-    ///     op.delete_many(parts)
+    ///     scratch = f"upload/{uuid4()}/"
+    ///     parts = [f"{scratch}{i:05}" for i in range(len(chunks))]
+    ///     try:
+    ///         with ThreadPoolExecutor() as pool:
+    ///             list(pool.map(op.write, parts, chunks))
+    ///         op.compose(parts, "data.bin")
+    ///     finally:
+    ///         listed = [e for e in op.list(scratch) if e.metadata.is_file]
+    ///         op.delete_many([(e.path, {"version": e.metadata.version}) for e in listed])
     ///
-    /// Compact small objects. Each `if_not_changed` composes, and then
-    /// deletes, the version that `list()` returned:
+    /// Compact small objects. `if_not_changed` composes the version that
+    /// `list()` returned, and `version` deletes only that version, so a newer
+    /// write to a source survives:
     ///
     /// .. code-block:: python
     ///
@@ -1275,23 +1285,29 @@ impl Operator {
     ///         [{"path": e.path, "if_not_changed": e.metadata} for e in entries],
     ///         "logs/day.log",
     ///     )
-    ///     op.delete_many([(e.path, {"if_not_changed": e.metadata}) for e in entries])
+    ///     op.delete_many([(e.path, {"version": e.metadata.version}) for e in entries])
     ///
     /// Append to an object. `target` cannot be a source, so compose a copy of
-    /// the current version with the new bytes. Unique scratch paths keep
-    /// writers apart, and `if_version_match` raises `ConditionNotMatch` if
-    /// another writer changed the object first:
+    /// the current version with the new bytes. `if_version_match` raises
+    /// `ConditionNotMatch` if another writer changed the object first. It
+    /// needs a version, because `None` composes without a condition:
     ///
     /// .. code-block:: python
     ///
     ///     from uuid import uuid4
     ///
     ///     version = op.stat("log").version
-    ///     head, tail = f"tmp/{uuid4()}", f"tmp/{uuid4()}"
-    ///     op.write(tail, chunk)
-    ///     op.copy("log", head, source_version=version)
-    ///     version = op.compose([head, tail], "log", if_version_match=version).version
-    ///     op.delete_many([head, tail])
+    ///     if version is None:
+    ///         raise ValueError("append needs a service that reports versions")
+    ///     scratch = f"tmp/{uuid4()}/"
+    ///     try:
+    ///         op.write(f"{scratch}tail", chunk)
+    ///         op.copy("log", f"{scratch}head", source_version=version)
+    ///         sources = [f"{scratch}head", f"{scratch}tail"]
+    ///         version = op.compose(sources, "log", if_version_match=version).version
+    ///     finally:
+    ///         listed = [e for e in op.list(scratch) if e.metadata.is_file]
+    ///         op.delete_many([(e.path, {"version": e.metadata.version}) for e in listed])
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (sources: "collections.abc.Iterable[str | PathLike[str] | ComposeSource]", target, *,
         cache_control=None,

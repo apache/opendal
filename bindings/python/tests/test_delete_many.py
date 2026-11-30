@@ -17,12 +17,13 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 
 import pytest
 
 import opendal
-from opendal.exceptions import NotFound
+from opendal.exceptions import NotFound, Unsupported
 
 
 class StringPath:
@@ -44,6 +45,36 @@ class BytesPath:
         return b"survivor"
 
 
+class ScopedPath(NamedTuple):
+    name: str
+    attributes: dict[str, str]
+
+    def __fspath__(self) -> str:
+        """Return a path that differs from the first tuple item."""
+        return f"scoped/{self.name}"
+
+
+def path_like_pair(result):
+    class PathLikePair(NamedTuple):
+        name: str
+        attributes: dict[str, str]
+
+        def __fspath__(self) -> str:
+            """Return or raise `result`, so the tuple is a path-like entry."""
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+    return PathLikePair("item", {})
+
+
+FSPATH_FAILURES = [
+    pytest.param(b"item", TypeError, id="returns-bytes"),
+    pytest.param(1, TypeError, id="returns-int"),
+    pytest.param(RuntimeError("fspath failed"), RuntimeError, id="raises"),
+]
+
+
 def raising_paths(path):
     yield path
     message = "iterator failed"
@@ -59,6 +90,10 @@ BAD_INPUTS = [
     pytest.param(lambda path: [path, path.encode()], TypeError, id="bytes-item"),
     pytest.param(lambda path: [path, BytesPath()], TypeError, id="bytes-path-like"),
     pytest.param(raising_paths, RuntimeError, id="raising-iterator"),
+    pytest.param(
+        lambda path: [(path, {"if_mach": "etag"})], TypeError, id="unknown-option"
+    ),
+    pytest.param(lambda path: [(path, "etag")], TypeError, id="non-dict-options"),
 ]
 
 
@@ -126,3 +161,121 @@ async def test_async_delete_many_input_error(make_paths, error):
         await operator.delete_many(make_paths("survivor"))
 
     assert await operator.read("survivor") == b"keep"
+
+
+@pytest.mark.need_capability("write", "delete")
+def test_sync_delete_many_with_options(operator):
+    prefix = f"delete_many_options_{uuid4().hex}"
+    names = [f"{prefix}_{suffix}" for suffix in ("pair", "path")]
+    for name in names:
+        operator.write(name, b"batch delete")
+
+    operator.delete_many([(names[0], {"version": None}), Path(names[1])])
+
+    for name in names:
+        assert not operator.exists(name)
+    if not operator.capability().delete_with_if_version_match:
+        operator.write(names[0], b"kept")
+        with pytest.raises(Unsupported, match="if_version_match"):
+            operator.delete_many([(names[0], {"if_version_match": "1"})])
+        assert operator.read(names[0]) == b"kept"
+        operator.delete(names[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("write", "delete")
+async def test_async_delete_many_with_options(async_operator):
+    prefix = f"delete_many_options_{uuid4().hex}"
+    names = [f"{prefix}_{suffix}" for suffix in ("pair", "path")]
+    for name in names:
+        await async_operator.write(name, b"batch delete")
+
+    await async_operator.delete_many([(names[0], {"version": None}), Path(names[1])])
+
+    for name in names:
+        assert not await async_operator.exists(name)
+    if not async_operator.capability().delete_with_if_version_match:
+        await async_operator.write(names[0], b"kept")
+        with pytest.raises(Unsupported, match="if_version_match"):
+            await async_operator.delete_many([(names[0], {"if_version_match": "1"})])
+        assert await async_operator.read(names[0]) == b"kept"
+        await async_operator.delete(names[0])
+
+
+@pytest.mark.need_capability("write", "delete", "stat")
+def test_sync_delete_many_with_concurrent(operator):
+    prefix = f"delete_many_concurrent_{uuid4().hex}/"
+    names = [f"{prefix}{i}" for i in range(20)]
+    for name in names:
+        operator.write(name, b"batch delete")
+
+    operator.delete_many(names, concurrent=4)
+
+    for name in names:
+        assert not operator.exists(name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("write", "delete", "stat")
+async def test_async_delete_many_with_concurrent(async_operator):
+    prefix = f"delete_many_concurrent_{uuid4().hex}/"
+    names = [f"{prefix}{i}" for i in range(20)]
+    for name in names:
+        await async_operator.write(name, b"batch delete")
+
+    await async_operator.delete_many(names, concurrent=4)
+
+    for name in names:
+        assert not await async_operator.exists(name)
+
+
+def test_sync_delete_many_path_like_tuple():
+    operator = opendal.Operator("memory")
+    path = ScopedPath("item", {})
+    operator.write("item", b"unrelated")
+    operator.write(path, b"selected")
+
+    operator.delete_many([path])
+
+    assert not operator.exists(path)
+    assert operator.read("item") == b"unrelated"
+
+
+@pytest.mark.asyncio
+async def test_async_delete_many_path_like_tuple():
+    operator = opendal.AsyncOperator("memory")
+    path = ScopedPath("item", {})
+    await operator.write("item", b"unrelated")
+    await operator.write(path, b"selected")
+
+    await operator.delete_many([path])
+
+    assert not await operator.exists(path)
+    assert await operator.read("item") == b"unrelated"
+
+
+@pytest.mark.parametrize(("result", "error"), FSPATH_FAILURES)
+def test_sync_delete_many_path_like_tuple_error(result, error):
+    operator = opendal.Operator("memory")
+    operator.write("survivor", b"keep")
+    operator.write("item", b"keep")
+
+    with pytest.raises(error):
+        operator.delete_many(["survivor", path_like_pair(result)])
+
+    assert operator.read("survivor") == b"keep"
+    assert operator.read("item") == b"keep"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("result", "error"), FSPATH_FAILURES)
+async def test_async_delete_many_path_like_tuple_error(result, error):
+    operator = opendal.AsyncOperator("memory")
+    await operator.write("survivor", b"keep")
+    await operator.write("item", b"keep")
+
+    with pytest.raises(error):
+        await operator.delete_many(["survivor", path_like_pair(result)])
+
+    assert await operator.read("survivor") == b"keep"
+    assert await operator.read("item") == b"keep"

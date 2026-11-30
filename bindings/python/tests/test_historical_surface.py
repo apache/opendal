@@ -154,3 +154,15 @@ def test_metadata_keeps_historical_property(name, annotation):
     op.write("file", b"OpenDAL")
     value = getattr(op.stat("file"), name)
     assert matches_type(value, annotation), f"{name} returned {value!r}"
+
+
+def test_options_type_hints_resolve():
+    # Runtime tools such as pydantic read the TypedDict hints of `options.py`.
+    import typing
+
+    import opendal.options
+
+    kwargs = [name for name in opendal.options.__all__ if name.endswith("Kwargs")]
+    assert "OpenKwargs" in kwargs
+    for name in kwargs:
+        assert typing.get_type_hints(getattr(opendal.options, name)), name

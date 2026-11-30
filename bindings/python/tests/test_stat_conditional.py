@@ -19,6 +19,10 @@ from uuid import uuid4
 
 import pytest
 
+from opendal.exceptions import ConditionNotMatch, Unsupported
+
+VERSION_CONDITIONS = ("if_version_match", "if_version_not_match")
+
 
 @pytest.mark.need_capability("write", "stat", "stat_with_if_match")
 def test_stat_accepts_if_match_param(service_name, operator, async_operator):
@@ -89,3 +93,55 @@ async def test_async_stat_accepts_version_param(service_name, operator, async_op
     if meta.version is None:
         pytest.skip("backend does not return version")
     await async_operator.stat(path, version=meta.version)
+
+
+@pytest.mark.need_capability("write", "stat", "delete")
+def test_stat_with_version_conditions(operator):
+    path = f"test_stat_version_conditions_{uuid4()}.txt"
+    operator.write(path, b"test content")
+    try:
+        cap = operator.capability()
+        for name in VERSION_CONDITIONS:
+            if not getattr(cap, f"stat_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    operator.stat(path, **{name: "1"})
+        version = operator.stat(path).version
+        if cap.stat_with_if_version_match and version is not None:
+            assert operator.stat(path, if_version_match=version).version == version
+            with pytest.raises(ConditionNotMatch):
+                operator.stat(path, if_version_match=f"{version}0")
+        if cap.stat_with_if_version_not_match and version is not None:
+            assert (
+                operator.stat(path, if_version_not_match=f"{version}0").version
+                == version
+            )
+            with pytest.raises(ConditionNotMatch):
+                operator.stat(path, if_version_not_match=version)
+    finally:
+        operator.delete(path)
+
+
+@pytest.mark.need_capability("write", "stat", "delete")
+@pytest.mark.asyncio
+async def test_async_stat_with_version_conditions(async_operator):
+    path = f"test_async_stat_version_conditions_{uuid4()}.txt"
+    await async_operator.write(path, b"test content")
+    try:
+        cap = async_operator.capability()
+        for name in VERSION_CONDITIONS:
+            if not getattr(cap, f"stat_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    await async_operator.stat(path, **{name: "1"})
+        version = (await async_operator.stat(path)).version
+        if cap.stat_with_if_version_match and version is not None:
+            meta = await async_operator.stat(path, if_version_match=version)
+            assert meta.version == version
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.stat(path, if_version_match=f"{version}0")
+        if cap.stat_with_if_version_not_match and version is not None:
+            meta = await async_operator.stat(path, if_version_not_match=f"{version}0")
+            assert meta.version == version
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.stat(path, if_version_not_match=version)
+    finally:
+        await async_operator.delete(path)

@@ -18,7 +18,6 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use asyncband::rwlock::RwLock;
 use bytes::Buf;
 use http::Request;
 use http::StatusCode;
@@ -26,13 +25,12 @@ use log::debug;
 
 use super::B2_SCHEME;
 use super::config::B2Config;
-use super::core::B2Signer;
 use super::core::constants;
 use super::core::parse_error;
 use super::core::parse_file_info;
 use super::core::{
-    B2Core, DownloadResponseOverrides, ErrorContext, FileVersion, FileVersionAction,
-    ListFileVersionsRequest, ListFileVersionsResponse,
+    AccountAuthorization, B2Core, DownloadResponseOverrides, ErrorContext, FileVersion,
+    FileVersionAction, ListFileVersionsRequest, ListFileVersionsResponse,
 };
 use super::deleter::B2Deleter;
 use super::lister::{B2Lister, B2Listers, B2VersionLister};
@@ -156,12 +154,6 @@ impl Builder for B2Builder {
             ),
         }?;
 
-        let signer = B2Signer {
-            application_key_id,
-            application_key,
-            ..Default::default()
-        };
-
         Ok(B2Backend {
             core: Arc::new(B2Core {
                 info: ServiceInfo::new(B2_SCHEME, &root, ""),
@@ -219,7 +211,7 @@ impl Builder for B2Builder {
 
                     ..Default::default()
                 },
-                signer: Arc::new(RwLock::new(signer)),
+                authorization: AccountAuthorization::new(application_key_id, application_key),
                 root,
 
                 bucket: self.config.bucket.clone(),

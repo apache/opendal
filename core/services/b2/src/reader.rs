@@ -230,6 +230,7 @@ mod tests {
                 "GetDownloadAuthorization" => {
                     let params: serde_json::Value =
                         serde_json::from_slice(&request.body().to_bytes()).unwrap();
+                    assert_eq!(request.headers()[http::header::AUTHORIZATION], "test-token");
                     assert_eq!(params["fileNamePrefix"], "root/file");
                     assert_eq!(params["b2ContentType"], "text/plain");
                     r#"{"authorizationToken":"test-download"}"#
@@ -453,13 +454,18 @@ mod tests {
             signed.uri().path().starts_with("/file/")
                 && signed.uri().path().ends_with("/root/file")
         );
+        let query = signed.uri().query().unwrap();
         assert!(
-            signed
-                .uri()
-                .query()
-                .unwrap()
-                .contains("b2ContentType=text/plain")
+            query
+                .split('&')
+                .any(|pair| pair == "Authorization=test-download")
         );
+        assert!(
+            query
+                .split('&')
+                .any(|pair| pair == "b2ContentType=text/plain")
+        );
+        assert!(!signed.header().contains_key(http::header::AUTHORIZATION));
         assert_eq!(signed.header()["range"], "bytes=1-2");
         assert_eq!(
             requests

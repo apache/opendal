@@ -7057,6 +7057,7 @@ dependencies = [
  "opendal-service-azdls",
  "opendal-service-azfile",
  "opendal-service-b2",
+ "opendal-service-baidu-netdisk",
  "opendal-service-cacache",
  "opendal-service-cloudflare-kv",
  "opendal-service-compfs",
@@ -7736,6 +7737,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-service-baidu-netdisk"
+version = "0.59.5"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "hex",
+ "http 1.5.0",
+ "md-5",
+ "opendal-core",
+ "reqsign-baidu-netdisk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "opendal-service-cacache"
 version = "0.59.5"
 dependencies = [
@@ -8022,6 +8038,8 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-core",
+ "reqsign-github",
  "serde",
  "serde_json",
  "tokio",
@@ -8548,18 +8566,15 @@ dependencies = [
 name = "opendal-service-upyun"
 version = "0.59.5"
 dependencies = [
- "base64 0.23.1",
  "bytes",
  "futures",
- "hmac 0.13.0",
  "http 1.5.0",
  "log",
- "md-5",
  "opendal-core",
  "quick-xml",
+ "reqsign-upyun",
  "serde",
  "serde_json",
- "sha1 0.11.0",
  "tokio",
 ]
 
@@ -8634,6 +8649,8 @@ dependencies = [
  "log",
  "opendal-core",
  "quick-xml",
+ "reqsign-core",
+ "reqsign-yandex-disk",
  "serde",
  "serde_json",
  "tokio",
@@ -10122,6 +10139,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "reqsign-baidu-netdisk"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ec06d236458fef3a11f5c1a7a6900a5ef003caf88156fd937d6dbedc812ce80"
+dependencies = [
+ "form_urlencoded",
+ "http 1.5.0",
+ "reqsign-core",
+]
+
+[[package]]
 name = "reqsign-command-execute-tokio"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10175,6 +10203,16 @@ dependencies = [
  "anyhow",
  "reqsign-core",
  "tokio",
+]
+
+[[package]]
+name = "reqsign-github"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45e92c073a233ebb9f55a768f8b43cffaa1cc6b0622be40aa126b5817cdcda45"
+dependencies = [
+ "http 1.5.0",
+ "reqsign-core",
 ]
 
 [[package]]
@@ -10244,6 +10282,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "reqsign-upyun"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e27b6cd0082e4ef662ad177d3eba5c5d45e4d59c8f5eca60521dcebbe28c515"
+dependencies = [
+ "hex",
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "log",
+ "reqsign-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "reqsign-volcengine-tos"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10256,6 +10309,17 @@ dependencies = [
  "reqsign-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "reqsign-yandex-disk"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c01191f02ede1ba335114719cda7c46525457bc377890a44dd7a02c17a1e515a"
+dependencies = [
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "reqsign-core",
 ]
 
 [[package]]

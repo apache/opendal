@@ -17,19 +17,15 @@
 
 use std::fmt::Debug;
 
-use base64::Engine;
-use hmac::Hmac;
-use hmac::KeyInit;
-use hmac::Mac;
 use http::HeaderMap;
 use http::Request;
 use http::Response;
 use http::header;
-use md5::Digest;
 use opendal_core::raw::*;
+use opendal_core::reqsign_core::{ErrorKind as ReqsignErrorKind, Signer};
 use opendal_core::*;
+use reqsign_upyun::Credential;
 use serde::Deserialize;
-use sha1::Sha1;
 
 use self::constants::*;
 
@@ -59,13 +55,11 @@ pub struct UpyunCore {
     pub capability: Capability,
     /// The root of this core.
     pub root: String,
-    /// The endpoint of this backend.
+    /// The operator name supplied by the caller.
     pub operator: String,
     /// The bucket of this backend.
     pub bucket: String,
-
-    /// signer of this backend.
-    pub signer: UpyunSigner,
+    pub signer: Signer<Credential>,
 }
 
 /// Build the folder key for a directory path, without its trailing slash.
@@ -97,31 +91,33 @@ impl UpyunCore {
         ctx: &OperationContext,
         req: Request<Buffer>,
     ) -> Result<Response<Buffer>> {
+        let req = self.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
-    pub fn sign(&self, req: &mut Request<Buffer>) -> Result<()> {
-        // get rfc1123 date
-        let date = Timestamp::now().format_http_date();
-        let authorization =
-            self.signer
-                .authorization(&date, req.method().as_str(), req.uri().path());
+    async fn sign(&self, req: Request<Buffer>) -> Result<Request<Buffer>> {
+        // Header values can contain non-ASCII bytes. Keep rejecting those in the operator name.
+        build_header_value(&self.operator)?
+            .to_str()
+            .map_err(|err| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "authorization header contains non-ASCII characters",
+                )
+                .with_operation("UpyunCore::sign")
+                .set_source(err)
+            })?;
 
-        let auth_header = build_header_value(&authorization)?;
-        auth_header.to_str().map_err(|err| {
-            Error::new(
-                ErrorKind::ConfigInvalid,
-                "authorization header contains non-ASCII characters",
-            )
-            .with_operation("UpyunCore::sign")
-            .set_source(err)
+        let (mut parts, body) = req.into_parts();
+        self.signer.sign(&mut parts, None).await.map_err(|err| {
+            if err.kind() == ReqsignErrorKind::CredentialInvalid {
+                return Error::new(ErrorKind::ConfigInvalid, "invalid Upyun credentials")
+                    .with_operation("UpyunCore::sign")
+                    .set_source(err);
+            }
+            new_request_sign_error(err.into())
         })?;
-        let date_header = build_header_value(&date)?;
-
-        req.headers_mut().insert(header::AUTHORIZATION, auth_header);
-        req.headers_mut().insert(header::DATE, date_header);
-
-        Ok(())
+        Ok(Request::from_parts(parts, body))
     }
 }
 
@@ -142,15 +138,14 @@ impl UpyunCore {
 
         let req = Request::get(url);
 
-        let mut req = req
+        let req = req
             .header(header::RANGE, range.to_header())
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadFile"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        self.sign(&mut req)?;
-
+        let req = self.sign(req).await?;
         ctx.http_transport().fetch(req).await
     }
 
@@ -165,13 +160,11 @@ impl UpyunCore {
 
         let req = Request::head(url);
 
-        let mut req = req
+        let req = req
             .extension(Operation::Stat)
             .extension(ServiceOperation("GetFileInfo"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
 
         self.send(ctx, req).await
     }
@@ -213,12 +206,7 @@ impl UpyunCore {
             .extension(Operation::Write)
             .extension(ServiceOperation("UploadFile"));
 
-        // Set body
-        let mut req = req.body(body).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
-
-        Ok(req)
+        req.body(body).map_err(new_request_build_error)
     }
 
     pub async fn delete(&self, ctx: &OperationContext, path: &str) -> Result<Response<Buffer>> {
@@ -236,9 +224,7 @@ impl UpyunCore {
             .extension(Operation::Delete)
             .extension(ServiceOperation("DeleteFile"));
 
-        let mut req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
         self.send(ctx, req).await
     }
@@ -271,9 +257,7 @@ impl UpyunCore {
             .extension(ServiceOperation("CopyFile"));
 
         // Set body
-        let mut req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
         self.send(ctx, req).await
     }
@@ -306,9 +290,7 @@ impl UpyunCore {
             .extension(ServiceOperation("MoveFile"));
 
         // Set body
-        let mut req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
         self.send(ctx, req).await
     }
@@ -332,9 +314,7 @@ impl UpyunCore {
             .extension(Operation::CreateDir)
             .extension(ServiceOperation("CreateFolder"));
 
-        let mut req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
         self.send(ctx, req).await
     }
@@ -375,9 +355,7 @@ impl UpyunCore {
             .extension(Operation::Write)
             .extension(ServiceOperation("InitiateMultipartUpload"));
 
-        let mut req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
         self.send(ctx, req).await
     }
@@ -412,12 +390,7 @@ impl UpyunCore {
             .extension(Operation::Write)
             .extension(ServiceOperation("UploadPart"));
 
-        // Set body
-        let mut req = req.body(body).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
-
-        Ok(req)
+        req.body(body).map_err(new_request_build_error)
     }
 
     pub async fn complete_multipart_upload(
@@ -444,9 +417,7 @@ impl UpyunCore {
             .extension(Operation::Write)
             .extension(ServiceOperation("CompleteMultipartUpload"));
 
-        let mut req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
         self.send(ctx, req).await
     }
@@ -486,39 +457,9 @@ impl UpyunCore {
             .extension(ServiceOperation("ListObjects"));
 
         // Set body
-        let mut req = req.body(Buffer::new()).map_err(new_request_build_error)?;
-
-        self.sign(&mut req)?;
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
         self.send(ctx, req).await
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct UpyunSigner {
-    pub operator: String,
-    pub password: String,
-}
-
-type HmacSha1 = Hmac<Sha1>;
-
-impl UpyunSigner {
-    pub fn authorization(&self, date: &str, method: &str, uri: &str) -> String {
-        let sign = vec![method, uri, date];
-
-        let sign = sign
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<&str>>()
-            .join("&");
-
-        let mut mac = HmacSha1::new_from_slice(format_md5(self.password.as_bytes()).as_bytes())
-            .expect("HMAC can take key of any size");
-        mac.update(sign.as_bytes());
-        let sign_str = mac.finalize().into_bytes();
-
-        let sign = base64::engine::general_purpose::STANDARD.encode(sign_str);
-        format!("UPYUN {}:{}", self.operator, sign)
     }
 }
 
@@ -566,24 +507,6 @@ pub(super) fn parse_info(headers: &HeaderMap) -> Result<Metadata> {
     }
 
     Ok(m.build())
-}
-
-pub fn format_md5(bs: &[u8]) -> String {
-    let mut hasher = md5::Md5::new();
-    hasher.update(bs);
-
-    format_digest_hex(hasher.finalize())
-}
-
-fn format_digest_hex(digest: impl AsRef<[u8]>) -> String {
-    use std::fmt::Write;
-
-    let digest = digest.as_ref();
-    let mut output = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        write!(&mut output, "{byte:02x}").expect("writing to String must succeed");
-    }
-    output
 }
 
 #[derive(Debug, Deserialize)]
@@ -676,26 +599,32 @@ mod tests {
         assert!(err.to_string().contains("file type error"));
     }
 
-    #[test]
-    fn sign_rejects_invalid_operator_without_panicking() {
-        for invalid_operator in ["op\r\n", "操作员"] {
-            let core = UpyunCore {
-                info: ServiceInfo::new(crate::UPYUN_SCHEME, "/", ""),
-                capability: Capability::default(),
-                root: "/".to_string(),
-                operator: invalid_operator.to_string(),
-                bucket: "bucket".to_string(),
-                signer: UpyunSigner {
-                    operator: invalid_operator.to_string(),
-                    password: "secret".to_string(),
-                },
-            };
+    #[tokio::test]
+    async fn sign_rejects_invalid_operator_without_panicking() {
+        use crate::backend::UpyunBuilder;
 
-            let mut req = Request::get("https://v0.api.upyun.com/bucket/a.txt")
-                .body(Buffer::new())
-                .unwrap();
-            let err = core
-                .sign(&mut req)
+        struct UnexpectedTransport;
+
+        impl HttpTransport for UnexpectedTransport {
+            async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+                panic!("invalid credentials must fail before dispatch");
+            }
+        }
+
+        let ctx =
+            OperationContext::new().with_http_transport(HttpTransporter::new(UnexpectedTransport));
+        for invalid_operator in ["op\r\n", "操作员"] {
+            let op = Operator::new(
+                UpyunBuilder::default()
+                    .bucket("bucket")
+                    .operator(invalid_operator)
+                    .password("secret"),
+            )
+            .unwrap()
+            .with_context(ctx.clone());
+            let err = op
+                .stat("a.txt")
+                .await
                 .expect_err("invalid operator must return an error instead of panicking");
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         }

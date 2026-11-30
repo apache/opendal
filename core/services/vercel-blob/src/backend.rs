@@ -21,6 +21,8 @@ use std::sync::Arc;
 use bytes::Buf;
 use http::StatusCode;
 use log::debug;
+use reqsign_core::{Context, Signer};
+use reqsign_vercel::{BlobRequestSigner, BlobStaticCredentialProvider};
 
 use super::VERCEL_BLOB_SCHEME;
 use super::config::VercelBlobConfig;
@@ -122,7 +124,11 @@ impl Builder for VercelBlobBuilder {
                     ..Default::default()
                 },
                 root,
-                token,
+                signer: Signer::new(
+                    Context::new(),
+                    BlobStaticCredentialProvider::new(token),
+                    BlobRequestSigner,
+                ),
             }),
         })
     }

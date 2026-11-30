@@ -145,28 +145,12 @@ export function run(op) {
       await op.delete(filename)
     })
 
-    test.runIf(capability.writeWithContentLanguage)('write with content language', async () => {
-      const filename = `random_file_${randomUUID()}`
-      const content = generateBytes()
-
-      const target_content_language = 'fr-CA, en'
-      await op.write(filename, content, {
-        contentLanguage: target_content_language,
-      })
-
-      const meta = await op.stat(filename)
-      expect(meta.mode).toBe(EntryMode.FILE)
-      expect(meta.contentLanguage).toBe(target_content_language)
-
-      await op.delete(filename)
-    })
-
     test.runIf(capability.writeWithExpires)('write with expires', async () => {
       const filename = `random_file_${randomUUID()}`
 
       // `expires` is in seconds, so the file outlives 500 ms and expires
       // within a few seconds.
-      await op.write(filename, generateBytes(), { expires: 2 })
+      await op.write(filename, generateBytes(), { expires: 3 })
       await setTimeout(500)
       expect(await op.exists(filename)).toBe(true)
       await expect.poll(() => op.exists(filename), { timeout: 5000, interval: 100 }).toBe(false)

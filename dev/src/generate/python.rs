@@ -1138,6 +1138,15 @@ const OPTIONS_PY_ORDER: &[&str] = &[
     "DeleteOptions",
 ];
 
+/// The keyword arguments whose `options.py` type also accepts `None`, as
+/// `open()` does at runtime, as `(class, name)`. The other keys exclude
+/// `None`, because widening them gives code that reads their values a new
+/// `None`.
+const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
+    ("WriteOptions", "content_language"),
+    ("WriteOptions", "expires"),
+];
+
 /// Render model of one generated Python options class.
 #[derive(Debug, Serialize)]
 struct PyClass {
@@ -1744,6 +1753,14 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     {
         bail!("add {} to OPTIONS_PY_ORDER", extra.name);
     }
+    for &(class, name) in KWARGS_ACCEPT_NONE {
+        if !generated
+            .iter()
+            .any(|c| c.name == class && c.fields.iter().any(|f| f.name == name))
+        {
+            bail!("KWARGS_ACCEPT_NONE lists {class}.{name}, which is not generated");
+        }
+    }
 
     let mut out = String::new();
     out.push_str(PYTHON_LICENSE_HEADER);
@@ -1768,8 +1785,13 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
         push_docstring(&mut out, &class.doc.join("\n"));
         out.push('\n');
         for field in &class.fields {
+            let none = if KWARGS_ACCEPT_NONE.contains(&(class.name, field.name)) {
+                " | None"
+            } else {
+                ""
+            };
             out.push_str(&format!(
-                "    {}: {}\n",
+                "    {}: {}{none}\n",
                 field.name,
                 make_option_type(field.py_type)
             ));
@@ -4034,12 +4056,12 @@ print(json.dumps(docs))
                 "content_type: str",
                 "content_disposition: str",
                 "content_encoding: str",
-                "content_language: str",
+                "content_language: str | None",
                 "if_match: str",
                 "if_none_match: str",
                 "if_not_exists: bool",
                 "user_metadata: dict[str, str]",
-                "expires: timedelta",
+                "expires: timedelta | None",
                 "checksum: ChecksumAlgorithm | None",
             ]
         );
@@ -4115,6 +4137,21 @@ print(json.dumps(docs))
                 );
             }
         }
+    }
+
+    /// A `KWARGS_ACCEPT_NONE` entry must name a generated keyword argument.
+    #[test]
+    fn test_kwargs_accept_none_names_generated_keys() {
+        let mut generated = generated_classes(&core_options(), &py_names()).unwrap();
+        let write = generated
+            .iter_mut()
+            .find(|c| c.name == "WriteOptions")
+            .unwrap();
+        write.fields.retain(|f| f.name != "expires");
+        assert_eq!(
+            render_options_py(&generated).unwrap_err().to_string(),
+            "KWARGS_ACCEPT_NONE lists WriteOptions.expires, which is not generated"
+        );
     }
 
     /// The `list` and `scan` keyword arguments and defaults on main

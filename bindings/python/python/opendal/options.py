@@ -391,7 +391,7 @@ class WriteKwargs(TypedDict, total=False):
 
     This operation allows specifying the encoding applied to the content being written.
     """
-    content_language: str
+    content_language: str | None
     """Sets Content-Language system metadata on the object being written.
 
     Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
@@ -462,7 +462,7 @@ class WriteKwargs(TypedDict, total=False):
     A later `stat()` returns this metadata as `user_metadata` when the
     service exposes user metadata.
     """
-    expires: timedelta
+    expires: timedelta | None
     """Sets how long the new file lives after the write commits.
 
     A supplied duration overrides the service's default TTL. When unset,

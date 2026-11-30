@@ -28,7 +28,9 @@ fn with_reqwest_client(op: Operator, client: reqwest::Client) -> Operator {
 Creating a client or operator per request discards DNS and connection-pool
 state and repeatedly pays connection setup costs.
 
-## Set default request headers
+## Customize request headers
+
+### Set default request headers
 
 Use `ClientBuilder::default_headers` on the reqwest client you install with
 `with_reqwest_client` to set a default header for one operator.
@@ -43,10 +45,64 @@ let op = with_reqwest_client(op, client);
 ```
 
 Reqwest fills in missing headers. Explicit request headers take precedence.
-Use harmless values because defaults can reach other endpoints contacted by
-the same client. Services that sign requests do so before handing them to the
-transport. A header that must participate in the signature needs to be present
-at signing time.
+Use values suitable for every endpoint the client may contact, including
+credential endpoints and redirect destinations.
+
+### Set headers for specific operations
+
+Wrap the operator's [`HttpTransporter`] when a header should apply only to
+particular operations. For example, a gateway might serve objects in their
+stored zstd encoding when the client advertises it. The wrapper below adds
+`Accept-Encoding: zstd` to requests tagged `Operation::Read` that lack an
+`Accept-Encoding` header. It preserves any existing value and passes through
+listing `GET` requests tagged `Operation::List` and untagged requests such as
+credential fetches.
+
+Add `http` 1 as a direct dependency for the request and response types.
+
+```rust,ignore
+use http::{HeaderValue, Request, Response, header::ACCEPT_ENCODING};
+use opendal::raw::Operation;
+use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, Operator, Result};
+
+struct ReadZstdTransport {
+    inner: HttpTransporter,
+}
+
+impl HttpTransport for ReadZstdTransport {
+    async fn fetch(&self, mut req: Request<Buffer>) -> Result<Response<HttpBody>> {
+        if req.extensions().get::<Operation>() == Some(&Operation::Read) {
+            req.headers_mut()
+                .entry(ACCEPT_ENCODING)
+                .or_insert(HeaderValue::from_static("zstd"));
+        }
+        self.inner.fetch(req).await
+    }
+}
+
+fn with_read_zstd(op: Operator) -> Operator {
+    let inner = op.base_context().http_transport().clone();
+    let transport = HttpTransporter::new(ReadZstdTransport { inner });
+    let ctx = op.base_context().with_http_transport(transport);
+    op.with_context(ctx)
+}
+```
+
+Call `with_read_zstd(op)` to install the wrapper on an existing operator. The
+wrapper starts from the operator's base transport. [`Operator::with_context`]
+reapplies the existing layers to the new base context.
+
+Services such as S3 sign requests before handing them to the transport. Use
+either approach only for headers the service accepts outside the signature,
+and preserve the values of signed headers.
+
+`Accept-Encoding` advertises a response encoding. With reqwest, automatic
+zstd decoding depends on the `zstd` feature and client configuration. Use
+`ClientBuilder::no_zstd` to disable automatic zstd decoding when the application
+needs the encoded response bytes.
+
+[`HttpTransporter`]: crate::HttpTransporter
+[`Operator::with_context`]: crate::Operator::with_context
 
 ## Prefer HTTP/1.1 for large transfers
 

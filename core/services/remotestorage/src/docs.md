@@ -53,8 +53,17 @@ armadietto (draft -22).
   server ignores it and returns the whole document, the read fails with
   `Unexpected` instead of downloading the document. RSilo and 5apps support
   ranges; armadietto does not, so read whole documents there.
-- **Conditional reads.** Reads support `if_none_match`. The specification
-  defines no conditional GET for `If-Match`.
+- **Conditional requests.** Reads support `if_none_match`; the specification
+  defines no conditional GET for `If-Match`. Writes support `if_match` and
+  `if_not_exists`, and deletes support `if_match`. The server evaluates each
+  condition with the mutation and the service reports a failed condition as
+  `ConditionNotMatch`. On a missing document, an `if_match` write or delete
+  returns `ConditionNotMatch`, and an `if_not_exists` write creates the
+  document. A write with both `if_match` and `if_not_exists` can never
+  succeed; the server rejects it with `ConditionNotMatch`. Writes do not
+  support `if_none_match` with an ETag, because the specification defines
+  only `If-None-Match: *` for PUT. A conditional delete of a folder path
+  returns `Unsupported`.
 - **Last modified.** Servers on drafts before -11 do not report a
   last-modified time.
 - **armadietto classic server.** The legacy monolithic armadietto server

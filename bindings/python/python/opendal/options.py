@@ -585,6 +585,30 @@ class StatKwargs(TypedDict, total=False):
     service does not advertise
     `op.capability().stat_with_if_none_match`.
     """
+    if_version_match: str | None
+    """Stat only when the file has this exact version.
+
+    The condition succeeds when the file exists and its version equals
+    this value. A file with a different version raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Stat only when the file does not have this version.
+
+    The condition succeeds when the file exists with a different version.
+    A file whose version equals this value raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_version_not_match`.
+    """
     if_modified_since: datetime
     """Stat only when the file was modified after this timestamp.
 

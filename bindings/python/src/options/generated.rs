@@ -154,6 +154,28 @@ pub struct StatOptions {
     /// service does not advertise
     /// `op.capability().stat_with_if_none_match`.
     pub if_none_match: Option<String>,
+    /// Stat only when the file has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().stat_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Stat only when the file does not have this version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().stat_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
     /// Stat only when the file was modified after this timestamp.
     ///
     /// The condition succeeds when the file exists and was modified after
@@ -204,6 +226,8 @@ impl<'a, 'py> FromPyObject<'a, 'py> for StatOptions {
             version: extract_optional(&dict, "version")?,
             if_match: extract_optional(&dict, "if_match")?,
             if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
             if_modified_since: extract_optional(&dict, "if_modified_since")?,
             if_unmodified_since: extract_optional(&dict, "if_unmodified_since")?,
             content_type: extract_optional(&dict, "content_type")?,
@@ -220,8 +244,8 @@ impl From<StatOptions> for ocore::options::StatOptions {
             version: opts.version,
             if_match: opts.if_match,
             if_none_match: opts.if_none_match,
-            if_version_match: None,
-            if_version_not_match: None,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
             if_modified_since: opts
                 .if_modified_since
                 .map(crate::utils::timestamp_from_jiff),

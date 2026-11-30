@@ -911,6 +911,10 @@ impl Operator {
     ///     The ETag of the file.
     /// if_none_match : str, optional
     ///     The ETag of the file.
+    /// if_version_match : str, optional
+    ///     Stat only when the file has this exact version.
+    /// if_version_not_match : str, optional
+    ///     Stat only when the file does not have this version.
     /// if_modified_since : datetime, optional
     ///     The last modified time of the file.
     /// if_unmodified_since : datetime, optional
@@ -934,6 +938,8 @@ impl Operator {
         version=None,
         if_match=None,
         if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
         if_modified_since=None,
         if_unmodified_since=None,
         content_type=None,
@@ -947,6 +953,8 @@ impl Operator {
         version: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_modified_since: Option<jiff::Timestamp>,
         if_unmodified_since: Option<jiff::Timestamp>,
         content_type: Option<String>,
@@ -959,6 +967,8 @@ impl Operator {
             version,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_modified_since,
             if_unmodified_since,
             content_type,
@@ -1893,6 +1903,10 @@ impl AsyncOperator {
     ///     The ETag of the file.
     /// if_none_match : str, optional
     ///     The ETag of the file.
+    /// if_version_match : str, optional
+    ///     Stat only when the file has this exact version.
+    /// if_version_not_match : str, optional
+    ///     Stat only when the file does not have this version.
     /// if_modified_since : datetime, optional
     ///     The last modified time of the file.
     /// if_unmodified_since : datetime, optional
@@ -1916,6 +1930,8 @@ impl AsyncOperator {
         version=None,
         if_match=None,
         if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
         if_modified_since=None,
         if_unmodified_since=None,
         content_type=None,
@@ -1929,6 +1945,8 @@ impl AsyncOperator {
         version: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_modified_since: Option<jiff::Timestamp>,
         if_unmodified_since: Option<jiff::Timestamp>,
         content_type: Option<String>,
@@ -1942,6 +1960,8 @@ impl AsyncOperator {
             version,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_modified_since,
             if_unmodified_since,
             content_type,
@@ -2391,7 +2411,7 @@ impl AsyncOperator {
             content_type,
             cache_control,
             content_disposition,
-            checksum: false,
+            ..Default::default()
         };
         future_into_py(py, async move {
             let res = this

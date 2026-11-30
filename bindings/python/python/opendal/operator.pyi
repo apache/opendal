@@ -730,6 +730,8 @@ class AsyncOperator:
         version: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
         if_modified_since: datetime | None = None,
         if_unmodified_since: datetime | None = None,
         content_type: str | None = None,
@@ -750,6 +752,10 @@ class AsyncOperator:
             The ETag of the file.
         if_none_match : str, optional
             The ETag of the file.
+        if_version_match : str, optional
+            Stat only when the file has this exact version.
+        if_version_not_match : str, optional
+            Stat only when the file does not have this version.
         if_modified_since : datetime, optional
             The last modified time of the file.
         if_unmodified_since : datetime, optional
@@ -1361,6 +1367,8 @@ class Operator:
         version: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
         if_modified_since: datetime | None = None,
         if_unmodified_since: datetime | None = None,
         content_type: str | None = None,
@@ -1381,6 +1389,10 @@ class Operator:
             The ETag of the file.
         if_none_match : str, optional
             The ETag of the file.
+        if_version_match : str, optional
+            Stat only when the file has this exact version.
+        if_version_not_match : str, optional
+            Stat only when the file does not have this version.
         if_modified_since : datetime, optional
             The last modified time of the file.
         if_unmodified_since : datetime, optional

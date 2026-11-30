@@ -745,6 +745,18 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
                 "if_modified_since",
                 "if_modified_since",
                 OptionKind::OptionTimestamp,
@@ -1145,6 +1157,8 @@ const OPTIONS_PY_ORDER: &[&str] = &[
 const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("WriteOptions", "content_language"),
     ("WriteOptions", "expires"),
+    ("StatOptions", "if_version_match"),
+    ("StatOptions", "if_version_not_match"),
 ];
 
 /// Render model of one generated Python options class.
@@ -2316,7 +2330,8 @@ print(json.dumps(docs))
     }
 
     /// The `StatOptions` surface on main (809b76472), copied from
-    /// `bindings/python/src/options.rs`, and the Python checks and exceptions
+    /// `bindings/python/src/options.rs`, plus `if_version_match` and
+    /// `if_version_not_match`, and the Python checks and exceptions
     /// its docs name, copied from the capability and error kinds of each
     /// field in `core/core/src/types/options.rs`. The doc wording itself is
     /// core's, so a core reword passes.
@@ -2332,6 +2347,8 @@ print(json.dumps(docs))
                 "version: Option<String>",
                 "if_match: Option<String>",
                 "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
                 "if_modified_since: Option<jiff::Timestamp>",
                 "if_unmodified_since: Option<jiff::Timestamp>",
                 "content_type: Option<String>",
@@ -2366,6 +2383,8 @@ print(json.dumps(docs))
                 "version: stat_with_version / NotFound".to_string(),
                 format!("if_match: stat_with_if_match / {condition}"),
                 format!("if_none_match: stat_with_if_none_match / {condition}"),
+                format!("if_version_match: stat_with_if_version_match / {condition}"),
+                format!("if_version_not_match: stat_with_if_version_not_match / {condition}"),
                 format!("if_modified_since: stat_with_if_modified_since / {condition}"),
                 format!("if_unmodified_since: stat_with_if_unmodified_since / {condition}"),
                 "content_type:  / ".to_string(),
@@ -2983,7 +3002,8 @@ print(json.dumps(docs))
     }
 
     /// The `StatOptions` API on main (809b76472), copied from
-    /// `bindings/python/src/options.rs`, with docstrings taken from core.
+    /// `bindings/python/src/options.rs`, plus `if_version_match` and
+    /// `if_version_not_match`, with docstrings taken from core.
     #[test]
     fn test_stat_options_match_main() {
         let parsed = core_options();
@@ -3010,19 +3030,21 @@ print(json.dumps(docs))
         }
 
         // Each keyword sets the core field main's `From` impl set it to, and
-        // every other core field, such as `if_version_match`, keeps the
-        // default that main's `..Default::default()` gave it.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // `if_version_match` and `if_version_not_match` set theirs, so no
+        // core field keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
+            .collect();
         assert_eq!(
-            set,
+            conversion,
             [
                 "version: opts.version",
                 "if_match: opts.if_match",
                 "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
                 "if_modified_since: opts.if_modified_since.map(crate::utils::timestamp_from_jiff)",
                 "if_unmodified_since: opts.if_unmodified_since.map(crate::utils::timestamp_from_jiff)",
                 "override_content_type: opts.content_type",
@@ -3031,16 +3053,6 @@ print(json.dumps(docs))
                 "checksum: opts.checksum",
             ]
         );
-        for field in ["if_version_match: None", "if_version_not_match: None"] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
 
         // `FromPyObject` reads each key as main did, an omitted `checksum`
         // is `false`, and any other key is ignored.
@@ -3063,6 +3075,8 @@ print(json.dumps(docs))
                 "version: extract_optional(&dict, \"version\")?,",
                 "if_match: extract_optional(&dict, \"if_match\")?,",
                 "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
+                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
+                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
                 "if_modified_since: extract_optional(&dict, \"if_modified_since\")?,",
                 "if_unmodified_since: extract_optional(&dict, \"if_unmodified_since\")?,",
                 "content_type: extract_optional(&dict, \"content_type\")?,",
@@ -3092,6 +3106,8 @@ print(json.dumps(docs))
                 "pub version: Option<String>,",
                 "pub if_match: Option<String>,",
                 "pub if_none_match: Option<String>,",
+                "pub if_version_match: Option<String>,",
+                "pub if_version_not_match: Option<String>,",
                 "pub if_modified_since: Option<jiff::Timestamp>,",
                 "pub if_unmodified_since: Option<jiff::Timestamp>,",
                 "pub content_type: Option<String>,",
@@ -4082,6 +4098,8 @@ print(json.dumps(docs))
                 "version: str",
                 "if_match: str",
                 "if_none_match: str",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
                 "if_modified_since: datetime",
                 "if_unmodified_since: datetime",
                 "content_type: str",
@@ -4175,18 +4193,23 @@ print(json.dumps(docs))
     }
 
     /// The `stat` and `presign_stat` keyword arguments and defaults on main
-    /// (809b76472), copied from `python/opendal/operator.pyi`.
+    /// (809b76472), copied from `python/opendal/operator.pyi`, plus
+    /// `if_version_match` and `if_version_not_match` on `stat`.
     #[test]
     fn test_stat_signatures_match_main() {
         let methods = operator_kwargs();
-        let conditions = "version=None if_match=None if_none_match=None \
-                          if_modified_since=None if_unmodified_since=None \
-                          content_type=None cache_control=None content_disposition=None";
-        let stat = format!("{conditions} checksum=false");
+        let stat = "version=None if_match=None if_none_match=None \
+                    if_version_match=None if_version_not_match=None \
+                    if_modified_since=None if_unmodified_since=None \
+                    content_type=None cache_control=None content_disposition=None \
+                    checksum=false";
+        let presign = "version=None if_match=None if_none_match=None \
+                       if_modified_since=None if_unmodified_since=None \
+                       content_type=None cache_control=None content_disposition=None";
         for (ty, method, kwargs) in [
-            ("Operator", "stat", stat.as_str()),
-            ("AsyncOperator", "stat", stat.as_str()),
-            ("AsyncOperator", "presign_stat", conditions),
+            ("Operator", "stat", stat),
+            ("AsyncOperator", "stat", stat),
+            ("AsyncOperator", "presign_stat", presign),
         ] {
             let key = (ty.to_string(), method.to_string());
             assert_eq!(methods[&key].join(" "), kwargs, "{ty}.{method}");
@@ -4292,7 +4315,7 @@ print(json.dumps(docs))
         let parsed = core_options();
         let methods = operator_kwargs();
         // `scan` is the deprecated `list` with `recursive=True` and no
-        // `glob`, `presign_stat` cannot request a checksum,
+        // `glob`, `presign_stat` takes no version condition or checksum,
         // `presign_delete` takes only a version,
         // `presign_read` takes no range or read tuning, and `presign_write`
         // takes no write mode, tuning, or checksum.
@@ -4317,7 +4340,7 @@ print(json.dumps(docs))
                 "AsyncOperator",
                 "presign_stat",
                 "StatOptions",
-                &["checksum"][..],
+                &["if_version_match", "if_version_not_match", "checksum"][..],
             ),
             ("Operator", "delete", "DeleteOptions", &[][..]),
             ("AsyncOperator", "delete", "DeleteOptions", &[][..]),
@@ -6312,6 +6335,8 @@ print(json.dumps(docs))
                     "stat_with_version",
                     "stat_with_if_match",
                     "stat_with_if_none_match",
+                    "stat_with_if_version_match",
+                    "stat_with_if_version_not_match",
                     "stat_with_if_modified_since",
                     "stat_with_if_unmodified_since",
                 ][..],

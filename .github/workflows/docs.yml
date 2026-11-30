@@ -628,6 +628,23 @@ jobs:
             website/node_modules/.cache/
           key: website-build-artifacts-${{ runner.os }}-${{ hashFiles('website/pnpm-lock.yaml') }}-v1
 
+      - name: Date the contributor data cache
+        id: contributors-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache contributor data
+        uses: actions/cache@v6
+        with:
+          path: website/.cache/contributors/
+          # one entry a day; each run starts from the newest and fetches only what changed
+          key: website-contributors-${{ steps.contributors-day.outputs.day }}
+          restore-keys: website-contributors-
+
+      - name: Fetch contributor data
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm contributors
+
       - name: Build
         run: |
           pnpm build

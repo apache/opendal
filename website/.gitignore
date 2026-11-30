@@ -9,6 +9,9 @@
 .docusaurus
 .cache-loader
 
+# Contributor data and pictures (pnpm contributors)
+/.cache/
+
 # Misc
 .DS_Store
 .env.local

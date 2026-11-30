@@ -21,7 +21,9 @@ use std::sync::Arc;
 use http::StatusCode;
 use log::debug;
 use opendal_core::raw::*;
+use opendal_core::reqsign_core::Signer;
 use opendal_core::*;
+use reqsign_upyun::{RequestSigner, StaticCredentialProvider};
 
 use super::UPYUN_SCHEME;
 use super::config::UpyunConfig;
@@ -131,10 +133,11 @@ impl Builder for UpyunBuilder {
                 .with_context("service", UPYUN_SCHEME)),
         }?;
 
-        let signer = UpyunSigner {
-            operator: operator.clone(),
-            password: password.clone(),
-        };
+        let signer = Signer::new(
+            reqsign_context(),
+            StaticCredentialProvider::new(operator.clone(), password),
+            RequestSigner::new(),
+        );
 
         Ok(UpyunBackend {
             core: Arc::new(UpyunCore {

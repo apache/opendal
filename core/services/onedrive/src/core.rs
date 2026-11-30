@@ -16,7 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
-use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use asyncband::mutex::Mutex;
@@ -26,6 +26,11 @@ use http::Request;
 use http::Response;
 use http::StatusCode;
 use http::header;
+use reqsign_core::Context;
+use reqsign_core::SignRequest;
+use reqsign_oauth2::AccessToken;
+use reqsign_onedrive::Credential;
+use reqsign_onedrive::RequestSigner;
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -36,7 +41,7 @@ pub struct OneDriveCore {
     pub info: ServiceInfo,
     pub capability: Capability,
     pub root: String,
-    pub signer: Arc<Mutex<OneDriveSigner>>,
+    pub(super) session: Mutex<OneDriveSession>,
 }
 
 impl Debug for OneDriveCore {
@@ -96,13 +101,12 @@ impl OneDriveCore {
         );
         let request = Request::get(&url);
 
-        let mut request = request
+        let request = request
             .extension(Operation::Stat)
             .extension(ServiceOperation("GetItem"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
     }
@@ -151,13 +155,31 @@ impl OneDriveCore {
         Ok(item)
     }
 
-    pub(crate) async fn sign<T>(
+    async fn sign(
         &self,
         ctx: &OperationContext,
-        request: &mut Request<T>,
-    ) -> Result<()> {
-        let mut signer = self.signer.lock().await;
-        signer.sign(ctx, request).await
+        request: Request<Buffer>,
+    ) -> Result<Request<Buffer>> {
+        static SIGNING_CONTEXT: LazyLock<Context> = LazyLock::new(Context::new);
+
+        let mut session = self.session.lock().await;
+        if session.access_token.is_empty() || session.refresh_at <= Timestamp::now() {
+            session.refresh_tokens(ctx).await?;
+        }
+
+        // The session owns expiry. The current request can use a freshly exchanged
+        // token even when its lifetime is shorter than the refresh window.
+        let access_token = AccessToken::new(session.access_token.as_str(), None)
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        drop(session);
+
+        let credential = Credential::new(access_token);
+        let (mut parts, body) = request.into_parts();
+        RequestSigner
+            .sign_request(&SIGNING_CONTEXT, &mut parts, Some(&credential), None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
     }
 }
 
@@ -188,13 +210,12 @@ impl OneDriveCore {
             request = request.header(header::IF_NONE_MATCH, etag);
         }
 
-        let mut request = request
+        let request = request
             .extension(Operation::Stat)
             .extension(ServiceOperation("GetItem"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         let response = ctx.http_transport().send(request).await?;
         if !response.status().is_success() {
@@ -245,13 +266,12 @@ impl OneDriveCore {
             VERSION_SELECT_PARAM
         );
 
-        let mut request = Request::get(url)
+        let request = Request::get(url)
             .extension(Operation::List)
             .extension(ServiceOperation("ListVersions"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         let response = ctx.http_transport().send(request).await?;
         if !response.status().is_success() {
@@ -295,9 +315,8 @@ impl OneDriveCore {
         path: &str,
         limit: Option<usize>,
     ) -> Result<Response<Buffer>> {
-        let mut request = self.onedrive_list_request(path, limit)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.onedrive_list_request(path, limit)?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
     }
@@ -307,13 +326,12 @@ impl OneDriveCore {
         ctx: &OperationContext,
         url: &str,
     ) -> Result<Response<Buffer>> {
-        let mut request = Request::get(url)
+        let request = Request::get(url)
             .extension(Operation::List)
             .extension(ServiceOperation("ListChildren"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
     }
@@ -342,13 +360,12 @@ impl OneDriveCore {
             request = request.header(header::IF_NONE_MATCH, etag);
         }
 
-        let mut request = request
+        let request = request
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadContent"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().fetch(request).await
     }
@@ -395,13 +412,12 @@ impl OneDriveCore {
             request = request.header(header::IF_MATCH, if_match);
         }
 
-        let mut request = request
+        let request = request
             .extension(Operation::Write)
             .extension(ServiceOperation("UploadContent"))
             .body(body)
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
     }
@@ -464,13 +480,12 @@ impl OneDriveCore {
         let body = OneDriveUploadSessionCreationRequestBody::new(file_name.to_string());
         let body_bytes = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
         let body = Buffer::from(Bytes::from(body_bytes));
-        let mut request = request
+        let request = request
             .extension(Operation::Write)
             .extension(ServiceOperation("CreateUploadSession"))
             .body(body)
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
     }
@@ -500,14 +515,13 @@ impl OneDriveCore {
         let body_bytes = serde_json::to_vec(&payload).map_err(new_json_serialize_error)?;
         let body = Buffer::from(bytes::Bytes::from(body_bytes));
 
-        let mut request = Request::post(url)
+        let request = Request::post(url)
             .header(header::CONTENT_TYPE, "application/json")
             .extension(Operation::CreateDir)
             .extension(ServiceOperation("CreateFolder"))
             .body(body)
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
     }
@@ -522,13 +536,12 @@ impl OneDriveCore {
     ) -> Result<Response<Buffer>> {
         let url = self.onedrive_item_url(path, true);
 
-        let mut request = Request::delete(&url)
+        let request = Request::delete(&url)
             .extension(Operation::Delete)
             .extension(ServiceOperation("DeleteItem"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
     }
@@ -600,14 +613,13 @@ impl OneDriveCore {
 
         let body_bytes = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
         let buffer = Buffer::from(Bytes::from(body_bytes));
-        let mut request = Request::post(&url)
+        let request = Request::post(&url)
             .header(header::CONTENT_TYPE, "application/json")
             .extension(Operation::Copy)
             .extension(ServiceOperation("CopyItem"))
             .body(buffer)
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         let response = ctx.http_transport().send(request).await?;
         match response.status() {
@@ -632,14 +644,13 @@ impl OneDriveCore {
         monitor_url: String,
     ) -> Result<()> {
         for _attempt in 0..MAX_MONITOR_ATTEMPT {
-            let mut request = Request::get(monitor_url.to_string())
+            let request = Request::get(monitor_url.to_string())
                 .header(header::CONTENT_TYPE, "application/json")
                 .extension(Operation::Copy)
                 .extension(ServiceOperation("MonitorCopy"))
                 .body(Buffer::new())
                 .map_err(new_request_build_error)?;
-
-            self.sign(ctx, &mut request).await?;
+            let request = self.sign(ctx, request).await?;
 
             let response = ctx.http_transport().send(request).await?;
             if response.status() == StatusCode::TOO_MANY_REQUESTS {
@@ -703,14 +714,13 @@ impl OneDriveCore {
             self.onedrive_item_url(source, true),
             REPLACE_EXISTING_ITEM_WHEN_CONFLICT
         );
-        let mut request = Request::patch(&url)
+        let request = Request::patch(&url)
             .header(header::CONTENT_TYPE, "application/json")
             .extension(Operation::Rename)
             .extension(ServiceOperation("MoveItem"))
             .body(buffer)
             .map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         let response = ctx.http_transport().send(request).await?;
         match response.status() {
@@ -724,14 +734,13 @@ impl OneDriveCore {
     }
 }
 
-// keeps track of OAuth 2.0 tokens and refreshes the access token.
-pub struct OneDriveSigner {
+pub(super) struct OneDriveSession {
     pub client_id: String,
     pub client_secret: String,
     pub refresh_token: String,
 
     pub access_token: String,
-    pub expires_in: Timestamp,
+    pub refresh_at: Timestamp,
 }
 
 // OneDrive is part of Graph API hence shares the same authentication and authorization processes.
@@ -743,14 +752,14 @@ pub struct OneDriveSigner {
 // set to `common` for simplicity
 const ONEDRIVE_REFRESH_TOKEN: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 
-impl OneDriveSigner {
+impl OneDriveSession {
     pub fn new() -> Self {
-        OneDriveSigner {
-            client_id: "".to_string(),
-            client_secret: "".to_string(),
-            refresh_token: "".to_string(),
-            access_token: "".to_string(),
-            expires_in: Timestamp::MIN,
+        Self {
+            client_id: String::new(),
+            client_secret: String::new(),
+            refresh_token: String::new(),
+            access_token: String::new(),
+            refresh_at: Timestamp::MIN,
         }
     }
 
@@ -776,8 +785,8 @@ impl OneDriveSigner {
                         .map_err(new_json_deserialize_error)?;
                 self.access_token = data.access_token;
                 self.refresh_token = data.refresh_token;
-                self.expires_in = Timestamp::now() + Duration::from_secs(data.expires_in)
-                    - Duration::from_secs(120); // assumes 2 mins graceful transmission for implementation simplicity
+                self.refresh_at = Timestamp::now() + Duration::from_secs(data.expires_in)
+                    - Duration::from_secs(120);
                 Ok(())
             }
             _ => Err(parse_error(
@@ -786,38 +795,12 @@ impl OneDriveSigner {
             )),
         }
     }
-
-    /// Sign a request.
-    pub async fn sign<T>(
-        &mut self,
-        ctx: &OperationContext,
-        request: &mut Request<T>,
-    ) -> Result<()> {
-        if !self.access_token.is_empty() && self.expires_in > Timestamp::now() {
-            let value = format!("Bearer {}", self.access_token)
-                .parse()
-                .expect("access_token must be valid header value");
-
-            request.headers_mut().insert(header::AUTHORIZATION, value);
-            return Ok(());
-        }
-
-        self.refresh_tokens(ctx).await?;
-
-        let auth_header_content = format!("Bearer {}", self.access_token)
-            .parse()
-            .expect("Fetched access_token is invalid as a header value");
-
-        request
-            .headers_mut()
-            .insert(header::AUTHORIZATION, auth_header_content);
-
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use bytes::Bytes;
     use futures::stream;
     use http::StatusCode;
@@ -868,15 +851,15 @@ mod tests {
     fn test_core(root: &str) -> Arc<OneDriveCore> {
         let info = ServiceInfo::new("onedrive", root, "");
 
-        let mut signer = OneDriveSigner::new();
-        signer.access_token = "token".to_string();
-        signer.expires_in = Timestamp::MAX;
+        let mut session = OneDriveSession::new();
+        session.access_token = "token".to_string();
+        session.refresh_at = Timestamp::MAX;
 
         Arc::new(OneDriveCore {
             info,
             capability: Capability::default(),
             root: root.to_string(),
-            signer: Arc::new(Mutex::new(signer)),
+            session: Mutex::new(session),
         })
     }
 

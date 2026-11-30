@@ -726,8 +726,16 @@ export declare class Operator {
    * ```javascript
    * await op.delete("path/to/file");
    * await op.restore("path/to/file");
+   * ```
    *
+   * Restoring a version needs a service that reports versions, such as `s3`
+   * with bucket versioning:
+   *
+   * ```javascript
    * const { version } = await op.stat("path/to/file");
+   * if (version === null) {
+   *   throw new Error("this service does not report versions");
+   * }
    * await op.write("path/to/file", "new content");
    * await op.restore("path/to/file", { version });
    * ```
@@ -745,8 +753,16 @@ export declare class Operator {
    * ```javascript
    * op.deleteSync("path/to/file");
    * op.restoreSync("path/to/file");
+   * ```
    *
+   * Restoring a version needs a service that reports versions, such as `s3`
+   * with bucket versioning:
+   *
+   * ```javascript
    * const { version } = op.statSync("path/to/file");
+   * if (version === null) {
+   *   throw new Error("this service does not report versions");
+   * }
    * op.writeSync("path/to/file", "new content");
    * op.restoreSync("path/to/file", { version });
    * ```

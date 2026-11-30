@@ -157,6 +157,7 @@ impl GdriveBuilder {
 
     /// Use a custom Google credential provider in place of the configured sources.
     ///
+    /// The builder ignores explicit token settings when this provider is set.
     /// The provider must return a credential when an operation needs to sign a
     /// request. Implement it against [`opendal_core::reqsign_core`] and
     /// [`crate::reqsign_google`] to use the same types as this service.
@@ -202,53 +203,43 @@ impl Builder for GdriveBuilder {
             ..Default::default()
         };
 
-        let token_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>> =
-            match (self.config.access_token, self.config.refresh_token) {
-                (Some(access_token), None) => {
-                    Some(Arc::new(TokenCredentialProvider::new(access_token)))
-                }
-                (None, Some(refresh_token)) => {
-                    let client_id = self.config.client_id.ok_or_else(|| {
-                        Error::new(
-                            ErrorKind::ConfigInvalid,
-                            "client_id must be set when refresh_token is set",
-                        )
-                        .with_context("service", GDRIVE_SCHEME)
-                    })?;
-                    let client_secret = self.config.client_secret.ok_or_else(|| {
-                        Error::new(
-                            ErrorKind::ConfigInvalid,
-                            "client_secret must be set when refresh_token is set",
-                        )
-                        .with_context("service", GDRIVE_SCHEME)
-                    })?;
-
-                    Some(Arc::new(AuthorizedUserCredentialProvider::new(
-                        OAuth2Credentials {
-                            client_id,
-                            client_secret,
-                            refresh_token,
-                        },
-                    )))
-                }
-                (Some(_), Some(_)) => {
-                    return Err(Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "access_token and refresh_token cannot be set at the same time",
-                    )
-                    .with_context("service", GDRIVE_SCHEME));
-                }
-                (None, None) => None,
-            };
-
         let scope = self
             .config
             .scope
             .filter(|scope| !scope.is_empty())
             .unwrap_or_else(|| DEFAULT_SCOPE.to_string());
         let credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>> =
-            if let Some(provider) = self.credential_provider.or(token_provider) {
+            if let Some(provider) = self.credential_provider {
                 provider
+            } else if let Some(access_token) = self.config.access_token {
+                if self.config.refresh_token.is_some() {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "access_token and refresh_token cannot be set at the same time",
+                    )
+                    .with_context("service", GDRIVE_SCHEME));
+                }
+                Arc::new(TokenCredentialProvider::new(access_token))
+            } else if let Some(refresh_token) = self.config.refresh_token {
+                let client_id = self.config.client_id.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "client_id must be set when refresh_token is set",
+                    )
+                    .with_context("service", GDRIVE_SCHEME)
+                })?;
+                let client_secret = self.config.client_secret.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "client_secret must be set when refresh_token is set",
+                    )
+                    .with_context("service", GDRIVE_SCHEME)
+                })?;
+                Arc::new(AuthorizedUserCredentialProvider::new(OAuth2Credentials {
+                    client_id,
+                    client_secret,
+                    refresh_token,
+                }))
             } else if let Some(content) = self.config.credential {
                 let provider = StaticCredentialProvider::from_base64(content).map_err(|err| {
                     Error::new(ErrorKind::ConfigInvalid, "invalid base64 credential")

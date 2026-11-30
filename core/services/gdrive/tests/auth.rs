@@ -210,20 +210,29 @@ async fn refresh_exchange_uses_the_operation_transport_and_caches_per_transport(
 
 #[tokio::test]
 async fn custom_provider_replaces_configured_credentials() {
-    let transport = ScriptedTransport::new([response(LIST_RESPONSE)]);
-    let op = Operator::new(
-        refresh_builder()
-            .credential_provider(reqsign_google::TokenCredentialProvider::new("custom-token")),
-    )
-    .unwrap()
-    .with_context(transport.context());
+    for builder in [
+        refresh_builder().access_token("ignored-access"),
+        Gdrive::default().refresh_token("ignored-refresh"),
+        Gdrive::default()
+            .refresh_token("ignored-refresh")
+            .client_id("ignored-client"),
+        refresh_builder(),
+    ] {
+        let transport = ScriptedTransport::new([response(LIST_RESPONSE)]);
+        let op = Operator::new(
+            builder
+                .credential_provider(reqsign_google::TokenCredentialProvider::new("custom-token")),
+        )
+        .unwrap()
+        .with_context(transport.context());
 
-    op.list("/").await.unwrap();
+        op.list("/").await.unwrap();
 
-    let requests = transport.take_requests();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].uri().host(), Some("www.googleapis.com"));
-    assert_bearer(&requests[0], "custom-token");
+        let requests = transport.take_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].uri().host(), Some("www.googleapis.com"));
+        assert_bearer(&requests[0], "custom-token");
+    }
 }
 
 #[test]

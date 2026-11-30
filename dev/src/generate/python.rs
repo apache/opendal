@@ -745,6 +745,18 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
                 "if_modified_since",
                 "if_modified_since",
                 OptionKind::OptionTimestamp,
@@ -796,10 +808,50 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 OptionKind::OptionString,
                 "Option<String>",
             ),
+            (
+                "if_none_match",
+                "if_none_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
+            ),
         ],
         unmirrored: &[],
         docs: &[],
         rewrites: &[],
+    },
+    PyOptions {
+        name: "DeleterOptions",
+        options: &[(
+            "concurrent",
+            "concurrent",
+            OptionKind::Usize,
+            "Option<usize>",
+        )],
+        unmirrored: &[],
+        docs: &[],
+        // `delete_many` builds the deleter; Python has no `Deleter`.
+        rewrites: &[(
+            "Options for creating a `crate::Deleter`.",
+            "Options for `delete_many()`.",
+        )],
     },
     // `read` and `presign_read` convert this class to core `ReadOptions`.
     // `open` in read mode, and `read` with a positive `prefetch`, convert it
@@ -830,6 +882,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<usize>",
             ),
             ("size", "range", OptionKind::BytesRange, "Option<u64>"),
+            ("limit", "limit", OptionKind::OptionU64, "Option<u64>"),
             (
                 "if_match",
                 "if_match",
@@ -839,6 +892,18 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             (
                 "if_none_match",
                 "if_none_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
                 OptionKind::OptionString,
                 "Option<String>",
             ),
@@ -853,6 +918,12 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "if_unmodified_since",
                 OptionKind::OptionTimestamp,
                 "Option<jiff::Timestamp>",
+            ),
+            (
+                "content_length_hint",
+                "content_length_hint",
+                OptionKind::OptionU64,
+                "Option<u64>",
             ),
             (
                 "content_type",
@@ -909,7 +980,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                     "chunks free their slots, so up to `concurrent` plus `prefetch` chunks can",
                     "be in flight or waiting, at the cost of memory.",
                     "",
-                    "A positive `prefetch` cannot be combined with `content_type`,",
+                    "A positive `prefetch` cannot be combined with `limit`, `content_type`,",
                     "`cache_control`, or `content_disposition` in `read()`. Combining them",
                     "raises `ValueError`.",
                 ],
@@ -926,22 +997,37 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 ],
             ),
         ],
-        // Python has no `limit`, `content_length_hint`, or suffix range, and
-        // `read` returns `bytes`.
+        // Python has no suffix range or `Writer`, presigns a read without a
+        // `limit`, takes `limit` only in `read()`, and `read` returns `bytes`.
         rewrites: &[
             (
                 "A read with a zero limit or an empty range validates",
-                "A read with `size=0` validates",
+                "A read with `limit=0` or `size=0` validates",
             ),
             (
                 "then returns an empty buffer without accessing",
                 "then returns empty bytes without accessing",
             ),
             (
+                "A zero limit returns\nan empty buffer after",
+                "A zero limit returns\nempty bytes after",
+            ),
+            (
+                "Setting a limit with a positive `chunk`, with `concurrent` greater\n\
+                 than one, or when presigning a read raises `opendal.exceptions.ConfigInvalid`.",
+                "Setting a limit with a positive `chunk` or with `concurrent` greater\n\
+                 than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises\n\
+                 `TypeError` for a `limit` other than `None`.",
+            ),
+            (
+                "\n\n`crate::Writer::copy_from_options` copies at most the same number of\n\
+                 bytes from the start of the selected range.",
+                "",
+            ),
+            (
                 "and an open-ended or nonempty suffix range first",
                 "and no `size` first",
             ),
-            (", unless `content_length_hint` is set.", "."),
         ],
     },
     PyOptions {
@@ -998,10 +1084,28 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
                 "if_not_exists",
                 "if_not_exists",
                 OptionKind::Bool,
                 "Option<bool>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
             ),
             (
                 "user_metadata",
@@ -1033,8 +1137,8 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "`None` preserves the service default.",
             ],
         )],
-        // Python has no writer, `if_not_changed`, `if_version_match`, or
-        // `Reader::metadata`; `open()` sets a `chunk` and files raise `OSError`.
+        // Python has no writer or `Reader::metadata`; `open()` sets a `chunk`
+        // and files raise `OSError`.
         rewrites: &[
             (
                 concat!(
@@ -1047,7 +1151,9 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 concat!(
                     "In a write mode, `open()` does not access storage,\n",
                     "so depending on the service, a check against the stored file fails\n",
-                    "while writing to the file or when closing it.",
+                    "while writing to the file or when closing it. Combining `if_not_changed`\n",
+                    "with a conflicting `if_match` or `if_version_match` fails before\n",
+                    "`write()` or `open()` accesses storage.",
                 ),
             ),
             (
@@ -1097,18 +1203,110 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "CopyOptions",
-        options: &[(
-            "if_not_exists",
-            "if_not_exists",
-            OptionKind::Bool,
-            "Option<bool>",
-        )],
+        options: &[
+            (
+                "if_not_exists",
+                "if_not_exists",
+                OptionKind::Bool,
+                "Option<bool>",
+            ),
+            (
+                "if_match",
+                "if_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_none_match",
+                "if_none_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
+            ),
+            (
+                "source_version",
+                "source_version",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "user_metadata",
+                "user_metadata",
+                OptionKind::OptionStringMap,
+                "Option<std::collections::HashMap<String, String>>",
+            ),
+            (
+                "content_type",
+                "content_type",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_language",
+                "content_language",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "source_content_length_hint",
+                "source_content_length_hint",
+                OptionKind::OptionU64,
+                "Option<u64>",
+            ),
+            (
+                "concurrent",
+                "concurrent",
+                OptionKind::Usize,
+                "Option<usize>",
+            ),
+            ("chunk", "chunk", OptionKind::OptionUsize, "Option<usize>"),
+        ],
         unmirrored: &[],
         docs: &[],
-        rewrites: &[(
-            "which error the copy\nreturns is unspecified",
-            "which exception the copy\nraises is unspecified",
-        )],
+        // Python names the copy arguments `source` and `target`, has no
+        // copier, and `copy()` returns `None`.
+        rewrites: &[
+            (
+                "which error the copy\nreturns is unspecified",
+                "which exception the copy\nraises is unspecified",
+            ),
+            (
+                "allows `from` and `to` to be the same path",
+                "allows `source` and `target` to be the same path",
+            ),
+            (
+                "Sets concurrent copy operations for this copier.",
+                "Sets concurrent copy operations for `copy()`.",
+            ),
+            (
+                concat!(
+                    "the value to plan copied ranges and to construct the returned metadata.\n",
+                    "An incorrect value can therefore cause incomplete copy planning, failed\n",
+                    "requests, or incorrect result metadata.",
+                ),
+                concat!(
+                    "the value to plan copied ranges. An incorrect value can therefore cause\n",
+                    "incomplete copy planning or failed requests.",
+                ),
+            ),
+        ],
     },
     PyOptions {
         name: "RenameOptions",
@@ -1125,6 +1323,26 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             "which exception the rename raises\nis unspecified",
         )],
     },
+    PyOptions {
+        name: "RestoreOptions",
+        options: &[
+            (
+                "version",
+                "version",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_exists",
+                "if_not_exists",
+                OptionKind::Bool,
+                "Option<bool>",
+            ),
+        ],
+        unmirrored: &[],
+        docs: &[],
+        rewrites: &[],
+    },
 ];
 
 /// The class order of `options.py`.
@@ -1136,6 +1354,8 @@ const OPTIONS_PY_ORDER: &[&str] = &[
     "CopyOptions",
     "RenameOptions",
     "DeleteOptions",
+    "DeleterOptions",
+    "RestoreOptions",
 ];
 
 /// The keyword arguments whose `options.py` type also accepts `None`, as
@@ -1145,6 +1365,34 @@ const OPTIONS_PY_ORDER: &[&str] = &[
 const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("WriteOptions", "content_language"),
     ("WriteOptions", "expires"),
+    ("StatOptions", "if_version_match"),
+    ("StatOptions", "if_version_not_match"),
+    ("ReadOptions", "limit"),
+    ("ReadOptions", "if_version_match"),
+    ("ReadOptions", "if_version_not_match"),
+    ("ReadOptions", "content_length_hint"),
+    ("DeleteOptions", "if_none_match"),
+    ("DeleteOptions", "if_version_match"),
+    ("DeleteOptions", "if_version_not_match"),
+    ("DeleteOptions", "if_not_changed"),
+    ("WriteOptions", "if_version_match"),
+    ("WriteOptions", "if_version_not_match"),
+    ("WriteOptions", "if_not_changed"),
+    ("CopyOptions", "if_match"),
+    ("CopyOptions", "if_none_match"),
+    ("CopyOptions", "if_version_match"),
+    ("CopyOptions", "if_version_not_match"),
+    ("CopyOptions", "if_not_changed"),
+    ("CopyOptions", "source_version"),
+    ("CopyOptions", "user_metadata"),
+    ("CopyOptions", "content_type"),
+    ("CopyOptions", "content_language"),
+    ("CopyOptions", "source_content_length_hint"),
+    ("CopyOptions", "concurrent"),
+    ("CopyOptions", "chunk"),
+    ("DeleterOptions", "concurrent"),
+    ("RestoreOptions", "version"),
+    ("RestoreOptions", "if_not_exists"),
 ];
 
 /// Render model of one generated Python options class.
@@ -1194,6 +1442,7 @@ fn lowering(kind: OptionKind, rust_type: &str) -> Option<(OptionType, &'static s
     Some(match (kind, rust_type) {
         (OptionKind::OptionString, "Option<String>") => (OptionType::Str, "", ""),
         (OptionKind::OptionUsize, "Option<usize>") => (OptionType::Int, "", ""),
+        (OptionKind::OptionU64, "Option<u64>") => (OptionType::Int, "", ""),
         // A count whose keyword argument defaults to `None`, such as
         // `read(concurrent=None)`. An omitted count is `0`.
         (OptionKind::Usize, "Option<usize>") => (OptionType::Int, "", ".unwrap_or_default()"),
@@ -1211,6 +1460,13 @@ fn lowering(kind: OptionKind, rust_type: &str) -> Option<(OptionType, &'static s
         (OptionKind::OptionDuration, "Option<std::time::Duration>") => {
             (OptionType::TimeDelta, "", "")
         }
+        // A `Metadata` that `stat()` or `list()` returned, read without
+        // taking it from the caller.
+        (OptionKind::OptionMetadata, "Option<ocore::Metadata>") => (
+            OptionType::Metadata,
+            ".map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core())",
+            "",
+        ),
         // A flag whose keyword argument defaults to `None`, such as
         // `list(recursive=None)`.
         (OptionKind::Bool, "Option<bool>") => (OptionType::Bool, "", ".unwrap_or(false)"),
@@ -1716,6 +1972,7 @@ enum OptionType {
     DateTime,
     TimeDelta,
     Dict,
+    Metadata,
     ChecksumAlgo,
 }
 
@@ -1727,6 +1984,7 @@ fn make_option_type(ty: OptionType) -> &'static str {
         OptionType::DateTime => "datetime",
         OptionType::TimeDelta => "timedelta",
         OptionType::Dict => "dict[str, str]",
+        OptionType::Metadata => "Metadata",
         OptionType::ChecksumAlgo => "ChecksumAlgorithm | None",
     }
 }
@@ -1767,14 +2025,14 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     out.push_str("\n# DO NOT EDIT IT MANUALLY. This file is generated by opendal/dev/generate/python.rs.\n\n");
     out.push_str(OPTIONS_MODULE_DOC);
     out.push_str(
-        "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom typing import Literal, TypeAlias, TypedDict\n",
+        "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom os import PathLike\nfrom typing import Literal, TypeAlias, TypedDict\n\nfrom opendal.types import Metadata\n",
     );
     out.push_str(
         "\nChecksumAlgorithm: TypeAlias = Literal[\n    \"crc32c\", \"crc64nvme\", \"crc64ecma\", \"md5\", \"sha1\", \"sha256\"\n]\n\"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n",
     );
 
     let mut exports = vec!["ChecksumAlgorithm".to_string()];
-    for class in classes {
+    for class in &classes {
         // `ReadOptions` maps to the `ReadKwargs` TypedDict.
         let kwargs = format!(
             "{}Kwargs",
@@ -1785,26 +2043,56 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
         push_docstring(&mut out, &class.doc.join("\n"));
         out.push('\n');
         for field in &class.fields {
-            let none = if KWARGS_ACCEPT_NONE.contains(&(class.name, field.name)) {
-                " | None"
-            } else {
-                ""
-            };
             out.push_str(&format!(
-                "    {}: {}{none}\n",
+                "    {}: {}\n",
                 field.name,
-                make_option_type(field.py_type)
+                kwargs_type(class, field)
             ));
             push_docstring(&mut out, &field.doc.join("\n"));
         }
     }
 
-    // `open` accepts the union of the read and write options, so its kwargs
-    // TypedDict inherits both.
+    exports.push("DeleteEntry".to_string());
+    out.push_str(DELETE_ENTRY);
+
+    // `open` accepts the union of the read and write options. A TypedDict
+    // cannot narrow an inherited key, so `OpenKwargs` lists the keys itself.
+    let mut open_keys: Vec<(&str, String)> = Vec::new();
+    for name in ["ReadOptions", "WriteOptions"] {
+        let Some(class) = classes.iter().find(|class| class.name == name) else {
+            bail!("options class {name} is not generated");
+        };
+        for field in &class.fields {
+            let ty = if OPEN_NONE_ONLY.contains(&(class.name, field.name)) {
+                "None".to_string()
+            } else {
+                kwargs_type(class, field)
+            };
+            match open_keys.iter().find(|(key, _)| *key == field.name) {
+                Some((_, existing)) if *existing != ty => bail!(
+                    "OpenKwargs.{} is `{existing}` for reading and `{ty}` for writing",
+                    field.name
+                ),
+                Some(_) => {}
+                None => open_keys.push((field.name, ty)),
+            }
+        }
+    }
+    for &(class, name) in OPEN_NONE_ONLY {
+        if !open_keys
+            .iter()
+            .any(|(key, ty)| *key == name && ty == "None")
+        {
+            bail!("OPEN_NONE_ONLY lists {class}.{name}, which is not generated");
+        }
+    }
     exports.push("OpenKwargs".to_string());
     out.push_str(
-        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options. `Operator.open()` and\n    `AsyncOperator.open()` ignore an option of the other mode when its value\n    is `None`, and raise `TypeError` for any other value, such as `offset=0`\n    in write mode.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating. In read mode, `open()`\n    ignores each of them when its value is `None` and raises `TypeError` for\n    any other value. Use the operator's `read()` method to supply response\n    header overrides.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk` and\n    no `size`, `open()` first stats the file, so it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n\n    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when\n    `chunk` is unset or `0` and the service has no\n    `op.capability().write_multi_min_size`. `open()` raises\n    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,\n    or a `checksum` that the service does not support. Errors while writing\n    surface from the file: its `write()`, and the `flush()` of a file from\n    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed\n    condition and `OSError` for any other error, while `close()` raises each\n    error as its `opendal.exceptions` class.\n    \"\"\"\n",
+        "\n\nclass OpenKwargs(TypedDict, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options. `Operator.open()` and\n    `AsyncOperator.open()` ignore an option of the other mode when its value\n    is `None`, and raise `TypeError` for any other value, such as `offset=0`\n    in write mode.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating. In read mode, `open()`\n    ignores each of them when its value is `None` and raises `TypeError` for\n    any other value. Use the operator's `read()` method to supply response\n    header overrides. `limit` applies only to `read()`, so `OpenKwargs` types\n    it as `None`, and `open()` raises `TypeError` for any other value.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk`, no\n    `size`, and no `content_length_hint`, `open()` first stats the file, so\n    it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n\n    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when\n    `chunk` is unset or `0` and the service has no\n    `op.capability().write_multi_min_size`. `open()` raises\n    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,\n    or a `checksum` that the service does not support. Errors while writing\n    surface from the file: its `write()`, and the `flush()` of a file from\n    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed\n    condition and `OSError` for any other error, while `close()` raises each\n    error as its `opendal.exceptions` class.\n    \"\"\"\n\n",
     );
+    for (key, ty) in &open_keys {
+        out.push_str(&format!("    {key}: {ty}\n"));
+    }
 
     out.push_str("\n\n__all__ = [\n");
     for name in &exports {
@@ -1813,6 +2101,24 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     out.push_str("]\n");
     Ok(out)
 }
+
+/// One entry of `delete_many`, after the generated `DeleteKwargs`.
+const DELETE_ENTRY: &str = "\n\nDeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]\n\
+\"\"\"A path to delete with default options, or a `(path, options)` pair.\"\"\"\n";
+
+/// The `options.py` type of a keyword argument in its `*Kwargs` class.
+fn kwargs_type(class: &PyClass, field: &PyField) -> String {
+    let none = if KWARGS_ACCEPT_NONE.contains(&(class.name, field.name)) {
+        " | None"
+    } else {
+        ""
+    };
+    format!("{}{none}", make_option_type(field.py_type))
+}
+
+/// The keyword arguments, as `(class, name)`, that `open()` accepts in no mode
+/// except as `None`, because core `ReaderOptions` cannot carry them.
+const OPEN_NONE_ONLY: &[(&str, &str)] = &[("ReadOptions", "limit")];
 
 /// Module docstring for the generated `options.py`.
 const OPTIONS_MODULE_DOC: &str = "\
@@ -1929,10 +2235,12 @@ mod tests {
                 "ListOptions",
                 "StatOptions",
                 "DeleteOptions",
+                "DeleterOptions",
                 "ReadOptions",
                 "WriteOptions",
                 "CopyOptions",
-                "RenameOptions"
+                "RenameOptions",
+                "RestoreOptions"
             ]
         );
         classes
@@ -1961,32 +2269,47 @@ mod tests {
 
     /// The Python wording of the `ReadOptions` docs for core text that names
     /// what Python does not expose, as `(core, Python)`.
-    const READ_REWRITES: [(&str, &str); 4] = [
+    const READ_REWRITES: [(&str, &str); 6] = [
         (
             "A read with a zero limit or an empty range validates",
-            "A read with `size=0` validates",
+            "A read with `limit=0` or `size=0` validates",
         ),
         (
             "then returns an empty buffer without accessing",
             "then returns empty bytes without accessing",
         ),
         (
+            "A zero limit returns\nan empty buffer after",
+            "A zero limit returns\nempty bytes after",
+        ),
+        (
+            "Setting a limit with a positive `chunk`, with `concurrent` greater\n\
+             than one, or when presigning a read raises `opendal.exceptions.ConfigInvalid`.",
+            "Setting a limit with a positive `chunk` or with `concurrent` greater\n\
+             than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises\n\
+             `TypeError` for a `limit` other than `None`.",
+        ),
+        (
+            "\n\n`crate::Writer::copy_from_options` copies at most the same number of\n\
+             bytes from the start of the selected range.",
+            "",
+        ),
+        (
             "and an open-ended or nonempty suffix range first",
             "and no `size` first",
         ),
-        (", unless `content_length_hint` is set.", "."),
     ];
 
     /// `py_doc` of a core `ReadOptions` doc, with the Python wording.
     fn read_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        py_doc(core_doc, item, &py_names(), &READ_RENAMES)
+        let text = py_doc(core_doc, item, &py_names(), &READ_RENAMES)
             .unwrap()
-            .into_iter()
-            .map(|line| {
-                READ_REWRITES
-                    .iter()
-                    .fold(line, |line, (from, to)| line.replace(from, to))
-            })
+            .join("\n");
+        READ_REWRITES
+            .iter()
+            .fold(text, |text, (from, to)| text.replace(from, to))
+            .split('\n')
+            .map(String::from)
             .collect()
     }
 
@@ -2019,7 +2342,7 @@ mod tests {
              chunks free their slots, so up to `concurrent` plus `prefetch` chunks can\n\
              be in flight or waiting, at the cost of memory.\n\
              \n\
-             A positive `prefetch` cannot be combined with `content_type`,\n\
+             A positive `prefetch` cannot be combined with `limit`, `content_type`,\n\
              `cache_control`, or `content_disposition` in `read()`. Combining them\n\
              raises `ValueError`.",
         ),
@@ -2035,9 +2358,9 @@ mod tests {
     ];
 
     /// The `WriteOptions` keyword arguments on main (a2ef00d6e), copied
-    /// from `bindings/python/src/options.rs`, plus `content_language` and
-    /// `expires`.
-    const WRITE_KWARGS: [&str; 14] = [
+    /// from `bindings/python/src/options.rs`, plus `content_language`,
+    /// `expires`, the version conditions, and `if_not_changed`.
+    const WRITE_KWARGS: [&str; 17] = [
         "append",
         "chunk",
         "concurrent",
@@ -2048,7 +2371,10 @@ mod tests {
         "content_language",
         "if_match",
         "if_none_match",
+        "if_version_match",
+        "if_version_not_match",
         "if_not_exists",
+        "if_not_changed",
         "user_metadata",
         "expires",
         "checksum",
@@ -2065,7 +2391,9 @@ mod tests {
              exists, without accessing storage.",
             "In a write mode, `open()` does not access storage,\n\
              so depending on the service, a check against the stored file fails\n\
-             while writing to the file or when closing it.",
+             while writing to the file or when closing it. Combining `if_not_changed`\n\
+             with a conflicting `if_match` or `if_version_match` fails before\n\
+             `write()` or `open()` accesses storage.",
         ),
         (
             "surfaces as\n`opendal.exceptions.Conflict`.",
@@ -2156,14 +2484,40 @@ mod tests {
 
     /// The Python wording of the `CopyOptions` docs for core text that does
     /// not hold for Python, as `(core, Python)`.
-    const COPY_REWRITES: [(&str, &str); 1] = [(
-        "which error the copy\nreturns is unspecified",
-        "which exception the copy\nraises is unspecified",
-    )];
+    const COPY_REWRITES: [(&str, &str); 4] = [
+        (
+            "which error the copy\nreturns is unspecified",
+            "which exception the copy\nraises is unspecified",
+        ),
+        (
+            "allows `from` and `to` to be the same path",
+            "allows `source` and `target` to be the same path",
+        ),
+        (
+            "Sets concurrent copy operations for this copier.",
+            "Sets concurrent copy operations for `copy()`.",
+        ),
+        (
+            "the value to plan copied ranges and to construct the returned metadata.\n\
+             An incorrect value can therefore cause incomplete copy planning, failed\n\
+             requests, or incorrect result metadata.",
+            "the value to plan copied ranges. An incorrect value can therefore cause\n\
+             incomplete copy planning or failed requests.",
+        ),
+    ];
 
-    /// `py_doc` of a core `CopyOptions` doc, with the Python wording.
+    /// `py_doc` of a core `CopyOptions` doc, with the Python wording and
+    /// `Self::field` paths read as keyword arguments.
     fn copy_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        let text = py_doc(core_doc, item, &py_names(), &[]).unwrap().join("\n");
+        let renames = [
+            ("Self::content_type", "content_type"),
+            ("Self::content_language", "content_language"),
+            ("Self::user_metadata", "user_metadata"),
+            ("Self::source_version", "source_version"),
+        ];
+        let text = py_doc(core_doc, item, &py_names(), &renames)
+            .unwrap()
+            .join("\n");
         COPY_REWRITES
             .iter()
             .fold(text, |text, (from, to)| text.replace(from, to))
@@ -2316,7 +2670,8 @@ print(json.dumps(docs))
     }
 
     /// The `StatOptions` surface on main (809b76472), copied from
-    /// `bindings/python/src/options.rs`, and the Python checks and exceptions
+    /// `bindings/python/src/options.rs`, plus `if_version_match` and
+    /// `if_version_not_match`, and the Python checks and exceptions
     /// its docs name, copied from the capability and error kinds of each
     /// field in `core/core/src/types/options.rs`. The doc wording itself is
     /// core's, so a core reword passes.
@@ -2332,6 +2687,8 @@ print(json.dumps(docs))
                 "version: Option<String>",
                 "if_match: Option<String>",
                 "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
                 "if_modified_since: Option<jiff::Timestamp>",
                 "if_unmodified_since: Option<jiff::Timestamp>",
                 "content_type: Option<String>",
@@ -2366,6 +2723,8 @@ print(json.dumps(docs))
                 "version: stat_with_version / NotFound".to_string(),
                 format!("if_match: stat_with_if_match / {condition}"),
                 format!("if_none_match: stat_with_if_none_match / {condition}"),
+                format!("if_version_match: stat_with_if_version_match / {condition}"),
+                format!("if_version_not_match: stat_with_if_version_not_match / {condition}"),
                 format!("if_modified_since: stat_with_if_modified_since / {condition}"),
                 format!("if_unmodified_since: stat_with_if_unmodified_since / {condition}"),
                 "content_type:  / ".to_string(),
@@ -2392,7 +2751,8 @@ print(json.dumps(docs))
     }
 
     /// The `DeleteOptions` surface on main (501c5d96f), copied from
-    /// `bindings/python/src/options.rs`, and the Python checks and exceptions
+    /// `bindings/python/src/options.rs`, plus the remaining conditions, and
+    /// the Python checks and exceptions
     /// its docs name: each field's capability is the one `OpDelete::check`
     /// in `core/core/src/raw/ops.rs` enforces for it, and the exceptions are
     /// the error kinds of each field in `core/core/src/types/options.rs`.
@@ -2409,6 +2769,10 @@ print(json.dumps(docs))
                 "version: Option<String>",
                 "recursive: Option<bool>",
                 "if_match: Option<String>",
+                "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
+                "if_not_changed: Option<ocore::Metadata>",
             ]
         );
 
@@ -2443,6 +2807,11 @@ print(json.dumps(docs))
                 "version: delete_with_version / ",
                 "recursive: delete_with_recursive / Unsupported",
                 "if_match: delete_with_if_match / ConditionNotMatch Unsupported",
+                "if_none_match: delete_with_if_none_match / ConditionNotMatch Unsupported",
+                "if_version_match: delete_with_if_version_match / ConditionNotMatch Unsupported",
+                "if_version_not_match: delete_with_if_version_not_match / \
+                 ConditionNotMatch Unsupported",
+                "if_not_changed:  / ConditionNotMatch Unsupported ConfigInvalid",
             ]
         );
 
@@ -2488,10 +2857,14 @@ print(json.dumps(docs))
                 "offset: Option<u64>",
                 "prefetch: Option<usize>",
                 "size: Option<u64>",
+                "limit: Option<u64>",
                 "if_match: Option<String>",
                 "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
                 "if_modified_since: Option<jiff::Timestamp>",
                 "if_unmodified_since: Option<jiff::Timestamp>",
+                "content_length_hint: Option<u64>",
                 "content_type: Option<String>",
                 "cache_control: Option<String>",
                 "content_disposition: Option<String>",
@@ -2527,10 +2900,14 @@ print(json.dumps(docs))
                 "offset:  / RangeNotSatisfied".to_string(),
                 "prefetch:  / ".to_string(),
                 "size:  / ".to_string(),
+                "limit:  / RangeNotSatisfied ConfigInvalid".to_string(),
                 format!("if_match: read_with_if_match / {condition}"),
                 format!("if_none_match: read_with_if_none_match / {condition}"),
+                format!("if_version_match: read_with_if_version_match / {condition}"),
+                format!("if_version_not_match: read_with_if_version_not_match / {condition}"),
                 format!("if_modified_since: read_with_if_modified_since / {condition}"),
                 format!("if_unmodified_since: read_with_if_unmodified_since / {condition}"),
+                "content_length_hint:  / ".to_string(),
                 "content_type:  / ".to_string(),
                 "cache_control:  / ".to_string(),
                 "content_disposition:  / ".to_string(),
@@ -2554,9 +2931,9 @@ print(json.dumps(docs))
                 "Reader",
                 "BytesRange",
                 "performance guide",
-                "limit",
                 "suffix",
-                "content_length_hint",
+                "Writer",
+                "presigning a read",
                 "empty buffer",
             ] {
                 assert!(!text.contains(rust), "{rust} in {text}");
@@ -2568,8 +2945,9 @@ print(json.dumps(docs))
     }
 
     /// The `WriteOptions` surface on main (a2ef00d6e), plus
-    /// `content_language` and `expires`, and the checks and exceptions its
-    /// docs name. It pins no core wording.
+    /// `content_language`, `expires`, the version conditions, and
+    /// `if_not_changed`, and the checks and exceptions its docs name. It
+    /// pins no core wording.
     fn assert_write_surface(class: &PyClass) {
         let fields: Vec<String> = class
             .fields
@@ -2589,7 +2967,10 @@ print(json.dumps(docs))
                 "content_language: Option<String>",
                 "if_match: Option<String>",
                 "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
                 "if_not_exists: Option<bool>",
+                "if_not_changed: Option<ocore::Metadata>",
                 "user_metadata: Option<std::collections::HashMap<String, String>>",
                 "expires: Option<std::time::Duration>",
                 "checksum: Option<ocore::ChecksumAlgo>",
@@ -2637,7 +3018,10 @@ print(json.dumps(docs))
                 "content_language: write_with_content_language / ".to_string(),
                 format!("if_match: write_with_if_match / {condition}"),
                 format!("if_none_match: write_with_if_none_match / {condition}"),
+                format!("if_version_match: write_with_if_version_match / {condition}"),
+                format!("if_version_not_match: write_with_if_version_not_match / {condition}"),
                 format!("if_not_exists: write_with_if_not_exists / {condition}"),
+                format!("if_not_changed:  / {condition} ConfigInvalid"),
                 "user_metadata: write_with_user_metadata / ".to_string(),
                 "expires: write_with_expires / Unsupported ConfigInvalid".to_string(),
                 "checksum:  / ".to_string(),
@@ -2661,9 +3045,7 @@ print(json.dumps(docs))
                 "return an error",
                 "Some(",
                 "WriteChecksum",
-                "if_not_changed",
-                "if_version_match",
-                "closing the writer",
+                "the writer",
                 "this writer",
                 "as it arrives",
             ] {
@@ -2676,9 +3058,9 @@ print(json.dumps(docs))
     }
 
     /// The `CopyOptions` surface on main (c3dd68eb4), copied from
-    /// `bindings/python/src/options.rs`, and the Python checks and exceptions
-    /// its docs name: the capability is the one `OpCopy::check` in
-    /// `core/core/src/raw/ops.rs` enforces for `if_not_exists`, and the
+    /// `bindings/python/src/options.rs`, plus the remaining fields, and the
+    /// Python checks and exceptions its docs name: the capabilities are the
+    /// ones `OpCopy::check` in `core/core/src/raw/ops.rs` enforces, and the
     /// exceptions are the error kinds in `core/core/src/types/options.rs`.
     /// It pins no core wording.
     fn assert_copy_surface(class: &PyClass) {
@@ -2687,7 +3069,24 @@ print(json.dumps(docs))
             .iter()
             .map(|f| format!("{}: {}", f.name, f.rust_type))
             .collect();
-        assert_eq!(fields, ["if_not_exists: Option<bool>"]);
+        assert_eq!(
+            fields,
+            [
+                "if_not_exists: Option<bool>",
+                "if_match: Option<String>",
+                "if_none_match: Option<String>",
+                "if_version_match: Option<String>",
+                "if_version_not_match: Option<String>",
+                "if_not_changed: Option<ocore::Metadata>",
+                "source_version: Option<String>",
+                "user_metadata: Option<std::collections::HashMap<String, String>>",
+                "content_type: Option<String>",
+                "content_language: Option<String>",
+                "source_content_length_hint: Option<u64>",
+                "concurrent: Option<usize>",
+                "chunk: Option<usize>",
+            ]
+        );
 
         assert_eq!(
             spans(&class.doc, "opendal.exceptions."),
@@ -2707,9 +3106,24 @@ print(json.dumps(docs))
                 )
             })
             .collect();
+        let condition = "ConditionNotMatch Unsupported";
         assert_eq!(
             references,
-            ["if_not_exists: copy_with_if_not_exists / ConditionNotMatch Unsupported"]
+            [
+                format!("if_not_exists: copy_with_if_not_exists / {condition}"),
+                format!("if_match: copy_with_if_match / {condition}"),
+                format!("if_none_match: copy_with_if_none_match / {condition}"),
+                format!("if_version_match: copy_with_if_version_match / {condition}"),
+                format!("if_version_not_match: copy_with_if_version_not_match / {condition}"),
+                format!("if_not_changed:  / {condition} ConfigInvalid"),
+                "source_version: copy_with_source_version / ".to_string(),
+                "user_metadata: copy_with_user_metadata / Unsupported".to_string(),
+                "content_type: copy_with_content_type / Unsupported".to_string(),
+                "content_language: copy_with_content_language / Unsupported".to_string(),
+                "source_content_length_hint:  / ".to_string(),
+                "concurrent:  / ".to_string(),
+                "chunk: copy_can_multi copy_multi_min_size copy_multi_max_size / ".to_string(),
+            ]
         );
 
         // No Rust-only names reach Python callers, no error kind keeps its
@@ -2723,6 +3137,9 @@ print(json.dumps(docs))
                 "ErrorKind::",
                 "returns `opendal.exceptions.",
                 "copy returns",
+                "`from`",
+                "copier",
+                "returned metadata",
             ] {
                 assert!(!text.contains(rust), "{rust} in {text}");
             }
@@ -2983,7 +3400,8 @@ print(json.dumps(docs))
     }
 
     /// The `StatOptions` API on main (809b76472), copied from
-    /// `bindings/python/src/options.rs`, with docstrings taken from core.
+    /// `bindings/python/src/options.rs`, plus `if_version_match` and
+    /// `if_version_not_match`, with docstrings taken from core.
     #[test]
     fn test_stat_options_match_main() {
         let parsed = core_options();
@@ -3010,19 +3428,21 @@ print(json.dumps(docs))
         }
 
         // Each keyword sets the core field main's `From` impl set it to, and
-        // every other core field, such as `if_version_match`, keeps the
-        // default that main's `..Default::default()` gave it.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // `if_version_match` and `if_version_not_match` set theirs, so no
+        // core field keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
+            .collect();
         assert_eq!(
-            set,
+            conversion,
             [
                 "version: opts.version",
                 "if_match: opts.if_match",
                 "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
                 "if_modified_since: opts.if_modified_since.map(crate::utils::timestamp_from_jiff)",
                 "if_unmodified_since: opts.if_unmodified_since.map(crate::utils::timestamp_from_jiff)",
                 "override_content_type: opts.content_type",
@@ -3031,16 +3451,6 @@ print(json.dumps(docs))
                 "checksum: opts.checksum",
             ]
         );
-        for field in ["if_version_match: None", "if_version_not_match: None"] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
 
         // `FromPyObject` reads each key as main did, an omitted `checksum`
         // is `false`, and any other key is ignored.
@@ -3063,6 +3473,8 @@ print(json.dumps(docs))
                 "version: extract_optional(&dict, \"version\")?,",
                 "if_match: extract_optional(&dict, \"if_match\")?,",
                 "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
+                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
+                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
                 "if_modified_since: extract_optional(&dict, \"if_modified_since\")?,",
                 "if_unmodified_since: extract_optional(&dict, \"if_unmodified_since\")?,",
                 "content_type: extract_optional(&dict, \"content_type\")?,",
@@ -3092,6 +3504,8 @@ print(json.dumps(docs))
                 "pub version: Option<String>,",
                 "pub if_match: Option<String>,",
                 "pub if_none_match: Option<String>,",
+                "pub if_version_match: Option<String>,",
+                "pub if_version_not_match: Option<String>,",
                 "pub if_modified_since: Option<jiff::Timestamp>,",
                 "pub if_unmodified_since: Option<jiff::Timestamp>,",
                 "pub content_type: Option<String>,",
@@ -3104,7 +3518,8 @@ print(json.dumps(docs))
     }
 
     /// The `DeleteOptions` API on main (501c5d96f), copied from
-    /// `bindings/python/src/options.rs`, with docstrings taken from core.
+    /// `bindings/python/src/options.rs`, plus the remaining conditions, with
+    /// docstrings taken from core.
     #[test]
     fn test_delete_options_match_main() {
         let parsed = core_options();
@@ -3127,40 +3542,28 @@ print(json.dumps(docs))
         }
 
         // Each keyword sets the core field main's `From` impl set it to, an
-        // omitted `recursive` is `false`, and every other core field, such
-        // as `if_none_match`, keeps the default that main's
-        // `..Default::default()` gave it.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // omitted `recursive` is `false`, and the remaining conditions set
+        // theirs, so no core field keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
+            .collect();
         assert_eq!(
-            set,
+            conversion,
             [
                 "version: opts.version",
                 "recursive: opts.recursive.unwrap_or(false)",
                 "if_match: opts.if_match",
+                "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
+                "if_not_changed: opts.if_not_changed",
             ]
         );
-        for field in [
-            "if_none_match: None",
-            "if_version_match: None",
-            "if_version_not_match: None",
-            "if_not_changed: None",
-        ] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
 
-        // `FromPyObject` reads each key as main did, and any other key is
-        // ignored.
+        // `FromPyObject` reads each key as main did, reads `if_not_changed`
+        // from a Python `Metadata`, and ignores any other key.
         let rs = render_options_rs(&generated_classes(&parsed, &names).unwrap()).unwrap();
         let extract = rs
             .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {")
@@ -3180,6 +3583,11 @@ print(json.dumps(docs))
                 "version: extract_optional(&dict, \"version\")?,",
                 "recursive: extract_optional(&dict, \"recursive\")?,",
                 "if_match: extract_optional(&dict, \"if_match\")?,",
+                "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
+                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
+                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
+                "if_not_changed: extract_optional(&dict, \"if_not_changed\")?\
+                 .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),",
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
@@ -3203,6 +3611,10 @@ print(json.dumps(docs))
                 "pub version: Option<String>,",
                 "pub recursive: Option<bool>,",
                 "pub if_match: Option<String>,",
+                "pub if_none_match: Option<String>,",
+                "pub if_version_match: Option<String>,",
+                "pub if_version_not_match: Option<String>,",
+                "pub if_not_changed: Option<ocore::Metadata>,",
             ]
         );
 
@@ -3230,6 +3642,105 @@ print(json.dumps(docs))
             );
         }
         assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
+    }
+
+    /// `DeleterOptions` sets core `concurrent` from the `delete_many`
+    /// keyword argument, an omitted `concurrent` is `0`, and the docs come
+    /// from core with `delete_many()` in place of the Rust `Deleter`.
+    #[test]
+    fn test_deleter_options_match_core() {
+        let parsed = core_options();
+        let class = generated_class(&parsed, "DeleterOptions");
+        let fields: Vec<String> = class
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.rust_type))
+            .collect();
+        assert_eq!(fields, ["concurrent: Option<usize>"]);
+        let conversion: Vec<String> = class
+            .conversion
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.expr))
+            .collect();
+        assert_eq!(
+            conversion,
+            ["concurrent: opts.concurrent.unwrap_or_default()"]
+        );
+
+        let core = parsed.iter().find(|o| o.name == "DeleterOptions").unwrap();
+        let names = py_names();
+        let doc = py_doc(&core.doc, "DeleterOptions", &names, &[])
+            .unwrap()
+            .join("\n")
+            .replace(
+                "Options for creating a `crate::Deleter`.",
+                "Options for `delete_many()`.",
+            );
+        assert_eq!(class.doc.join("\n"), doc);
+        assert!(class.doc[0].starts_with("Options for `delete_many()`."));
+        let concurrent = &core.fields[0];
+        assert_eq!(
+            class.fields[0].doc,
+            py_doc(&concurrent.doc, "concurrent", &names, &[]).unwrap()
+        );
+        for text in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
+            assert!(!text.join(" ").contains("crate::"), "{text:?}");
+        }
+    }
+
+    /// `RestoreOptions` sets core `version` and `if_not_exists` from the
+    /// `restore` keyword arguments, an omitted `if_not_exists` is `false`,
+    /// and each docstring is the core doc comment.
+    #[test]
+    fn test_restore_options_match_core() {
+        let parsed = core_options();
+        let class = generated_class(&parsed, "RestoreOptions");
+        let fields: Vec<String> = class
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.rust_type))
+            .collect();
+        assert_eq!(
+            fields,
+            ["version: Option<String>", "if_not_exists: Option<bool>"]
+        );
+        let conversion: Vec<String> = class
+            .conversion
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.expr))
+            .collect();
+        assert_eq!(
+            conversion,
+            [
+                "version: opts.version",
+                "if_not_exists: opts.if_not_exists.unwrap_or(false)",
+            ]
+        );
+
+        let core = parsed.iter().find(|o| o.name == "RestoreOptions").unwrap();
+        let names = py_names();
+        let renames = [("RestoreOptions::version", "version")];
+        assert_eq!(
+            class.doc,
+            py_doc(&core.doc, "RestoreOptions", &names, &renames).unwrap()
+        );
+        for (field, core) in class.fields.iter().zip(&core.fields) {
+            assert_eq!(
+                field.doc,
+                py_doc(&core.doc, field.name, &names, &renames).unwrap()
+            );
+        }
+        let if_not_exists = class.fields[1].doc.join(" ");
+        assert!(
+            if_not_exists.contains("This option requires `version`;"),
+            "{if_not_exists}"
+        );
+        for text in std::iter::once(&class.doc).chain(class.fields.iter().map(|f| &f.doc)) {
+            let text = text.join(" ");
+            for rust in ["crate::", "Capability::", "ErrorKind::", "RestoreOptions::"] {
+                assert!(!text.contains(rust), "{rust} in {text}");
+            }
+        }
     }
 
     /// The `ReadOptions` API on main (f47ec7c1f), copied from
@@ -3263,9 +3774,9 @@ print(json.dumps(docs))
         let text = |doc: &[String]| doc.join(" ");
         assert!(
             text(&class.doc).contains(
-                "A read with `size=0` validates the read options and capabilities, \
-                 then returns empty bytes without accessing storage or evaluating \
-                 conditions against the file."
+                "A read with `limit=0` or `size=0` validates the read options and \
+                 capabilities, then returns empty bytes without accessing storage or \
+                 evaluating conditions against the file."
             ),
             "{:?}",
             class.doc
@@ -3274,10 +3785,21 @@ print(json.dumps(docs))
         assert!(
             text(&chunk.doc).contains(
                 "A read with a positive `chunk` and no `size` first stats the file to \
-                 learn its length. That stat carries the read's version and conditions"
+                 learn its length, unless `content_length_hint` is set. That stat \
+                 carries the read's version and conditions"
             ),
             "{:?}",
             chunk.doc
+        );
+        let limit = class.fields.iter().find(|f| f.name == "limit").unwrap();
+        assert!(
+            text(&limit.doc).ends_with(
+                "Setting a limit with a positive `chunk` or with `concurrent` greater \
+                 than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises \
+                 `TypeError` for a `limit` other than `None`."
+            ),
+            "{:?}",
+            limit.doc
         );
         // `prefetch` sets a field of core `ReaderOptions` and documents it.
         let prefetch = class.fields.iter().find(|f| f.name == "prefetch").unwrap();
@@ -3286,47 +3808,35 @@ print(json.dumps(docs))
 
         // Each keyword sets the core field main's `From` impl set it to,
         // `offset` and `size` set the range through `make_range`, an omitted
-        // `concurrent` is `0`, `prefetch` sets no `ReadOptions` field, and
-        // every other core field, such as `limit`, keeps the default that
-        // main's `..Default::default()` gave it.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // `concurrent` is `0`, `prefetch` sets no `ReadOptions` field, the
+        // new keywords set theirs, and only `checksum` keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
+            .collect();
         assert_eq!(
-            set,
+            conversion,
             [
                 "range: opts.make_range()",
+                "limit: opts.limit",
                 "version: opts.version",
                 "if_match: opts.if_match",
                 "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
                 "if_modified_since: opts.if_modified_since.map(crate::utils::timestamp_from_jiff)",
                 "if_unmodified_since: opts.if_unmodified_since.map(crate::utils::timestamp_from_jiff)",
+                "content_length_hint: opts.content_length_hint",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
                 "gap: opts.gap",
                 "override_content_type: opts.content_type",
                 "override_cache_control: opts.cache_control",
                 "override_content_disposition: opts.content_disposition",
+                "checksum: false",
             ]
         );
-        for field in [
-            "limit: None",
-            "if_version_match: None",
-            "if_version_not_match: None",
-            "content_length_hint: None",
-            "checksum: false",
-        ] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
 
         // `FromPyObject` reads each key as main did, and any other key is
         // ignored; `open` rejects unknown keys before it extracts.
@@ -3353,10 +3863,14 @@ print(json.dumps(docs))
                 "offset: extract_optional(&dict, \"offset\")?,",
                 "prefetch: extract_optional(&dict, \"prefetch\")?,",
                 "size: extract_optional(&dict, \"size\")?,",
+                "limit: extract_optional(&dict, \"limit\")?,",
                 "if_match: extract_optional(&dict, \"if_match\")?,",
                 "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
+                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
+                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
                 "if_modified_since: extract_optional(&dict, \"if_modified_since\")?,",
                 "if_unmodified_since: extract_optional(&dict, \"if_unmodified_since\")?,",
+                "content_length_hint: extract_optional(&dict, \"content_length_hint\")?,",
                 "content_type: extract_optional(&dict, \"content_type\")?,",
                 "cache_control: extract_optional(&dict, \"cache_control\")?,",
                 "content_disposition: extract_optional(&dict, \"content_disposition\")?,",
@@ -3390,8 +3904,9 @@ print(json.dumps(docs))
         assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
-    /// The `WriteOptions` API on main (a2ef00d6e), plus `content_language`
-    /// and `expires`, with docstrings from core except for `checksum`.
+    /// The `WriteOptions` API on main (a2ef00d6e), plus `content_language`,
+    /// `expires`, the version conditions, and `if_not_changed`, with
+    /// docstrings from core except for `checksum`.
     #[test]
     fn test_write_options_match_main() {
         let parsed = core_options();
@@ -3423,7 +3938,9 @@ print(json.dumps(docs))
             text(&class.doc).contains(
                 "In a write mode, `open()` does not access storage, so depending on the \
                  service, a check against the stored file fails while writing to the file \
-                 or when closing it."
+                 or when closing it. Combining `if_not_changed` with a conflicting \
+                 `if_match` or `if_version_match` fails before `write()` or `open()` \
+                 accesses storage."
             ),
             "{:?}",
             class.doc
@@ -3483,16 +4000,16 @@ print(json.dumps(docs))
             append.doc
         );
 
-        // Each keyword sets the core field main set, `content_language` and
-        // `expires` pass through, and every other core field keeps its
-        // default, as main's `..Default::default()` did.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // Each keyword sets the core field main set, and `content_language`,
+        // `expires`, the version conditions, and `if_not_changed` pass
+        // through, so no core field keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
+            .collect();
         assert_eq!(
-            set,
+            conversion,
             [
                 "append: opts.append.unwrap_or(false)",
                 "cache_control: opts.cache_control",
@@ -3504,26 +4021,15 @@ print(json.dumps(docs))
                 "expires: opts.expires",
                 "if_match: opts.if_match",
                 "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
                 "if_not_exists: opts.if_not_exists.unwrap_or(false)",
+                "if_not_changed: opts.if_not_changed",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
                 "checksum: opts.checksum.map(ocore::WriteChecksum::Algo)",
             ]
         );
-        for field in [
-            "if_version_match: None",
-            "if_version_not_match: None",
-            "if_not_changed: None",
-        ] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
 
         // `FromPyObject` reads each key as main did. `open` rejects unknown
         // keys before it extracts.
@@ -3553,7 +4059,11 @@ print(json.dumps(docs))
                 "content_language: extract_optional(&dict, \"content_language\")?,",
                 "if_match: extract_optional(&dict, \"if_match\")?,",
                 "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
+                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
+                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
                 "if_not_exists: extract_optional(&dict, \"if_not_exists\")?,",
+                "if_not_changed: extract_optional(&dict, \"if_not_changed\")?\
+                 .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),",
                 "user_metadata: extract_optional(&dict, \"user_metadata\")?,",
                 "expires: extract_optional(&dict, \"expires\")?,",
                 "checksum: extract_optional(&dict, \"checksum\")?\
@@ -3588,7 +4098,8 @@ print(json.dumps(docs))
     }
 
     /// The `CopyOptions` API on main (c3dd68eb4), copied from
-    /// `bindings/python/src/options.rs`, with docstrings taken from core.
+    /// `bindings/python/src/options.rs`, plus the remaining fields, with
+    /// docstrings taken from core.
     #[test]
     fn test_copy_options_match_main() {
         let parsed = core_options();
@@ -3614,34 +4125,34 @@ print(json.dumps(docs))
         );
 
         // `if_not_exists` sets the core field main set, an omitted
-        // `if_not_exists` is `false`, and every other core field keeps the
-        // default that main's `..Default::default()` gave it.
-        let (set, defaulted): (Vec<_>, Vec<_>) = class
+        // `if_not_exists` is `false`, an omitted `concurrent` is `0`, and the
+        // remaining keywords set theirs, so no core field keeps its default.
+        let conversion: Vec<String> = class
             .conversion
             .iter()
             .map(|f| format!("{}: {}", f.name, f.expr))
-            .partition(|f| f.contains("opts."));
-        assert_eq!(set, ["if_not_exists: opts.if_not_exists.unwrap_or(false)"]);
-        for field in [
-            "if_match: None",
-            "if_none_match: None",
-            "if_not_changed: None",
-            "source_version: None",
-            "user_metadata: None",
-            "concurrent: 0",
-        ] {
-            assert!(defaulted.contains(&field.to_string()), "{defaulted:?}");
-        }
-        for field in &defaulted {
-            let value = field.split_once(": ").unwrap().1;
-            assert!(
-                ["None", "false", "0", "Default::default()"].contains(&value),
-                "{field}"
-            );
-        }
+            .collect();
+        assert_eq!(
+            conversion,
+            [
+                "if_not_exists: opts.if_not_exists.unwrap_or(false)",
+                "if_match: opts.if_match",
+                "if_none_match: opts.if_none_match",
+                "if_version_match: opts.if_version_match",
+                "if_version_not_match: opts.if_version_not_match",
+                "if_not_changed: opts.if_not_changed",
+                "source_version: opts.source_version",
+                "user_metadata: opts.user_metadata",
+                "content_type: opts.content_type",
+                "content_language: opts.content_language",
+                "source_content_length_hint: opts.source_content_length_hint",
+                "concurrent: opts.concurrent.unwrap_or_default()",
+                "chunk: opts.chunk",
+            ]
+        );
 
-        // `FromPyObject` reads only `if_not_exists` from a dict and ignores
-        // any other key.
+        // `FromPyObject` reads each key from a dict and ignores any other
+        // key.
         let rs = render_options_rs(&generated_classes(&parsed, &py_names()).unwrap()).unwrap();
         let extract = rs
             .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {")
@@ -3655,13 +4166,25 @@ print(json.dumps(docs))
             .map(str::trim)
             .filter(|line| line.contains("extract_optional"))
             .collect();
+        let expected: Vec<String> = class
+            .fields
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}: extract_optional(&dict, \"{}\")?{},",
+                    f.name, f.name, f.extract
+                )
+            })
+            .collect();
+        assert_eq!(reads, expected);
         assert_eq!(
-            reads,
-            ["if_not_exists: extract_optional(&dict, \"if_not_exists\")?,"]
+            reads[5],
+            "if_not_changed: extract_optional(&dict, \"if_not_changed\")?\
+             .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),"
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
 
-        // The pyclass holds the field after its doc comment, which becomes
+        // The pyclass holds each field after its doc comment, which becomes
         // `__doc__`.
         let comment = |doc: &[String], indent: &str| -> String {
             doc.iter()
@@ -3672,13 +4195,19 @@ print(json.dumps(docs))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let field = &class.fields[0];
-        let expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct CopyOptions {{\n{}\n    pub if_not_exists: Option<bool>,\n}}\n",
-            comment(&class.doc, ""),
-            comment(&field.doc, "    "),
+        let mut expected = format!(
+            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct CopyOptions {{\n",
+            comment(&class.doc, "")
         );
-        assert!(rs.contains(&expected), "{rs}");
+        for f in &class.fields {
+            expected += &format!(
+                "{}\n    pub {}: {},\n",
+                comment(&f.doc, "    "),
+                f.name,
+                f.rust_type
+            );
+        }
+        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// The `RenameOptions` API on main (4f064d75f), copied from
@@ -3807,11 +4336,48 @@ print(json.dumps(docs))
         assert_eq!(names, keys);
     }
 
+    /// A `delete_many` entry accepts exactly the `DeleteOptions` keyword
+    /// arguments, so `DeleteOptions::from_entry` rejects only unknown keys.
+    #[test]
+    fn test_delete_entry_keys_match_table() {
+        let path = crate::workspace_dir().join("bindings/python/src/options.rs");
+        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
+        let item = file
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Const(c) if c.ident == "DELETE_OPTION_KEYS" => Some(c),
+                _ => None,
+            })
+            .expect("DELETE_OPTION_KEYS not found");
+        let syn::Expr::Reference(r) = &*item.expr else {
+            panic!("DELETE_OPTION_KEYS is not a slice reference");
+        };
+        let syn::Expr::Array(array) = &*r.expr else {
+            panic!("DELETE_OPTION_KEYS is not an array");
+        };
+        let keys: Vec<String> = array
+            .elems
+            .iter()
+            .map(|e| match e {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) => s.value(),
+                _ => panic!("DELETE_OPTION_KEYS holds a non-string"),
+            })
+            .collect();
+        let class = generated_class(&core_options(), "DeleteOptions");
+        let names: Vec<&str> = class.fields.iter().map(|f| f.name).collect();
+        assert_eq!(names, keys);
+    }
+
     /// `open` in read mode accepts the `ReadOptions` keyword arguments
-    /// except the response header overrides, and `reject_unknown_kwargs`
-    /// treats every `ReadOptions` keyword argument as a read option. The
-    /// lists in `bindings/python/src/options.rs` match main (f47ec7c1f) and
-    /// the table.
+    /// except `limit` and the response header overrides, and
+    /// `reject_unknown_kwargs` treats every `ReadOptions` keyword argument as
+    /// a read option. The lists in `bindings/python/src/options.rs` match
+    /// main (f47ec7c1f) plus the version conditions and
+    /// `content_length_hint`, and `limit` for `read`, and the table.
     #[test]
     fn test_open_read_keys_match_main() {
         let path = crate::workspace_dir().join("bindings/python/src/options.rs");
@@ -3843,7 +4409,7 @@ print(json.dumps(docs))
                 })
                 .collect()
         };
-        let open = [
+        let read = [
             "version",
             "concurrent",
             "chunk",
@@ -3851,28 +4417,54 @@ print(json.dumps(docs))
             "offset",
             "prefetch",
             "size",
+            "limit",
             "if_match",
             "if_none_match",
+            "if_version_match",
+            "if_version_not_match",
             "if_modified_since",
             "if_unmodified_since",
+            "content_length_hint",
+            "content_type",
+            "cache_control",
+            "content_disposition",
         ];
-        let overrides = ["content_type", "cache_control", "content_disposition"];
-        assert_eq!(list("OPEN_READ_OPTION_KEYS"), open);
-        let read: Vec<&str> = open.iter().chain(&overrides).copied().collect();
+        let rejected = [
+            "limit",
+            "content_type",
+            "cache_control",
+            "content_disposition",
+        ];
         assert_eq!(list("READ_OPTION_KEYS"), read);
+        let open: Vec<&str> = read
+            .iter()
+            .filter(|name| !rejected.contains(name))
+            .copied()
+            .collect();
+        assert_eq!(list("OPEN_READ_OPTION_KEYS"), open);
 
         let class = generated_class(&core_options(), "ReadOptions");
         let names: Vec<&str> = class.fields.iter().map(|f| f.name).collect();
         assert_eq!(names, read);
-        // The keys `open` rejects are the response header overrides, which
-        // core `ReaderOptions` cannot carry.
-        let overridden: Vec<&str> = class
+        // The keys `open` rejects are the ones core `ReaderOptions` cannot
+        // carry: `limit` and the response header overrides.
+        let reader = core_options()
+            .into_iter()
+            .find(|o| o.name == "ReaderOptions")
+            .unwrap();
+        let uncarried: Vec<&str> = class
             .fields
             .iter()
-            .filter(|f| f.core.starts_with("override_"))
+            .filter(|f| {
+                f.kind != Some(OptionKind::BytesRange)
+                    && !reader
+                        .fields
+                        .iter()
+                        .any(|r| r.name == f.core.strip_prefix("ReaderOptions::").unwrap_or(f.core))
+            })
             .map(|f| f.name)
             .collect();
-        assert_eq!(overridden, overrides);
+        assert_eq!(uncarried, rejected);
     }
 
     /// `open` and `read` with a positive `prefetch` convert the class to
@@ -3973,8 +4565,11 @@ print(json.dumps(docs))
                 "prefetch",
                 "if_match",
                 "if_none_match",
+                "if_version_match",
+                "if_version_not_match",
                 "if_modified_since",
                 "if_unmodified_since",
+                "content_length_hint",
             ]
         );
     }
@@ -4004,6 +4599,8 @@ print(json.dumps(docs))
                 "CopyKwargs",
                 "RenameKwargs",
                 "DeleteKwargs",
+                "DeleterKwargs",
+                "RestoreKwargs",
                 "OpenKwargs",
             ]
         );
@@ -4037,10 +4634,14 @@ print(json.dumps(docs))
                 "offset: int",
                 "prefetch: int",
                 "size: int",
+                "limit: int | None",
                 "if_match: str",
                 "if_none_match: str",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
                 "if_modified_since: datetime",
                 "if_unmodified_since: datetime",
+                "content_length_hint: int | None",
                 "content_type: str",
                 "cache_control: str",
                 "content_disposition: str",
@@ -4059,7 +4660,10 @@ print(json.dumps(docs))
                 "content_language: str | None",
                 "if_match: str",
                 "if_none_match: str",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
                 "if_not_exists: bool",
+                "if_not_changed: Metadata | None",
                 "user_metadata: dict[str, str]",
                 "expires: timedelta | None",
                 "checksum: ChecksumAlgorithm | None",
@@ -4082,6 +4686,8 @@ print(json.dumps(docs))
                 "version: str",
                 "if_match: str",
                 "if_none_match: str",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
                 "if_modified_since: datetime",
                 "if_unmodified_since: datetime",
                 "content_type: str",
@@ -4090,15 +4696,111 @@ print(json.dumps(docs))
                 "checksum: bool",
             ]
         );
-        assert_eq!(keys("CopyKwargs", "RenameKwargs"), ["if_not_exists: bool"]);
+        assert_eq!(
+            keys("CopyKwargs", "RenameKwargs"),
+            [
+                "if_not_exists: bool",
+                "if_match: str | None",
+                "if_none_match: str | None",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
+                "if_not_changed: Metadata | None",
+                "source_version: str | None",
+                "user_metadata: dict[str, str] | None",
+                "content_type: str | None",
+                "content_language: str | None",
+                "source_content_length_hint: int | None",
+                "concurrent: int | None",
+                "chunk: int | None",
+            ]
+        );
         assert_eq!(
             keys("RenameKwargs", "DeleteKwargs"),
             ["if_not_exists: bool"]
         );
         assert_eq!(
-            keys("DeleteKwargs", "OpenKwargs"),
-            ["version: str", "recursive: bool", "if_match: str"]
+            keys("DeleteKwargs", "DeleterKwargs"),
+            [
+                "version: str",
+                "recursive: bool",
+                "if_match: str",
+                "if_none_match: str | None",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
+                "if_not_changed: Metadata | None",
+            ]
         );
+
+        let deleter = py
+            .split_once("\n\nclass DeleterKwargs(TypedDict, total=False):\n")
+            .unwrap()
+            .1
+            .split_once("\n\n\nclass RestoreKwargs(")
+            .unwrap()
+            .0;
+        let deleter_keys: Vec<&str> = deleter
+            .lines()
+            .filter(|line| line.starts_with("    ") && line.contains(": int"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(deleter_keys, ["concurrent: int | None"]);
+        let restore = py
+            .split_once("\n\nclass RestoreKwargs(TypedDict, total=False):\n")
+            .unwrap()
+            .1
+            .split_once("\n\n\nDeleteEntry: ")
+            .unwrap()
+            .0;
+        let restore_keys: Vec<&str> = restore
+            .lines()
+            .filter(|line| line.starts_with("    ") && line.contains(" | None"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            restore_keys,
+            ["version: str | None", "if_not_exists: bool | None"]
+        );
+
+        // `open()` takes every read and write key with the same type as
+        // `ReadKwargs` or `WriteKwargs`, except `limit`, which it takes only
+        // as `None`.
+        let open_keys: Vec<&str> = py
+            .split_once("\n\nclass OpenKwargs(TypedDict, total=False):\n")
+            .unwrap()
+            .1
+            .split_once("\n\n\n__all__")
+            .unwrap()
+            .0
+            .lines()
+            .filter(|line| {
+                line.strip_prefix("    ")
+                    .and_then(|line| line.split_once(": "))
+                    .is_some_and(|(key, _)| key.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+            })
+            .map(str::trim)
+            .collect();
+        let mut expected: Vec<String> = keys("ReadKwargs", "WriteKwargs")
+            .into_iter()
+            .map(|key| match key.as_str() {
+                "limit: int | None" => "limit: None".to_string(),
+                _ => key,
+            })
+            .collect();
+        for key in keys("WriteKwargs", "ListKwargs") {
+            if !expected.contains(&key) {
+                expected.push(key);
+            }
+        }
+        assert_eq!(open_keys, expected);
+        assert!(open_keys.contains(&"limit: None"));
+
+        // `delete_many` takes a path or a `(path, DeleteKwargs)` pair, the
+        // entries that `extract_delete_entries` accepts.
+        assert!(py.contains(
+            "\nDeleteEntry: TypeAlias = str | PathLike[str] | \
+             tuple[str | PathLike[str], DeleteKwargs]\n"
+        ));
+        assert!(py.contains("    \"DeleteEntry\",\n"));
 
         // The docstrings parse back, as Python reads them, to the docs.
         let docs = python_docstrings(&py);
@@ -4108,7 +4810,10 @@ print(json.dumps(docs))
         for name in [
             "`opendal.exceptions.Unsupported`",
             "`OSError`",
-            "With a positive `chunk` and no `size`, `open()` first stats the file",
+            "With a positive `chunk`, no `size`, and no `content_length_hint`, `open()` \
+             first stats the file",
+            "`limit` applies only to `read()`, so `OpenKwargs` types it as `None`, and \
+             `open()` raises `TypeError` for any other value.",
             "or from `seek()` when seeking from the end needs the file's size",
             "`Operator.open()` and `AsyncOperator.open()` ignore an option of the other \
              mode when its value is `None`, and raise `TypeError` for any other value, \
@@ -4137,6 +4842,27 @@ print(json.dumps(docs))
                 );
             }
         }
+    }
+
+    /// A key that `ReadKwargs` and `WriteKwargs` type differently fails
+    /// generation, because `OpenKwargs` takes each key once.
+    #[test]
+    fn test_open_kwargs_reject_conflicting_types() {
+        let mut generated = generated_classes(&core_options(), &py_names()).unwrap();
+        let write = generated
+            .iter_mut()
+            .find(|c| c.name == "WriteOptions")
+            .unwrap();
+        write
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "chunk")
+            .unwrap()
+            .py_type = OptionType::Str;
+        assert_eq!(
+            render_options_py(&generated).unwrap_err().to_string(),
+            "OpenKwargs.chunk is `int` for reading and `str` for writing"
+        );
     }
 
     /// A `KWARGS_ACCEPT_NONE` entry must name a generated keyword argument.
@@ -4175,18 +4901,23 @@ print(json.dumps(docs))
     }
 
     /// The `stat` and `presign_stat` keyword arguments and defaults on main
-    /// (809b76472), copied from `python/opendal/operator.pyi`.
+    /// (809b76472), copied from `python/opendal/operator.pyi`, plus
+    /// `if_version_match` and `if_version_not_match` on `stat`.
     #[test]
     fn test_stat_signatures_match_main() {
         let methods = operator_kwargs();
-        let conditions = "version=None if_match=None if_none_match=None \
-                          if_modified_since=None if_unmodified_since=None \
-                          content_type=None cache_control=None content_disposition=None";
-        let stat = format!("{conditions} checksum=false");
+        let stat = "version=None if_match=None if_none_match=None \
+                    if_version_match=None if_version_not_match=None \
+                    if_modified_since=None if_unmodified_since=None \
+                    content_type=None cache_control=None content_disposition=None \
+                    checksum=false";
+        let presign = "version=None if_match=None if_none_match=None \
+                       if_modified_since=None if_unmodified_since=None \
+                       content_type=None cache_control=None content_disposition=None";
         for (ty, method, kwargs) in [
-            ("Operator", "stat", stat.as_str()),
-            ("AsyncOperator", "stat", stat.as_str()),
-            ("AsyncOperator", "presign_stat", conditions),
+            ("Operator", "stat", stat),
+            ("AsyncOperator", "stat", stat),
+            ("AsyncOperator", "presign_stat", presign),
         ] {
             let key = (ty.to_string(), method.to_string());
             assert_eq!(methods[&key].join(" "), kwargs, "{ty}.{method}");
@@ -4195,11 +4926,13 @@ print(json.dumps(docs))
     }
 
     /// The `delete` and `presign_delete` keyword arguments and defaults on
-    /// main (501c5d96f), copied from `python/opendal/operator.pyi`.
+    /// main (501c5d96f), copied from `python/opendal/operator.pyi`, plus the
+    /// remaining conditions on `delete`.
     #[test]
     fn test_delete_signatures_match_main() {
         let methods = operator_kwargs();
-        let delete = "version=None recursive=None if_match=None";
+        let delete = "version=None recursive=None if_match=None if_none_match=None \
+                      if_version_match=None if_version_not_match=None if_not_changed=None";
         for (ty, method, kwargs) in [
             ("Operator", "delete", delete),
             ("AsyncOperator", "delete", delete),
@@ -4212,13 +4945,16 @@ print(json.dumps(docs))
     }
 
     /// The `read` and `presign_read` keyword arguments and defaults on main
-    /// (f47ec7c1f), copied from `python/opendal/operator.pyi`.
+    /// (f47ec7c1f), copied from `python/opendal/operator.pyi`, plus `limit`,
+    /// the version conditions, and `content_length_hint` on `read`.
     #[test]
     fn test_read_signatures_match_main() {
         let methods = operator_kwargs();
         let read = "version=None concurrent=None chunk=None gap=None offset=None \
-                    prefetch=None size=None if_match=None if_none_match=None \
-                    if_modified_since=None if_unmodified_since=None content_type=None \
+                    prefetch=None size=None limit=None if_match=None if_none_match=None \
+                    if_version_match=None if_version_not_match=None \
+                    if_modified_since=None if_unmodified_since=None \
+                    content_length_hint=None content_type=None \
                     cache_control=None content_disposition=None";
         let presign = "version=None if_match=None if_none_match=None \
                        if_modified_since=None if_unmodified_since=None content_type=None \
@@ -4236,14 +4972,16 @@ print(json.dumps(docs))
 
     /// The `write` and `presign_write` keyword arguments and defaults on
     /// main (a2ef00d6e), copied from `python/opendal/operator.pyi`, plus
-    /// `content_language` and `expires` on `write`.
+    /// `content_language`, `expires`, the version conditions, and
+    /// `if_not_changed` on `write`.
     #[test]
     fn test_write_signatures_match_main() {
         let methods = operator_kwargs();
         let write = "append=None chunk=None concurrent=None cache_control=None \
                      content_type=None content_disposition=None content_encoding=None \
                      content_language=None if_match=None if_none_match=None \
-                     if_not_exists=None user_metadata=None expires=None checksum=None";
+                     if_version_match=None if_version_not_match=None if_not_exists=None \
+                     if_not_changed=None user_metadata=None expires=None checksum=None";
         let presign = "content_type=None content_disposition=None content_encoding=None \
                        cache_control=None if_match=None if_none_match=None \
                        if_not_exists=None user_metadata=None";
@@ -4263,9 +5001,14 @@ print(json.dumps(docs))
     #[test]
     fn test_copy_signatures_match_main() {
         let methods = operator_kwargs();
+        let copy = "if_not_exists=None if_match=None if_none_match=None \
+                    if_version_match=None if_version_not_match=None if_not_changed=None \
+                    source_version=None user_metadata=None content_type=None \
+                    content_language=None source_content_length_hint=None concurrent=None \
+                    chunk=None";
         for ty in ["Operator", "AsyncOperator"] {
             let key = (ty.to_string(), "copy".to_string());
-            assert_eq!(methods[&key].join(" "), "if_not_exists=None", "{ty}.copy");
+            assert_eq!(methods[&key].join(" "), copy, "{ty}.copy");
             let presign = (ty.to_string(), "presign_copy".to_string());
             assert!(!methods.contains_key(&presign), "{ty}.presign_copy");
         }
@@ -4292,9 +5035,10 @@ print(json.dumps(docs))
         let parsed = core_options();
         let methods = operator_kwargs();
         // `scan` is the deprecated `list` with `recursive=True` and no
-        // `glob`, `presign_stat` cannot request a checksum,
+        // `glob`, `presign_stat` takes no version condition or checksum,
         // `presign_delete` takes only a version,
-        // `presign_read` takes no range or read tuning, and `presign_write`
+        // `presign_read` takes no range, `limit`, read tuning, or version
+        // condition, and `presign_write`
         // takes no write mode, tuning, or checksum.
         for (ty, method, class, omitted) in [
             ("Operator", "list", "ListOptions", &[][..]),
@@ -4317,7 +5061,7 @@ print(json.dumps(docs))
                 "AsyncOperator",
                 "presign_stat",
                 "StatOptions",
-                &["checksum"][..],
+                &["if_version_match", "if_version_not_match", "checksum"][..],
             ),
             ("Operator", "delete", "DeleteOptions", &[][..]),
             ("AsyncOperator", "delete", "DeleteOptions", &[][..]),
@@ -4325,15 +5069,35 @@ print(json.dumps(docs))
                 "AsyncOperator",
                 "presign_delete",
                 "DeleteOptions",
-                &["recursive", "if_match"][..],
+                &[
+                    "recursive",
+                    "if_match",
+                    "if_none_match",
+                    "if_version_match",
+                    "if_version_not_match",
+                    "if_not_changed",
+                ][..],
             ),
+            ("Operator", "delete_many", "DeleterOptions", &[][..]),
+            ("AsyncOperator", "delete_many", "DeleterOptions", &[][..]),
             ("Operator", "read", "ReadOptions", &[][..]),
             ("AsyncOperator", "read", "ReadOptions", &[][..]),
             (
                 "AsyncOperator",
                 "presign_read",
                 "ReadOptions",
-                &["concurrent", "chunk", "gap", "offset", "prefetch", "size"][..],
+                &[
+                    "concurrent",
+                    "chunk",
+                    "gap",
+                    "offset",
+                    "prefetch",
+                    "size",
+                    "limit",
+                    "if_version_match",
+                    "if_version_not_match",
+                    "content_length_hint",
+                ][..],
             ),
             ("Operator", "write", "WriteOptions", &[][..]),
             ("AsyncOperator", "write", "WriteOptions", &[][..]),
@@ -4346,6 +5110,9 @@ print(json.dumps(docs))
                     "chunk",
                     "concurrent",
                     "content_language",
+                    "if_version_match",
+                    "if_version_not_match",
+                    "if_not_changed",
                     "expires",
                     "checksum",
                 ][..],
@@ -4354,6 +5121,8 @@ print(json.dumps(docs))
             ("AsyncOperator", "copy", "CopyOptions", &[][..]),
             ("Operator", "rename", "RenameOptions", &[][..]),
             ("AsyncOperator", "rename", "RenameOptions", &[][..]),
+            ("Operator", "restore", "RestoreOptions", &[][..]),
+            ("AsyncOperator", "restore", "RestoreOptions", &[][..]),
         ] {
             let class = generated_class(&parsed, class);
             let mut expected: Vec<String> = class
@@ -4380,6 +5149,123 @@ print(json.dumps(docs))
         }
     }
 
+    /// Each operator method that builds a generated options class sets every
+    /// field that one of its keyword arguments names from that keyword
+    /// argument, so no keyword is dropped before the conversion to core.
+    #[test]
+    fn test_methods_forward_every_keyword() {
+        let path = crate::workspace_dir().join("bindings/python/src/operator.rs");
+        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
+        let classes = generated_classes(&core_options(), &py_names()).unwrap();
+        let mut checked = Vec::new();
+        for item in &file.items {
+            let syn::Item::Impl(impl_) = item else {
+                continue;
+            };
+            let syn::Type::Path(ty) = &*impl_.self_ty else {
+                continue;
+            };
+            let ty = ty.path.segments.last().unwrap().ident.to_string();
+            for item in &impl_.items {
+                let syn::ImplItem::Fn(method) = item else {
+                    continue;
+                };
+                let params: Vec<String> = method
+                    .sig
+                    .inputs
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        syn::FnArg::Typed(typed) => match &*typed.pat {
+                            syn::Pat::Ident(ident) => Some(ident.ident.to_string()),
+                            _ => None,
+                        },
+                        syn::FnArg::Receiver(_) => None,
+                    })
+                    .collect();
+                for stmt in &method.block.stmts {
+                    let syn::Stmt::Local(local) = stmt else {
+                        continue;
+                    };
+                    let Some(init) = &local.init else {
+                        continue;
+                    };
+                    let syn::Expr::Struct(literal) = &*init.expr else {
+                        continue;
+                    };
+                    let name = literal.path.segments.last().unwrap().ident.to_string();
+                    let Some(class) = classes.iter().find(|c| c.name == name) else {
+                        continue;
+                    };
+                    let method = format!("{ty}.{}", method.sig.ident);
+                    let mut set = Vec::new();
+                    for field in &literal.fields {
+                        let syn::Member::Named(member) = &field.member else {
+                            panic!("{method}: unnamed member");
+                        };
+                        let member = member.to_string();
+                        // `checksum.map(..).transpose()?` starts from `checksum`.
+                        let mut expr = &field.expr;
+                        loop {
+                            match expr {
+                                syn::Expr::MethodCall(call) => expr = &call.receiver,
+                                syn::Expr::Try(try_) => expr = &try_.expr,
+                                _ => break,
+                            }
+                        }
+                        let source = match expr {
+                            syn::Expr::Path(path) => path.path.get_ident().map(|i| i.to_string()),
+                            _ => None,
+                        };
+                        if params.contains(&member) {
+                            assert_eq!(
+                                source.as_deref(),
+                                Some(member.as_str()),
+                                "{method} sets {name}.{member} from another value"
+                            );
+                        }
+                        set.push(member);
+                    }
+                    for field in &class.fields {
+                        let keyword = field.name.to_string();
+                        assert!(
+                            !params.contains(&keyword) || set.contains(&keyword),
+                            "{method} drops its `{keyword}` keyword argument"
+                        );
+                    }
+                    checked.push(format!("{method} -> {name}"));
+                }
+            }
+        }
+        checked.sort();
+        assert_eq!(
+            checked,
+            [
+                "AsyncOperator.copy -> CopyOptions",
+                "AsyncOperator.delete -> DeleteOptions",
+                "AsyncOperator.delete_many -> DeleterOptions",
+                "AsyncOperator.list -> ListOptions",
+                "AsyncOperator.presign_delete -> DeleteOptions",
+                "AsyncOperator.presign_read -> ReadOptions",
+                "AsyncOperator.presign_stat -> StatOptions",
+                "AsyncOperator.presign_write -> WriteOptions",
+                "AsyncOperator.read -> ReadOptions",
+                "AsyncOperator.rename -> RenameOptions",
+                "AsyncOperator.restore -> RestoreOptions",
+                "AsyncOperator.stat -> StatOptions",
+                "AsyncOperator.write -> WriteOptions",
+                "Operator.copy -> CopyOptions",
+                "Operator.delete -> DeleteOptions",
+                "Operator.delete_many -> DeleterOptions",
+                "Operator.list -> ListOptions",
+                "Operator.read -> ReadOptions",
+                "Operator.rename -> RenameOptions",
+                "Operator.restore -> RestoreOptions",
+                "Operator.stat -> StatOptions",
+                "Operator.write -> WriteOptions",
+            ]
+        );
+    }
+
     #[test]
     fn test_new_core_field_is_not_exposed() {
         let parsed = core_options();
@@ -4392,10 +5278,12 @@ print(json.dumps(docs))
                 "ListOptions",
                 "StatOptions",
                 "DeleteOptions",
+                "DeleterOptions",
                 "ReadOptions",
                 "WriteOptions",
                 "CopyOptions",
                 "RenameOptions",
+                "RestoreOptions",
             ]
             .contains(&o.name.as_str())
         }) {
@@ -4419,6 +5307,10 @@ print(json.dumps(docs))
         assert_eq!(
             added,
             [
+                "            fake_option: None,",
+                "            fake_flag: false,",
+                "            fake_option: None,",
+                "            fake_flag: false,",
                 "            fake_option: None,",
                 "            fake_flag: false,",
                 "            fake_option: None,",
@@ -4678,14 +5570,14 @@ print(json.dumps(docs))
             (
                 "ReadOptions",
                 |read| {
-                    let i = position(read, "chunk");
+                    let i = position(read, "limit");
                     for line in &mut read.fields[i].doc {
-                        *line =
-                            line.replace("unless `content_length_hint` is set", "unless hinted");
+                        *line = line.replace("when presigning a read", "when presigning");
                     }
                 },
                 "core ReadOptions docs no longer contain \
-                 `, unless `content_length_hint` is set.`; \
+                 `Setting a limit with a positive `chunk`, with `concurrent` greater\n\
+                 than one, or when presigning a read raises `opendal.exceptions.ConfigInvalid`.`; \
                  update its Python rewrite in dev/src/generate/python.rs",
             ),
             (
@@ -5701,6 +6593,25 @@ print(json.dumps(docs))
                     doc.push(format!("[`crate::ErrorKind::{name}`]."));
                 }
             }
+            if field.name == "limit" {
+                doc.truncate(1);
+                doc.push("A non-zero limit at EOF returns".into());
+                doc.push("[`crate::ErrorKind::RangeNotSatisfied`].".into());
+                doc.push("A zero limit returns".into());
+                doc.push("an empty buffer after validation.".into());
+                doc.push(
+                    "Setting a limit with a positive `chunk`, with `concurrent` greater".into(),
+                );
+                doc.push(
+                    "than one, or when presigning a read returns [`crate::ErrorKind::ConfigInvalid`]."
+                        .into(),
+                );
+                doc.push(String::new());
+                doc.push(
+                    "[`crate::Writer::copy_from_options`] copies at most the same number of".into(),
+                );
+                doc.push("bytes from the start of the selected range.".into());
+            }
             if field.name == "chunk" {
                 doc.push("`Some(0)` equals `None`.".into());
                 doc.push(
@@ -5741,7 +6652,7 @@ print(json.dumps(docs))
              `opendal.exceptions.ConditionNotMatch`,\n\
              and a missing capability raises `opendal.exceptions.Unsupported`.\n\
              \n\
-             A read with `size=0` validates \"its\" options,\n\
+             A read with `limit=0` or `size=0` validates \"its\" options,\n\
              then returns empty bytes without accessing storage."
         );
         assert_eq!(
@@ -5751,7 +6662,18 @@ print(json.dumps(docs))
              It raises\n\
              `opendal.exceptions.Unsupported`.\n\
              `0` equals `None`.\n\
-             A positive `chunk` and no `size` first stat."
+             A positive `chunk` and no `size` first stat, unless `content_length_hint` is set."
+        );
+        assert_eq!(
+            docs["ReadKwargs.limit"],
+            "Reworded \"limit\" doc, see the spec.\n\
+             A non-zero limit at EOF raises\n\
+             `opendal.exceptions.RangeNotSatisfied`.\n\
+             A zero limit returns\n\
+             empty bytes after validation.\n\
+             Setting a limit with a positive `chunk` or with `concurrent` greater\n\
+             than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises\n\
+             `TypeError` for a `limit` other than `None`."
         );
         assert_eq!(
             docs["ReadKwargs.content_type"],
@@ -5869,7 +6791,9 @@ print(json.dumps(docs))
              - A failed condition raises `opendal.exceptions.ConditionNotMatch`. \
              In a write mode, `open()` does not access storage,\n\
              so depending on the service, a check against the stored file fails\n\
-             while writing to the file or when closing it.\n\
+             while writing to the file or when closing it. Combining `if_not_changed`\n\
+             with a conflicting `if_match` or `if_version_match` fails before\n\
+             `write()` or `open()` accesses storage.\n\
              - A missing capability raises `opendal.exceptions.Unsupported`,\n\
              and a combination also raises `opendal.exceptions.Unsupported`.\n\
              - A conflict surfaces as\n\
@@ -5966,6 +6890,23 @@ print(json.dumps(docs))
                     _ => format!("It returns [`crate::ErrorKind::{name}`]."),
                 });
             }
+            match field.name.as_str() {
+                "user_metadata" => {
+                    doc.push("It allows `from` and `to` to be the same path.".into())
+                }
+                "content_type" => doc.push("Pairs with [`Self::content_language`].".into()),
+                "concurrent" => doc.push("Sets concurrent copy operations for this copier.".into()),
+                "source_content_length_hint" => doc.extend(
+                    [
+                        "OpenDAL uses",
+                        "the value to plan copied ranges and to construct the returned metadata.",
+                        "An incorrect value can therefore cause incomplete copy planning, failed",
+                        "requests, or incorrect result metadata.",
+                    ]
+                    .map(String::from),
+                ),
+                _ => {}
+            }
             field.doc = doc;
         }
 
@@ -5992,6 +6933,26 @@ print(json.dumps(docs))
              It raises `opendal.exceptions.ConditionNotMatch`.\n\
              It raises `opendal.exceptions.Unsupported`."
         );
+        assert_eq!(
+            docs["CopyKwargs.content_type"],
+            "Reworded \"content_type\" doc, see the spec.\n\
+             Check `op.capability().copy_with_content_type`.\n\
+             It raises `opendal.exceptions.Unsupported`.\n\
+             Pairs with `content_language`."
+        );
+        assert_eq!(
+            docs["CopyKwargs.source_content_length_hint"],
+            "Reworded \"source_content_length_hint\" doc, see the spec.\n\
+             OpenDAL uses\n\
+             the value to plan copied ranges. An incorrect value can therefore cause\n\
+             incomplete copy planning or failed requests."
+        );
+        for field in &class.fields {
+            assert_eq!(
+                docs[&format!("CopyKwargs.{}", field.name)],
+                field.doc.join("\n")
+            );
+        }
     }
 
     /// Reworded core `RenameOptions` docs, in either markup and with quotes
@@ -6100,12 +7061,18 @@ print(json.dumps(docs))
             .collect();
         assert_eq!(
             rejected,
-            ["content_type", "cache_control", "content_disposition"]
+            [
+                "limit",
+                "content_type",
+                "cache_control",
+                "content_disposition"
+            ]
         );
 
         let prefetch = doc("prefetch");
-        let notes = "A positive `prefetch` cannot be combined with `content_type`,\n    \
-                     /// `cache_control`, or `content_disposition`. Combining them raises `ValueError`.";
+        let notes = "A positive `prefetch` cannot be combined with `limit`, `content_type`,\n    \
+                     /// `cache_control`, or `content_disposition`. Combining them raises\n    \
+                     /// `ValueError`.";
         assert_eq!(
             operator.matches(notes).count(),
             2,
@@ -6163,11 +7130,23 @@ print(json.dumps(docs))
             .collect();
         assert_eq!(
             conditions,
-            ["`if_match`", "`if_none_match`", "`if_not_exists`"]
+            [
+                "`if_match`",
+                "`if_none_match`",
+                "`if_version_match`",
+                "`if_version_not_match`",
+                "`if_not_exists`",
+                "`if_not_changed`",
+            ]
         );
         let raises = format!(
-            "    /// ConditionNotMatch\n    ///     If {}, {}, or {} fails.\n",
-            conditions[0], conditions[1], conditions[2]
+            "    /// ConditionNotMatch\n    ///     If {}, {}, {},\n    ///     {}, {}, or {} fails.\n",
+            conditions[0],
+            conditions[1],
+            conditions[2],
+            conditions[3],
+            conditions[4],
+            conditions[5]
         );
         assert_eq!(
             operator.matches(&raises).count(),
@@ -6312,6 +7291,8 @@ print(json.dumps(docs))
                     "stat_with_version",
                     "stat_with_if_match",
                     "stat_with_if_none_match",
+                    "stat_with_if_version_match",
+                    "stat_with_if_version_not_match",
                     "stat_with_if_modified_since",
                     "stat_with_if_unmodified_since",
                 ][..],
@@ -6323,8 +7304,16 @@ print(json.dumps(docs))
                     "delete_with_version",
                     "delete_with_recursive",
                     "delete_with_if_match",
+                    "delete_with_if_none_match",
+                    "delete_with_if_version_match",
+                    "delete_with_if_version_not_match",
                 ][..],
-                &["ConditionNotMatch", "Conflict", "Unsupported"][..],
+                &[
+                    "ConditionNotMatch",
+                    "ConfigInvalid",
+                    "Conflict",
+                    "Unsupported",
+                ][..],
             ),
             (
                 "ReadOptions",
@@ -6333,11 +7322,14 @@ print(json.dumps(docs))
                     "stat_with_if_modified_since",
                     "read_with_if_match",
                     "read_with_if_none_match",
+                    "read_with_if_version_match",
+                    "read_with_if_version_not_match",
                     "read_with_if_modified_since",
                     "read_with_if_unmodified_since",
                 ][..],
                 &[
                     "ConditionNotMatch",
+                    "ConfigInvalid",
                     "NotFound",
                     "RangeNotSatisfied",
                     "Unsupported",
@@ -6359,6 +7351,8 @@ print(json.dumps(docs))
                     "write_with_content_language",
                     "write_with_if_match",
                     "write_with_if_none_match",
+                    "write_with_if_version_match",
+                    "write_with_if_version_not_match",
                     "write_with_if_not_exists",
                     "write_with_user_metadata",
                     "write_with_expires",
@@ -6372,13 +7366,37 @@ print(json.dumps(docs))
             ),
             (
                 "CopyOptions",
-                &["copy_with_if_not_exists"][..],
-                &["ConditionNotMatch", "Conflict", "NotFound", "Unsupported"][..],
+                &[
+                    "copy_with_if_not_exists",
+                    "copy_with_if_match",
+                    "copy_with_if_none_match",
+                    "copy_with_if_version_match",
+                    "copy_with_if_version_not_match",
+                    "copy_with_source_version",
+                    "copy_with_user_metadata",
+                    "copy_with_content_type",
+                    "copy_with_content_language",
+                    "copy_can_multi",
+                    "copy_multi_min_size",
+                    "copy_multi_max_size",
+                ][..],
+                &[
+                    "ConditionNotMatch",
+                    "ConfigInvalid",
+                    "Conflict",
+                    "NotFound",
+                    "Unsupported",
+                ][..],
             ),
             (
                 "RenameOptions",
                 &["rename_with_if_not_exists"][..],
                 &["ConditionNotMatch", "NotFound", "Unsupported"][..],
+            ),
+            (
+                "RestoreOptions",
+                &["restore_with_version", "restore_with_if_not_exists"][..],
+                &["ConditionNotMatch", "ConfigInvalid", "Unsupported"][..],
             ),
         ] {
             let class = generated_class(&parsed, class);

@@ -129,7 +129,27 @@ fn normalize_scheme(raw: &str) -> String {
     raw.trim().to_ascii_lowercase().replace('_', "-")
 }
 
-fn extract_delete_paths(paths: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+fn type_defines_fspath(ty: &Bound<'_, PyType>) -> PyResult<bool> {
+    // Python's implicit special method lookup searches the MRO before binding
+    // the descriptor. Read type's built-in descriptors to bypass metaclass hooks.
+    let type_namespace = ty.py().get_type::<PyType>().getattr("__dict__")?;
+    let mro = type_namespace
+        .get_item("__mro__")?
+        .call_method1("__get__", (ty,))?
+        .cast_into::<PyTuple>()?;
+    let dict = type_namespace.get_item("__dict__")?;
+    for base in mro {
+        let namespace = dict.call_method1("__get__", (base,))?;
+        if namespace.contains("__fspath__")? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn extract_delete_entries(
+    paths: &Bound<'_, PyAny>,
+) -> PyResult<Vec<(String, ocore::options::DeleteOptions)>> {
     // A scalar path must not become an iterable of characters or components.
     if paths.is_instance_of::<PyString>()
         || paths.is_instance_of::<PyBytes>()
@@ -143,8 +163,16 @@ fn extract_delete_paths(paths: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     paths
         .try_iter()?
         .map(|entry| {
-            let path = entry?.extract::<PathBuf>()?;
-            Ok(path.to_string_lossy().into_owned())
+            let entry = entry?;
+            let is_pair = entry.is_exact_instance_of::<PyTuple>()
+                || (entry.is_instance_of::<PyTuple>() && !type_defines_fspath(&entry.get_type())?);
+            let (path, opts) = if is_pair {
+                let (path, opts): (PathBuf, Bound<'_, PyDict>) = entry.extract()?;
+                (path, DeleteOptions::from_entry(&opts)?.into())
+            } else {
+                (entry.extract::<PathBuf>()?, Default::default())
+            };
+            Ok((path.to_string_lossy().into_owned(), opts))
         })
         .collect()
 }
@@ -578,8 +606,9 @@ impl Operator {
     /// ------
     /// TypeError
     ///     If `**kwargs` contains an unknown keyword argument, an option with a
-    ///     non-`None` value that does not apply to `mode`, or a value that the
-    ///     option cannot take, such as a negative `chunk` or `expires`.
+    ///     non-`None` value that does not apply to `mode` or, like `limit`, to
+    ///     `open()`, or a value that the option cannot take, such as a negative
+    ///     `chunk` or `expires`.
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
@@ -599,9 +628,9 @@ impl Operator {
     ///     In read mode, if reading fails, for example because the file is
     ///     missing or a condition fails. The failure surfaces from the file's
     ///     read methods, or from `seek()` when seeking from the end needs the
-    ///     file size. With a positive `chunk` and no `size`, `open()` stats the
-    ///     file first and raises such errors as `opendal.exceptions` classes
-    ///     itself.
+    ///     file size. With a positive `chunk`, no `size`, and no
+    ///     `content_length_hint`, `open()` stats the file first and raises such
+    ///     errors as `opendal.exceptions` classes itself.
     ///     In write, append, or create mode, if writing fails other than by a
     ///     failed condition. The failure surfaces from the file's `write()` or
     ///     `flush()`, while `close()` raises such errors as `opendal.exceptions`
@@ -665,8 +694,9 @@ impl Operator {
 
     /// Read all or a selected range of bytes from a file.
     ///
-    /// A positive `prefetch` cannot be combined with `content_type`,
-    /// `cache_control`, or `content_disposition`. Combining them raises `ValueError`.
+    /// A positive `prefetch` cannot be combined with `limit`, `content_type`,
+    /// `cache_control`, or `content_disposition`. Combining them raises
+    /// `ValueError`.
     ///
     /// Parameters
     /// ----------
@@ -691,14 +721,26 @@ impl Operator {
     /// size : int, optional
     ///     The number of bytes to read from `offset`. Defaults to the rest of
     ///     the file.
+    /// limit : int, optional
+    ///     The maximum number of bytes to return from `offset`. The read accepts
+    ///     the end of the file before `limit` bytes. Raises `ConfigInvalid` with
+    ///     a positive `chunk` or a `concurrent` above one.
     /// if_match : str, optional
     ///     The ETag of the file.
     /// if_none_match : str, optional
     ///     The ETag of the file.
+    /// if_version_match : str, optional
+    ///     Read only when the file has this exact version.
+    /// if_version_not_match : str, optional
+    ///     Read only when the file does not have this version.
     /// if_modified_since : datetime, optional
     ///     The last modified time of the file.
     /// if_unmodified_since : datetime, optional
     ///     The last modified time of the file.
+    /// content_length_hint : int, optional
+    ///     The known size of the file. A read with `chunk` and no `size` uses it
+    ///     instead of first stating the file, so a hint below the real size
+    ///     returns fewer bytes.
     /// content_type : str, optional
     ///     The Content-Type response header override, where supported.
     /// cache_control : str, optional
@@ -719,10 +761,14 @@ impl Operator {
         offset=None,
         prefetch=None,
         size=None,
+        limit=None,
         if_match=None,
         if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
         if_modified_since=None,
         if_unmodified_since=None,
+        content_length_hint=None,
         content_type=None,
         cache_control=None,
         content_disposition=None) -> "bytes")]
@@ -737,10 +783,14 @@ impl Operator {
         offset: Option<u64>,
         prefetch: Option<usize>,
         size: Option<u64>,
+        limit: Option<u64>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_modified_since: Option<jiff::Timestamp>,
         if_unmodified_since: Option<jiff::Timestamp>,
+        content_length_hint: Option<u64>,
         content_type: Option<String>,
         cache_control: Option<String>,
         content_disposition: Option<String>,
@@ -754,10 +804,14 @@ impl Operator {
             offset,
             prefetch,
             size,
+            limit,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_modified_since,
             if_unmodified_since,
+            content_length_hint,
             content_type,
             cache_control,
             content_disposition,
@@ -812,8 +866,15 @@ impl Operator {
     ///     The ETag to match when writing the file.
     /// if_none_match : str, optional
     ///     The ETag to not match when writing the file.
+    /// if_version_match : str, optional
+    ///     The version to match when writing the file.
+    /// if_version_not_match : str, optional
+    ///     The version to not match when writing the file.
     /// if_not_exists : bool, optional
     ///     Whether to fail if the file already exists.
+    /// if_not_changed : Metadata, optional
+    ///     Write only when the file still has the version or ETag that this
+    ///     `Metadata` from `stat()` or `list()` recorded.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
     /// expires : datetime.timedelta, optional
@@ -828,9 +889,11 @@ impl Operator {
     /// ValueError
     ///     If the checksum name is unrecognized, or if `expires` is negative.
     /// ConfigInvalid
-    ///     If `expires` is zero or too large for the service.
+    ///     If `expires` is zero or too large for the service, or if
+    ///     `if_not_changed` holds neither a version nor a non-weak ETag.
     /// ConditionNotMatch
-    ///     If `if_match`, `if_none_match`, or `if_not_exists` fails.
+    ///     If `if_match`, `if_none_match`, `if_version_match`,
+    ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
     ///     If the service does not support `append`, `expires`, a requested
     ///     condition, or the selected checksum algorithm. Append writes cannot
@@ -849,7 +912,10 @@ impl Operator {
         content_language = None,
         if_match = None,
         if_none_match = None,
+        if_version_match = None,
+        if_version_not_match = None,
         if_not_exists = None,
+        if_not_changed = None,
         user_metadata = None,
         expires = None,
         checksum: "ChecksumAlgorithm | None" = None))]
@@ -868,7 +934,10 @@ impl Operator {
         content_language: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_not_exists: Option<bool>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
         user_metadata: Option<HashMap<String, String>>,
         expires: Option<Duration>,
         checksum: Option<&str>,
@@ -886,7 +955,10 @@ impl Operator {
             content_language,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_not_exists,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             user_metadata,
             expires,
             checksum: checksum.map(parse_checksum_algorithm).transpose()?,
@@ -911,6 +983,10 @@ impl Operator {
     ///     The ETag of the file.
     /// if_none_match : str, optional
     ///     The ETag of the file.
+    /// if_version_match : str, optional
+    ///     Stat only when the file has this exact version.
+    /// if_version_not_match : str, optional
+    ///     Stat only when the file does not have this version.
     /// if_modified_since : datetime, optional
     ///     The last modified time of the file.
     /// if_unmodified_since : datetime, optional
@@ -934,6 +1010,8 @@ impl Operator {
         version=None,
         if_match=None,
         if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
         if_modified_since=None,
         if_unmodified_since=None,
         content_type=None,
@@ -947,6 +1025,8 @@ impl Operator {
         version: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_modified_since: Option<jiff::Timestamp>,
         if_unmodified_since: Option<jiff::Timestamp>,
         content_type: Option<String>,
@@ -959,6 +1039,8 @@ impl Operator {
             version,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_modified_since,
             if_unmodified_since,
             content_type,
@@ -985,19 +1067,86 @@ impl Operator {
     ///     If True, require `copy_with_if_not_exists` and raise `Unsupported`
     ///     if the service lacks it. Raise `ConditionNotMatch` if the target
     ///     already exists. Defaults to False, which allows overwriting.
-    #[pyo3(signature = (source, target, *, if_not_exists=None))]
+    /// if_match : str, optional
+    ///     Copy only when the target has this ETag.
+    /// if_none_match : str, optional
+    ///     Copy only when the target does not have this ETag.
+    /// if_version_match : str, optional
+    ///     Copy only when the target has this version.
+    /// if_version_not_match : str, optional
+    ///     Copy only when the target does not have this version.
+    /// if_not_changed : Metadata, optional
+    ///     Copy only when the target still has the version or ETag that this
+    ///     `Metadata` from `stat()` or `list()` recorded.
+    /// source_version : str, optional
+    ///     The version of the source file to copy.
+    /// user_metadata : dict, optional
+    ///     The user metadata of the target. Setting it, `content_type`, or
+    ///     `content_language` replaces all metadata of the target.
+    /// content_type : str, optional
+    ///     The content type of the target. See `user_metadata`.
+    /// content_language : str, optional
+    ///     The content language of the target. See `user_metadata`.
+    /// source_content_length_hint : int, optional
+    ///     The known size of the source file. Set it only when the source
+    ///     cannot change, for example with `source_version`.
+    /// concurrent : int, optional
+    ///     The number of copy steps to run concurrently, where supported.
+    /// chunk : int, optional
+    ///     The size of each copy step, where the service copies in steps.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (source, target, *,
+        if_not_exists=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_changed=None,
+        source_version=None,
+        user_metadata=None,
+        content_type=None,
+        content_language=None,
+        source_content_length_hint=None,
+        concurrent=None,
+        chunk=None))]
     pub fn copy(
         &self,
         py: Python<'_>,
         source: PathBuf,
         target: PathBuf,
         if_not_exists: Option<bool>,
+        if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
+        source_version: Option<String>,
+        user_metadata: Option<HashMap<String, String>>,
+        content_type: Option<String>,
+        content_language: Option<String>,
+        source_content_length_hint: Option<u64>,
+        concurrent: Option<usize>,
+        chunk: Option<usize>,
     ) -> PyResult<()> {
         let source = source.to_string_lossy().to_string();
         let target = target.to_string_lossy().to_string();
+        let opts = CopyOptions {
+            if_not_exists,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+            source_version,
+            user_metadata,
+            content_type,
+            content_language,
+            source_content_length_hint,
+            concurrent,
+            chunk,
+        };
         check_runtime_process()?;
         let this = self.core.clone();
-        let opts = CopyOptions { if_not_exists };
         py.detach(move || this.copy_options(&source, &target, opts.into()))
             .map(|_| ())
             .map_err(format_pyerr)
@@ -1093,7 +1242,25 @@ impl Operator {
     ///     Only supported on backends that support recursive delete.
     /// if_match : str, optional
     ///     If set, only delete when the existing object's ETag matches.
-    #[pyo3(signature = (path, *, version=None, recursive=None, if_match=None))]
+    /// if_none_match : str, optional
+    ///     If set, only delete when the existing object's ETag does not match.
+    /// if_version_match : str, optional
+    ///     If set, only delete when the existing object has this version.
+    /// if_version_not_match : str, optional
+    ///     If set, only delete when the existing object does not have this
+    ///     version.
+    /// if_not_changed : Metadata, optional
+    ///     If set, only delete when the object still has the version or ETag
+    ///     that this `Metadata` from `stat()` or `list()` recorded.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (path, *,
+        version=None,
+        recursive=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_changed=None))]
     pub fn delete(
         &self,
         py: Python<'_>,
@@ -1101,24 +1268,28 @@ impl Operator {
         version: Option<String>,
         recursive: Option<bool>,
         if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
     ) -> PyResult<()> {
         let path = path.to_string_lossy().to_string();
+        let opts = DeleteOptions {
+            version,
+            recursive,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+        };
         check_runtime_process()?;
         let this = self.core.clone();
-        if version.is_some() || recursive.is_some() || if_match.is_some() {
-            let opts = DeleteOptions {
-                version,
-                recursive,
-                if_match,
-            };
-            py.detach(move || this.delete_options(&path, opts.into()))
-                .map_err(format_pyerr)
-        } else {
-            py.detach(move || this.delete(&path)).map_err(format_pyerr)
-        }
+        py.detach(move || this.delete_options(&path, opts.into()))
+            .map_err(format_pyerr)
     }
 
-    /// Delete an explicit collection of paths with default delete options.
+    /// Delete a collection of paths, each with its own or default options.
     ///
     /// Notes
     /// -----
@@ -1131,17 +1302,80 @@ impl Operator {
     ///
     /// Parameters
     /// ----------
-    /// paths : Iterable[str | PathLike[str]]
-    ///     The paths to delete. A single path is not accepted.
-    #[pyo3(signature = (paths: "collections.abc.Iterable[str | PathLike[str]]"))]
-    pub fn delete_many(&self, py: Python<'_>, paths: &Bound<'_, PyAny>) -> PyResult<()> {
-        let paths = extract_delete_paths(paths)?;
+    /// paths : Iterable[DeleteEntry]
+    ///     The paths to delete. A `(path, options)` pair deletes `path` with
+    ///     the `delete()` keyword arguments in `options`, such as
+    ///     `{"if_not_changed": metadata}`, and raises `TypeError` for an
+    ///     unknown key. A single path is not accepted.
+    /// concurrent : int, optional
+    ///     The maximum number of backend delete tasks in flight. Each task
+    ///     deletes one path, or one batch where the service deletes in
+    ///     batches. Defaults to one task at a time.
+    #[pyo3(signature = (paths: "collections.abc.Iterable[DeleteEntry]", *, concurrent=None))]
+    pub fn delete_many(
+        &self,
+        py: Python<'_>,
+        paths: &Bound<'_, PyAny>,
+        concurrent: Option<usize>,
+    ) -> PyResult<()> {
+        let paths = extract_delete_entries(paths)?;
         if paths.is_empty() {
             return Ok(());
         }
+        let opts = DeleterOptions { concurrent };
         check_runtime_process()?;
         let this = self.core.clone();
-        py.detach(move || this.delete_iter(paths))
+        py.detach(move || {
+            let mut deleter = this.deleter_options(opts.into())?;
+            deleter.delete_iter(paths)?;
+            deleter.close()
+        })
+        .map_err(format_pyerr)
+    }
+
+    /// Restore a file from its latest deleted state, or restore a version.
+    ///
+    /// Restoring a path that is already live succeeds. Without a live file or
+    /// a recoverable deleted state, `restore()` raises `NotFound`.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str
+    ///     The path to the file.
+    /// version : str, optional
+    ///     The version to restore as the current version. Requires
+    ///     `restore_with_version`.
+    /// if_not_exists : bool, optional
+    ///     If True, restore only when no file exists at `path`. Requires
+    ///     `version` and `restore_with_if_not_exists`.
+    ///
+    /// Raises
+    /// ------
+    /// ConfigInvalid
+    ///     If `if_not_exists` is set without `version`.
+    /// ConditionNotMatch
+    ///     If `if_not_exists` is True and a file exists at `path`.
+    /// NotFound
+    ///     If neither a live file nor a recoverable deleted state exists.
+    /// Unsupported
+    ///     If the service does not support restore, `version`, or
+    ///     `if_not_exists`.
+    #[pyo3(signature = (path, *, version=None, if_not_exists=None))]
+    pub fn restore(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        version: Option<String>,
+        if_not_exists: Option<bool>,
+    ) -> PyResult<()> {
+        let path = path.to_string_lossy().to_string();
+        let opts = RestoreOptions {
+            version,
+            if_not_exists,
+        };
+        check_runtime_process()?;
+        let this = self.core.clone();
+        py.detach(move || this.restore_options(&path, opts.into()))
             .map_err(format_pyerr)
     }
 
@@ -1553,8 +1787,9 @@ impl AsyncOperator {
     /// ------
     /// TypeError
     ///     If `**kwargs` contains an unknown keyword argument, an option with a
-    ///     non-`None` value that does not apply to `mode`, or a value that the
-    ///     option cannot take, such as a negative `chunk` or `expires`.
+    ///     non-`None` value that does not apply to `mode` or, like `limit`, to
+    ///     `open()`, or a value that the option cannot take, such as a negative
+    ///     `chunk` or `expires`.
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
@@ -1573,9 +1808,9 @@ impl AsyncOperator {
     ///     In read mode, if reading fails, for example because the file is
     ///     missing or a condition fails. The failure surfaces from the file's
     ///     read methods, or from `seek()` when seeking from the end needs the
-    ///     file size. With a positive `chunk` and no `size`, `open()` stats the
-    ///     file first and raises such errors as `opendal.exceptions` classes
-    ///     itself.
+    ///     file size. With a positive `chunk`, no `size`, and no
+    ///     `content_length_hint`, `open()` stats the file first and raises such
+    ///     errors as `opendal.exceptions` classes itself.
     ///     In write, append, or create mode, if writing fails other than by a
     ///     failed condition. The failure surfaces from the file's `write()`,
     ///     while `close()` raises such errors as `opendal.exceptions` classes.
@@ -1641,8 +1876,9 @@ impl AsyncOperator {
 
     /// Read all or a selected range of bytes from a file.
     ///
-    /// A positive `prefetch` cannot be combined with `content_type`,
-    /// `cache_control`, or `content_disposition`. Combining them raises `ValueError`.
+    /// A positive `prefetch` cannot be combined with `limit`, `content_type`,
+    /// `cache_control`, or `content_disposition`. Combining them raises
+    /// `ValueError`.
     ///
     /// Parameters
     /// ----------
@@ -1667,14 +1903,26 @@ impl AsyncOperator {
     /// size : int, optional
     ///     The number of bytes to read from `offset`. Defaults to the rest of
     ///     the file.
+    /// limit : int, optional
+    ///     The maximum number of bytes to return from `offset`. The read accepts
+    ///     the end of the file before `limit` bytes. Raises `ConfigInvalid` with
+    ///     a positive `chunk` or a `concurrent` above one.
     /// if_match : str, optional
     ///     The ETag of the file.
     /// if_none_match : str, optional
     ///     The ETag of the file.
+    /// if_version_match : str, optional
+    ///     Read only when the file has this exact version.
+    /// if_version_not_match : str, optional
+    ///     Read only when the file does not have this version.
     /// if_modified_since : datetime, optional
     ///     The last modified time of the file.
     /// if_unmodified_since : datetime, optional
     ///     The last modified time of the file.
+    /// content_length_hint : int, optional
+    ///     The known size of the file. A read with `chunk` and no `size` uses it
+    ///     instead of first stating the file, so a hint below the real size
+    ///     returns fewer bytes.
     /// content_type : str, optional
     ///     The Content-Type response header override, where supported.
     /// cache_control : str, optional
@@ -1695,10 +1943,14 @@ impl AsyncOperator {
         offset=None,
         prefetch=None,
         size=None,
+        limit=None,
         if_match=None,
         if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
         if_modified_since=None,
         if_unmodified_since=None,
+        content_length_hint=None,
         content_type=None,
         cache_control=None,
         content_disposition=None) -> "collections.abc.Awaitable[bytes]")]
@@ -1713,10 +1965,14 @@ impl AsyncOperator {
         offset: Option<u64>,
         prefetch: Option<usize>,
         size: Option<u64>,
+        limit: Option<u64>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_modified_since: Option<jiff::Timestamp>,
         if_unmodified_since: Option<jiff::Timestamp>,
+        content_length_hint: Option<u64>,
         content_type: Option<String>,
         cache_control: Option<String>,
         content_disposition: Option<String>,
@@ -1731,10 +1987,14 @@ impl AsyncOperator {
             offset,
             prefetch,
             size,
+            limit,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_modified_since,
             if_unmodified_since,
+            content_length_hint,
             content_type,
             cache_control,
             content_disposition,
@@ -1788,8 +2048,15 @@ impl AsyncOperator {
     ///     The ETag to match when writing the file.
     /// if_none_match : str, optional
     ///     The ETag to not match when writing the file.
+    /// if_version_match : str, optional
+    ///     The version to match when writing the file.
+    /// if_version_not_match : str, optional
+    ///     The version to not match when writing the file.
     /// if_not_exists : bool, optional
     ///     Whether to fail if the file already exists.
+    /// if_not_changed : Metadata, optional
+    ///     Write only when the file still has the version or ETag that this
+    ///     `Metadata` from `stat()` or `list()` recorded.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
     /// expires : datetime.timedelta, optional
@@ -1804,9 +2071,11 @@ impl AsyncOperator {
     /// ValueError
     ///     If the checksum name is unrecognized, or if `expires` is negative.
     /// ConfigInvalid
-    ///     If `expires` is zero or too large for the service.
+    ///     If `expires` is zero or too large for the service, or if
+    ///     `if_not_changed` holds neither a version nor a non-weak ETag.
     /// ConditionNotMatch
-    ///     If `if_match`, `if_none_match`, or `if_not_exists` fails.
+    ///     If `if_match`, `if_none_match`, `if_version_match`,
+    ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
     ///     If the service does not support `append`, `expires`, a requested
     ///     condition, or the selected checksum algorithm. Append writes cannot
@@ -1830,7 +2099,10 @@ impl AsyncOperator {
         content_language = None,
         if_match = None,
         if_none_match = None,
+        if_version_match = None,
+        if_version_not_match = None,
         if_not_exists = None,
+        if_not_changed = None,
         user_metadata = None,
         expires = None,
         checksum: "ChecksumAlgorithm | None" = None) -> "collections.abc.Awaitable[None]")]
@@ -1849,7 +2121,10 @@ impl AsyncOperator {
         content_language: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_not_exists: Option<bool>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
         user_metadata: Option<HashMap<String, String>>,
         expires: Option<Duration>,
         checksum: Option<&str>,
@@ -1865,7 +2140,10 @@ impl AsyncOperator {
             content_language,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_not_exists,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             user_metadata,
             expires,
             checksum: checksum.map(parse_checksum_algorithm).transpose()?,
@@ -1893,6 +2171,10 @@ impl AsyncOperator {
     ///     The ETag of the file.
     /// if_none_match : str, optional
     ///     The ETag of the file.
+    /// if_version_match : str, optional
+    ///     Stat only when the file has this exact version.
+    /// if_version_not_match : str, optional
+    ///     Stat only when the file does not have this version.
     /// if_modified_since : datetime, optional
     ///     The last modified time of the file.
     /// if_unmodified_since : datetime, optional
@@ -1916,6 +2198,8 @@ impl AsyncOperator {
         version=None,
         if_match=None,
         if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
         if_modified_since=None,
         if_unmodified_since=None,
         content_type=None,
@@ -1929,6 +2213,8 @@ impl AsyncOperator {
         version: Option<String>,
         if_match: Option<String>,
         if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
         if_modified_since: Option<jiff::Timestamp>,
         if_unmodified_since: Option<jiff::Timestamp>,
         content_type: Option<String>,
@@ -1942,6 +2228,8 @@ impl AsyncOperator {
             version,
             if_match,
             if_none_match,
+            if_version_match,
+            if_version_not_match,
             if_modified_since,
             if_unmodified_since,
             content_type,
@@ -1973,23 +2261,90 @@ impl AsyncOperator {
     ///     If True, require `copy_with_if_not_exists` and raise `Unsupported`
     ///     if the service lacks it. Raise `ConditionNotMatch` if the target
     ///     already exists. Defaults to False, which allows overwriting.
+    /// if_match : str, optional
+    ///     Copy only when the target has this ETag.
+    /// if_none_match : str, optional
+    ///     Copy only when the target does not have this ETag.
+    /// if_version_match : str, optional
+    ///     Copy only when the target has this version.
+    /// if_version_not_match : str, optional
+    ///     Copy only when the target does not have this version.
+    /// if_not_changed : Metadata, optional
+    ///     Copy only when the target still has the version or ETag that this
+    ///     `Metadata` from `stat()` or `list()` recorded.
+    /// source_version : str, optional
+    ///     The version of the source file to copy.
+    /// user_metadata : dict, optional
+    ///     The user metadata of the target. Setting it, `content_type`, or
+    ///     `content_language` replaces all metadata of the target.
+    /// content_type : str, optional
+    ///     The content type of the target. See `user_metadata`.
+    /// content_language : str, optional
+    ///     The content language of the target. See `user_metadata`.
+    /// source_content_length_hint : int, optional
+    ///     The known size of the source file. Set it only when the source
+    ///     cannot change, for example with `source_version`.
+    /// concurrent : int, optional
+    ///     The number of copy steps to run concurrently, where supported.
+    /// chunk : int, optional
+    ///     The size of each copy step, where the service copies in steps.
     ///
     /// Returns
     /// -------
     /// coroutine
     ///     An awaitable that completes when the copy is finished.
-    #[pyo3(signature = (source, target, *, if_not_exists=None) -> "collections.abc.Awaitable[None]")]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (source, target, *,
+        if_not_exists=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_changed=None,
+        source_version=None,
+        user_metadata=None,
+        content_type=None,
+        content_language=None,
+        source_content_length_hint=None,
+        concurrent=None,
+        chunk=None) -> "collections.abc.Awaitable[None]")]
     pub fn copy<'p>(
         &'p self,
         py: Python<'p>,
         source: PathBuf,
         target: PathBuf,
         if_not_exists: Option<bool>,
+        if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
+        source_version: Option<String>,
+        user_metadata: Option<HashMap<String, String>>,
+        content_type: Option<String>,
+        content_language: Option<String>,
+        source_content_length_hint: Option<u64>,
+        concurrent: Option<usize>,
+        chunk: Option<usize>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let source = source.to_string_lossy().to_string();
         let target = target.to_string_lossy().to_string();
-        let opts = CopyOptions { if_not_exists };
+        let opts = CopyOptions {
+            if_not_exists,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+            source_version,
+            user_metadata,
+            content_type,
+            content_language,
+            source_content_length_hint,
+            concurrent,
+            chunk,
+        };
         future_into_py(py, async move {
             this.copy_options(&source, &target, opts)
                 .await
@@ -2118,12 +2473,30 @@ impl AsyncOperator {
     ///     Only supported on backends that support recursive delete.
     /// if_match : str, optional
     ///     If set, only delete when the existing object's ETag matches.
+    /// if_none_match : str, optional
+    ///     If set, only delete when the existing object's ETag does not match.
+    /// if_version_match : str, optional
+    ///     If set, only delete when the existing object has this version.
+    /// if_version_not_match : str, optional
+    ///     If set, only delete when the existing object does not have this
+    ///     version.
+    /// if_not_changed : Metadata, optional
+    ///     If set, only delete when the object still has the version or ETag
+    ///     that this `Metadata` from `stat()` or `list()` recorded.
     ///
     /// Returns
     /// -------
     /// coroutine
     ///     An awaitable that completes when the file is deleted.
-    #[pyo3(signature = (path, *, version=None, recursive=None, if_match=None) -> "collections.abc.Awaitable[None]")]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (path, *,
+        version=None,
+        recursive=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_changed=None) -> "collections.abc.Awaitable[None]")]
     pub fn delete<'p>(
         &'p self,
         py: Python<'p>,
@@ -2131,26 +2504,30 @@ impl AsyncOperator {
         version: Option<String>,
         recursive: Option<bool>,
         if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
+        let opts = DeleteOptions {
+            version,
+            recursive,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+        };
         future_into_py(py, async move {
-            if version.is_some() || recursive.is_some() || if_match.is_some() {
-                let opts = DeleteOptions {
-                    version,
-                    recursive,
-                    if_match,
-                };
-                this.delete_options(&path, opts.into())
-                    .await
-                    .map_err(format_pyerr)
-            } else {
-                this.delete(&path).await.map_err(format_pyerr)
-            }
+            this.delete_options(&path, opts.into())
+                .await
+                .map_err(format_pyerr)
         })
     }
 
-    /// Delete an explicit collection of paths with default delete options.
+    /// Delete a collection of paths, each with its own or default options.
     ///
     /// Notes
     /// -----
@@ -2163,26 +2540,94 @@ impl AsyncOperator {
     ///
     /// Parameters
     /// ----------
-    /// paths : Iterable[str | PathLike[str]]
-    ///     The paths to delete. A single path is not accepted.
+    /// paths : Iterable[DeleteEntry]
+    ///     The paths to delete. A `(path, options)` pair deletes `path` with
+    ///     the `delete()` keyword arguments in `options`, such as
+    ///     `{"if_not_changed": metadata}`, and raises `TypeError` for an
+    ///     unknown key. A single path is not accepted.
+    /// concurrent : int, optional
+    ///     The maximum number of backend delete tasks in flight. Each task
+    ///     deletes one path, or one batch where the service deletes in
+    ///     batches. Defaults to one task at a time.
     ///
     /// Returns
     /// -------
     /// Awaitable[None]
     ///     An awaitable that completes when deletion finishes.
-    #[pyo3(signature = (paths: "collections.abc.Iterable[str | PathLike[str]]") -> "collections.abc.Awaitable[None]")]
+    #[pyo3(signature = (paths: "collections.abc.Iterable[DeleteEntry]", *, concurrent=None) -> "collections.abc.Awaitable[None]")]
     pub fn delete_many<'p>(
         &'p self,
         py: Python<'p>,
         paths: &Bound<'_, PyAny>,
+        concurrent: Option<usize>,
     ) -> PyResult<Bound<'p, PyAny>> {
-        let paths = extract_delete_paths(paths)?;
+        let paths = extract_delete_entries(paths)?;
+        let opts = DeleterOptions { concurrent };
         let this = self.core.clone();
         future_into_py(py, async move {
             if paths.is_empty() {
                 return Ok(());
             }
-            this.delete_iter(paths).await.map_err(format_pyerr)
+            let mut deleter = this
+                .deleter_options(opts.into())
+                .await
+                .map_err(format_pyerr)?;
+            deleter.delete_iter(paths).await.map_err(format_pyerr)?;
+            deleter.close().await.map_err(format_pyerr)
+        })
+    }
+
+    /// Restore a file from its latest deleted state, or restore a version.
+    ///
+    /// Restoring a path that is already live succeeds. Without a live file or
+    /// a recoverable deleted state, `restore()` raises `NotFound`.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str
+    ///     The path to the file.
+    /// version : str, optional
+    ///     The version to restore as the current version. Requires
+    ///     `restore_with_version`.
+    /// if_not_exists : bool, optional
+    ///     If True, restore only when no file exists at `path`. Requires
+    ///     `version` and `restore_with_if_not_exists`.
+    ///
+    /// Raises
+    /// ------
+    /// ConfigInvalid
+    ///     If `if_not_exists` is set without `version`.
+    /// ConditionNotMatch
+    ///     If `if_not_exists` is True and a file exists at `path`.
+    /// NotFound
+    ///     If neither a live file nor a recoverable deleted state exists.
+    /// Unsupported
+    ///     If the service does not support restore, `version`, or
+    ///     `if_not_exists`.
+    ///
+    /// Returns
+    /// -------
+    /// coroutine
+    ///     An awaitable that completes when the file is restored.
+    #[pyo3(signature = (path, *, version=None, if_not_exists=None) -> "collections.abc.Awaitable[None]")]
+    pub fn restore<'p>(
+        &'p self,
+        py: Python<'p>,
+        path: PathBuf,
+        version: Option<String>,
+        if_not_exists: Option<bool>,
+    ) -> PyResult<Bound<'p, PyAny>> {
+        let this = self.core.clone();
+        let path = path.to_string_lossy().to_string();
+        let opts = RestoreOptions {
+            version,
+            if_not_exists,
+        };
+        future_into_py(py, async move {
+            this.restore_options(&path, opts)
+                .await
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2391,7 +2836,7 @@ impl AsyncOperator {
             content_type,
             cache_control,
             content_disposition,
-            checksum: false,
+            ..Default::default()
         };
         future_into_py(py, async move {
             let res = this
@@ -2691,5 +3136,81 @@ impl PresignedRequest {
             }
         }
         Ok(headers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_delete_entries_preserves_path_protocol() -> PyResult<()> {
+        Python::initialize();
+        Python::attach(|py| {
+            let input = PyModule::from_code(
+                py,
+                c"
+class InstancePath:
+    def __get__(self, entry, owner):
+        if entry is None:
+            raise AttributeError('path method requires an instance')
+        return entry.resolve_path
+
+class PathTuple(tuple):
+    __fspath__ = InstancePath()
+
+    def resolve_path(self):
+        if self[0] == 'unavailable':
+            raise path_error
+        return 'scoped/' + self[0]
+
+class HiddenNamespace(type):
+    def __getattribute__(cls, name):
+        if name in ('__mro__', '__dict__'):
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+class InheritedPath(PathTuple, metaclass=HiddenNamespace):
+    pass
+
+class DeletePair(tuple):
+    pass
+
+path_error = OSError('path lookup failed')
+paths = [
+    InheritedPath(('item', {})),
+    ('old', {'version': 'v1'}),
+    DeletePair(('branch/', {'recursive': True})),
+]
+invalid_paths = ['earlier', InheritedPath(('unavailable', {}))]
+",
+                c"",
+                c"test_delete_entries",
+            )?;
+
+            assert_eq!(
+                extract_delete_entries(&input.getattr("paths")?)?,
+                [
+                    ("scoped/item".to_owned(), Default::default()),
+                    (
+                        "old".to_owned(),
+                        ocore::options::DeleteOptions {
+                            version: Some("v1".to_owned()),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "branch/".to_owned(),
+                        ocore::options::DeleteOptions {
+                            recursive: true,
+                            ..Default::default()
+                        },
+                    ),
+                ],
+            );
+            let error = extract_delete_entries(&input.getattr("invalid_paths")?).unwrap_err();
+            assert!(error.value(py).is(&input.getattr("path_error")?));
+            Ok(())
+        })
     }
 }

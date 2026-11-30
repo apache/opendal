@@ -37,6 +37,10 @@ impl Metadata {
     pub fn new(meta: ocore::Metadata) -> Self {
         Self(meta)
     }
+
+    pub fn to_core(&self) -> ocore::Metadata {
+        self.0.clone()
+    }
 }
 
 #[pymethods]

@@ -43,7 +43,10 @@ method's keyword arguments.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from os import PathLike
 from typing import Literal, TypeAlias, TypedDict
+
+from opendal.types import Metadata
 
 ChecksumAlgorithm: TypeAlias = Literal[
     "crc32c", "crc64nvme", "crc64ecma", "md5", "sha1", "sha256"
@@ -61,7 +64,7 @@ class ReadKwargs(TypedDict, total=False):
     fails a condition raises `opendal.exceptions.ConditionNotMatch`, and a
     condition the service does not advertise through its capability raises
     `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
-    condition. A read with `size=0` validates the read
+    condition. A read with `limit=0` or `size=0` validates the read
     options and capabilities, then returns empty bytes without accessing
     storage or evaluating conditions against the file.
 
@@ -98,7 +101,7 @@ class ReadKwargs(TypedDict, total=False):
     `0` has the same behavior as `None`.
 
     A read with a positive `chunk` and no `size` first
-    stats the file to learn its length.
+    stats the file to learn its length, unless `content_length_hint` is set.
     That stat carries the read's version and conditions, so each of them
     also needs its stat capability, such as
     `op.capability().stat_with_if_modified_since` for
@@ -128,7 +131,7 @@ class ReadKwargs(TypedDict, total=False):
     chunks free their slots, so up to `concurrent` plus `prefetch` chunks can
     be in flight or waiting, at the cost of memory.
 
-    A positive `prefetch` cannot be combined with `content_type`,
+    A positive `prefetch` cannot be combined with `limit`, `content_type`,
     `cache_control`, or `content_disposition` in `read()`. Combining them
     raises `ValueError`.
     """
@@ -139,6 +142,20 @@ class ReadKwargs(TypedDict, total=False):
     A `size` of `0` validates the other options, then returns empty bytes
     without accessing storage. When `size` is positive, a file that ends
     before `offset` plus `size` fails the read.
+    """
+    limit: int | None
+    """Return at most this many bytes from the start of the selected range,
+    accepting EOF after a valid starting byte.
+
+    A non-zero limit on a forward selection starting at or beyond EOF
+    raises `opendal.exceptions.RangeNotSatisfied`. A zero limit returns
+    empty bytes after option and capability validation, without
+    accessing storage. Without a limit, bounded forward ranges require the
+    full requested length.
+
+    Setting a limit with a positive `chunk` or with `concurrent` greater
+    than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises
+    `TypeError` for a `limit` other than `None`.
     """
     if_match: str
     """Read only when the file has this exact ETag.
@@ -165,6 +182,30 @@ class ReadKwargs(TypedDict, total=False):
     service does not advertise
     `op.capability().read_with_if_none_match`.
     """
+    if_version_match: str | None
+    """Read only when the file has this exact version.
+
+    The condition succeeds when the file exists and its version equals
+    this value. A file with a different version raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Read only when the file does not have this version.
+
+    The condition succeeds when the file exists with a different version.
+    A file whose version equals this value raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().read_with_if_version_not_match`.
+    """
     if_modified_since: datetime
     """Read only when the file was modified after this timestamp.
 
@@ -188,6 +229,13 @@ class ReadKwargs(TypedDict, total=False):
     The operation raises `opendal.exceptions.Unsupported` when the
     service does not advertise
     `op.capability().read_with_if_unmodified_since`.
+    """
+    content_length_hint: int | None
+    """Known content length of the object.
+
+    This is an execution hint that allows OpenDAL to avoid extra metadata
+    requests while planning reads. It must not be used as an object identity
+    or consistency condition.
     """
     content_type: str
     """Request a `content-type` response header override from services that
@@ -213,7 +261,9 @@ class WriteKwargs(TypedDict, total=False):
     `opendal.exceptions.ConditionNotMatch` and leaves the previously
     visible file unchanged. In a write mode, `open()` does not access storage,
     so depending on the service, a check against the stored file fails
-    while writing to the file or when closing it.
+    while writing to the file or when closing it. Combining `if_not_changed`
+    with a conflicting `if_match` or `if_version_match` fails before
+    `write()` or `open()` accesses storage.
     - A condition the service does not advertise through its capability fails
     the write with `opendal.exceptions.Unsupported`; OpenDAL never
     silently drops a condition. A service that cannot preserve a
@@ -428,6 +478,30 @@ class WriteKwargs(TypedDict, total=False):
     `if_not_exists` when you only need to guard against
     an existing file.
     """
+    if_version_match: str | None
+    """Write only when the file at the write path has this exact version.
+
+    The condition succeeds when the file exists and its version equals
+    this value. A file with a different version, or a missing file, fails
+    the write with `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().write_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Write only when the file at the write path does not have this
+    version.
+
+    The condition succeeds when the file exists with a different version.
+    A file whose version equals this value fails the write with
+    `opendal.exceptions.ConditionNotMatch`. When no file exists at the
+    write path, no portable behavior is defined.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().write_with_if_version_not_match`.
+    """
     if_not_exists: bool
     """Write only when no file exists at the write path.
 
@@ -438,6 +512,22 @@ class WriteKwargs(TypedDict, total=False):
     The operation raises `opendal.exceptions.Unsupported` when the
     service does not advertise
     `op.capability().write_with_if_not_exists`.
+    """
+    if_not_changed: Metadata | None
+    """Write only when the file at the write path still has the identity
+    recorded in this metadata.
+
+    Pass metadata previously returned by OpenDAL for the same path.
+    OpenDAL derives a version match when the service supports version
+    conditions and the metadata contains a version. Otherwise it uses a
+    non-weak ETag if present. A changed or missing file fails the write
+    with `opendal.exceptions.ConditionNotMatch`, as does combining this
+    option with a conflicting `if_match` or `if_version_match` value.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not support the derived primitive condition, and
+    `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    a version nor a non-weak ETag.
     """
     user_metadata: dict[str, str]
     """Sets user metadata for this write request.
@@ -585,6 +675,30 @@ class StatKwargs(TypedDict, total=False):
     service does not advertise
     `op.capability().stat_with_if_none_match`.
     """
+    if_version_match: str | None
+    """Stat only when the file has this exact version.
+
+    The condition succeeds when the file exists and its version equals
+    this value. A file with a different version raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Stat only when the file does not have this version.
+
+    The condition succeeds when the file exists with a different version.
+    A file whose version equals this value raises
+    `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    `opendal.exceptions.NotFound`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().stat_with_if_version_not_match`.
+    """
     if_modified_since: datetime
     """Stat only when the file was modified after this timestamp.
 
@@ -662,6 +776,163 @@ class CopyKwargs(TypedDict, total=False):
     The operation raises `opendal.exceptions.Unsupported` when the
     service does not advertise
     `op.capability().copy_with_if_not_exists`.
+    """
+    if_match: str | None
+    """Copy only when the destination file has this exact ETag.
+
+    The condition succeeds when the destination file exists and its ETag
+    equals this value. A destination file with a different ETag, or a
+    missing destination file, fails the copy with
+    `opendal.exceptions.ConditionNotMatch`. Only concrete ETag values
+    are portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise `op.capability().copy_with_if_match`.
+    """
+    if_none_match: str | None
+    """Copy only when the destination file does not have this ETag.
+
+    With a concrete ETag value, the condition succeeds when the
+    destination file has a different ETag or does not exist; the copy
+    then replaces or creates the destination file. A destination file
+    whose ETag equals this value fails the copy with
+    `opendal.exceptions.ConditionNotMatch`. Only concrete ETag values
+    are portable; a wildcard such as `"*"` has no portable meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().copy_with_if_none_match`.
+    """
+    if_version_match: str | None
+    """Copy only when the destination file has this exact version.
+
+    The condition succeeds when the destination file exists and its
+    version equals this value. A destination file with a different
+    version, or a missing destination file, fails the copy with
+    `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().copy_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Copy only when the destination file does not have this version.
+
+    The condition succeeds when the destination file exists with a
+    different version. A destination file whose version equals this value
+    fails the copy with `opendal.exceptions.ConditionNotMatch`. When no
+    destination file exists, no portable behavior is defined.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().copy_with_if_version_not_match`.
+    """
+    if_not_changed: Metadata | None
+    """Copy only when the destination file still has the identity recorded
+    in this metadata.
+
+    Pass metadata previously returned by OpenDAL for the destination
+    path. OpenDAL derives a version match when the service supports version
+    conditions and the metadata contains a version. Otherwise it uses a
+    non-weak ETag if present. A changed or missing destination file
+    fails the copy with `opendal.exceptions.ConditionNotMatch`, as does
+    combining this option with a conflicting `if_match` or
+    `if_version_match` value.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not support the derived primitive condition, and
+    `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    a version nor a non-weak ETag.
+    """
+    source_version: str | None
+    """Copy from a specific source file version.
+
+    This selects which stored version of the source the copy reads; it is
+    not a condition on the destination file. Destination behavior follows
+    normal copy semantics.
+
+    Check `op.capability().copy_with_source_version` before using
+    this option.
+    """
+    user_metadata: dict[str, str] | None
+    """Replaces the destination's whole metadata set and stores exactly these
+    user metadata entries; every field left unset takes the service default.
+
+    Setting this option, `content_type` or `content_language`
+    replaces the destination's whole metadata set. The destination gets exactly the values given here
+    and inherits nothing from the source: every field left unset, including
+    user metadata, Content-Type, Content-Language and other system metadata
+    such as Cache-Control, takes the service default. To change one field
+    and keep the others, pass the complete target set. Only these three
+    fields can be passed back; other source headers such as Cache-Control,
+    Content-Disposition and Content-Encoding reset. Setting any of them also
+    allows `source` and `target` to be the same path, which updates metadata
+    without rewriting the content. On S3 this is `CopyObject` with
+    `x-amz-metadata-directive: REPLACE`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().copy_with_user_metadata`.
+    """
+    content_type: str | None
+    """Replaces the destination's whole metadata set and stores this
+    Content-Type; omitted user metadata and other fields take the service
+    default.
+
+    Follows the same replacement rules as `user_metadata`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().copy_with_content_type`.
+    """
+    content_language: str | None
+    """Replaces the destination's whole metadata set and stores this
+    Content-Language; omitted user metadata and other fields take the
+    service default.
+
+    Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+    Follows the same replacement rules as `user_metadata`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().copy_with_content_language`.
+    """
+    source_content_length_hint: int | None
+    """Asserted complete content length of the source object.
+
+    OpenDAL may trust this value without reading source metadata. It can use
+    the value to plan copied ranges. An incorrect value can therefore cause
+    incomplete copy planning or failed requests.
+
+    A service can ignore this value when its copy operation already reports
+    an authoritative copied size.
+
+    This option does not pin the source object or protect the copy from a
+    concurrent source change. Set it only when the caller can guarantee that
+    the value describes the object that the service will copy, for example by
+    selecting an immutable `source_version`. Otherwise omit it if the
+    source can change.
+    """
+    concurrent: int | None
+    """Sets concurrent copy operations for `copy()`.
+
+    This is a best-effort execution option. Services that cannot split copy
+    into concurrent server-side tasks can ignore it. `0` has the same
+    behavior as `1`.
+    """
+    chunk: int | None
+    """Sets chunk size for segmented copy operations.
+
+    ### Capability
+
+    Check `op.capability().copy_can_multi`,
+    `op.capability().copy_multi_min_size` and
+    `op.capability().copy_multi_max_size` before using this feature.
+
+    This is a best-effort execution option. Services that support
+    server-side segmented copy can use it as the target size for each copy
+    step. Services that cannot split copy operations can ignore it.
+    `0` has the same behavior as `None`.
     """
 
 
@@ -746,9 +1017,120 @@ class DeleteKwargs(TypedDict, total=False):
     The operation raises `opendal.exceptions.Unsupported` when the
     service does not advertise `op.capability().delete_with_if_match`.
     """
+    if_none_match: str | None
+    """Delete only when the file at the delete path does not have this ETag.
+
+    With a concrete ETag value, the condition succeeds when the file has
+    a different ETag or does not exist; deleting a missing file is then a
+    successful no-op. A file whose ETag equals this value fails the
+    delete with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    ETag values are portable; a wildcard such as `"*"` has no portable
+    meaning here.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().delete_with_if_none_match`.
+    """
+    if_version_match: str | None
+    """Delete only when the file at the delete path has this exact version.
+
+    The condition succeeds when the file exists and its version equals
+    this value. A file with a different version, or a missing file, fails
+    the delete with `opendal.exceptions.ConditionNotMatch`.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().delete_with_if_version_match`.
+    """
+    if_version_not_match: str | None
+    """Delete only when the file at the delete path does not have this
+    version.
+
+    The condition succeeds when the file exists with a different version.
+    A file whose version equals this value fails the delete with
+    `opendal.exceptions.ConditionNotMatch`. When no file exists at the
+    delete path, no portable behavior is defined.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().delete_with_if_version_not_match`.
+    """
+    if_not_changed: Metadata | None
+    """Delete only when the file at the delete path still has the identity
+    recorded in this metadata.
+
+    Pass metadata previously returned by OpenDAL for the same path.
+    OpenDAL derives a version match when the service supports version
+    conditions and the metadata contains a version. Otherwise it uses a
+    non-weak ETag if present. A changed or missing file fails the delete
+    with `opendal.exceptions.ConditionNotMatch`, as does combining this
+    option with a conflicting `if_match` or `if_version_match` value.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not support the derived primitive condition, and
+    `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    a version nor a non-weak ETag.
+    """
 
 
-class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
+class DeleterKwargs(TypedDict, total=False):
+    """Options for `delete_many()`.
+
+    # Groups
+    - Execution: `concurrent`.
+    """
+
+    concurrent: int | None
+    """Maximum number of in-flight backend tasks.
+
+    Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    task handles an individual deletion or one batch when the service
+    supports batching. A service can use multiple requests to process a
+    single task.
+    """
+
+
+class RestoreKwargs(TypedDict, total=False):
+    """Options for restore operations.
+
+    The condition checks the file currently stored at the restore path. The
+    selected version remains the source of the restore, and the restore may
+    still fail because that version does not exist.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
+
+    version: str | None
+    """Restore this historical version as the current version.
+
+    This selects which stored version the restore promotes; it is not a
+    condition on the file at the restore path.
+
+    Check `op.capability().restore_with_version` before using this
+    option.
+    """
+    if_not_exists: bool | None
+    """Restore the selected version only when no file currently exists at
+    the restore path.
+
+    The condition succeeds when the restore path is empty. An existing
+    file fails the restore with `opendal.exceptions.ConditionNotMatch`,
+    which protects recovery workflows from overwriting a file recreated
+    after the version to restore was selected.
+
+    This option requires `version`; setting it without
+    a version raises `opendal.exceptions.ConfigInvalid`. The operation
+    raises `opendal.exceptions.Unsupported` when the service does not
+    advertise `op.capability().restore_with_if_not_exists`.
+    """
+
+
+DeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]
+"""A path to delete with default options, or a `(path, options)` pair."""
+
+
+class OpenKwargs(TypedDict, total=False):
     """Keyword arguments for `Operator.open` and `AsyncOperator.open`.
 
     Accepted keys depend on `mode`: read modes (`"r"`, `"rb"`, `"br"`) accept
@@ -762,11 +1144,13 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     apply only when writing, appending, or creating. In read mode, `open()`
     ignores each of them when its value is `None` and raises `TypeError` for
     any other value. Use the operator's `read()` method to supply response
-    header overrides.
+    header overrides. `limit` applies only to `read()`, so `OpenKwargs` types
+    it as `None`, and `open()` raises `TypeError` for any other value.
 
     In read mode, `open()` raises `opendal.exceptions.Unsupported` for an
-    option that the service does not support. With a positive `chunk` and
-    no `size`, `open()` first stats the file, so it also raises the
+    option that the service does not support. With a positive `chunk`, no
+    `size`, and no `content_length_hint`, `open()` first stats the file, so
+    it also raises the
     `opendal.exceptions` class that the read options name for a missing file
     or a failed condition. Otherwise those errors occur later and raise
     `OSError` from the file's read methods, or from `seek()` when seeking
@@ -783,6 +1167,33 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     error as its `opendal.exceptions` class.
     """
 
+    version: str
+    concurrent: int
+    chunk: int
+    gap: int
+    offset: int
+    prefetch: int
+    size: int
+    limit: None
+    if_match: str
+    if_none_match: str
+    if_version_match: str | None
+    if_version_not_match: str | None
+    if_modified_since: datetime
+    if_unmodified_since: datetime
+    content_length_hint: int | None
+    content_type: str
+    cache_control: str
+    content_disposition: str
+    append: bool
+    content_encoding: str
+    content_language: str | None
+    if_not_exists: bool
+    if_not_changed: Metadata | None
+    user_metadata: dict[str, str]
+    expires: timedelta | None
+    checksum: ChecksumAlgorithm | None
+
 
 __all__ = [
     "ChecksumAlgorithm",
@@ -793,5 +1204,8 @@ __all__ = [
     "CopyKwargs",
     "RenameKwargs",
     "DeleteKwargs",
+    "DeleterKwargs",
+    "RestoreKwargs",
+    "DeleteEntry",
     "OpenKwargs",
 ]

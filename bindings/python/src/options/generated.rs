@@ -154,6 +154,28 @@ pub struct StatOptions {
     /// service does not advertise
     /// `op.capability().stat_with_if_none_match`.
     pub if_none_match: Option<String>,
+    /// Stat only when the file has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().stat_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Stat only when the file does not have this version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().stat_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
     /// Stat only when the file was modified after this timestamp.
     ///
     /// The condition succeeds when the file exists and was modified after
@@ -204,6 +226,8 @@ impl<'a, 'py> FromPyObject<'a, 'py> for StatOptions {
             version: extract_optional(&dict, "version")?,
             if_match: extract_optional(&dict, "if_match")?,
             if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
             if_modified_since: extract_optional(&dict, "if_modified_since")?,
             if_unmodified_since: extract_optional(&dict, "if_unmodified_since")?,
             content_type: extract_optional(&dict, "content_type")?,
@@ -220,8 +244,8 @@ impl From<StatOptions> for ocore::options::StatOptions {
             version: opts.version,
             if_match: opts.if_match,
             if_none_match: opts.if_none_match,
-            if_version_match: None,
-            if_version_not_match: None,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
             if_modified_since: opts
                 .if_modified_since
                 .map(crate::utils::timestamp_from_jiff),
@@ -289,6 +313,56 @@ pub struct DeleteOptions {
     /// The operation raises `opendal.exceptions.Unsupported` when the
     /// service does not advertise `op.capability().delete_with_if_match`.
     pub if_match: Option<String>,
+    /// Delete only when the file at the delete path does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the file has
+    /// a different ETag or does not exist; deleting a missing file is then a
+    /// successful no-op. A file whose ETag equals this value fails the
+    /// delete with `opendal.exceptions.ConditionNotMatch`. Only concrete
+    /// ETag values are portable; a wildcard such as `"*"` has no portable
+    /// meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().delete_with_if_none_match`.
+    pub if_none_match: Option<String>,
+    /// Delete only when the file at the delete path has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version, or a missing file, fails
+    /// the delete with `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().delete_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Delete only when the file at the delete path does not have this
+    /// version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value fails the delete with
+    /// `opendal.exceptions.ConditionNotMatch`. When no file exists at the
+    /// delete path, no portable behavior is defined.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().delete_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
+    /// Delete only when the file at the delete path still has the identity
+    /// recorded in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the same path.
+    /// OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing file fails the delete
+    /// with `opendal.exceptions.ConditionNotMatch`, as does combining this
+    /// option with a conflicting `if_match` or `if_version_match` value.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not support the derived primitive condition, and
+    /// `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    pub if_not_changed: Option<ocore::Metadata>,
 }
 
 impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {
@@ -301,6 +375,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for DeleteOptions {
             version: extract_optional(&dict, "version")?,
             recursive: extract_optional(&dict, "recursive")?,
             if_match: extract_optional(&dict, "if_match")?,
+            if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
+            if_not_changed: extract_optional(&dict, "if_not_changed")?
+                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
         })
     }
 }
@@ -311,10 +390,46 @@ impl From<DeleteOptions> for ocore::options::DeleteOptions {
             version: opts.version,
             recursive: opts.recursive.unwrap_or(false),
             if_match: opts.if_match,
-            if_none_match: None,
-            if_version_match: None,
-            if_version_not_match: None,
-            if_not_changed: None,
+            if_none_match: opts.if_none_match,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
+            if_not_changed: opts.if_not_changed,
+        }
+    }
+}
+
+/// Options for `delete_many()`.
+///
+/// # Groups
+/// - Execution: `concurrent`.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct DeleterOptions {
+    /// Maximum number of in-flight backend tasks.
+    ///
+    /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    /// task handles an individual deletion or one batch when the service
+    /// supports batching. A service can use multiple requests to process a
+    /// single task.
+    pub concurrent: Option<usize>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for DeleterOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            concurrent: extract_optional(&dict, "concurrent")?,
+        })
+    }
+}
+
+impl From<DeleterOptions> for ocore::options::DeleterOptions {
+    fn from(opts: DeleterOptions) -> Self {
+        Self {
+            concurrent: opts.concurrent.unwrap_or_default(),
         }
     }
 }
@@ -328,7 +443,7 @@ impl From<DeleteOptions> for ocore::options::DeleteOptions {
 /// fails a condition raises `opendal.exceptions.ConditionNotMatch`, and a
 /// condition the service does not advertise through its capability raises
 /// `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
-/// condition. A read with `size=0` validates the read
+/// condition. A read with `limit=0` or `size=0` validates the read
 /// options and capabilities, then returns empty bytes without accessing
 /// storage or evaluating conditions against the file.
 ///
@@ -363,7 +478,7 @@ pub struct ReadOptions {
     /// `0` has the same behavior as `None`.
     ///
     /// A read with a positive `chunk` and no `size` first
-    /// stats the file to learn its length.
+    /// stats the file to learn its length, unless `content_length_hint` is set.
     /// That stat carries the read's version and conditions, so each of them
     /// also needs its stat capability, such as
     /// `op.capability().stat_with_if_modified_since` for
@@ -390,7 +505,7 @@ pub struct ReadOptions {
     /// chunks free their slots, so up to `concurrent` plus `prefetch` chunks can
     /// be in flight or waiting, at the cost of memory.
     ///
-    /// A positive `prefetch` cannot be combined with `content_type`,
+    /// A positive `prefetch` cannot be combined with `limit`, `content_type`,
     /// `cache_control`, or `content_disposition` in `read()`. Combining them
     /// raises `ValueError`.
     pub prefetch: Option<usize>,
@@ -401,6 +516,19 @@ pub struct ReadOptions {
     /// without accessing storage. When `size` is positive, a file that ends
     /// before `offset` plus `size` fails the read.
     pub size: Option<u64>,
+    /// Return at most this many bytes from the start of the selected range,
+    /// accepting EOF after a valid starting byte.
+    ///
+    /// A non-zero limit on a forward selection starting at or beyond EOF
+    /// raises `opendal.exceptions.RangeNotSatisfied`. A zero limit returns
+    /// empty bytes after option and capability validation, without
+    /// accessing storage. Without a limit, bounded forward ranges require the
+    /// full requested length.
+    ///
+    /// Setting a limit with a positive `chunk` or with `concurrent` greater
+    /// than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises
+    /// `TypeError` for a `limit` other than `None`.
+    pub limit: Option<u64>,
     /// Read only when the file has this exact ETag.
     ///
     /// The condition succeeds when the file exists and its ETag equals this
@@ -424,6 +552,28 @@ pub struct ReadOptions {
     /// service does not advertise
     /// `op.capability().read_with_if_none_match`.
     pub if_none_match: Option<String>,
+    /// Read only when the file has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().read_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Read only when the file does not have this version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value raises
+    /// `opendal.exceptions.ConditionNotMatch`; a missing file raises
+    /// `opendal.exceptions.NotFound`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().read_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
     /// Read only when the file was modified after this timestamp.
     ///
     /// The condition succeeds when the file exists and was modified after
@@ -446,6 +596,12 @@ pub struct ReadOptions {
     /// service does not advertise
     /// `op.capability().read_with_if_unmodified_since`.
     pub if_unmodified_since: Option<jiff::Timestamp>,
+    /// Known content length of the object.
+    ///
+    /// This is an execution hint that allows OpenDAL to avoid extra metadata
+    /// requests while planning reads. It must not be used as an object identity
+    /// or consistency condition.
+    pub content_length_hint: Option<u64>,
     /// Request a `content-type` response header override from services that
     /// support it, including for presigned read requests.
     pub content_type: Option<String>,
@@ -471,10 +627,14 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {
             offset: extract_optional(&dict, "offset")?,
             prefetch: extract_optional(&dict, "prefetch")?,
             size: extract_optional(&dict, "size")?,
+            limit: extract_optional(&dict, "limit")?,
             if_match: extract_optional(&dict, "if_match")?,
             if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
             if_modified_since: extract_optional(&dict, "if_modified_since")?,
             if_unmodified_since: extract_optional(&dict, "if_unmodified_since")?,
+            content_length_hint: extract_optional(&dict, "content_length_hint")?,
             content_type: extract_optional(&dict, "content_type")?,
             cache_control: extract_optional(&dict, "cache_control")?,
             content_disposition: extract_optional(&dict, "content_disposition")?,
@@ -486,19 +646,19 @@ impl From<ReadOptions> for ocore::options::ReadOptions {
     fn from(opts: ReadOptions) -> Self {
         Self {
             range: opts.make_range(),
-            limit: None,
+            limit: opts.limit,
             version: opts.version,
             if_match: opts.if_match,
             if_none_match: opts.if_none_match,
-            if_version_match: None,
-            if_version_not_match: None,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
             if_modified_since: opts
                 .if_modified_since
                 .map(crate::utils::timestamp_from_jiff),
             if_unmodified_since: opts
                 .if_unmodified_since
                 .map(crate::utils::timestamp_from_jiff),
-            content_length_hint: None,
+            content_length_hint: opts.content_length_hint,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,
             gap: opts.gap,
@@ -519,7 +679,9 @@ impl From<ReadOptions> for ocore::options::ReadOptions {
 /// `opendal.exceptions.ConditionNotMatch` and leaves the previously
 /// visible file unchanged. In a write mode, `open()` does not access storage,
 /// so depending on the service, a check against the stored file fails
-/// while writing to the file or when closing it.
+/// while writing to the file or when closing it. Combining `if_not_changed`
+/// with a conflicting `if_match` or `if_version_match` fails before
+/// `write()` or `open()` accesses storage.
 /// - A condition the service does not advertise through its capability fails
 /// the write with `opendal.exceptions.Unsupported`; OpenDAL never
 /// silently drops a condition. A service that cannot preserve a
@@ -725,6 +887,28 @@ pub struct WriteOptions {
     /// `if_not_exists` when you only need to guard against
     /// an existing file.
     pub if_none_match: Option<String>,
+    /// Write only when the file at the write path has this exact version.
+    ///
+    /// The condition succeeds when the file exists and its version equals
+    /// this value. A file with a different version, or a missing file, fails
+    /// the write with `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().write_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Write only when the file at the write path does not have this
+    /// version.
+    ///
+    /// The condition succeeds when the file exists with a different version.
+    /// A file whose version equals this value fails the write with
+    /// `opendal.exceptions.ConditionNotMatch`. When no file exists at the
+    /// write path, no portable behavior is defined.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().write_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
     /// Write only when no file exists at the write path.
     ///
     /// The condition succeeds when the path is empty, so the write creates
@@ -735,6 +919,21 @@ pub struct WriteOptions {
     /// service does not advertise
     /// `op.capability().write_with_if_not_exists`.
     pub if_not_exists: Option<bool>,
+    /// Write only when the file at the write path still has the identity
+    /// recorded in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the same path.
+    /// OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing file fails the write
+    /// with `opendal.exceptions.ConditionNotMatch`, as does combining this
+    /// option with a conflicting `if_match` or `if_version_match` value.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not support the derived primitive condition, and
+    /// `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    pub if_not_changed: Option<ocore::Metadata>,
     /// Sets user metadata for this write request.
     ///
     /// ### Capability
@@ -789,7 +988,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
             content_language: extract_optional(&dict, "content_language")?,
             if_match: extract_optional(&dict, "if_match")?,
             if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
             if_not_exists: extract_optional(&dict, "if_not_exists")?,
+            if_not_changed: extract_optional(&dict, "if_not_changed")?
+                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
             user_metadata: extract_optional(&dict, "user_metadata")?,
             expires: extract_optional(&dict, "expires")?,
             checksum: extract_optional(&dict, "checksum")?
@@ -812,10 +1015,10 @@ impl From<WriteOptions> for ocore::options::WriteOptions {
             expires: opts.expires,
             if_match: opts.if_match,
             if_none_match: opts.if_none_match,
-            if_version_match: None,
-            if_version_not_match: None,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
             if_not_exists: opts.if_not_exists.unwrap_or(false),
-            if_not_changed: None,
+            if_not_changed: opts.if_not_changed,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,
             checksum: opts.checksum.map(ocore::WriteChecksum::Algo),
@@ -854,6 +1057,151 @@ pub struct CopyOptions {
     /// service does not advertise
     /// `op.capability().copy_with_if_not_exists`.
     pub if_not_exists: Option<bool>,
+    /// Copy only when the destination file has this exact ETag.
+    ///
+    /// The condition succeeds when the destination file exists and its ETag
+    /// equals this value. A destination file with a different ETag, or a
+    /// missing destination file, fails the copy with
+    /// `opendal.exceptions.ConditionNotMatch`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise `op.capability().copy_with_if_match`.
+    pub if_match: Option<String>,
+    /// Copy only when the destination file does not have this ETag.
+    ///
+    /// With a concrete ETag value, the condition succeeds when the
+    /// destination file has a different ETag or does not exist; the copy
+    /// then replaces or creates the destination file. A destination file
+    /// whose ETag equals this value fails the copy with
+    /// `opendal.exceptions.ConditionNotMatch`. Only concrete ETag values
+    /// are portable; a wildcard such as `"*"` has no portable meaning here.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_if_none_match`.
+    pub if_none_match: Option<String>,
+    /// Copy only when the destination file has this exact version.
+    ///
+    /// The condition succeeds when the destination file exists and its
+    /// version equals this value. A destination file with a different
+    /// version, or a missing destination file, fails the copy with
+    /// `opendal.exceptions.ConditionNotMatch`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_if_version_match`.
+    pub if_version_match: Option<String>,
+    /// Copy only when the destination file does not have this version.
+    ///
+    /// The condition succeeds when the destination file exists with a
+    /// different version. A destination file whose version equals this value
+    /// fails the copy with `opendal.exceptions.ConditionNotMatch`. When no
+    /// destination file exists, no portable behavior is defined.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_if_version_not_match`.
+    pub if_version_not_match: Option<String>,
+    /// Copy only when the destination file still has the identity recorded
+    /// in this metadata.
+    ///
+    /// Pass metadata previously returned by OpenDAL for the destination
+    /// path. OpenDAL derives a version match when the service supports version
+    /// conditions and the metadata contains a version. Otherwise it uses a
+    /// non-weak ETag if present. A changed or missing destination file
+    /// fails the copy with `opendal.exceptions.ConditionNotMatch`, as does
+    /// combining this option with a conflicting `if_match` or
+    /// `if_version_match` value.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not support the derived primitive condition, and
+    /// `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    /// a version nor a non-weak ETag.
+    pub if_not_changed: Option<ocore::Metadata>,
+    /// Copy from a specific source file version.
+    ///
+    /// This selects which stored version of the source the copy reads; it is
+    /// not a condition on the destination file. Destination behavior follows
+    /// normal copy semantics.
+    ///
+    /// Check `op.capability().copy_with_source_version` before using
+    /// this option.
+    pub source_version: Option<String>,
+    /// Replaces the destination's whole metadata set and stores exactly these
+    /// user metadata entries; every field left unset takes the service default.
+    ///
+    /// Setting this option, `content_type` or `content_language`
+    /// replaces the destination's whole metadata set. The destination gets exactly the values given here
+    /// and inherits nothing from the source: every field left unset, including
+    /// user metadata, Content-Type, Content-Language and other system metadata
+    /// such as Cache-Control, takes the service default. To change one field
+    /// and keep the others, pass the complete target set. Only these three
+    /// fields can be passed back; other source headers such as Cache-Control,
+    /// Content-Disposition and Content-Encoding reset. Setting any of them also
+    /// allows `source` and `target` to be the same path, which updates metadata
+    /// without rewriting the content. On S3 this is `CopyObject` with
+    /// `x-amz-metadata-directive: REPLACE`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_user_metadata`.
+    pub user_metadata: Option<std::collections::HashMap<String, String>>,
+    /// Replaces the destination's whole metadata set and stores this
+    /// Content-Type; omitted user metadata and other fields take the service
+    /// default.
+    ///
+    /// Follows the same replacement rules as `user_metadata`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_content_type`.
+    pub content_type: Option<String>,
+    /// Replaces the destination's whole metadata set and stores this
+    /// Content-Language; omitted user metadata and other fields take the
+    /// service default.
+    ///
+    /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+    /// Follows the same replacement rules as `user_metadata`.
+    ///
+    /// The operation raises `opendal.exceptions.Unsupported` when the
+    /// service does not advertise
+    /// `op.capability().copy_with_content_language`.
+    pub content_language: Option<String>,
+    /// Asserted complete content length of the source object.
+    ///
+    /// OpenDAL may trust this value without reading source metadata. It can use
+    /// the value to plan copied ranges. An incorrect value can therefore cause
+    /// incomplete copy planning or failed requests.
+    ///
+    /// A service can ignore this value when its copy operation already reports
+    /// an authoritative copied size.
+    ///
+    /// This option does not pin the source object or protect the copy from a
+    /// concurrent source change. Set it only when the caller can guarantee that
+    /// the value describes the object that the service will copy, for example by
+    /// selecting an immutable `source_version`. Otherwise omit it if the
+    /// source can change.
+    pub source_content_length_hint: Option<u64>,
+    /// Sets concurrent copy operations for `copy()`.
+    ///
+    /// This is a best-effort execution option. Services that cannot split copy
+    /// into concurrent server-side tasks can ignore it. `0` has the same
+    /// behavior as `1`.
+    pub concurrent: Option<usize>,
+    /// Sets chunk size for segmented copy operations.
+    ///
+    /// ### Capability
+    ///
+    /// Check `op.capability().copy_can_multi`,
+    /// `op.capability().copy_multi_min_size` and
+    /// `op.capability().copy_multi_max_size` before using this feature.
+    ///
+    /// This is a best-effort execution option. Services that support
+    /// server-side segmented copy can use it as the target size for each copy
+    /// step. Services that cannot split copy operations can ignore it.
+    /// `0` has the same behavior as `None`.
+    pub chunk: Option<usize>,
 }
 
 impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {
@@ -864,6 +1212,19 @@ impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {
 
         Ok(Self {
             if_not_exists: extract_optional(&dict, "if_not_exists")?,
+            if_match: extract_optional(&dict, "if_match")?,
+            if_none_match: extract_optional(&dict, "if_none_match")?,
+            if_version_match: extract_optional(&dict, "if_version_match")?,
+            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
+            if_not_changed: extract_optional(&dict, "if_not_changed")?
+                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
+            source_version: extract_optional(&dict, "source_version")?,
+            user_metadata: extract_optional(&dict, "user_metadata")?,
+            content_type: extract_optional(&dict, "content_type")?,
+            content_language: extract_optional(&dict, "content_language")?,
+            source_content_length_hint: extract_optional(&dict, "source_content_length_hint")?,
+            concurrent: extract_optional(&dict, "concurrent")?,
+            chunk: extract_optional(&dict, "chunk")?,
         })
     }
 }
@@ -872,18 +1233,18 @@ impl From<CopyOptions> for ocore::options::CopyOptions {
     fn from(opts: CopyOptions) -> Self {
         Self {
             if_not_exists: opts.if_not_exists.unwrap_or(false),
-            if_match: None,
-            if_none_match: None,
-            if_version_match: None,
-            if_version_not_match: None,
-            if_not_changed: None,
-            source_version: None,
-            user_metadata: None,
-            content_type: None,
-            content_language: None,
-            source_content_length_hint: None,
-            concurrent: 0,
-            chunk: None,
+            if_match: opts.if_match,
+            if_none_match: opts.if_none_match,
+            if_version_match: opts.if_version_match,
+            if_version_not_match: opts.if_version_not_match,
+            if_not_changed: opts.if_not_changed,
+            source_version: opts.source_version,
+            user_metadata: opts.user_metadata,
+            content_type: opts.content_type,
+            content_language: opts.content_language,
+            source_content_length_hint: opts.source_content_length_hint,
+            concurrent: opts.concurrent.unwrap_or_default(),
+            chunk: opts.chunk,
         }
     }
 }
@@ -927,6 +1288,62 @@ impl<'a, 'py> FromPyObject<'a, 'py> for RenameOptions {
 impl From<RenameOptions> for ocore::options::RenameOptions {
     fn from(opts: RenameOptions) -> Self {
         Self {
+            if_not_exists: opts.if_not_exists.unwrap_or(false),
+        }
+    }
+}
+
+/// Options for restore operations.
+///
+/// The condition checks the file currently stored at the restore path. The
+/// selected version remains the source of the restore, and the restore may
+/// still fail because that version does not exist.
+///
+/// See the conditional operation specification
+/// for the complete cross-operation contract.
+#[pyclass(module = "opendal")]
+#[derive(Default, Debug)]
+pub struct RestoreOptions {
+    /// Restore this historical version as the current version.
+    ///
+    /// This selects which stored version the restore promotes; it is not a
+    /// condition on the file at the restore path.
+    ///
+    /// Check `op.capability().restore_with_version` before using this
+    /// option.
+    pub version: Option<String>,
+    /// Restore the selected version only when no file currently exists at
+    /// the restore path.
+    ///
+    /// The condition succeeds when the restore path is empty. An existing
+    /// file fails the restore with `opendal.exceptions.ConditionNotMatch`,
+    /// which protects recovery workflows from overwriting a file recreated
+    /// after the version to restore was selected.
+    ///
+    /// This option requires `version`; setting it without
+    /// a version raises `opendal.exceptions.ConfigInvalid`. The operation
+    /// raises `opendal.exceptions.Unsupported` when the service does not
+    /// advertise `op.capability().restore_with_if_not_exists`.
+    pub if_not_exists: Option<bool>,
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for RestoreOptions {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        let dict = downcast_kwargs(obj)?;
+
+        Ok(Self {
+            version: extract_optional(&dict, "version")?,
+            if_not_exists: extract_optional(&dict, "if_not_exists")?,
+        })
+    }
+}
+
+impl From<RestoreOptions> for ocore::options::RestoreOptions {
+    fn from(opts: RestoreOptions) -> Self {
+        Self {
+            version: opts.version,
             if_not_exists: opts.if_not_exists.unwrap_or(false),
         }
     }

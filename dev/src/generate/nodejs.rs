@@ -251,10 +251,19 @@ const LIST_OPTIONS: JsOptions = JsOptions {
         ("recursive", Js::Bool),
         ("versions", Js::Bool),
         ("deleted", Js::Bool),
+        ("glob", Js::String),
     ],
     renamed: &[],
     docs: &[],
-    rewrites: &[],
+    // The Node.js binding enables core's default `auto-simulate` feature.
+    rewrites: &[(
+        concat!(
+            "otherwise `crate::layers::SimulateLayer`\n",
+            "(installed automatically by the default `auto-simulate` feature) evaluates\n",
+            "patterns client-side.",
+        ),
+        "otherwise OpenDAL evaluates\npatterns client-side.",
+    )],
 };
 
 const STAT_OPTIONS: JsOptions = JsOptions {
@@ -788,7 +797,7 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
         }
     }
 
-    for kind in ["NotFound", "ConditionNotMatch", "Conflict"] {
+    for kind in ["NotFound", "ConditionNotMatch", "Conflict", "ConfigInvalid"] {
         let reference = format!("`crate::ErrorKind::{kind}`");
         let error = format!("an error whose message includes `{kind}`");
         doc = doc
@@ -840,9 +849,9 @@ fn render_crate_reference_links(line: &str) -> String {
 /// or `None` to keep the code span as written.
 ///
 /// napi-rs exposes snake_case Rust names in lower camel case, so an exposed
-/// field of these options like `start_after` or `ListOptions::start_after`
-/// reads `startAfter`, a renamed one like the read `override_content_type`
-/// reads `contentType`, and a core capability like
+/// field of these options like `start_after`, `ListOptions::start_after`, or
+/// `Self::start_after` reads `startAfter`, a renamed one like the read
+/// `override_content_type` reads `contentType`, and a core capability like
 /// `Capability::list_with_start_after` reads `Capability.listWithStartAfter`,
 /// the getter on the JS `Capability` that `op.capability()` returns. A core
 /// `range` has no single JS name, so it stays as written.
@@ -854,6 +863,7 @@ fn js_code_span(
     let field = code
         .strip_prefix(options.name)
         .and_then(|field| field.strip_prefix("::"))
+        .or_else(|| code.strip_prefix("Self::"))
         .unwrap_or(code);
     if let Some(&(name, ..)) = options
         .fields
@@ -1859,7 +1869,7 @@ mod tests {
         assert_eq!(
             js_doc(&lines, &LIST_OPTIONS, &core_capabilities()),
             [
-                "Rely on `crate::layers::SimulateLayer` and `Self::recursive`.",
+                "Rely on `crate::layers::SimulateLayer` and `recursive`.",
                 "A [plain](https://opendal.apache.org) link and `code` stay.",
                 "Read the [operation contract](https://opendal.apache.org/docs/specifications/conditional-operations/).",
                 "and `Capability.listWithLimit`; [a][b] stays.",
@@ -1873,7 +1883,7 @@ mod tests {
             "- Pagination: `limit`, `start_after`.",
             "Requires [`Capability::list_with_limit`](crate::Capability::list_with_limit).",
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
-            "Unknown `Capability::no_such_flag`, `start_after_key`, `glob`, and prose start_after stay.",
+            "Unknown `Capability::no_such_flag`, `start_after_key`, `Self::pattern`, and prose start_after stay.",
         ]
         .map(String::from);
         assert_eq!(
@@ -1882,7 +1892,7 @@ mod tests {
                 "- Pagination: `limit`, `startAfter`.",
                 "Requires `Capability.listWithLimit`.",
                 "Requires `Capability.listWithVersions` and `Capability.listWithDeleted`.",
-                "Unknown `Capability::no_such_flag`, `start_after_key`, `glob`, and prose start_after stay.",
+                "Unknown `Capability::no_such_flag`, `start_after_key`, `Self::pattern`, and prose start_after stay.",
             ]
         );
 
@@ -1963,6 +1973,7 @@ mod tests {
             "A missing file returns [`crate::ErrorKind::NotFound`]. A failed condition returns",
             "[`crate::ErrorKind::ConditionNotMatch`]. Some calls also return `Unsupported`.",
             "A service conflict surfaces as [`crate::ErrorKind::Conflict`].",
+            "A bad pattern returns [`crate::ErrorKind::ConfigInvalid`].",
             "An unrelated `crate::ErrorKind::PermissionDenied` stays.",
         ]
         .map(String::from);
@@ -1975,6 +1986,7 @@ mod tests {
                     "A missing file produces an error whose message includes `NotFound`. A failed condition produces",
                     "an error whose message includes `ConditionNotMatch`. Some calls also return `Unsupported`.",
                     "A service conflict surfaces as an error whose message includes `Conflict`.",
+                    "A bad pattern produces an error whose message includes `ConfigInvalid`.",
                     "An unrelated `crate::ErrorKind::PermissionDenied` stays.",
                 ],
                 "{}",
@@ -2231,7 +2243,7 @@ mod tests {
             .replace_all(&text, |c: &regex::Captures| {
                 format!("`Capability.{}`", camel(&c[1]))
             });
-        let text = Regex::new(&format!(r"`(?:{struct_name}::)?(\w+)`"))
+        let text = Regex::new(&format!(r"`(?:{struct_name}::|Self::)?(\w+)`"))
             .unwrap()
             .replace_all(&text, |c: &regex::Captures| {
                 match names.iter().find(|(core, _)| *core == &c[1]) {
@@ -2239,18 +2251,20 @@ mod tests {
                     None => c[0].to_string(),
                 }
             });
-        let text =
-            Regex::new(r"returns(\s+)`crate::ErrorKind::(NotFound|ConditionNotMatch|Conflict)`")
-                .unwrap()
-                .replace_all(&text, "produces${1}`crate::ErrorKind::$2`");
-        let text =
-            Regex::new(r"`crate::ErrorKind::(Unsupported|NotFound|ConditionNotMatch|Conflict)`")
-                .unwrap()
-                .replace_all(&text, "an error whose message includes `$1`")
-                .replace(
-                    "`Some(0)` has the same behavior as `None`",
-                    "`0` has the same behavior as omitting it",
-                );
+        let text = Regex::new(
+            r"returns(\s+)`crate::ErrorKind::(NotFound|ConditionNotMatch|Conflict|ConfigInvalid)`",
+        )
+        .unwrap()
+        .replace_all(&text, "produces${1}`crate::ErrorKind::$2`");
+        let text = Regex::new(
+            r"`crate::ErrorKind::(Unsupported|NotFound|ConditionNotMatch|Conflict|ConfigInvalid)`",
+        )
+        .unwrap()
+        .replace_all(&text, "an error whose message includes `$1`")
+        .replace(
+            "`Some(0)` has the same behavior as `None`",
+            "`0` has the same behavior as omitting it",
+        );
         paragraphs(text.lines())
             .into_iter()
             .filter(|paragraph| !paragraph.contains("core/core/src/docs/performance"))
@@ -2261,6 +2275,11 @@ mod tests {
     /// not hold for the JS methods of `options`.
     fn node_wording(options: &str, paragraphs: Vec<String>) -> Vec<String> {
         let wording: &[(&str, &str)] = match options {
+            "ListOptions" => &[(
+                "otherwise `crate::layers::SimulateLayer` (installed automatically by the default \
+                 `auto-simulate` feature) evaluates patterns client-side.",
+                "otherwise OpenDAL evaluates patterns client-side.",
+            )],
             "ReadOptions" => &[
                 (
                     "A read with a zero limit or an empty range validates",

@@ -195,8 +195,10 @@ export function run(op) {
         const content = generateBytes()
         await op.write(filename, generateBytes())
         const stale = (await op.stat(filename)).version
+        expect(stale).toBeTypeOf('string')
         await op.write(filename, content)
         const current = (await op.stat(filename)).version
+        expect(current).toBeTypeOf('string')
 
         assert.equal(Buffer.compare(await op.read(filename, { ifVersionMatch: current }), content), 0)
         await expect(op.read(filename, { ifVersionMatch: stale })).rejects.toThrowError('ConditionNotMatch')
@@ -356,8 +358,10 @@ export function run(op) {
       const content = generateBytes()
       await op.write(filename, generateBytes())
       const stale = (await op.stat(filename)).version
+      expect(stale).toBeTypeOf('string')
       await op.write(filename, content)
       const current = (await op.stat(filename)).version
+      expect(current).toBeTypeOf('string')
 
       for (const options of [{ ifVersionMatch: stale }, { ifVersionNotMatch: current }]) {
         const reader = await op.reader(filename, options)

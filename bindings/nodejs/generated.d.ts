@@ -715,20 +715,31 @@ export declare class Operator {
    */
   renameSync(from: string, to: string, options?: RenameOptions | undefined | null): void
   /**
-   * Restore a historical version of the given path as its current version.
+   * Restore the given path from its latest deleted state.
+   *
+   * With `version`, restore that historical version as the current version
+   * instead. Without it, restoring a live path succeeds, and restoring a path
+   * with no live file and no recoverable deletion state fails with an error
+   * whose message includes `NotFound`.
    *
    * ### Example
    * ```javascript
+   * await op.restore("path/to/file");
    * await op.restore("path/to/file", { version: "v1" });
    * ```
    */
   restore(path: string, options?: RestoreOptions | undefined | null): Promise<void>
   /**
-   * Restore a historical version of the given path as its current version
-   * synchronously.
+   * Restore the given path from its latest deleted state synchronously.
+   *
+   * With `version`, restore that historical version as the current version
+   * instead. Without it, restoring a live path succeeds, and restoring a path
+   * with no live file and no recoverable deletion state fails with an error
+   * whose message includes `NotFound`.
    *
    * ### Example
    * ```javascript
+   * op.restoreSync("path/to/file");
    * op.restoreSync("path/to/file", { version: "v1" });
    * ```
    */

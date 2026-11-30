@@ -2115,8 +2115,8 @@ mod tests {
         }
         // Main converts `offset` and `size` first, then the timestamps, then
         // `concurrent`, so a call with several invalid values reports the
-        // same one. The new `limit` and `contentLengthHint` follow core's
-        // field order.
+        // same one. `limit` and `contentLengthHint` follow core's field
+        // order.
         let order: Vec<usize> = [
             "range:",
             "limit:",

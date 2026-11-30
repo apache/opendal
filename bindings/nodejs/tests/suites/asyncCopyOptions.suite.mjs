@@ -78,8 +78,10 @@ export function run(op) {
           await op.write(source, content)
           await op.write(target, generateBytes())
           const stale = (await op.stat(target)).version
+          expect(stale).toBeTypeOf('string')
           await op.write(target, generateBytes())
           const current = (await op.stat(target)).version
+          expect(current).toBeTypeOf('string')
 
           await expect(op.copy(source, target, { ifVersionMatch: stale })).rejects.toThrowError('ConditionNotMatch')
           await expect(op.copy(source, target, { ifVersionNotMatch: current })).rejects.toThrowError(
@@ -113,6 +115,7 @@ export function run(op) {
         const content = generateBytes()
         await op.write(source, content)
         const version = (await op.stat(source)).version
+        expect(version).toBeTypeOf('string')
         await op.write(source, generateBytes())
 
         await op.copy(source, target, { sourceVersion: version })

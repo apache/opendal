@@ -37,6 +37,7 @@ export function run(op) {
         const content = generateBytes()
         await op.write(path, content)
         const version = (await op.stat(path)).version
+        expect(version).toBeTypeOf('string')
         await op.write(path, generateBytes())
 
         await op.restore(path, { version })
@@ -50,6 +51,7 @@ export function run(op) {
           const content = generateBytes()
           await op.write(path, content)
           const version = (await op.stat(path)).version
+          expect(version).toBeTypeOf('string')
           const current = generateBytes()
           await op.write(path, current)
 

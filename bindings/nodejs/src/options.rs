@@ -110,10 +110,6 @@ fn bigint_to_u64(value: &BigInt, field: &str) -> napi::Result<u64> {
     Ok(word)
 }
 
-/// Convert the JavaScript `offset` and `size` of a read into a byte range.
-///
-/// An omitted `offset` reads from the start, and an omitted `size` reads to
-/// the end.
 fn bigint_to_usize(value: &BigInt, field: &str) -> napi::Result<usize> {
     let value = bigint_to_u64(value, field)?;
     usize::try_from(value).map_err(|_| {
@@ -124,6 +120,10 @@ fn bigint_to_usize(value: &BigInt, field: &str) -> napi::Result<usize> {
     })
 }
 
+/// Convert the JavaScript `offset` and `size` of a read into a byte range.
+///
+/// An omitted `offset` reads from the start, and an omitted `size` reads to
+/// the end.
 fn bytes_range(offset: Option<BigInt>, size: Option<BigInt>) -> napi::Result<BytesRange> {
     let offset = offset
         .map(|offset| bigint_to_u64(&offset, "offset"))

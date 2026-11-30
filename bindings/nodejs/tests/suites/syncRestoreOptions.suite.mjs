@@ -37,6 +37,7 @@ export function run(op) {
         const content = generateBytes()
         op.writeSync(path, content)
         const version = op.statSync(path).version
+        expect(version).toBeTypeOf('string')
         op.writeSync(path, generateBytes())
 
         op.restoreSync(path, { version })
@@ -50,6 +51,7 @@ export function run(op) {
           const content = generateBytes()
           op.writeSync(path, content)
           const version = op.statSync(path).version
+          expect(version).toBeTypeOf('string')
           const current = generateBytes()
           op.writeSync(path, current)
 

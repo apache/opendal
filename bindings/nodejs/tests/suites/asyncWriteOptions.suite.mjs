@@ -230,8 +230,10 @@ export function run(op) {
         const filename = `random_file_${randomUUID()}`
         await op.write(filename, generateBytes())
         const stale = (await op.stat(filename)).version
+        expect(stale).toBeTypeOf('string')
         await op.write(filename, generateBytes())
         const current = (await op.stat(filename)).version
+        expect(current).toBeTypeOf('string')
 
         await expect(op.write(filename, generateBytes(), { ifVersionMatch: stale })).rejects.toThrowError(
           'ConditionNotMatch',

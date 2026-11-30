@@ -76,8 +76,10 @@ export function run(op) {
         op.writeSync(source, content)
         op.writeSync(target, generateBytes())
         const stale = op.statSync(target).version
+        expect(stale).toBeTypeOf('string')
         op.writeSync(target, generateBytes())
         const current = op.statSync(target).version
+        expect(current).toBeTypeOf('string')
 
         expect(() => op.copySync(source, target, { ifVersionMatch: stale })).toThrowError('ConditionNotMatch')
         expect(() => op.copySync(source, target, { ifVersionNotMatch: current })).toThrowError('ConditionNotMatch')
@@ -106,6 +108,7 @@ export function run(op) {
       const content = generateBytes()
       op.writeSync(source, content)
       const version = op.statSync(source).version
+      expect(version).toBeTypeOf('string')
       op.writeSync(source, generateBytes())
 
       op.copySync(source, target, { sourceVersion: version })

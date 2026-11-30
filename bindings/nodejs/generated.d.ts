@@ -705,8 +705,12 @@ export declare class Operator {
    *
    * ### Example
    * ```javascript
+   * import { randomUUID } from "node:crypto";
+   *
    * const chunks = ["first part, ", "second part, ", "last part"];
-   * const parts = chunks.map((_, i) => `upload/part-${i}`);
+   * // One prefix per upload, so concurrent uploads never share a part.
+   * const prefix = `upload/${randomUUID()}`;
+   * const parts = chunks.map((_, i) => `${prefix}/part-${i}`);
    * const writes = chunks.map((chunk, i) => op.write(parts[i], chunk));
    * try {
    *   await Promise.all(writes);
@@ -747,8 +751,12 @@ export declare class Operator {
    *
    * ### Example
    * ```javascript
+   * import { randomUUID } from "node:crypto";
+   *
    * const chunks = ["first part, ", "second part, ", "last part"];
-   * const parts = chunks.map((_, i) => `upload/part-${i}`);
+   * // One prefix per upload, so concurrent uploads never share a part.
+   * const prefix = `upload/${randomUUID()}`;
+   * const parts = chunks.map((_, i) => `${prefix}/part-${i}`);
    * const written = [];
    * try {
    *   for (const [i, chunk] of chunks.entries()) written.push(op.writeSync(parts[i], chunk));

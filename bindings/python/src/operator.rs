@@ -129,6 +129,24 @@ fn normalize_scheme(raw: &str) -> String {
     raw.trim().to_ascii_lowercase().replace('_', "-")
 }
 
+fn type_defines_fspath(ty: &Bound<'_, PyType>) -> PyResult<bool> {
+    // Python's implicit special method lookup searches the MRO before binding
+    // the descriptor. Read type's built-in descriptors to bypass metaclass hooks.
+    let type_namespace = ty.py().get_type::<PyType>().getattr("__dict__")?;
+    let mro = type_namespace
+        .get_item("__mro__")?
+        .call_method1("__get__", (ty,))?
+        .cast_into::<PyTuple>()?;
+    let dict = type_namespace.get_item("__dict__")?;
+    for base in mro {
+        let namespace = dict.call_method1("__get__", (base,))?;
+        if namespace.contains("__fspath__")? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn extract_delete_entries(
     paths: &Bound<'_, PyAny>,
 ) -> PyResult<Vec<(String, ocore::options::DeleteOptions)>> {
@@ -146,10 +164,8 @@ fn extract_delete_entries(
         .try_iter()?
         .map(|entry| {
             let entry = entry?;
-            // `os.fspath` looks `__fspath__` up on the type, so a path-like
-            // tuple stays a path and its `__fspath__` errors propagate.
-            let is_pair =
-                entry.is_instance_of::<PyTuple>() && !entry.get_type().hasattr("__fspath__")?;
+            let is_pair = entry.is_exact_instance_of::<PyTuple>()
+                || (entry.is_instance_of::<PyTuple>() && !type_defines_fspath(&entry.get_type())?);
             let (path, opts) = if is_pair {
                 let (path, opts): (PathBuf, Bound<'_, PyDict>) = entry.extract()?;
                 (path, DeleteOptions::from_entry(&opts)?.into())
@@ -3120,5 +3136,81 @@ impl PresignedRequest {
             }
         }
         Ok(headers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_delete_entries_preserves_path_protocol() -> PyResult<()> {
+        Python::initialize();
+        Python::attach(|py| {
+            let input = PyModule::from_code(
+                py,
+                c"
+class InstancePath:
+    def __get__(self, entry, owner):
+        if entry is None:
+            raise AttributeError('path method requires an instance')
+        return entry.resolve_path
+
+class PathTuple(tuple):
+    __fspath__ = InstancePath()
+
+    def resolve_path(self):
+        if self[0] == 'unavailable':
+            raise path_error
+        return 'scoped/' + self[0]
+
+class HiddenNamespace(type):
+    def __getattribute__(cls, name):
+        if name in ('__mro__', '__dict__'):
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+class InheritedPath(PathTuple, metaclass=HiddenNamespace):
+    pass
+
+class DeletePair(tuple):
+    pass
+
+path_error = OSError('path lookup failed')
+paths = [
+    InheritedPath(('item', {})),
+    ('old', {'version': 'v1'}),
+    DeletePair(('branch/', {'recursive': True})),
+]
+invalid_paths = ['earlier', InheritedPath(('unavailable', {}))]
+",
+                c"",
+                c"test_delete_entries",
+            )?;
+
+            assert_eq!(
+                extract_delete_entries(&input.getattr("paths")?)?,
+                [
+                    ("scoped/item".to_owned(), Default::default()),
+                    (
+                        "old".to_owned(),
+                        ocore::options::DeleteOptions {
+                            version: Some("v1".to_owned()),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "branch/".to_owned(),
+                        ocore::options::DeleteOptions {
+                            recursive: true,
+                            ..Default::default()
+                        },
+                    ),
+                ],
+            );
+            let error = extract_delete_entries(&input.getattr("invalid_paths")?).unwrap_err();
+            assert!(error.value(py).is(&input.getattr("path_error")?));
+            Ok(())
+        })
     }
 }

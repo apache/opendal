@@ -111,16 +111,16 @@ mod tests {
 
         let mut buf2 = pool.get();
         buf2.reserve(1024);
+        let mut expected_capacities = [buf1.capacity(), buf2.capacity()];
+        expected_capacities.sort_unstable();
 
         pool.put(buf1);
         pool.put(buf2);
 
-        let buf3 = pool.get();
-        assert_eq!(buf3.len(), 0);
-        assert_eq!(buf3.capacity(), 13);
-
-        let buf4 = pool.get();
-        assert_eq!(buf4.len(), 0);
-        assert_eq!(buf4.capacity(), 1024);
+        let reused = [pool.get(), pool.get()];
+        assert!(reused.iter().all(BytesMut::is_empty));
+        let mut capacities = reused.map(|buf| buf.capacity());
+        capacities.sort_unstable();
+        assert_eq!(capacities, expected_capacities);
     }
 }

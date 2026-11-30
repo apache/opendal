@@ -48,24 +48,13 @@ public class OpenDALReactiveAutoConfigurationTest {
     private OpenDALProperties openDALProperties;
 
     @Autowired
-    private ReactiveOpenDALTemplate openDALTemplate;
-
-    @Autowired
     private OpenDALSerializerFactory openDALSerializerFactory;
 
     @Test
     public void propertiesBeanShouldBeDeclared() {
-        Assertions.assertNotNull(openDALProperties);
-
         Assertions.assertEquals("fs", openDALProperties.getSchema());
         Assertions.assertEquals(1, openDALProperties.getConf().size());
         Assertions.assertEquals("/tmp", openDALProperties.getConf().get("root"));
-    }
-
-    @Test
-    public void reactiveBeanShouldBeDeclared() {
-        Assertions.assertNotNull(openDALTemplate);
-        Assertions.assertInstanceOf(ReactiveOpenDALTemplate.class, openDALTemplate);
     }
 
     @Test

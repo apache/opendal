@@ -53,7 +53,8 @@ public class DeleteOptionsTest {
             assertThatThrownBy(() -> op.delete("tree/")).is(OpenDALExceptionCondition.ofSync(Code.Unexpected));
             assertThat(op.stat("tree/nested/file").isFile()).isTrue();
 
-            op.delete("tree/", DeleteOptions.builder().recursive(true).build());
+            DeleteOptions recursive = DeleteOptions.builder().recursive(true).build();
+            op.delete("tree/", recursive.toBuilder().build());
 
             assertThatThrownBy(() -> op.stat("tree/nested/file")).is(OpenDALExceptionCondition.ofSync(Code.NotFound));
             assertThatThrownBy(() -> op.stat("tree/")).is(OpenDALExceptionCondition.ofSync(Code.NotFound));

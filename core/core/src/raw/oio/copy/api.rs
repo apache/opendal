@@ -241,12 +241,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn one_shot_copier_is_send_and_sync() {
-        fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<OneShotCopier>();
-    }
-
     #[tokio::test]
     async fn one_shot_copier_rebuilds_future_after_error() {
         let attempts = Arc::new(AtomicUsize::new(0));

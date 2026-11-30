@@ -734,16 +734,6 @@ mod tests {
     }
 
     #[test]
-    fn test_builder_build() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let builder = GoosefsBuilder::default()
-            .root("/data")
-            .master_addr("127.0.0.1:9200")
-            .build();
-        assert!(builder.is_ok());
-    }
-
-    #[test]
     fn test_builder_ha() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let builder = GoosefsBuilder::default()

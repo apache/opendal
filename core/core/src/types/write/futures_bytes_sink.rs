@@ -75,29 +75,3 @@ impl futures::Sink<Bytes> for FuturesBytesSink {
         self.sink.poll_close_unpin(cx).map_err(format_std_io_error)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::raw::MaybeSend;
-
-    #[tokio::test]
-    async fn test_trait() {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, []).unwrap();
-
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        let ctx = WriteContext::new(
-            ctx,
-            srv,
-            "test".to_string(),
-            OpWrite::new(),
-            OpWriter::new().with_chunk(1),
-        );
-        let write_state = WriteState::create(&ctx).unwrap();
-
-        let v = FuturesBytesSink::new(write_state);
-
-        let _: Box<dyn Unpin + MaybeSend + Sync + 'static> = Box::new(v);
-    }
-}

@@ -465,7 +465,7 @@ class FoyerConfig(TypedDict):
     disk_path: NotRequired[str]
     """Disk cache directory path.  If set, enables hybrid cache with disk storage. Data will be persisted to this directory when memory cache is full."""
     memory: NotRequired[int]
-    """Memory capacity in bytes for the cache."""
+    """Memory eviction budget in bytes for the automatically built cache.  Each entry counts the byte length of its stored path plus the logical length of its value, with a minimum charge of one byte. The stored path includes the normalized root and omits the leading slash. Foyer can retain an entry whose weight exceeds its shard's budget. Default is 1 GiB."""
     name: NotRequired[str]
     """Name for this cache instance."""
     recover_mode: NotRequired[str]

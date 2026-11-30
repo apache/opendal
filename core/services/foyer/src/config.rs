@@ -30,7 +30,12 @@ pub struct FoyerConfig {
     pub name: Option<String>,
     /// Root path of this backend.
     pub root: Option<String>,
-    /// Memory capacity in bytes for the cache.
+    /// Memory eviction budget in bytes for the automatically built cache.
+    ///
+    /// Each entry counts the byte length of its stored path plus the logical
+    /// length of its value, with a minimum charge of one byte. The stored path
+    /// includes the normalized root and omits the leading slash. Foyer can
+    /// retain an entry whose weight exceeds its shard's budget. Default is 1 GiB.
     pub memory: Option<usize>,
     /// Disk cache directory path.
     ///

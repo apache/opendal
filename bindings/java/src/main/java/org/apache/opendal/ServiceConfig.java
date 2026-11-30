@@ -1412,7 +1412,11 @@ public interface ServiceConfig {
          */
         public final String diskPath;
         /**
-         * <p>Memory capacity in bytes for the cache.</p>
+         * <p>Memory eviction budget in bytes for the automatically built cache.</p>
+         * <p>Each entry counts the byte length of its stored path plus the logical
+         * length of its value, with a minimum charge of one byte. The stored path
+         * includes the normalized root and omits the leading slash. Foyer can
+         * retain an entry whose weight exceeds its shard's budget. Default is 1 GiB.</p>
          */
         public final Long memory;
         /**

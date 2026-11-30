@@ -676,18 +676,20 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * await op.copy("path/to/file", "path/to/dest");
+   * await op.copy("path/to/file", "path/to/dest", { ifNotExists: true });
    * ```
    */
-  copy(from: string, to: string): Promise<void>
+  copy(from: string, to: string, options?: CopyOptions | undefined | null): Promise<void>
   /**
    * Copy file according to given `from` and `to` path synchronously.
    *
    * ### Example
    * ```javascript
    * op.copySync("path/to/file", "path/to/dest");
+   * op.copySync("path/to/file", "path/to/dest", { ifNotExists: true });
    * ```
    */
-  copySync(from: string, to: string): void
+  copySync(from: string, to: string, options?: CopyOptions | undefined | null): void
   /**
    * Rename file according to given `from` and `to` path.
    *
@@ -696,9 +698,10 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * await op.rename("path/to/file", "path/to/dest");
+   * await op.rename("path/to/file", "path/to/dest", { ifNotExists: true });
    * ```
    */
-  rename(from: string, to: string): Promise<void>
+  rename(from: string, to: string, options?: RenameOptions | undefined | null): Promise<void>
   /**
    * Rename file according to given `from` and `to` path synchronously.
    *
@@ -707,9 +710,10 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * op.renameSync("path/to/file", "path/to/dest");
+   * op.renameSync("path/to/file", "path/to/dest", { ifNotExists: true });
    * ```
    */
-  renameSync(from: string, to: string): void
+  renameSync(from: string, to: string, options?: RenameOptions | undefined | null): void
   /**
    * Delete the given path.
    *
@@ -1205,6 +1209,219 @@ export declare class Writer {
    * destination may leave partial data.
    */
   abort(): Promise<void>
+}
+
+/**
+ * Options for copy operations.
+ *
+ * Each condition checks the destination file, never the source, and every
+ * condition must hold for the copy to proceed:
+ *
+ * - A false condition fails the copy with
+ * an error whose message includes `ConditionNotMatch`.
+ * - A condition the service does not advertise through its capability fails
+ * the copy with an error whose message includes `Unsupported`; OpenDAL never silently
+ * drops a condition.
+ * - A missing source fails the copy with an error whose message includes `NotFound`;
+ * when a condition error applies at the same time, which error the copy
+ * returns is unspecified.
+ * - A service-side conflict unrelated to these conditions surfaces as
+ * an error whose message includes `Conflict`.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
+export interface CopyOptions {
+  /**
+   * Copy only when no file exists at the destination path.
+   *
+   * The condition succeeds when the destination path is empty, so the
+   * copy creates the destination file. An existing destination file fails
+   * the copy with an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithIfNotExists`.
+   */
+  ifNotExists?: boolean
+  /**
+   * Copy only when the destination file has this exact ETag.
+   *
+   * The condition succeeds when the destination file exists and its ETag
+   * equals this value. A destination file with a different ETag, or a
+   * missing destination file, fails the copy with
+   * an error whose message includes `ConditionNotMatch`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise `Capability.copyWithIfMatch`.
+   */
+  ifMatch?: string
+  /**
+   * Copy only when the destination file does not have this ETag.
+   *
+   * With a concrete ETag value, the condition succeeds when the
+   * destination file has a different ETag or does not exist; the copy
+   * then replaces or creates the destination file. A destination file
+   * whose ETag equals this value fails the copy with
+   * an error whose message includes `ConditionNotMatch`. Only concrete ETag values
+   * are portable; a wildcard such as `"*"` has no portable meaning here.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithIfNoneMatch`.
+   */
+  ifNoneMatch?: string
+  /**
+   * Copy only when the destination file has this exact version.
+   *
+   * The condition succeeds when the destination file exists and its
+   * version equals this value. A destination file with a different
+   * version, or a missing destination file, fails the copy with
+   * an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithIfVersionMatch`.
+   */
+  ifVersionMatch?: string
+  /**
+   * Copy only when the destination file does not have this version.
+   *
+   * The condition succeeds when the destination file exists with a
+   * different version. A destination file whose version equals this value
+   * fails the copy with an error whose message includes `ConditionNotMatch`. When no
+   * destination file exists, no portable behavior is defined.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithIfVersionNotMatch`.
+   */
+  ifVersionNotMatch?: string
+  /**
+   * Copy only when the destination file still has the identity recorded
+   * in this metadata.
+   *
+   * Pass metadata previously returned by OpenDAL for the destination
+   * path. OpenDAL derives a version match when the service supports version
+   * conditions and the metadata contains a version. Otherwise it uses a
+   * non-weak ETag if present. A changed or missing destination file
+   * fails the copy with an error whose message includes `ConditionNotMatch`, as does
+   * combining this option with a conflicting `ifMatch` or
+   * `ifVersionMatch` value.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not support the derived primitive condition, and
+   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * a version nor a non-weak ETag.
+   *
+   * Pass a `Metadata` that this binding returned, such as the result of
+   * `stat()` or `statSync()`. Another value fails the operation.
+   */
+  ifNotChanged?: Metadata
+  /**
+   * Copy from a specific source file version.
+   *
+   * This selects which stored version of the source the copy reads; it is
+   * not a condition on the destination file. Destination behavior follows
+   * normal copy semantics.
+   *
+   * Check `Capability.copyWithSourceVersion` before using
+   * this option.
+   */
+  sourceVersion?: string
+  /**
+   * Replaces the destination's whole metadata set and stores exactly these
+   * user metadata entries; every field left unset takes the service default.
+   *
+   * Setting this option, `contentType` or `contentLanguage`
+   * replaces the destination's whole metadata set. The destination gets exactly the values given here
+   * and inherits nothing from the source: every field left unset, including
+   * user metadata, Content-Type, Content-Language and other system metadata
+   * such as Cache-Control, takes the service default. To change one field
+   * and keep the others, pass the complete target set. Only these three
+   * fields can be passed back; other source headers such as Cache-Control,
+   * Content-Disposition and Content-Encoding reset. Setting any of them also
+   * allows `from` and `to` to be the same path, which updates metadata
+   * without rewriting the content. On S3 this is `CopyObject` with
+   * `x-amz-metadata-directive: REPLACE`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithUserMetadata`.
+   */
+  userMetadata?: Record<string, string>
+  /**
+   * Replaces the destination's whole metadata set and stores this
+   * Content-Type; omitted user metadata and other fields take the service
+   * default.
+   *
+   * Follows the same replacement rules as `userMetadata`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithContentType`.
+   */
+  contentType?: string
+  /**
+   * Replaces the destination's whole metadata set and stores this
+   * Content-Language; omitted user metadata and other fields take the
+   * service default.
+   *
+   * Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
+   * Follows the same replacement rules as `userMetadata`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.copyWithContentLanguage`.
+   */
+  contentLanguage?: string
+  /**
+   * Asserted complete content length of the source object.
+   *
+   * OpenDAL may trust this value without reading source metadata. It can use
+   * the value to plan copied ranges. An incorrect value can therefore cause
+   * incomplete copy planning or failed requests.
+   *
+   * A service can ignore this value when its copy operation already reports
+   * an authoritative copied size.
+   *
+   * This option does not pin the source object or protect the copy from a
+   * concurrent source change. Set it only when the caller can guarantee that
+   * the value describes the object that the service will copy, for example by
+   * selecting an immutable `sourceVersion`. Otherwise omit it if the
+   * source can change.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  sourceContentLengthHint?: bigint
+  /**
+   * Sets concurrent copy operations for this copy.
+   *
+   * This is a best-effort execution option. Services that cannot split copy
+   * into concurrent server-side tasks can ignore it. `0` has the same
+   * behavior as `1`.
+   *
+   * The value must be an integer between 0 and 4294967295.
+   */
+  concurrent?: number
+  /**
+   * Sets chunk size for segmented copy operations.
+   *
+   * ### Capability
+   *
+   * Check `Capability.copyCanMulti`,
+   * `Capability.copyMultiMinSize` and
+   * `Capability.copyMultiMaxSize` before using this feature.
+   *
+   * This is a best-effort execution option. Services that support
+   * server-side segmented copy can use it as the target size for each copy
+   * step. Services that cannot split copy operations can ignore it.
+   * `0n` has the same behavior as omitting it.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
+  chunk?: bigint
 }
 
 /**
@@ -1799,6 +2016,32 @@ export interface ReadOptions {
    * A negative value, or one above `2^64 - 1`, fails the operation.
    */
   contentLengthHint?: bigint
+}
+
+/**
+ * Options for rename operations.
+ *
+ * The condition checks the destination file, never the source. A missing
+ * source fails the rename with an error whose message includes `NotFound`; when a
+ * condition error applies at the same time, which error the rename returns
+ * is unspecified.
+ *
+ * See the [conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)
+ * for the complete cross-operation contract.
+ */
+export interface RenameOptions {
+  /**
+   * Rename only when no file exists at the destination path.
+   *
+   * The condition succeeds when the destination path is empty. An
+   * existing destination file fails the rename with
+   * an error whose message includes `ConditionNotMatch`.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.renameWithIfNotExists`.
+   */
+  ifNotExists?: boolean
 }
 
 /**

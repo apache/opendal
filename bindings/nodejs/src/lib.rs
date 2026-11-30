@@ -29,7 +29,8 @@ use futures::TryStreamExt;
 use futures::future;
 use napi::bindgen_prelude::*;
 use opendal::options::{
-    DeleteOptions, ListOptions, ReadOptions, ReaderOptions, StatOptions, WriteOptions,
+    CopyOptions, DeleteOptions, ListOptions, ReadOptions, ReaderOptions, RenameOptions,
+    StatOptions, WriteOptions,
 };
 use tokio::sync::Mutex;
 use tokio::sync::watch;
@@ -464,6 +465,7 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// await op.copy("path/to/file", "path/to/dest");
+    /// await op.copy("path/to/file", "path/to/dest", { ifNotExists: true });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
     pub fn copy<'env>(
@@ -471,11 +473,13 @@ impl Operator {
         env: &'env Env,
         from: String,
         to: String,
+        options: Option<options::CopyOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.copy(&from, &to)
+            let options = CopyOptions::try_from(options.unwrap_or_default())?;
+            op.copy_options(&from, &to, options)
                 .await
                 .map(|_| ())
                 .map_err(format_napi_error)
@@ -487,11 +491,18 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// op.copySync("path/to/file", "path/to/dest");
+    /// op.copySync("path/to/file", "path/to/dest", { ifNotExists: true });
     /// ```
     #[napi]
-    pub fn copy_sync(&self, from: String, to: String) -> Result<()> {
+    pub fn copy_sync(
+        &self,
+        from: String,
+        to: String,
+        options: Option<options::CopyOptions>,
+    ) -> Result<()> {
+        let options = CopyOptions::try_from(options.unwrap_or_default())?;
         self.blocking_op
-            .copy(&from, &to)
+            .copy_options(&from, &to, options)
             .map(|_| ())
             .map_err(format_napi_error)
     }
@@ -503,6 +514,7 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// await op.rename("path/to/file", "path/to/dest");
+    /// await op.rename("path/to/file", "path/to/dest", { ifNotExists: true });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
     pub fn rename<'env>(
@@ -510,11 +522,15 @@ impl Operator {
         env: &'env Env,
         from: String,
         to: String,
+        options: Option<options::RenameOptions>,
     ) -> Result<PromiseRaw<'env, ()>> {
         let op = self.async_op.clone();
         let env_shutdown = subscribe_env_shutdown(env)?;
         env.spawn_future(until_env_shutdown(env_shutdown, async move {
-            op.rename(&from, &to).await.map_err(format_napi_error)
+            let options = options.map_or_else(RenameOptions::default, RenameOptions::from);
+            op.rename_options(&from, &to, options)
+                .await
+                .map_err(format_napi_error)
         }))
     }
 
@@ -525,11 +541,18 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// op.renameSync("path/to/file", "path/to/dest");
+    /// op.renameSync("path/to/file", "path/to/dest", { ifNotExists: true });
     /// ```
     #[napi]
-    pub fn rename_sync(&self, from: String, to: String) -> Result<()> {
+    pub fn rename_sync(
+        &self,
+        from: String,
+        to: String,
+        options: Option<options::RenameOptions>,
+    ) -> Result<()> {
+        let options = options.map_or_else(RenameOptions::default, RenameOptions::from);
         self.blocking_op
-            .rename(&from, &to)
+            .rename_options(&from, &to, options)
             .map_err(format_napi_error)
     }
 

@@ -37,6 +37,10 @@ import { run as AsyncDeleteOptionsTestRun } from './asyncDeleteOptions.suite.mjs
 import { run as SyncDeleteOptionsTestRun } from './syncDeleteOptions.suite.mjs'
 import { run as AsyncWriteOptionsTestRun } from './asyncWriteOptions.suite.mjs'
 import { run as SyncWriteOptionsTestRun } from './syncWriteOptions.suite.mjs'
+import { run as AsyncCopyOptionsTestRun } from './asyncCopyOptions.suite.mjs'
+import { run as SyncCopyOptionsTestRun } from './syncCopyOptions.suite.mjs'
+import { run as AsyncRenameOptionsTestRun } from './asyncRenameOptions.suite.mjs'
+import { run as SyncRenameOptionsTestRun } from './syncRenameOptions.suite.mjs'
 
 export function runner(testName, scheme) {
   if (!scheme) {
@@ -82,5 +86,9 @@ export function runner(testName, scheme) {
     SyncDeleteOptionsTestRun(operator)
     AsyncWriteOptionsTestRun(operator)
     SyncWriteOptionsTestRun(operator)
+    AsyncCopyOptionsTestRun(operator)
+    SyncCopyOptionsTestRun(operator)
+    AsyncRenameOptionsTestRun(operator)
+    SyncRenameOptionsTestRun(operator)
   })
 }

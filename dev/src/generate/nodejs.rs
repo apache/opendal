@@ -230,6 +230,8 @@ enum Js {
     OffsetSize,
     /// An `Option<u64>` as a `bigint` that `bigint_to_u64` checks.
     U64BigInt,
+    /// An `Option<usize>` as a `bigint` that `bigint_to_usize` checks.
+    UsizeBigInt,
     /// An `Option<Metadata>` as the JS `Metadata` class, copied when the
     /// options convert from JS.
     Metadata,
@@ -241,7 +243,7 @@ impl Js {
         match self {
             Js::String => OptionKind::OptionString,
             Js::Bool => OptionKind::Bool,
-            Js::U32 | Js::LossyBigInt => OptionKind::OptionUsize,
+            Js::U32 | Js::LossyBigInt | Js::UsizeBigInt => OptionKind::OptionUsize,
             Js::Count | Js::U32OrZero => OptionKind::Usize,
             Js::Timestamp => OptionKind::OptionTimestamp,
             Js::StringMap => OptionKind::OptionStringMap,
@@ -564,6 +566,62 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
     ],
 };
 
+const COPY_OPTIONS: JsOptions = JsOptions {
+    name: "CopyOptions",
+    module: "copy",
+    fields: &[
+        ("if_not_exists", Js::Bool),
+        ("if_match", Js::String),
+        ("if_none_match", Js::String),
+        ("if_version_match", Js::String),
+        ("if_version_not_match", Js::String),
+        ("if_not_changed", Js::Metadata),
+        ("source_version", Js::String),
+        ("user_metadata", Js::StringMap),
+        ("content_type", Js::String),
+        ("content_language", Js::String),
+        ("source_content_length_hint", Js::U64BigInt),
+        ("concurrent", Js::Count),
+        ("chunk", Js::UsizeBigInt),
+    ],
+    renamed: &[],
+    docs: &[],
+    // `copy()` and `copySync()` return no metadata, and the copy `chunk` is a
+    // `bigint`.
+    rewrites: &[
+        (
+            concat!(
+                "It can use\n",
+                "the value to plan copied ranges and to construct the returned metadata.\n",
+                "An incorrect value can therefore cause incomplete copy planning, failed\n",
+                "requests, or incorrect result metadata.",
+            ),
+            concat!(
+                "It can use\n",
+                "the value to plan copied ranges. An incorrect value can therefore cause\n",
+                "incomplete copy planning or failed requests.",
+            ),
+        ),
+        (
+            "Sets concurrent copy operations for this copier.",
+            "Sets concurrent copy operations for this copy.",
+        ),
+        (
+            "`0` has the same behavior as omitting it.",
+            "`0n` has the same behavior as omitting it.",
+        ),
+    ],
+};
+
+const RENAME_OPTIONS: JsOptions = JsOptions {
+    name: "RenameOptions",
+    module: "rename",
+    fields: &[("if_not_exists", Js::Bool)],
+    renamed: &[],
+    docs: &[],
+    rewrites: &[],
+};
+
 /// Render model for one field of a napi options object.
 #[derive(Serialize)]
 struct OptionsField {
@@ -604,6 +662,8 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
         &READ_OPTIONS,
         &READER_OPTIONS,
         &WRITE_OPTIONS,
+        &COPY_OPTIONS,
+        &RENAME_OPTIONS,
     ] {
         let rendered = render_options(&parsed, options, &capabilities)?;
         fs::write(
@@ -832,13 +892,18 @@ fn js_type(name: &str, form: Js) -> JsType {
             fallible: true,
             note: &[],
         },
-        Js::U64BigInt => JsType {
+        Js::U64BigInt | Js::UsizeBigInt => JsType {
             rs_type: "Option<napi::bindgen_prelude::BigInt>",
             ts_type: "",
             expr: format!(
                 "value\n                .{name}\n                \
-                 .map(|v| super::bigint_to_u64(&v, \"{}\"))\n                \
+                 .map(|v| super::{}(&v, \"{}\"))\n                \
                  .transpose()?",
+                if form == Js::U64BigInt {
+                    "bigint_to_u64"
+                } else {
+                    "bigint_to_usize"
+                },
                 heck::AsLowerCamelCase(name)
             ),
             fallible: true,
@@ -1105,13 +1170,15 @@ mod tests {
         doc
     }
 
-    const ALL_OPTIONS: [&JsOptions; 6] = [
+    const ALL_OPTIONS: [&JsOptions; 8] = [
         &LIST_OPTIONS,
         &STAT_OPTIONS,
         &DELETE_OPTIONS,
         &READ_OPTIONS,
         &READER_OPTIONS,
         &WRITE_OPTIONS,
+        &COPY_OPTIONS,
+        &RENAME_OPTIONS,
     ];
 
     #[test]
@@ -1235,6 +1302,12 @@ mod tests {
                 "limit",
                 OptionKind::OptionUsize,
                 "ReadOptions::limit is OptionUsize",
+            ),
+            (
+                &COPY_OPTIONS,
+                "chunk",
+                OptionKind::OptionU64,
+                "CopyOptions::chunk is OptionU64",
             ),
             (
                 &WRITE_OPTIONS,
@@ -1801,6 +1874,30 @@ mod tests {
                 ][..],
                 &[][..],
             ),
+            (
+                &COPY_OPTIONS,
+                &[
+                    "if_not_exists: Option<bool>,",
+                    "if_match: Option<String>,",
+                    "if_none_match: Option<String>,",
+                    "if_version_match: Option<String>,",
+                    "if_version_not_match: Option<String>,",
+                    "if_not_changed: Option<super::MetadataArg>,",
+                    "source_version: Option<String>,",
+                    "user_metadata: Option<std::collections::HashMap<String, String>>,",
+                    "content_type: Option<String>,",
+                    "content_language: Option<String>,",
+                    "source_content_length_hint: Option<napi::bindgen_prelude::BigInt>,",
+                    "concurrent: Option<f64>,",
+                    "chunk: Option<napi::bindgen_prelude::BigInt>,",
+                ][..],
+                &[][..],
+            ),
+            (
+                &RENAME_OPTIONS,
+                &["if_not_exists: Option<bool>,"][..],
+                &[][..],
+            ),
         ] {
             let name = options.name;
             let rendered = render(core_options(name), options).unwrap();
@@ -1844,7 +1941,7 @@ mod tests {
     fn test_metadata_members_declare_their_ts_type() {
         // napi-rs cannot derive the TS type of the `MetadataArg` wrapper, so
         // each `ifNotChanged` declares the JS `Metadata` class.
-        for options in [&DELETE_OPTIONS, &WRITE_OPTIONS] {
+        for options in [&DELETE_OPTIONS, &WRITE_OPTIONS, &COPY_OPTIONS] {
             let rendered = render(core_options(options.name), options).unwrap();
             let napi = napi_struct(&rendered);
             let attribute = napi.find("    #[napi(ts_type = \"Metadata\")]\n").unwrap();
@@ -1859,6 +1956,58 @@ mod tests {
             );
             assert_eq!(napi.matches("ts_type").count(), 1, "{}", options.name);
         }
+    }
+
+    #[test]
+    fn test_copy_options_conversion() {
+        let rendered = render(core_options("CopyOptions"), &COPY_OPTIONS).unwrap();
+        assert!(rendered.contains("impl TryFrom<CopyOptions> for opendal::options::CopyOptions {"));
+        // Strings and user metadata pass through, `ifNotExists` defaults to
+        // `false`, `concurrent` is a checked count, and the length hint and
+        // `chunk` are checked `bigint`s.
+        for line in [
+            "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
+            "            if_match: value.if_match,\n",
+            "            if_none_match: value.if_none_match,\n",
+            "            if_version_match: value.if_version_match,\n",
+            "            if_version_not_match: value.if_version_not_match,\n",
+            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
+            "            source_version: value.source_version,\n",
+            "            user_metadata: value.user_metadata,\n",
+            "            content_type: value.content_type,\n",
+            "            content_language: value.content_language,\n",
+            concat!(
+                "            source_content_length_hint: value\n",
+                "                .source_content_length_hint\n",
+                "                .map(|v| super::bigint_to_u64(&v, \"sourceContentLengthHint\"))\n",
+                "                .transpose()?,\n",
+            ),
+            concat!(
+                "            concurrent: value\n",
+                "                .concurrent\n",
+                "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
+                "                .transpose()?\n",
+                "                .unwrap_or_default(),\n",
+            ),
+            concat!(
+                "            chunk: value\n",
+                "                .chunk\n",
+                "                .map(|v| super::bigint_to_usize(&v, \"chunk\"))\n",
+                "                .transpose()?,\n",
+            ),
+        ] {
+            assert!(rendered.contains(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn test_rename_options_conversion() {
+        let rename = render(core_options("RenameOptions"), &RENAME_OPTIONS).unwrap();
+        assert!(rename.contains("impl From<RenameOptions> for opendal::options::RenameOptions {"));
+        assert!(
+            rename
+                .contains("            if_not_exists: value.if_not_exists.unwrap_or_default(),\n")
+        );
     }
 
     #[test]
@@ -2597,6 +2746,23 @@ mod tests {
                     "A duration that the service cannot represent produces",
                 ),
             ],
+            "CopyOptions" => &[
+                (
+                    "It can use the value to plan copied ranges and to construct the returned \
+                     metadata. An incorrect value can therefore cause incomplete copy planning, \
+                     failed requests, or incorrect result metadata.",
+                    "It can use the value to plan copied ranges. An incorrect value can therefore \
+                     cause incomplete copy planning or failed requests.",
+                ),
+                (
+                    "Sets concurrent copy operations for this copier.",
+                    "Sets concurrent copy operations for this copy.",
+                ),
+                (
+                    "`0` has the same behavior as omitting it.",
+                    "`0n` has the same behavior as omitting it.",
+                ),
+            ],
             _ => &[],
         };
         paragraphs
@@ -2707,7 +2873,9 @@ mod tests {
                             Js::Timestamp => expected.push(timestamp_note.to_string()),
                             Js::Count => expected.push(count_note.to_string()),
                             Js::Seconds => expected.push(seconds_note.to_string()),
-                            Js::U64BigInt => expected.push(bigint_note.to_string()),
+                            Js::U64BigInt | Js::UsizeBigInt => {
+                                expected.push(bigint_note.to_string())
+                            }
                             Js::Metadata => expected.push(metadata_note.to_string()),
                             _ => {}
                         }

@@ -769,22 +769,24 @@ mod tests {
     use asyncband::mutex::Mutex;
 
     use super::*;
+    use crate::auth::GdriveAuth;
     use crate::core::GdrivePathQuery;
     use crate::core::GdriveRecentState;
-    use crate::core::GdriveSigner;
     use crate::path_index::GdrivePathIndex;
 
     fn mock_gdrive_core() -> Arc<GdriveCore> {
         let info = ServiceInfo::new("gdrive", "", "");
-        let signer = Arc::new(Mutex::new(GdriveSigner::new()));
+        let auth = Arc::new(GdriveAuth::new(Arc::new(
+            reqsign_google::TokenCredentialProvider::new("test-token"),
+        )));
 
         Arc::new(GdriveCore {
-            info: info.clone(),
+            info,
             capability: Capability::default(),
             root: "/".to_string(),
             drive_id: None,
-            signer: signer.clone(),
-            path_index: GdrivePathIndex::new(GdrivePathQuery::new(signer, None)),
+            auth: auth.clone(),
+            path_index: GdrivePathIndex::new(GdrivePathQuery::new(auth, None)),
             recent_entries: Mutex::new(GdriveRecentState::default()),
         })
     }

@@ -33,6 +33,7 @@ pub fn register_gdrive_service(registry: &opendal_core::OperatorRegistry) {
     registry.register::<Gdrive>(GDRIVE_SCHEME);
 }
 
+mod auth;
 mod backend;
 mod config;
 mod core;

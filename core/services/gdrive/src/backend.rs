@@ -40,10 +40,14 @@ use asyncband::mutex::Mutex;
 use log::debug;
 
 use super::GDRIVE_SCHEME;
+use super::auth::GdriveAuth;
 use super::config::GdriveConfig;
 use super::core::GdrivePathQuery;
-use super::core::GdriveSigner;
 use super::path_index::GdrivePathIndex;
+use reqsign_core::ProvideCredentialDyn;
+use reqsign_google::{
+    AuthorizedUserCredentialProvider, Credential, OAuth2Credentials, TokenCredentialProvider,
+};
 
 /// [GoogleDrive](https://drive.google.com/) backend support.
 #[derive(Default)]
@@ -162,61 +166,58 @@ impl Builder for GdriveBuilder {
             ..Default::default()
         };
 
-        let accessor_info = info;
-        let mut signer = GdriveSigner::new();
-        match (self.config.access_token, self.config.refresh_token) {
-            (Some(access_token), None) => {
-                signer.access_token = access_token;
-                // We will never expire user specified access token.
-                signer.expires_in = Timestamp::MAX;
-            }
-            (None, Some(refresh_token)) => {
-                let client_id = self.config.client_id.ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "client_id must be set when refresh_token is set",
-                    )
-                    .with_context("service", GDRIVE_SCHEME)
-                })?;
-                let client_secret = self.config.client_secret.ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "client_secret must be set when refresh_token is set",
-                    )
-                    .with_context("service", GDRIVE_SCHEME)
-                })?;
+        let credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>> =
+            match (self.config.access_token, self.config.refresh_token) {
+                (Some(access_token), None) => Arc::new(TokenCredentialProvider::new(access_token)),
+                (None, Some(refresh_token)) => {
+                    let client_id = self.config.client_id.ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::ConfigInvalid,
+                            "client_id must be set when refresh_token is set",
+                        )
+                        .with_context("service", GDRIVE_SCHEME)
+                    })?;
+                    let client_secret = self.config.client_secret.ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::ConfigInvalid,
+                            "client_secret must be set when refresh_token is set",
+                        )
+                        .with_context("service", GDRIVE_SCHEME)
+                    })?;
 
-                signer.refresh_token = refresh_token;
-                signer.client_id = client_id;
-                signer.client_secret = client_secret;
-            }
-            (Some(_), Some(_)) => {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "access_token and refresh_token cannot be set at the same time",
-                )
-                .with_context("service", GDRIVE_SCHEME));
-            }
-            (None, None) => {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "access_token or refresh_token must be set",
-                )
-                .with_context("service", GDRIVE_SCHEME));
-            }
-        };
+                    Arc::new(AuthorizedUserCredentialProvider::new(OAuth2Credentials {
+                        client_id,
+                        client_secret,
+                        refresh_token,
+                    }))
+                }
+                (Some(_), Some(_)) => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "access_token and refresh_token cannot be set at the same time",
+                    )
+                    .with_context("service", GDRIVE_SCHEME));
+                }
+                (None, None) => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "access_token or refresh_token must be set",
+                    )
+                    .with_context("service", GDRIVE_SCHEME));
+                }
+            };
 
-        let signer = Arc::new(Mutex::new(signer));
+        let auth = Arc::new(GdriveAuth::new(credential_provider));
         let drive_id = self.config.drive_id.filter(|v| !v.is_empty());
 
         Ok(GdriveBackend {
             core: Arc::new(GdriveCore {
-                info: accessor_info.clone(),
+                info,
                 capability,
                 root,
                 drive_id: drive_id.clone(),
-                signer: signer.clone(),
-                path_index: GdrivePathIndex::new(GdrivePathQuery::new(signer, drive_id)),
+                auth: auth.clone(),
+                path_index: GdrivePathIndex::new(GdrivePathQuery::new(auth, drive_id)),
                 recent_entries: Mutex::default(),
             }),
         })

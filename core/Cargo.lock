@@ -8630,6 +8630,8 @@ dependencies = [
  "log",
  "opendal-core",
  "quick-xml",
+ "reqsign-core",
+ "reqsign-yandex-disk",
  "serde",
  "serde_json",
  "tokio",
@@ -10223,6 +10225,17 @@ dependencies = [
  "reqsign-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "reqsign-yandex-disk"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c01191f02ede1ba335114719cda7c46525457bc377890a44dd7a02c17a1e515a"
+dependencies = [
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "reqsign-core",
 ]
 
 [[package]]

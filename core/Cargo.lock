@@ -7637,6 +7637,8 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-aliyun-drive",
+ "reqsign-core",
  "serde",
  "serde_json",
  "tokio",
@@ -10046,6 +10048,21 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "reqsign-aliyun-drive"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "efc3f8fa0b86464d283337d142bd721706f40a64058c40deb094634405868c14"
+dependencies = [
+ "asyncband 0.8.0",
+ "bytes",
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "reqsign-core",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "reqsign-aliyun-oss"

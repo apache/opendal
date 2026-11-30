@@ -22,7 +22,8 @@ use http::Request;
 use http::Response;
 use http::StatusCode;
 use http::header;
-use http::request;
+use reqsign_core::Signer;
+use reqsign_yandex_disk::Credential;
 use serde::Deserialize;
 
 use opendal_core::raw::*;
@@ -34,8 +35,7 @@ pub struct YandexDiskCore {
     pub capability: Capability,
     /// The root of this core.
     pub root: String,
-    /// Yandex Disk oauth access_token.
-    pub access_token: String,
+    pub signer: Signer<Credential>,
 }
 
 impl Debug for YandexDiskCore {
@@ -56,12 +56,13 @@ impl YandexDiskCore {
         ctx.http_transport().send(req).await
     }
 
-    #[inline]
-    pub fn sign(&self, req: request::Builder) -> request::Builder {
-        req.header(
-            header::AUTHORIZATION,
-            format!("OAuth {}", self.access_token),
-        )
+    async fn sign(&self, req: Request<Buffer>) -> Result<Request<Buffer>> {
+        let (mut parts, body) = req.into_parts();
+        self.signer
+            .sign(&mut parts, None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
     }
 }
 
@@ -79,12 +80,11 @@ impl YandexDiskCore {
 
         let req = req
             .extension(Operation::Write)
-            .extension(ServiceOperation("GetUploadUrl"));
+            .extension(ServiceOperation("GetUploadUrl"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
 
-        let req = self.sign(req);
-
-        // Set body
-        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         let resp = self.send(ctx, req).await?;
 
@@ -134,12 +134,11 @@ impl YandexDiskCore {
 
         let req = req
             .extension(Operation::Read)
-            .extension(ServiceOperation("GetDownloadUrl"));
+            .extension(ServiceOperation("GetDownloadUrl"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
 
-        let req = self.sign(req);
-
-        // Set body
-        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         let resp = self.send(ctx, req).await?;
 
@@ -212,12 +211,11 @@ impl YandexDiskCore {
 
         let req = req
             .extension(Operation::CreateDir)
-            .extension(ServiceOperation("CreateResource"));
+            .extension(ServiceOperation("CreateResource"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
 
-        let req = self.sign(req);
-
-        // Set body
-        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         self.send(ctx, req).await
     }
@@ -241,12 +239,11 @@ impl YandexDiskCore {
 
         let req = req
             .extension(Operation::Copy)
-            .extension(ServiceOperation("CopyResource"));
+            .extension(ServiceOperation("CopyResource"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
 
-        let req = self.sign(req);
-
-        // Set body
-        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         self.send(ctx, req).await
     }
@@ -270,12 +267,11 @@ impl YandexDiskCore {
 
         let req = req
             .extension(Operation::Rename)
-            .extension(ServiceOperation("MoveResource"));
+            .extension(ServiceOperation("MoveResource"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
 
-        let req = self.sign(req);
-
-        // Set body
-        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         self.send(ctx, req).await
     }
@@ -292,12 +288,11 @@ impl YandexDiskCore {
 
         let req = req
             .extension(Operation::Delete)
-            .extension(ServiceOperation("DeleteResource"));
+            .extension(ServiceOperation("DeleteResource"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
 
-        let req = self.sign(req);
-
-        // Set body
-        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         self.send(ctx, req).await
     }
@@ -328,12 +323,11 @@ impl YandexDiskCore {
 
         let req = req
             .extension(Operation::Stat)
-            .extension(ServiceOperation("GetMetainformation"));
+            .extension(ServiceOperation("GetMetainformation"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
 
-        let req = self.sign(req);
-
-        // Set body
-        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         self.send(ctx, req).await
     }

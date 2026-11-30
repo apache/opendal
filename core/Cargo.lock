@@ -7768,6 +7768,8 @@ dependencies = [
  "futures",
  "http 1.5.0",
  "opendal-core",
+ "reqsign-cloudflare",
+ "reqsign-core",
  "serde",
  "serde_json",
  "tokio",
@@ -10129,6 +10131,17 @@ checksum = "5ec06d236458fef3a11f5c1a7a6900a5ef003caf88156fd937d6dbedc812ce80"
 dependencies = [
  "form_urlencoded",
  "http 1.5.0",
+ "reqsign-core",
+]
+
+[[package]]
+name = "reqsign-cloudflare"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d79a1ed29fe66b9d13ae33170eb5bf473912ffdf361964a2d3627853eab794ee"
+dependencies = [
+ "http 1.5.0",
+ "log",
  "reqsign-core",
 ]
 

@@ -7854,6 +7854,9 @@ dependencies = [
  "bytes",
  "http 1.5.0",
  "opendal-core",
+ "reqsign-core",
+ "reqsign-dropbox",
+ "reqsign-oauth2",
  "serde",
  "serde_json",
  "tokio",
@@ -10195,6 +10198,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "reqsign-dropbox"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06546e657ece280412a2ef28e0ba9407aebf0e34d048e44cc232f4e422c31b8b"
+dependencies = [
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "reqsign-core",
+ "reqsign-oauth2",
+]
+
+[[package]]
 name = "reqsign-file-read-tokio"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10247,6 +10262,21 @@ dependencies = [
  "jiff 1.0.3",
  "log",
  "percent-encoding",
+ "reqsign-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "reqsign-oauth2"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "427d46a092190fdad55876b44f06402e264855c000ae162b50aeda5f49e39d27"
+dependencies = [
+ "asyncband 0.8.0",
+ "form_urlencoded",
+ "http 1.5.0",
+ "jiff 1.0.3",
  "reqsign-core",
  "serde",
  "serde_json",

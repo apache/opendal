@@ -35,7 +35,7 @@ use asyncband::mutex::Mutex;
 use super::DROPBOX_SCHEME;
 use super::config::DropboxConfig;
 use super::core::DropboxCore;
-use super::core::DropboxSigner;
+use super::core::DropboxSession;
 
 /// [Dropbox](https://www.dropbox.com/) backend support.
 #[doc = include_str!("docs.md")]
@@ -110,11 +110,11 @@ impl Builder for DropboxBuilder {
     fn build(self) -> Result<impl Service> {
         let root = normalize_root(&self.config.root.unwrap_or_default());
 
-        let signer = match (self.config.access_token, self.config.refresh_token) {
-            (Some(access_token), None) => DropboxSigner {
+        let session = match (self.config.access_token, self.config.refresh_token) {
+            (Some(access_token), None) => DropboxSession {
                 access_token,
                 // We will never expire user specified token.
-                expires_in: Timestamp::MAX,
+                expires_at: Timestamp::MAX,
                 ..Default::default()
             },
             (None, Some(refresh_token)) => {
@@ -133,7 +133,7 @@ impl Builder for DropboxBuilder {
                     .with_context("service", DROPBOX_SCHEME)
                 })?;
 
-                DropboxSigner {
+                DropboxSession {
                     refresh_token,
                     client_id,
                     client_secret,
@@ -183,7 +183,7 @@ impl Builder for DropboxBuilder {
                     ..Default::default()
                 },
                 root,
-                signer: Arc::new(Mutex::new(signer)),
+                session: Mutex::new(session),
             }),
         })
     }

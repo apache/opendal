@@ -16,7 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
-use std::sync::Arc;
+use std::sync::LazyLock;
 
 use asyncband::mutex::Mutex;
 use bytes::Buf;
@@ -27,6 +27,11 @@ use http::StatusCode;
 use http::header;
 use http::header::CONTENT_LENGTH;
 use http::header::CONTENT_TYPE;
+use reqsign_core::Context;
+use reqsign_core::SignRequest;
+use reqsign_dropbox::Credential;
+use reqsign_dropbox::RequestSigner;
+use reqsign_oauth2::AccessToken;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -37,7 +42,7 @@ pub struct DropboxCore {
     pub info: ServiceInfo,
     pub capability: Capability,
     pub root: String,
-    pub signer: Arc<Mutex<DropboxSigner>>,
+    pub(super) session: Mutex<DropboxSession>,
 }
 
 impl Debug for DropboxCore {
@@ -56,52 +61,48 @@ impl DropboxCore {
         path.trim_end_matches('/').to_string()
     }
 
-    pub async fn sign<T>(&self, ctx: &OperationContext, req: &mut Request<T>) -> Result<()> {
-        let mut signer = self.signer.lock().await;
+    async fn sign(
+        &self,
+        ctx: &OperationContext,
+        request: Request<Buffer>,
+    ) -> Result<Request<Buffer>> {
+        static SIGNING_CONTEXT: LazyLock<Context> = LazyLock::new(Context::new);
 
-        // Access token is valid, use it directly.
-        if !signer.access_token.is_empty() && signer.expires_in > Timestamp::now() {
-            let value = format!("Bearer {}", signer.access_token)
-                .parse()
-                .expect("token must be valid header value");
-            req.headers_mut().insert(header::AUTHORIZATION, value);
-            return Ok(());
+        let mut session = self.session.lock().await;
+        if session.access_token.is_empty() || session.expires_at <= Timestamp::now() {
+            // Keep the exchange on the operation's transport and preserve its response handling.
+            let content = format!(
+                "grant_type=refresh_token&refresh_token={}&client_id={}&client_secret={}",
+                session.refresh_token, session.client_id, session.client_secret
+            );
+            let bs = Bytes::from(content);
+            let request = Request::post("https://api.dropboxapi.com/oauth2/token")
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(CONTENT_LENGTH, bs.len())
+                .body(Buffer::from(bs))
+                .map_err(new_request_build_error)?;
+
+            let resp = ctx.http_transport().send(request).await?;
+            let token: DropboxTokenResponse = serde_json::from_reader(resp.into_body().reader())
+                .map_err(new_json_deserialize_error)?;
+
+            session.access_token = token.access_token;
+            session.expires_at =
+                Timestamp::now() + Duration::from_secs(token.expires_in) - Duration::from_secs(120);
         }
 
-        // Refresh invalid token.
-        let url = "https://api.dropboxapi.com/oauth2/token".to_string();
-
-        let content = format!(
-            "grant_type=refresh_token&refresh_token={}&client_id={}&client_secret={}",
-            signer.refresh_token, signer.client_id, signer.client_secret
-        );
-        let bs = Bytes::from(content);
-
-        let request = Request::post(&url)
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header(CONTENT_LENGTH, bs.len())
-            .body(Buffer::from(bs))
-            .map_err(new_request_build_error)?;
-
-        let resp = ctx.http_transport().send(request).await?;
-        let body = resp.into_body();
-
-        let token: DropboxTokenResponse =
-            serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
-
-        // Update signer after token refreshed.
-        signer.access_token.clone_from(&token.access_token);
-
-        // Refresh it 2 minutes earlier.
-        signer.expires_in =
-            Timestamp::now() + Duration::from_secs(token.expires_in) - Duration::from_secs(120);
-
-        let value = format!("Bearer {}", token.access_token)
-            .parse()
-            .expect("token must be valid header value");
-        req.headers_mut().insert(header::AUTHORIZATION, value);
-
-        Ok(())
+        // The session owns expiry. Use a freshly exchanged token for this request even
+        // when its lifetime is shorter than the refresh window.
+        let access_token = AccessToken::new(session.access_token.as_str(), None)
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        drop(session);
+        let credential = Credential::new(access_token);
+        let (mut parts, body) = request.into_parts();
+        RequestSigner
+            .sign_request(&SIGNING_CONTEXT, &mut parts, Some(&credential), None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
     }
 
     pub async fn dropbox_get(
@@ -130,9 +131,8 @@ impl DropboxCore {
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadFile"));
 
-        let mut request = req.body(Buffer::new()).map_err(new_request_build_error)?;
-
-        self.sign(ctx, &mut request).await?;
+        let request = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let request = self.sign(ctx, request).await?;
         ctx.http_transport().fetch(request).await
     }
 
@@ -162,7 +162,7 @@ impl DropboxCore {
             .extension(Operation::Write)
             .extension(ServiceOperation("UploadFile"));
 
-        let mut request = request_builder
+        let request = request_builder
             .header(
                 "Dropbox-API-Arg",
                 serde_json::to_string(&dropbox_update_args).map_err(new_json_serialize_error)?,
@@ -170,7 +170,7 @@ impl DropboxCore {
             .body(body)
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
         ctx.http_transport().send(request).await
     }
 
@@ -186,7 +186,7 @@ impl DropboxCore {
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
 
-        let mut request = Request::post(&url)
+        let request = Request::post(&url)
             .header(CONTENT_TYPE, "application/json")
             .header(CONTENT_LENGTH, bs.len())
             .extension(Operation::Delete)
@@ -194,7 +194,7 @@ impl DropboxCore {
             .body(Buffer::from(bs))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
         ctx.http_transport().send(request).await
     }
 
@@ -210,7 +210,7 @@ impl DropboxCore {
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
 
-        let mut request = Request::post(&url)
+        let request = Request::post(&url)
             .header(CONTENT_TYPE, "application/json")
             .header(CONTENT_LENGTH, bs.len())
             .extension(Operation::CreateDir)
@@ -218,7 +218,7 @@ impl DropboxCore {
             .body(Buffer::from(bs))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
         let resp = ctx.http_transport().send(request).await?;
         let status = resp.status();
         match status {
@@ -252,7 +252,7 @@ impl DropboxCore {
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
 
-        let mut request = Request::post(&url)
+        let request = Request::post(&url)
             .header(CONTENT_TYPE, "application/json")
             .header(CONTENT_LENGTH, bs.len())
             .extension(Operation::List)
@@ -260,7 +260,7 @@ impl DropboxCore {
             .body(Buffer::from(bs))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
         ctx.http_transport().send(request).await
     }
 
@@ -277,7 +277,7 @@ impl DropboxCore {
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
 
-        let mut request = Request::post(&url)
+        let request = Request::post(&url)
             .header(CONTENT_TYPE, "application/json")
             .header(CONTENT_LENGTH, bs.len())
             .extension(Operation::List)
@@ -285,7 +285,7 @@ impl DropboxCore {
             .body(Buffer::from(bs))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
         ctx.http_transport().send(request).await
     }
 
@@ -304,7 +304,7 @@ impl DropboxCore {
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
 
-        let mut request = Request::post(&url)
+        let request = Request::post(&url)
             .header(CONTENT_TYPE, "application/json")
             .header(CONTENT_LENGTH, bs.len())
             .extension(Operation::Copy)
@@ -312,7 +312,7 @@ impl DropboxCore {
             .body(Buffer::from(bs))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
         ctx.http_transport().send(request).await
     }
 
@@ -331,7 +331,7 @@ impl DropboxCore {
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
 
-        let mut request = Request::post(&url)
+        let request = Request::post(&url)
             .header(CONTENT_TYPE, "application/json")
             .header(CONTENT_LENGTH, bs.len())
             .extension(Operation::Rename)
@@ -339,7 +339,7 @@ impl DropboxCore {
             .body(Buffer::from(bs))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
         ctx.http_transport().send(request).await
     }
 
@@ -356,7 +356,7 @@ impl DropboxCore {
 
         let bs = Bytes::from(serde_json::to_string(&args).map_err(new_json_serialize_error)?);
 
-        let mut request = Request::post(&url)
+        let request = Request::post(&url)
             .header(CONTENT_TYPE, "application/json")
             .header(CONTENT_LENGTH, bs.len())
             .extension(Operation::Stat)
@@ -364,31 +364,29 @@ impl DropboxCore {
             .body(Buffer::from(bs))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut request).await?;
+        let request = self.sign(ctx, request).await?;
 
         ctx.http_transport().send(request).await
     }
 }
 
-#[derive(Clone)]
-pub struct DropboxSigner {
-    pub client_id: String,
-    pub client_secret: String,
-    pub refresh_token: String,
+pub(super) struct DropboxSession {
+    pub(super) client_id: String,
+    pub(super) client_secret: String,
+    pub(super) refresh_token: String,
 
-    pub access_token: String,
-    pub expires_in: Timestamp,
+    pub(super) access_token: String,
+    pub(super) expires_at: Timestamp,
 }
 
-impl Default for DropboxSigner {
+impl Default for DropboxSession {
     fn default() -> Self {
-        DropboxSigner {
+        Self {
             refresh_token: String::new(),
             client_id: String::new(),
             client_secret: String::new(),
-
             access_token: String::new(),
-            expires_in: Timestamp::MIN,
+            expires_at: Timestamp::MIN,
         }
     }
 }

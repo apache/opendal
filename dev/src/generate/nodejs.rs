@@ -197,6 +197,18 @@ struct JsOptions {
     /// `\n`. Generation fails when one matches nothing, so a reworded core doc
     /// gets reviewed again.
     rewrites: &'static [(&'static str, &'static str)],
+    /// Set when JS passes these options in one object with the path that they
+    /// apply to, such as a compose source.
+    path: Option<JsPath>,
+}
+
+/// A JS object with a required `path` member before the exposed core fields.
+/// Its conversion returns the path together with the core options.
+struct JsPath {
+    /// The napi struct name, which differs from the core struct name.
+    name: &'static str,
+    /// The doc of the `path` member, one entry per line.
+    doc: &'static [&'static str],
 }
 
 /// The JS form of an exposed core option field. Each form keeps the type and
@@ -277,6 +289,7 @@ const LIST_OPTIONS: JsOptions = JsOptions {
         ),
         "otherwise OpenDAL evaluates\npatterns client-side.",
     )],
+    path: None,
 };
 
 const STAT_OPTIONS: JsOptions = JsOptions {
@@ -297,6 +310,7 @@ const STAT_OPTIONS: JsOptions = JsOptions {
     renamed: &[],
     docs: &[],
     rewrites: &[],
+    path: None,
 };
 
 const DELETE_OPTIONS: JsOptions = JsOptions {
@@ -314,6 +328,7 @@ const DELETE_OPTIONS: JsOptions = JsOptions {
     renamed: &[],
     docs: &[],
     rewrites: &[],
+    path: None,
 };
 
 const READ_OPTIONS: JsOptions = JsOptions {
@@ -413,6 +428,7 @@ const READ_OPTIONS: JsOptions = JsOptions {
             ". `presignRead(path, expires)` takes no options, so presigned reads cannot request one.",
         ),
     ],
+    path: None,
 };
 
 const READER_OPTIONS: JsOptions = JsOptions {
@@ -481,6 +497,7 @@ const READER_OPTIONS: JsOptions = JsOptions {
             "`ifModifiedSince`; otherwise creating the reader fails with",
         ),
     ],
+    path: None,
 };
 
 const WRITE_OPTIONS: JsOptions = JsOptions {
@@ -564,6 +581,7 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
             "A duration that\nthe service cannot represent produces",
         ),
     ],
+    path: None,
 };
 
 const COPY_OPTIONS: JsOptions = JsOptions {
@@ -611,6 +629,7 @@ const COPY_OPTIONS: JsOptions = JsOptions {
             "`0n` has the same behavior as omitting it.",
         ),
     ],
+    path: None,
 };
 
 const RENAME_OPTIONS: JsOptions = JsOptions {
@@ -620,6 +639,7 @@ const RENAME_OPTIONS: JsOptions = JsOptions {
     renamed: &[],
     docs: &[],
     rewrites: &[],
+    path: None,
 };
 
 const RESTORE_OPTIONS: JsOptions = JsOptions {
@@ -629,6 +649,7 @@ const RESTORE_OPTIONS: JsOptions = JsOptions {
     renamed: &[],
     docs: &[],
     rewrites: &[],
+    path: None,
 };
 
 const DELETER_OPTIONS: JsOptions = JsOptions {
@@ -642,6 +663,56 @@ const DELETER_OPTIONS: JsOptions = JsOptions {
         "Options for creating a `crate::Deleter`.",
         "Options for `remove()` and `removeSync()`.",
     )],
+    path: None,
+};
+
+const COMPOSE_OPTIONS: JsOptions = JsOptions {
+    name: "ComposeOptions",
+    module: "compose",
+    fields: &[
+        ("cache_control", Js::String),
+        ("content_type", Js::String),
+        ("content_disposition", Js::String),
+        ("content_encoding", Js::String),
+        ("user_metadata", Js::StringMap),
+        ("if_match", Js::String),
+        ("if_none_match", Js::String),
+        ("if_version_match", Js::String),
+        ("if_version_not_match", Js::String),
+        ("if_not_exists", Js::Bool),
+        ("if_not_changed", Js::Metadata),
+        ("concurrent", Js::Count),
+    ],
+    renamed: &[],
+    docs: &[],
+    rewrites: &[],
+    path: None,
+};
+
+const COMPOSE_SOURCE_OPTIONS: JsOptions = JsOptions {
+    name: "ComposeSourceOptions",
+    module: "compose_source",
+    fields: &[
+        ("version", Js::String),
+        ("if_match", Js::String),
+        ("if_not_changed", Js::Metadata),
+    ],
+    renamed: &[],
+    docs: &[],
+    // JS passes each source as one object with its path and options.
+    rewrites: &[(
+        "Options for one complete source object in a composition.",
+        "One complete source object of `compose()` and `composeSync()`, with its\noptions.",
+    )],
+    path: Some(JsPath {
+        name: "ComposeSource",
+        doc: &[
+            "The path of the source object.",
+            "",
+            "A string in the sources array is the same as an object with only this",
+            "`path`.",
+        ],
+    }),
 };
 
 /// Render model for one field of a napi options object.
@@ -688,6 +759,8 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
         &RENAME_OPTIONS,
         &RESTORE_OPTIONS,
         &DELETER_OPTIONS,
+        &COMPOSE_OPTIONS,
+        &COMPOSE_SOURCE_OPTIONS,
     ] {
         let rendered = render_options(&parsed, options, &capabilities)?;
         fs::write(
@@ -715,7 +788,15 @@ fn render_options(
         &mut rewritten,
     );
 
-    let mut fields = Vec::with_capacity(options.fields.len());
+    let mut fields = Vec::with_capacity(options.fields.len() + 1);
+    if let Some(path) = &options.path {
+        fields.push(OptionsField {
+            name: "path".to_string(),
+            rs_type: "String",
+            ts_type: "",
+            doc: path.doc.iter().map(|line| line.to_string()).collect(),
+        });
+    }
     let mut fallible = false;
     for &(name, form) in options.fields {
         let Some(field) = core.fields.iter().find(|field| field.name == name) else {
@@ -760,6 +841,10 @@ fn render_options(
         }
     }
 
+    if fallible && options.path.is_some() {
+        bail!("{struct_name} with a `path` member needs an infallible conversion");
+    }
+
     if let Some(i) = rewritten.iter().position(|&matched| !matched) {
         bail!(
             "core {struct_name} docs no longer contain `{}`; review its Node.js rewrite",
@@ -791,6 +876,8 @@ fn render_options(
     env.add_template("options_rs", include_str!("nodejs/options_rs.j2"))?;
     Ok(env.get_template("options_rs")?.render(context! {
         name => struct_name,
+        js_name => options.path.as_ref().map_or(struct_name, |path| path.name),
+        path => options.path.is_some(),
         doc => doc,
         fields => Serde(&fields),
         conversions => Serde(&conversions),
@@ -1194,7 +1281,7 @@ mod tests {
         doc
     }
 
-    const ALL_OPTIONS: [&JsOptions; 10] = [
+    const ALL_OPTIONS: [&JsOptions; 12] = [
         &LIST_OPTIONS,
         &STAT_OPTIONS,
         &DELETE_OPTIONS,
@@ -1205,6 +1292,8 @@ mod tests {
         &RENAME_OPTIONS,
         &RESTORE_OPTIONS,
         &DELETER_OPTIONS,
+        &COMPOSE_OPTIONS,
+        &COMPOSE_SOURCE_OPTIONS,
     ];
 
     #[test]
@@ -1930,6 +2019,34 @@ mod tests {
                 &[][..],
             ),
             (&DELETER_OPTIONS, &["concurrent: Option<f64>,"][..], &[][..]),
+            (
+                &COMPOSE_OPTIONS,
+                &[
+                    "cache_control: Option<String>,",
+                    "content_type: Option<String>,",
+                    "content_disposition: Option<String>,",
+                    "content_encoding: Option<String>,",
+                    "user_metadata: Option<std::collections::HashMap<String, String>>,",
+                    "if_match: Option<String>,",
+                    "if_none_match: Option<String>,",
+                    "if_version_match: Option<String>,",
+                    "if_version_not_match: Option<String>,",
+                    "if_not_exists: Option<bool>,",
+                    "if_not_changed: Option<super::MetadataArg>,",
+                    "concurrent: Option<f64>,",
+                ][..],
+                &[][..],
+            ),
+            (
+                &COMPOSE_SOURCE_OPTIONS,
+                &[
+                    "path: String,",
+                    "version: Option<String>,",
+                    "if_match: Option<String>,",
+                    "if_not_changed: Option<super::MetadataArg>,",
+                ][..],
+                &[][..],
+            ),
         ] {
             let name = options.name;
             let rendered = render(core_options(name), options).unwrap();
@@ -1973,7 +2090,13 @@ mod tests {
     fn test_metadata_members_declare_their_ts_type() {
         // napi-rs cannot derive the TS type of the `MetadataArg` wrapper, so
         // each `ifNotChanged` declares the JS `Metadata` class.
-        for options in [&DELETE_OPTIONS, &WRITE_OPTIONS, &COPY_OPTIONS] {
+        for options in [
+            &DELETE_OPTIONS,
+            &WRITE_OPTIONS,
+            &COPY_OPTIONS,
+            &COMPOSE_OPTIONS,
+            &COMPOSE_SOURCE_OPTIONS,
+        ] {
             let rendered = render(core_options(options.name), options).unwrap();
             let napi = napi_struct(&rendered);
             let attribute = napi.find("    #[napi(ts_type = \"Metadata\")]\n").unwrap();
@@ -2051,6 +2174,74 @@ mod tests {
         ] {
             assert!(restore.contains(line), "{line}");
         }
+    }
+
+    #[test]
+    fn test_compose_options_conversion() {
+        let rendered = render(core_options("ComposeOptions"), &COMPOSE_OPTIONS).unwrap();
+        assert!(
+            rendered
+                .contains("impl TryFrom<ComposeOptions> for opendal::options::ComposeOptions {")
+        );
+        // Strings and user metadata pass through, `ifNotExists` defaults to
+        // `false`, and `concurrent` is a checked count.
+        for line in [
+            "            cache_control: value.cache_control,\n",
+            "            content_type: value.content_type,\n",
+            "            content_disposition: value.content_disposition,\n",
+            "            content_encoding: value.content_encoding,\n",
+            "            user_metadata: value.user_metadata,\n",
+            "            if_match: value.if_match,\n",
+            "            if_none_match: value.if_none_match,\n",
+            "            if_version_match: value.if_version_match,\n",
+            "            if_version_not_match: value.if_version_not_match,\n",
+            "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
+            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
+            concat!(
+                "            concurrent: value\n",
+                "                .concurrent\n",
+                "                .map(|v| crate::validate::parse_count(v, \"concurrent\", 0))\n",
+                "                .transpose()?\n",
+                "                .unwrap_or_default(),\n",
+            ),
+        ] {
+            assert!(rendered.contains(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn test_compose_source_conversion() {
+        let rendered = render(
+            core_options("ComposeSourceOptions"),
+            &COMPOSE_SOURCE_OPTIONS,
+        )
+        .unwrap();
+        // JS passes a source as one object, so the conversion returns its path
+        // with the core options.
+        assert!(rendered.contains("pub struct ComposeSource {\n"));
+        assert!(rendered.contains(concat!(
+            "impl From<ComposeSource> for (String, opendal::options::ComposeSourceOptions) {\n",
+            "    fn from(value: ComposeSource) -> Self {\n",
+            "        let options = opendal::options::ComposeSourceOptions {\n",
+            "            version: value.version,\n",
+            "            if_match: value.if_match,\n",
+            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
+            "        };\n",
+            "        (value.path, options)\n",
+            "    }\n",
+        )));
+
+        let fallible = JsOptions {
+            path: COMPOSE_SOURCE_OPTIONS.path,
+            ..DELETER_OPTIONS
+        };
+        let err = render(core_options("DeleterOptions"), &fallible)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("DeleterOptions with a `path` member needs an infallible conversion"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -2829,6 +3020,10 @@ mod tests {
                 "Options for creating a `crate::Deleter`.",
                 "Options for `remove()` and `removeSync()`.",
             )],
+            "ComposeSourceOptions" => &[(
+                "Options for one complete source object in a composition.",
+                "One complete source object of `compose()` and `composeSync()`, with its options.",
+            )],
             _ => &[],
         };
         paragraphs
@@ -2856,6 +3051,15 @@ mod tests {
                              `stat()` or `statSync()`. Another value fails the operation.";
         // Members whose core doc does not hold for JS, with their JS doc.
         let js_only: &[(&str, &str, &[&str])] = &[
+            (
+                "ComposeSourceOptions",
+                "path",
+                &[
+                    "The path of the source object.",
+                    "A string in the sources array is the same as an object with only this \
+                     `path`.",
+                ],
+            ),
             (
                 "ReadOptions",
                 "gap",

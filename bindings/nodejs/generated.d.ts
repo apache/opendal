@@ -691,6 +691,76 @@ export declare class Operator {
    */
   copySync(from: string, to: string, options?: CopyOptions | undefined | null): void
   /**
+   * Compose complete source objects into `to` in array order, and return the
+   * metadata of `to`.
+   *
+   * Composition preserves every source object. It does not read source bytes
+   * through the client when the service supports native composition. The
+   * service must advertise `Capability.compose`, as `gcs` does. Otherwise
+   * the operation fails with an error whose message includes `Unsupported`.
+   *
+   * An empty `sources` fails with an error whose message includes
+   * `ConfigInvalid`. A `to` that is also a source fails with an error whose
+   * message includes `IsSameFile`.
+   *
+   * ### Example
+   * ```javascript
+   * const chunks = ["first part, ", "second part, ", "last part"];
+   * const parts = chunks.map((_, i) => `upload/part-${i}`);
+   * await Promise.all(chunks.map((chunk, i) => op.write(parts[i], chunk)));
+   * const metadata = await op.compose(parts, "upload/result", { contentType: "text/plain" });
+   * console.log(metadata.contentLength); // 34n
+   * await op.remove(parts);
+   * ```
+   *
+   * Compose a source only while it has the identity that `stat()` returned,
+   * and only when no file exists at `to`:
+   *
+   * ```javascript
+   * const head = await op.stat("upload/result");
+   * await op.write("upload/tail", ", tail");
+   * await op.compose([{ path: "upload/result", ifNotChanged: head }, "upload/tail"], "upload/joined", {
+   *   ifNotExists: true,
+   * });
+   * ```
+   */
+  compose(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | undefined | null): Promise<Metadata>
+  /**
+   * Compose complete source objects into `to` in array order synchronously,
+   * and return the metadata of `to`.
+   *
+   * Composition preserves every source object. It does not read source bytes
+   * through the client when the service supports native composition. The
+   * service must advertise `Capability.compose`, as `gcs` does. Otherwise
+   * the operation fails with an error whose message includes `Unsupported`.
+   *
+   * An empty `sources` fails with an error whose message includes
+   * `ConfigInvalid`. A `to` that is also a source fails with an error whose
+   * message includes `IsSameFile`.
+   *
+   * ### Example
+   * ```javascript
+   * const chunks = ["first part, ", "second part, ", "last part"];
+   * const parts = chunks.map((_, i) => `upload/part-${i}`);
+   * chunks.forEach((chunk, i) => op.writeSync(parts[i], chunk));
+   * const metadata = op.composeSync(parts, "upload/result", { contentType: "text/plain" });
+   * console.log(metadata.contentLength); // 34n
+   * op.removeSync(parts);
+   * ```
+   *
+   * Compose a source only while it has the identity that `statSync()`
+   * returned, and only when no file exists at `to`:
+   *
+   * ```javascript
+   * const head = op.statSync("upload/result");
+   * op.writeSync("upload/tail", ", tail");
+   * op.composeSync([{ path: "upload/result", ifNotChanged: head }, "upload/tail"], "upload/joined", {
+   *   ifNotExists: true,
+   * });
+   * ```
+   */
+  composeSync(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | undefined | null): Metadata
+  /**
    * Rename file according to given `from` and `to` path.
    *
    * It's similar to `mv` command.
@@ -1265,6 +1335,107 @@ export declare class Writer {
    * destination may leave partial data.
    */
   abort(): Promise<void>
+}
+
+/**
+ * Options for composing complete source objects into one destination object.
+ *
+ * Metadata fields apply only to the destination. Conditions check the
+ * destination object and follow the matching `WriteOptions` contracts.
+ */
+export interface ComposeOptions {
+  /** Sets Cache-Control metadata on the destination object. */
+  cacheControl?: string
+  /** Sets Content-Type metadata on the destination object. */
+  contentType?: string
+  /** Sets Content-Disposition metadata on the destination object. */
+  contentDisposition?: string
+  /** Sets Content-Encoding metadata on the destination object. */
+  contentEncoding?: string
+  /** Sets user metadata on the destination object. */
+  userMetadata?: Record<string, string>
+  /** Compose only when the destination has this exact ETag. */
+  ifMatch?: string
+  /** Compose only when the destination does not have this ETag. */
+  ifNoneMatch?: string
+  /** Compose only when the destination has this exact version. */
+  ifVersionMatch?: string
+  /** Compose only when the destination does not have this version. */
+  ifVersionNotMatch?: string
+  /** Compose only when no destination object exists. */
+  ifNotExists?: boolean
+  /**
+   * Compose only when the destination still has this metadata identity.
+   *
+   * OpenDAL derives a version match when the service supports version
+   * conditions and the metadata contains a version. Otherwise it uses a
+   * non-weak ETag if present. The operation returns
+   * an error whose message includes `Unsupported` when the service does not support the
+   * derived primitive condition, and an error whose message includes `ConfigInvalid`
+   * when the metadata contains neither a version nor a non-weak ETag.
+   *
+   * Pass a `Metadata` that this binding returned, such as the result of
+   * `stat()` or `statSync()`. Another value fails the operation.
+   */
+  ifNotChanged?: Metadata
+  /**
+   * Maximum number of independent backend composition tasks.
+   *
+   * The default value is `1`. Services that use one atomic request may
+   * ignore values greater than `1`.
+   *
+   * The value must be an integer between 0 and 4294967295.
+   */
+  concurrent?: number
+}
+
+/**
+ * One complete source object of `compose()` and `composeSync()`, with its
+ * options.
+ *
+ * These options select or constrain the source object. They do not apply to
+ * the destination object.
+ */
+export interface ComposeSource {
+  /**
+   * The path of the source object.
+   *
+   * A string in the sources array is the same as an object with only this
+   * `path`.
+   */
+  path: string
+  /**
+   * Compose this version of the source object.
+   *
+   * This selects which stored version the composition reads; it is not a
+   * condition on the destination object.
+   *
+   * Check `Capability.composeWithSourceVersion` before using
+   * this option.
+   */
+  version?: string
+  /**
+   * Compose only when the selected source has this exact ETag.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.composeWithSourceIfMatch`.
+   */
+  ifMatch?: string
+  /**
+   * Compose only when the selected source retains this metadata identity.
+   *
+   * OpenDAL selects the metadata version when the service supports source
+   * versions. Otherwise it uses a non-weak ETag if present. The operation
+   * returns an error whose message includes `Unsupported` when the service does not
+   * support the derived source option, and
+   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * a version nor a non-weak ETag.
+   *
+   * Pass a `Metadata` that this binding returned, such as the result of
+   * `stat()` or `statSync()`. Another value fails the operation.
+   */
+  ifNotChanged?: Metadata
 }
 
 /**

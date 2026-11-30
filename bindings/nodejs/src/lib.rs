@@ -29,8 +29,8 @@ use futures::TryStreamExt;
 use futures::future;
 use napi::bindgen_prelude::*;
 use opendal::options::{
-    CopyOptions, DeleteOptions, DeleterOptions, ListOptions, ReadOptions, ReaderOptions,
-    RenameOptions, RestoreOptions, StatOptions, WriteOptions,
+    ComposeOptions, ComposeSourceOptions, CopyOptions, DeleteOptions, DeleterOptions, ListOptions,
+    ReadOptions, ReaderOptions, RenameOptions, RestoreOptions, StatOptions, WriteOptions,
 };
 use tokio::sync::Mutex;
 use tokio::sync::watch;
@@ -505,6 +505,105 @@ impl Operator {
             .copy_options(&from, &to, options)
             .map(|_| ())
             .map_err(format_napi_error)
+    }
+
+    /// Compose complete source objects into `to` in array order, and return the
+    /// metadata of `to`.
+    ///
+    /// Composition preserves every source object. It does not read source bytes
+    /// through the client when the service supports native composition. The
+    /// service must advertise `Capability.compose`, as `gcs` does. Otherwise
+    /// the operation fails with an error whose message includes `Unsupported`.
+    ///
+    /// An empty `sources` fails with an error whose message includes
+    /// `ConfigInvalid`. A `to` that is also a source fails with an error whose
+    /// message includes `IsSameFile`.
+    ///
+    /// ### Example
+    /// ```javascript
+    /// const chunks = ["first part, ", "second part, ", "last part"];
+    /// const parts = chunks.map((_, i) => `upload/part-${i}`);
+    /// await Promise.all(chunks.map((chunk, i) => op.write(parts[i], chunk)));
+    /// const metadata = await op.compose(parts, "upload/result", { contentType: "text/plain" });
+    /// console.log(metadata.contentLength); // 34n
+    /// await op.remove(parts);
+    /// ```
+    ///
+    /// Compose a source only while it has the identity that `stat()` returned,
+    /// and only when no file exists at `to`:
+    ///
+    /// ```javascript
+    /// const head = await op.stat("upload/result");
+    /// await op.write("upload/tail", ", tail");
+    /// await op.compose([{ path: "upload/result", ifNotChanged: head }, "upload/tail"], "upload/joined", {
+    ///   ifNotExists: true,
+    /// });
+    /// ```
+    #[napi(ts_return_type = "Promise<Metadata>")]
+    pub fn compose<'env>(
+        &self,
+        env: &'env Env,
+        sources: Vec<Either<String, options::ComposeSource>>,
+        to: String,
+        options: Option<options::ComposeOptions>,
+    ) -> Result<PromiseRaw<'env, Metadata>> {
+        let op = self.async_op.clone();
+        let env_shutdown = subscribe_env_shutdown(env)?;
+        env.spawn_future(until_env_shutdown(env_shutdown, async move {
+            let options = ComposeOptions::try_from(options.unwrap_or_default())?;
+            let metadata = op
+                .compose_options(sources.into_iter().map(compose_source), &to, options)
+                .await
+                .map_err(format_napi_error)?;
+            Ok(Metadata::new(metadata))
+        }))
+    }
+
+    /// Compose complete source objects into `to` in array order synchronously,
+    /// and return the metadata of `to`.
+    ///
+    /// Composition preserves every source object. It does not read source bytes
+    /// through the client when the service supports native composition. The
+    /// service must advertise `Capability.compose`, as `gcs` does. Otherwise
+    /// the operation fails with an error whose message includes `Unsupported`.
+    ///
+    /// An empty `sources` fails with an error whose message includes
+    /// `ConfigInvalid`. A `to` that is also a source fails with an error whose
+    /// message includes `IsSameFile`.
+    ///
+    /// ### Example
+    /// ```javascript
+    /// const chunks = ["first part, ", "second part, ", "last part"];
+    /// const parts = chunks.map((_, i) => `upload/part-${i}`);
+    /// chunks.forEach((chunk, i) => op.writeSync(parts[i], chunk));
+    /// const metadata = op.composeSync(parts, "upload/result", { contentType: "text/plain" });
+    /// console.log(metadata.contentLength); // 34n
+    /// op.removeSync(parts);
+    /// ```
+    ///
+    /// Compose a source only while it has the identity that `statSync()`
+    /// returned, and only when no file exists at `to`:
+    ///
+    /// ```javascript
+    /// const head = op.statSync("upload/result");
+    /// op.writeSync("upload/tail", ", tail");
+    /// op.composeSync([{ path: "upload/result", ifNotChanged: head }, "upload/tail"], "upload/joined", {
+    ///   ifNotExists: true,
+    /// });
+    /// ```
+    #[napi]
+    pub fn compose_sync(
+        &self,
+        sources: Vec<Either<String, options::ComposeSource>>,
+        to: String,
+        options: Option<options::ComposeOptions>,
+    ) -> Result<Metadata> {
+        let options = ComposeOptions::try_from(options.unwrap_or_default())?;
+        let metadata = self
+            .blocking_op
+            .compose_options(sources.into_iter().map(compose_source), &to, options)
+            .map_err(format_napi_error)?;
+        Ok(Metadata::new(metadata))
     }
 
     /// Rename file according to given `from` and `to` path.
@@ -1692,6 +1791,15 @@ impl Operator {
 /// Format opendal error to napi error.
 ///
 /// FIXME: handle error correctly.
+fn compose_source(
+    source: Either<String, options::ComposeSource>,
+) -> (String, ComposeSourceOptions) {
+    match source {
+        Either::A(path) => (path, ComposeSourceOptions::default()),
+        Either::B(source) => source.into(),
+    }
+}
+
 fn format_napi_error(err: impl Display) -> Error {
     Error::from_reason(format!("{err}"))
 }

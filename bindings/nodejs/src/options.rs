@@ -21,6 +21,8 @@ use napi::sys;
 use opendal::BytesRange;
 use opendal::raw::Timestamp;
 
+mod compose;
+mod compose_source;
 mod copy;
 mod delete;
 mod deleter;
@@ -31,6 +33,8 @@ mod rename;
 mod restore;
 mod stat;
 mod write;
+pub use compose::ComposeOptions;
+pub use compose_source::ComposeSource;
 pub use copy::CopyOptions;
 pub use delete::DeleteOptions;
 pub use deleter::DeleterOptions;

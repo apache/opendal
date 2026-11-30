@@ -1654,10 +1654,18 @@ class SwiftConfig(TypedDict):
 
     scheme: Required[Literal["swift"]]
     """The service scheme; fixed to `"swift"`."""
+    auth_url: NotRequired[str]
+    """The Keystone v3 identity URL, including the `/v3` path."""
     container: NotRequired[str]
     """The container for Swift."""
     endpoint: NotRequired[str]
-    """The endpoint for Swift."""
+    """The endpoint for Swift.  With Keystone authentication, omitting it selects the public object-store endpoint from the service catalog."""
+    password: NotRequired[str]
+    """The Keystone v3 password."""
+    project_domain_name: NotRequired[str]
+    """The Keystone project domain name. Defaults to `Default`."""
+    project_name: NotRequired[str]
+    """The Keystone project name for project-scoped authentication."""
     root: NotRequired[str | os.PathLike[str]]
     """The root for Swift."""
     temp_url_hash_algorithm: NotRequired[str]
@@ -1665,7 +1673,11 @@ class SwiftConfig(TypedDict):
     temp_url_key: NotRequired[str]
     """The TempURL key for generating presigned URLs.  This corresponds to the `X-Account-Meta-Temp-URL-Key` or `X-Container-Meta-Temp-URL-Key` header value configured on the Swift account or container."""
     token: NotRequired[str]
-    """The token for Swift."""
+    """A pre-issued Swift token. Used with an explicit Swift endpoint."""
+    user_domain_name: NotRequired[str]
+    """The Keystone user domain name. Defaults to `Default`."""
+    username: NotRequired[str]
+    """The Keystone v3 username."""
 
 
 class SwiftS3apiConfig(TypedDict):

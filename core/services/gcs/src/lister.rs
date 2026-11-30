@@ -301,7 +301,7 @@ mod tests {
         let lister = lister_with_body(
             r#"{
                 "kind": "storage#objects",
-                "nextPageToken": "page-2",
+                "nextPageToken": "CgYxMC5wbmc=",
                 "items": []
             }"#,
         );
@@ -317,6 +317,6 @@ mod tests {
             .expect("listing page should succeed");
 
         assert!(!page_ctx.done);
-        assert_eq!(page_ctx.token, "page-2");
+        assert_eq!(page_ctx.token, "CgYxMC5wbmc=");
     }
 }

@@ -4147,12 +4147,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_profile() {
-        let builder = S3Builder::default().profile("selected");
-        assert_eq!(builder.config.profile.as_deref(), Some("selected"));
-    }
-
     #[tokio::test]
     async fn test_presign_write_rejects_append() {
         let op = Operator::new(

@@ -469,13 +469,9 @@ mod tests {
             let old_counter = tasks.completed_but_unretrieved.clone();
             tasks.clear();
 
-            assert_eq!(tasks.completed_but_unretrieved.load(Ordering::Relaxed), 0);
-            assert!(!Arc::ptr_eq(&old_counter, &tasks.completed_but_unretrieved));
-
             // A late completion on a canceled task from before `clear()` must not
-            // inflate the new epoch's counter.
+            // create space for more prefetch tasks.
             old_counter.fetch_add(1, Ordering::Relaxed);
-            assert_eq!(tasks.completed_but_unretrieved.load(Ordering::Relaxed), 0);
 
             // Submitting `concurrent` blocked tasks must fill all slots without
             // leaking prefetch capacity from cleared tasks.

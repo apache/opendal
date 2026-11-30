@@ -134,13 +134,14 @@ mod test {
     use super::*;
 
     #[test]
-    fn test_deserialize_get_object_json_response() {
-        let data = r#"
+    fn test_get_usize_result() {
+        let data = br#"
         {
             "result": [
                 {
                     "results": [
                         {
+                            "content_length": 6,
                             "CustomerId": "4",
                             "CompanyName": "Around the Horn",
                             "ContactName": "Thomas Hardy"
@@ -163,31 +164,7 @@ mod test {
             "errors": [],
             "messages": []
         }"#;
-        let response: D1Response = serde_json::from_str(data).unwrap();
-        println!("{:?}", response.result[0].results[0]);
-    }
-
-    #[test]
-    fn test_get_usize_result() {
-        let data = r#"
-        {
-            "result": [
-                {
-                    "results": [
-                        {
-                            "content_length": 6
-                        }
-                    ],
-                    "success": true,
-                    "meta": {}
-                }
-            ],
-            "success": true,
-            "errors": [],
-            "messages": []
-        }"#;
-
-        let response: D1Response = serde_json::from_str(data).unwrap();
+        let response = D1Response::parse(&Bytes::from_static(data)).unwrap();
         assert_eq!(
             response.get_usize_result("content_length").unwrap(),
             Some(6)

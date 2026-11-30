@@ -71,40 +71,16 @@ class ReleasePythonPrepareTest(unittest.TestCase):
             self.assertEqual(project["version"], "0.47.5rc5")
             self.assertNotIn("dynamic", project)
 
+            rendered = pyproject.read_bytes()
+            self.assertEqual(prepare("v0.58.1-rc.5", cargo_manifest, pyproject), version)
+            self.assertEqual(pyproject.read_bytes(), rendered)
+
     def test_release_candidates_map_to_distinct_versions(self):
         first = release_candidate_version("0.47.5", "v0.58.1-rc.1")
         second = release_candidate_version("0.47.5", "v0.58.1-rc.2")
 
         self.assertEqual(first, "0.47.5rc1")
         self.assertEqual(second, "0.47.5rc2")
-        self.assertNotEqual(first, second)
-
-    def test_prepare_is_idempotent(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            cargo_manifest = root / "Cargo.toml"
-            pyproject = root / "pyproject.toml"
-            write_fixture(
-                cargo_manifest,
-                """
-                [package]
-                version = "0.47.5"
-                """,
-            )
-            write_fixture(
-                pyproject,
-                """
-                [project]
-                name = "opendal"
-                version = "0.47.5rc5"
-                """,
-            )
-            original = pyproject.read_text(encoding="utf-8")
-
-            version = prepare("v0.58.1-rc.5", cargo_manifest, pyproject)
-
-            self.assertEqual(version, "0.47.5rc5")
-            self.assertEqual(pyproject.read_text(encoding="utf-8"), original)
 
     def test_prepare_rejects_non_release_candidate_tag(self):
         with tempfile.TemporaryDirectory() as tmpdir:

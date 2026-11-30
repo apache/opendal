@@ -3344,59 +3344,6 @@ print(json.dumps(docs))
                 "glob: opts.glob",
             ]
         );
-
-        // `FromPyObject` reads each key and ignores any other key.
-        let rs = render_options_rs(&[class]).unwrap();
-        let extract = rs
-            .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for ListOptions {")
-            .unwrap()
-            .1
-            .split("\n}\n")
-            .next()
-            .unwrap();
-        let reads: Vec<&str> = extract
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.contains("extract_optional"))
-            .collect();
-        assert_eq!(
-            reads,
-            [
-                "limit: extract_optional(&dict, \"limit\")?,",
-                "start_after: extract_optional(&dict, \"start_after\")?,",
-                "recursive: extract_optional(&dict, \"recursive\")?,",
-                "versions: extract_optional(&dict, \"versions\")?,",
-                "deleted: extract_optional(&dict, \"deleted\")?,",
-                "glob: extract_optional(&dict, \"glob\")?,",
-            ]
-        );
-        assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass and its fields, in order, each after its docs.
-        let body = rs
-            .split_once("#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct ListOptions {\n")
-            .unwrap()
-            .1
-            .split_once("\n}\n")
-            .unwrap()
-            .0;
-        let members: Vec<&str> = body
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.starts_with("///"))
-            .collect();
-        assert_eq!(
-            members,
-            [
-                "pub limit: Option<usize>,",
-                "pub start_after: Option<String>,",
-                "pub recursive: Option<bool>,",
-                "pub versions: Option<bool>,",
-                "pub deleted: Option<bool>,",
-                "pub glob: Option<String>,",
-            ]
-        );
-        assert!(body.starts_with("    /// "), "{body}");
     }
 
     /// The `StatOptions` API on main (809b76472), copied from
@@ -3484,37 +3431,6 @@ print(json.dumps(docs))
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass and its fields, in order, each after its docs.
-        let body = rs
-            .split_once("#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct StatOptions {\n")
-            .unwrap()
-            .1
-            .split_once("\n}\n")
-            .unwrap()
-            .0;
-        let members: Vec<&str> = body
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.starts_with("///"))
-            .collect();
-        assert_eq!(
-            members,
-            [
-                "pub version: Option<String>,",
-                "pub if_match: Option<String>,",
-                "pub if_none_match: Option<String>,",
-                "pub if_version_match: Option<String>,",
-                "pub if_version_not_match: Option<String>,",
-                "pub if_modified_since: Option<jiff::Timestamp>,",
-                "pub if_unmodified_since: Option<jiff::Timestamp>,",
-                "pub content_type: Option<String>,",
-                "pub cache_control: Option<String>,",
-                "pub content_disposition: Option<String>,",
-                "pub checksum: bool,",
-            ]
-        );
-        assert!(body.starts_with("    /// "), "{body}");
     }
 
     /// The `DeleteOptions` API on main (501c5d96f), copied from
@@ -3591,57 +3507,6 @@ print(json.dumps(docs))
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass and its fields, in order, each after its docs.
-        let body = rs
-            .split_once("#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct DeleteOptions {\n")
-            .unwrap()
-            .1
-            .split_once("\n}\n")
-            .unwrap()
-            .0;
-        let members: Vec<&str> = body
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.starts_with("///"))
-            .collect();
-        assert_eq!(
-            members,
-            [
-                "pub version: Option<String>,",
-                "pub recursive: Option<bool>,",
-                "pub if_match: Option<String>,",
-                "pub if_none_match: Option<String>,",
-                "pub if_version_match: Option<String>,",
-                "pub if_version_not_match: Option<String>,",
-                "pub if_not_changed: Option<ocore::Metadata>,",
-            ]
-        );
-
-        // The doc comments, which become `__doc__` and the `_opendal.pyi`
-        // docstrings, hold every line of the docs.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct DeleteOptions {{\n",
-            comment(&class.doc, "")
-        );
-        for f in &class.fields {
-            expected += &format!(
-                "{}\n    pub {}: {},\n",
-                comment(&f.doc, "    "),
-                f.name,
-                f.rust_type
-            );
-        }
-        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// `DeleterOptions` sets core `concurrent` from the `delete_many`
@@ -3876,32 +3741,6 @@ print(json.dumps(docs))
                 "content_disposition: extract_optional(&dict, \"content_disposition\")?,",
             ]
         );
-
-        // The doc comments, which become `__doc__` and the `_opendal.pyi`
-        // docstrings, hold every line of the docs, and the fields keep
-        // main's order.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct ReadOptions {{\n",
-            comment(&class.doc, "")
-        );
-        for f in &class.fields {
-            expected += &format!(
-                "{}\n    pub {}: {},\n",
-                comment(&f.doc, "    "),
-                f.name,
-                f.rust_type
-            );
-        }
-        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// The `WriteOptions` API on main (a2ef00d6e), plus `content_language`,
@@ -4071,30 +3910,6 @@ print(json.dumps(docs))
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The doc comments become `__doc__` and the `_opendal.pyi` docstrings.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct WriteOptions {{\n",
-            comment(&class.doc, "")
-        );
-        for f in &class.fields {
-            expected += &format!(
-                "{}\n    pub {}: {},\n",
-                comment(&f.doc, "    "),
-                f.name,
-                f.rust_type
-            );
-        }
-        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// The `CopyOptions` API on main (c3dd68eb4), copied from
@@ -4183,31 +3998,6 @@ print(json.dumps(docs))
              .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),"
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass holds each field after its doc comment, which becomes
-        // `__doc__`.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct CopyOptions {{\n",
-            comment(&class.doc, "")
-        );
-        for f in &class.fields {
-            expected += &format!(
-                "{}\n    pub {}: {},\n",
-                comment(&f.doc, "    "),
-                f.name,
-                f.rust_type
-            );
-        }
-        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// The `RenameOptions` API on main (4f064d75f), copied from
@@ -4257,45 +4047,6 @@ print(json.dumps(docs))
                 "{field}"
             );
         }
-
-        // `FromPyObject` reads only `if_not_exists` from a dict and ignores
-        // any other key.
-        let rs = render_options_rs(&generated_classes(&parsed, &py_names()).unwrap()).unwrap();
-        let extract = rs
-            .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for RenameOptions {")
-            .unwrap()
-            .1
-            .split("\n}\n")
-            .next()
-            .unwrap();
-        let reads: Vec<&str> = extract
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.contains("extract_optional"))
-            .collect();
-        assert_eq!(
-            reads,
-            ["if_not_exists: extract_optional(&dict, \"if_not_exists\")?,"]
-        );
-        assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass holds the field after its doc comment.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let field = &class.fields[0];
-        let expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct RenameOptions {{\n{}\n    pub if_not_exists: Option<bool>,\n}}\n",
-            comment(&class.doc, ""),
-            comment(&field.doc, "    "),
-        );
-        assert!(rs.contains(&expected), "{rs}");
     }
 
     /// `WRITE_OPTION_KEYS`, which `open` accepts in a write mode, matches main

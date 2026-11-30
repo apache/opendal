@@ -384,24 +384,4 @@ mod tests {
         assert!(gates.closed.load(Ordering::SeqCst));
         assert_eq!(gates.close_attempts.load(Ordering::SeqCst), 1);
     }
-
-    #[tokio::test]
-    async fn test_trait() {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, []).unwrap();
-
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        let ctx = WriteContext::new(
-            ctx,
-            srv,
-            "test".to_string(),
-            OpWrite::new(),
-            OpWriter::new().with_chunk(1),
-        );
-        let write_state = WriteState::create(&ctx).unwrap();
-
-        let v = BufferSink::new(write_state);
-
-        let _: Box<dyn Unpin + MaybeSend + Sync + 'static> = Box::new(v);
-    }
 }

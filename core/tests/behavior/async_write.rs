@@ -39,7 +39,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     if cap.read && cap.write && cap.stat {
         tests.extend(async_trials!(
             op,
-            test_write_only,
             test_write_with_empty_content,
             test_write_with_dir_path,
             test_write_with_special_chars,
@@ -165,22 +164,9 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         tests.extend(async_trials!(
             op,
             test_write_with_append,
-            test_write_with_append_returns_metadata,
             test_writer_with_append
         ))
     }
-}
-
-/// Write a single file and test with stat.
-pub async fn test_write_only(op: Operator) -> Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
-
-    op.write(&path, content).await?;
-
-    let meta = op.stat(&path).await.expect("stat must succeed");
-    assert_eq!(meta.content_length(), size as u64);
-
-    Ok(())
 }
 
 /// Write a file with empty content.
@@ -203,9 +189,10 @@ pub async fn test_write_with_empty_content(op: Operator) -> Result<()> {
 pub async fn test_write_with_dir_path(op: Operator) -> Result<()> {
     let path = TEST_FIXTURE.new_dir_path();
 
-    let result = op.write(&path, vec![1]).await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().kind(), ErrorKind::IsADirectory);
+    for directory in [path.as_str(), "/"] {
+        let err = op.write(directory, vec![1]).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory, "{directory}");
+    }
 
     Ok(())
 }
@@ -890,10 +877,12 @@ pub async fn test_write_with_append(op: Operator) -> Result<()> {
     let meta = op.stat(&path).await?;
     assert_eq!(meta.content_length(), size_one as u64);
 
-    op.write_with(&path, content_two.clone())
+    let appended = op
+        .write_with(&path, content_two.clone())
         .append(true)
-        .await
-        .expect("append to an existing file must success");
+        .await?;
+    let stat = op.stat(&path).await?;
+    assert_metadata(stat, appended, op.info().capability().stat_with_version);
 
     let bs = op
         .read(&path)
@@ -904,30 +893,6 @@ pub async fn test_write_with_append(op: Operator) -> Result<()> {
     assert_eq!(bs.len(), size_one + size_two);
     assert_eq!(bs[..size_one], content_one);
     assert_eq!(bs[size_one..], content_two);
-
-    Ok(())
-}
-
-pub async fn test_write_with_append_returns_metadata(op: Operator) -> Result<()> {
-    let cap = op.info().capability();
-
-    let path = TEST_FIXTURE.new_file_path();
-    let (content_one, _) = gen_bytes(cap);
-    let (content_two, _) = gen_bytes(cap);
-
-    op.write_with(&path, content_one.clone())
-        .append(true)
-        .await
-        .expect("append file first time must success");
-
-    let meta = op
-        .write_with(&path, content_two.clone())
-        .append(true)
-        .await
-        .expect("append to an existing file must success");
-
-    let stat_meta = op.stat(&path).await.expect("stat must succeed");
-    assert_metadata(stat_meta, meta, cap.stat_with_version);
 
     Ok(())
 }

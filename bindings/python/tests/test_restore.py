@@ -36,7 +36,7 @@ def test_sync_restore(operator):
             with pytest.raises(Unsupported):
                 operator.restore(path)
         elif cap.restore_with_version and first is not None:
-            operator.restore(path, version=first)
+            assert operator.restore(path, version=first) is None
             assert operator.read(path) == b"first"
             if cap.restore_with_if_not_exists:
                 with pytest.raises(ConditionNotMatch):
@@ -63,7 +63,7 @@ async def test_async_restore(async_operator):
             with pytest.raises(Unsupported):
                 await async_operator.restore(path)
         elif cap.restore_with_version and first is not None:
-            await async_operator.restore(path, version=first)
+            assert await async_operator.restore(path, version=first) is None
             assert await async_operator.read(path) == b"first"
             if cap.restore_with_if_not_exists:
                 with pytest.raises(ConditionNotMatch):

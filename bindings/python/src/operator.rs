@@ -146,12 +146,16 @@ fn extract_delete_entries(
         .try_iter()?
         .map(|entry| {
             let entry = entry?;
-            let (path, opts) = match entry.cast::<PyTuple>() {
-                Ok(pair) => {
+            // A path-like entry keeps its path even when it is also a tuple.
+            let (path, opts) = match entry.extract::<PathBuf>() {
+                Ok(path) => (path, Default::default()),
+                Err(err) => {
+                    let Ok(pair) = entry.cast::<PyTuple>() else {
+                        return Err(err);
+                    };
                     let (path, opts): (PathBuf, Bound<'_, PyDict>) = pair.extract()?;
                     (path, DeleteOptions::from_entry(&opts)?.into())
                 }
-                Err(_) => (entry.extract::<PathBuf>()?, Default::default()),
             };
             Ok((path.to_string_lossy().into_owned(), opts))
         })
@@ -2607,7 +2611,8 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.restore_options(&path, opts)
                 .await
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 

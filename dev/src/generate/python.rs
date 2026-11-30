@@ -2032,7 +2032,7 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     );
 
     let mut exports = vec!["ChecksumAlgorithm".to_string()];
-    for class in classes {
+    for class in &classes {
         // `ReadOptions` maps to the `ReadKwargs` TypedDict.
         let kwargs = format!(
             "{}Kwargs",
@@ -2043,15 +2043,10 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
         push_docstring(&mut out, &class.doc.join("\n"));
         out.push('\n');
         for field in &class.fields {
-            let none = if KWARGS_ACCEPT_NONE.contains(&(class.name, field.name)) {
-                " | None"
-            } else {
-                ""
-            };
             out.push_str(&format!(
-                "    {}: {}{none}\n",
+                "    {}: {}\n",
                 field.name,
-                make_option_type(field.py_type)
+                kwargs_type(class, field)
             ));
             push_docstring(&mut out, &field.doc.join("\n"));
         }
@@ -2060,12 +2055,44 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     exports.push("DeleteEntry".to_string());
     out.push_str(DELETE_ENTRY);
 
-    // `open` accepts the union of the read and write options, so its kwargs
-    // TypedDict inherits both.
+    // `open` accepts the union of the read and write options. A TypedDict
+    // cannot narrow an inherited key, so `OpenKwargs` lists the keys itself.
+    let mut open_keys: Vec<(&str, String)> = Vec::new();
+    for name in ["ReadOptions", "WriteOptions"] {
+        let Some(class) = classes.iter().find(|class| class.name == name) else {
+            bail!("options class {name} is not generated");
+        };
+        for field in &class.fields {
+            let ty = if OPEN_NONE_ONLY.contains(&(class.name, field.name)) {
+                "None".to_string()
+            } else {
+                kwargs_type(class, field)
+            };
+            match open_keys.iter().find(|(key, _)| *key == field.name) {
+                Some((_, existing)) if *existing != ty => bail!(
+                    "OpenKwargs.{} is `{existing}` for reading and `{ty}` for writing",
+                    field.name
+                ),
+                Some(_) => {}
+                None => open_keys.push((field.name, ty)),
+            }
+        }
+    }
+    for &(class, name) in OPEN_NONE_ONLY {
+        if !open_keys
+            .iter()
+            .any(|(key, ty)| *key == name && ty == "None")
+        {
+            bail!("OPEN_NONE_ONLY lists {class}.{name}, which is not generated");
+        }
+    }
     exports.push("OpenKwargs".to_string());
     out.push_str(
-        "\n\nclass OpenKwargs(ReadKwargs, WriteKwargs, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options. `Operator.open()` and\n    `AsyncOperator.open()` ignore an option of the other mode when its value\n    is `None`, and raise `TypeError` for any other value, such as `offset=0`\n    in write mode.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating. In read mode, `open()`\n    ignores each of them when its value is `None` and raises `TypeError` for\n    any other value. Use the operator's `read()` method to supply response\n    header overrides. `limit` applies only to `read()`: `open()` ignores it\n    when its value is `None` and raises `TypeError` for any other value.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk`, no\n    `size`, and no `content_length_hint`, `open()` first stats the file, so\n    it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n\n    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when\n    `chunk` is unset or `0` and the service has no\n    `op.capability().write_multi_min_size`. `open()` raises\n    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,\n    or a `checksum` that the service does not support. Errors while writing\n    surface from the file: its `write()`, and the `flush()` of a file from\n    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed\n    condition and `OSError` for any other error, while `close()` raises each\n    error as its `opendal.exceptions` class.\n    \"\"\"\n",
+        "\n\nclass OpenKwargs(TypedDict, total=False):\n    \"\"\"Keyword arguments for `Operator.open` and `AsyncOperator.open`.\n\n    Accepted keys depend on `mode`: read modes (`\"r\"`, `\"rb\"`, `\"br\"`) accept\n    reader options, while write, append, and create modes (`\"w\"`, `\"wb\"`,\n    `\"ab\"`, `\"xb\"`, etc.) accept writer options. `Operator.open()` and\n    `AsyncOperator.open()` ignore an option of the other mode when its value\n    is `None`, and raise `TypeError` for any other value, such as `offset=0`\n    in write mode.\n\n    The `content_type`, `cache_control`, and `content_disposition` options\n    apply only when writing, appending, or creating. In read mode, `open()`\n    ignores each of them when its value is `None` and raises `TypeError` for\n    any other value. Use the operator's `read()` method to supply response\n    header overrides. `limit` applies only to `read()`, so `OpenKwargs` types\n    it as `None`, and `open()` raises `TypeError` for any other value.\n\n    In read mode, `open()` raises `opendal.exceptions.Unsupported` for an\n    option that the service does not support. With a positive `chunk`, no\n    `size`, and no `content_length_hint`, `open()` first stats the file, so\n    it also raises the\n    `opendal.exceptions` class that the read options name for a missing file\n    or a failed condition. Otherwise those errors occur later and raise\n    `OSError` from the file's read methods, or from `seek()` when seeking\n    from the end needs the file's size.\n\n    In write, append, and create modes, `open()` sets `chunk` to 256 KiB when\n    `chunk` is unset or `0` and the service has no\n    `op.capability().write_multi_min_size`. `open()` raises\n    `opendal.exceptions.Unsupported` for appending, a condition, `expires`,\n    or a `checksum` that the service does not support. Errors while writing\n    surface from the file: its `write()`, and the `flush()` of a file from\n    `Operator.open`, raise `opendal.exceptions.ConditionNotMatch` for a failed\n    condition and `OSError` for any other error, while `close()` raises each\n    error as its `opendal.exceptions` class.\n    \"\"\"\n\n",
     );
+    for (key, ty) in &open_keys {
+        out.push_str(&format!("    {key}: {ty}\n"));
+    }
 
     out.push_str("\n\n__all__ = [\n");
     for name in &exports {
@@ -2078,6 +2105,20 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
 /// One entry of `delete_many`, after the generated `DeleteKwargs`.
 const DELETE_ENTRY: &str = "\n\nDeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]\n\
 \"\"\"A path to delete with default options, or a `(path, options)` pair.\"\"\"\n";
+
+/// The `options.py` type of a keyword argument in its `*Kwargs` class.
+fn kwargs_type(class: &PyClass, field: &PyField) -> String {
+    let none = if KWARGS_ACCEPT_NONE.contains(&(class.name, field.name)) {
+        " | None"
+    } else {
+        ""
+    };
+    format!("{}{none}", make_option_type(field.py_type))
+}
+
+/// The keyword arguments, as `(class, name)`, that `open()` accepts in no mode
+/// except as `None`, because core `ReaderOptions` cannot carry them.
+const OPEN_NONE_ONLY: &[(&str, &str)] = &[("ReadOptions", "limit")];
 
 /// Module docstring for the generated `options.py`.
 const OPTIONS_MODULE_DOC: &str = "\
@@ -4720,6 +4761,39 @@ print(json.dumps(docs))
             ["version: str | None", "if_not_exists: bool | None"]
         );
 
+        // `open()` takes every read and write key with the same type as
+        // `ReadKwargs` or `WriteKwargs`, except `limit`, which it takes only
+        // as `None`.
+        let open_keys: Vec<&str> = py
+            .split_once("\n\nclass OpenKwargs(TypedDict, total=False):\n")
+            .unwrap()
+            .1
+            .split_once("\n\n\n__all__")
+            .unwrap()
+            .0
+            .lines()
+            .filter(|line| {
+                line.strip_prefix("    ")
+                    .and_then(|line| line.split_once(": "))
+                    .is_some_and(|(key, _)| key.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+            })
+            .map(str::trim)
+            .collect();
+        let mut expected: Vec<String> = keys("ReadKwargs", "WriteKwargs")
+            .into_iter()
+            .map(|key| match key.as_str() {
+                "limit: int | None" => "limit: None".to_string(),
+                _ => key,
+            })
+            .collect();
+        for key in keys("WriteKwargs", "ListKwargs") {
+            if !expected.contains(&key) {
+                expected.push(key);
+            }
+        }
+        assert_eq!(open_keys, expected);
+        assert!(open_keys.contains(&"limit: None"));
+
         // `delete_many` takes a path or a `(path, DeleteKwargs)` pair, the
         // entries that `extract_delete_entries` accepts.
         assert!(py.contains(
@@ -4738,8 +4812,8 @@ print(json.dumps(docs))
             "`OSError`",
             "With a positive `chunk`, no `size`, and no `content_length_hint`, `open()` \
              first stats the file",
-            "`limit` applies only to `read()`: `open()` ignores it when its value is \
-             `None` and raises `TypeError` for any other value.",
+            "`limit` applies only to `read()`, so `OpenKwargs` types it as `None`, and \
+             `open()` raises `TypeError` for any other value.",
             "or from `seek()` when seeking from the end needs the file's size",
             "`Operator.open()` and `AsyncOperator.open()` ignore an option of the other \
              mode when its value is `None`, and raise `TypeError` for any other value, \
@@ -4768,6 +4842,27 @@ print(json.dumps(docs))
                 );
             }
         }
+    }
+
+    /// A key that `ReadKwargs` and `WriteKwargs` type differently fails
+    /// generation, because `OpenKwargs` takes each key once.
+    #[test]
+    fn test_open_kwargs_reject_conflicting_types() {
+        let mut generated = generated_classes(&core_options(), &py_names()).unwrap();
+        let write = generated
+            .iter_mut()
+            .find(|c| c.name == "WriteOptions")
+            .unwrap();
+        write
+            .fields
+            .iter_mut()
+            .find(|f| f.name == "chunk")
+            .unwrap()
+            .py_type = OptionType::Str;
+        assert_eq!(
+            render_options_py(&generated).unwrap_err().to_string(),
+            "OpenKwargs.chunk is `int` for reading and `str` for writing"
+        );
     }
 
     /// A `KWARGS_ACCEPT_NONE` entry must name a generated keyword argument.

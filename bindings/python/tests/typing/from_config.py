@@ -88,6 +88,8 @@ def call_with_optional_new_options(
     op.open("page", "rb", if_version_match=version, content_length_hint=hint).close()
     op.open("page", "wb", if_not_changed=meta, if_version_not_match=version).close()
     op.open("page", "wb", if_not_changed="etag")  # type: ignore
+    op.open("page", "rb", limit=None).close()
+    op.open("page", "rb", limit=4)  # type: ignore
     op.delete_many(["a", ("b", {"if_not_changed": meta}), ("c", {"version": "v1"})])
     op.delete_many([("b", {"if_mach": "etag"})])  # type: ignore
     op.restore("page", version=version, if_not_exists=None)
@@ -105,6 +107,7 @@ async def async_call_with_optional_new_options(
         "page", "wb", if_not_changed=meta, if_version_not_match=version
     )
     await file.close()
-    await op.open("page", "rb", limit="1")  # type: ignore
+    await (await op.open("page", "wb", limit=None)).close()
+    await op.open("page", "rb", limit=4)  # type: ignore
     await op.delete_many([("b", {"if_none_match": version})], concurrent=None)
     await op.restore("page", version=version, if_not_exists=None)

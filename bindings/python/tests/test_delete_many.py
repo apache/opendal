@@ -17,6 +17,7 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 
 import pytest
@@ -42,6 +43,15 @@ class BytesPath:
     def __fspath__(self) -> bytes:
         """Return bytes to test rejection of PathLike[bytes]."""
         return b"survivor"
+
+
+class ScopedPath(NamedTuple):
+    name: str
+    attributes: dict[str, str]
+
+    def __fspath__(self) -> str:
+        """Return a path that differs from the first tuple item."""
+        return f"scoped/{self.name}"
 
 
 def raising_paths(path):
@@ -196,3 +206,28 @@ async def test_async_delete_many_with_concurrent(async_operator):
 
     for name in names:
         assert not await async_operator.exists(name)
+
+
+def test_sync_delete_many_path_like_tuple():
+    operator = opendal.Operator("memory")
+    path = ScopedPath("item", {})
+    operator.write("item", b"unrelated")
+    operator.write(path, b"selected")
+
+    operator.delete_many([path])
+
+    assert not operator.exists(path)
+    assert operator.read("item") == b"unrelated"
+
+
+@pytest.mark.asyncio
+async def test_async_delete_many_path_like_tuple():
+    operator = opendal.AsyncOperator("memory")
+    path = ScopedPath("item", {})
+    await operator.write("item", b"unrelated")
+    await operator.write(path, b"selected")
+
+    await operator.delete_many([path])
+
+    assert not await operator.exists(path)
+    assert await operator.read("item") == b"unrelated"

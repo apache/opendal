@@ -1130,7 +1130,7 @@ DeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], Delete
 """A path to delete with default options, or a `(path, options)` pair."""
 
 
-class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
+class OpenKwargs(TypedDict, total=False):
     """Keyword arguments for `Operator.open` and `AsyncOperator.open`.
 
     Accepted keys depend on `mode`: read modes (`"r"`, `"rb"`, `"br"`) accept
@@ -1144,8 +1144,8 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     apply only when writing, appending, or creating. In read mode, `open()`
     ignores each of them when its value is `None` and raises `TypeError` for
     any other value. Use the operator's `read()` method to supply response
-    header overrides. `limit` applies only to `read()`: `open()` ignores it
-    when its value is `None` and raises `TypeError` for any other value.
+    header overrides. `limit` applies only to `read()`, so `OpenKwargs` types
+    it as `None`, and `open()` raises `TypeError` for any other value.
 
     In read mode, `open()` raises `opendal.exceptions.Unsupported` for an
     option that the service does not support. With a positive `chunk`, no
@@ -1166,6 +1166,33 @@ class OpenKwargs(ReadKwargs, WriteKwargs, total=False):
     condition and `OSError` for any other error, while `close()` raises each
     error as its `opendal.exceptions` class.
     """
+
+    version: str
+    concurrent: int
+    chunk: int
+    gap: int
+    offset: int
+    prefetch: int
+    size: int
+    limit: None
+    if_match: str
+    if_none_match: str
+    if_version_match: str | None
+    if_version_not_match: str | None
+    if_modified_since: datetime
+    if_unmodified_since: datetime
+    content_length_hint: int | None
+    content_type: str
+    cache_control: str
+    content_disposition: str
+    append: bool
+    content_encoding: str
+    content_language: str | None
+    if_not_exists: bool
+    if_not_changed: Metadata | None
+    user_metadata: dict[str, str]
+    expires: timedelta | None
+    checksum: ChecksumAlgorithm | None
 
 
 __all__ = [

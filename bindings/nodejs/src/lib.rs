@@ -529,8 +529,8 @@ impl Operator {
     /// await op.remove(parts);
     /// ```
     ///
-    /// Compose a source only while it has the identity that `stat()` returned,
-    /// and only when no file exists at `to`:
+    /// Compose the source version that `stat()` returned, and only when no file
+    /// exists at `to`:
     ///
     /// ```javascript
     /// const head = await op.stat("upload/result");
@@ -581,8 +581,8 @@ impl Operator {
     /// op.removeSync(parts);
     /// ```
     ///
-    /// Compose a source only while it has the identity that `statSync()`
-    /// returned, and only when no file exists at `to`:
+    /// Compose the source version that `statSync()` returned, and only when no
+    /// file exists at `to`:
     ///
     /// ```javascript
     /// const head = op.statSync("upload/result");
@@ -1788,9 +1788,6 @@ impl Operator {
     }
 }
 
-/// Format opendal error to napi error.
-///
-/// FIXME: handle error correctly.
 fn compose_source(
     source: Either<String, options::ComposeSource>,
 ) -> (String, ComposeSourceOptions) {
@@ -1800,6 +1797,9 @@ fn compose_source(
     }
 }
 
+/// Format opendal error to napi error.
+///
+/// FIXME: handle error correctly.
 fn format_napi_error(err: impl Display) -> Error {
     Error::from_reason(format!("{err}"))
 }

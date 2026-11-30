@@ -42,18 +42,20 @@ export function run(op) {
       assert.equal(metadata.contentLength, BigInt(expected.length))
     })
 
-    test.runIf(capability.composeWithContentType && capability.composeWithUserMetadata)(
-      'compose with destination metadata',
-      async () => {
-        const [source, target] = [fresh(), fresh()]
-        await op.write(source, generateBytes(), { contentType: 'application/json', userMetadata: { source: 'yes' } })
+    test.runIf(
+      capability.composeWithContentType &&
+        capability.composeWithUserMetadata &&
+        capability.writeWithContentType &&
+        capability.writeWithUserMetadata,
+    )('compose with destination metadata', async () => {
+      const [source, target] = [fresh(), fresh()]
+      await op.write(source, generateBytes(), { contentType: 'application/json', userMetadata: { source: 'yes' } })
 
-        await op.compose([source], target, { contentType: 'text/plain', userMetadata: { target: 'yes' } })
-        const meta = await op.stat(target)
-        assert.equal(meta.contentType, 'text/plain')
-        assert.deepEqual(meta.userMetadata, { target: 'yes' })
-      },
-    )
+      await op.compose([source], target, { contentType: 'text/plain', userMetadata: { target: 'yes' } })
+      const meta = await op.stat(target)
+      assert.equal(meta.contentType, 'text/plain')
+      assert.deepEqual(meta.userMetadata, { target: 'yes' })
+    })
 
     test.runIf(capability.composeWithIfNotExists)('compose with if not exists', async () => {
       const [source, target] = [fresh(), fresh()]
@@ -87,17 +89,22 @@ export function run(op) {
       assert.equal(Buffer.compare(await op.read(target), content), 0)
     })
 
-    test.runIf(capability.composeWithSourceVersion)('compose with source version', async () => {
+    test.runIf(capability.composeWithSourceVersion)('compose a selected source version', async () => {
       const [source, other, target] = [fresh(), fresh(), fresh()]
       const [content, otherContent] = [generateBytes(), generateBytes()]
       await op.write(source, content)
       await op.write(other, otherContent)
-      const version = (await op.stat(source)).version
+      const metadata = await op.stat(source)
+      const version = metadata.version
       expect(version).toBeTypeOf('string')
       await op.write(source, generateBytes())
+      const expected = Buffer.concat([content, otherContent])
 
       await op.compose([{ path: source, version }, other], target)
-      assert.equal(Buffer.compare(await op.read(target), Buffer.concat([content, otherContent])), 0)
+      assert.equal(Buffer.compare(await op.read(target), expected), 0)
+      // With source versions, core composes the version in `ifNotChanged`.
+      await op.compose([{ path: source, ifNotChanged: metadata }, other], target)
+      assert.equal(Buffer.compare(await op.read(target), expected), 0)
     })
   })
 }

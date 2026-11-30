@@ -90,7 +90,7 @@ describe('compose keeps its surface', () => {
   }
 
   for (const [method, compose] of COMPOSES) {
-    test(`${method} passes sources and to to core`, async () => {
+    test(`${method} passes to to core`, async () => {
       await expect(compose(op, ['a', { path: 'b' }], 'to')).rejects.toThrowError(
         /^Unsupported \(permanent\) at compose\b.* with the arguments \./,
       )

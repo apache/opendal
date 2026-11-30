@@ -713,8 +713,8 @@ export declare class Operator {
    * await op.remove(parts);
    * ```
    *
-   * Compose a source only while it has the identity that `stat()` returned,
-   * and only when no file exists at `to`:
+   * Compose the source version that `stat()` returned, and only when no file
+   * exists at `to`:
    *
    * ```javascript
    * const head = await op.stat("upload/result");
@@ -748,8 +748,8 @@ export declare class Operator {
    * op.removeSync(parts);
    * ```
    *
-   * Compose a source only while it has the identity that `statSync()`
-   * returned, and only when no file exists at `to`:
+   * Compose the source version that `statSync()` returned, and only when no
+   * file exists at `to`:
    *
    * ```javascript
    * const head = op.statSync("upload/result");

@@ -42,18 +42,20 @@ export function run(op) {
       assert.equal(metadata.contentLength, BigInt(expected.length))
     })
 
-    test.runIf(capability.composeWithContentType && capability.composeWithUserMetadata)(
-      'compose with destination metadata',
-      () => {
-        const [source, target] = [fresh(), fresh()]
-        op.writeSync(source, generateBytes(), { contentType: 'application/json', userMetadata: { source: 'yes' } })
+    test.runIf(
+      capability.composeWithContentType &&
+        capability.composeWithUserMetadata &&
+        capability.writeWithContentType &&
+        capability.writeWithUserMetadata,
+    )('compose with destination metadata', () => {
+      const [source, target] = [fresh(), fresh()]
+      op.writeSync(source, generateBytes(), { contentType: 'application/json', userMetadata: { source: 'yes' } })
 
-        op.composeSync([source], target, { contentType: 'text/plain', userMetadata: { target: 'yes' } })
-        const meta = op.statSync(target)
-        assert.equal(meta.contentType, 'text/plain')
-        assert.deepEqual(meta.userMetadata, { target: 'yes' })
-      },
-    )
+      op.composeSync([source], target, { contentType: 'text/plain', userMetadata: { target: 'yes' } })
+      const meta = op.statSync(target)
+      assert.equal(meta.contentType, 'text/plain')
+      assert.deepEqual(meta.userMetadata, { target: 'yes' })
+    })
 
     test.runIf(capability.composeWithIfNotExists)('compose with if not exists', () => {
       const [source, target] = [fresh(), fresh()]
@@ -87,17 +89,22 @@ export function run(op) {
       assert.equal(Buffer.compare(op.readSync(target), content), 0)
     })
 
-    test.runIf(capability.composeWithSourceVersion)('compose with source version', () => {
+    test.runIf(capability.composeWithSourceVersion)('compose a selected source version', () => {
       const [source, other, target] = [fresh(), fresh(), fresh()]
       const [content, otherContent] = [generateBytes(), generateBytes()]
       op.writeSync(source, content)
       op.writeSync(other, otherContent)
-      const version = op.statSync(source).version
+      const metadata = op.statSync(source)
+      const version = metadata.version
       expect(version).toBeTypeOf('string')
       op.writeSync(source, generateBytes())
+      const expected = Buffer.concat([content, otherContent])
 
       op.composeSync([{ path: source, version }, other], target)
-      assert.equal(Buffer.compare(op.readSync(target), Buffer.concat([content, otherContent])), 0)
+      assert.equal(Buffer.compare(op.readSync(target), expected), 0)
+      // With source versions, core composes the version in `ifNotChanged`.
+      op.composeSync([{ path: source, ifNotChanged: metadata }, other], target)
+      assert.equal(Buffer.compare(op.readSync(target), expected), 0)
     })
   })
 }

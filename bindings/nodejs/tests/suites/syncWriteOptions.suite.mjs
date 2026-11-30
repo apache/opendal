@@ -18,6 +18,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { setTimeout } from 'node:timers/promises'
 import { test, describe, expect, assert } from 'vitest'
 
 import { EntryMode, Metadata } from '../../index.mjs'
@@ -142,6 +143,33 @@ export function run(op) {
       expect(meta.userMetadata).toStrictEqual(target_user_metadata)
 
       op.deleteSync(filename)
+    })
+
+    test.runIf(capability.writeWithContentLanguage)('write with content language', () => {
+      const filename = `random_file_${randomUUID()}`
+      const content = generateBytes()
+
+      const target_content_language = 'fr-CA, en'
+      op.writeSync(filename, content, {
+        contentLanguage: target_content_language,
+      })
+
+      const meta = op.statSync(filename)
+      expect(meta.mode).toBe(EntryMode.FILE)
+      expect(meta.contentLanguage).toBe(target_content_language)
+
+      op.deleteSync(filename)
+    })
+
+    test.runIf(capability.writeWithExpires)('write with expires', async () => {
+      const filename = `random_file_${randomUUID()}`
+
+      // `expires` is in seconds, so the file outlives 500 ms and expires
+      // within a few seconds.
+      op.writeSync(filename, generateBytes(), { expires: 2 })
+      await setTimeout(500)
+      expect(op.existsSync(filename)).toBe(true)
+      await expect.poll(() => op.existsSync(filename), { timeout: 5000, interval: 100 }).toBe(false)
     })
 
     test.runIf(capability.writeWithIfMatch)('write with if match', () => {

@@ -465,7 +465,7 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// await op.copy("path/to/file", "path/to/dest");
-    /// await op.copy("path/to/file", "path/to/dest", { ifNotExists: true });
+    /// await op.copy("path/to/file", "path/to/new", { ifNotExists: true });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
     pub fn copy<'env>(
@@ -491,7 +491,7 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// op.copySync("path/to/file", "path/to/dest");
-    /// op.copySync("path/to/file", "path/to/dest", { ifNotExists: true });
+    /// op.copySync("path/to/file", "path/to/new", { ifNotExists: true });
     /// ```
     #[napi]
     pub fn copy_sync(
@@ -514,7 +514,7 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// await op.rename("path/to/file", "path/to/dest");
-    /// await op.rename("path/to/file", "path/to/dest", { ifNotExists: true });
+    /// await op.rename("path/to/other", "path/to/new", { ifNotExists: true });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
     pub fn rename<'env>(
@@ -541,7 +541,7 @@ impl Operator {
     /// ### Example
     /// ```javascript
     /// op.renameSync("path/to/file", "path/to/dest");
-    /// op.renameSync("path/to/file", "path/to/dest", { ifNotExists: true });
+    /// op.renameSync("path/to/other", "path/to/new", { ifNotExists: true });
     /// ```
     #[napi]
     pub fn rename_sync(
@@ -565,8 +565,12 @@ impl Operator {
     ///
     /// ### Example
     /// ```javascript
+    /// await op.delete("path/to/file");
     /// await op.restore("path/to/file");
-    /// await op.restore("path/to/file", { version: "v1" });
+    ///
+    /// const { version } = await op.stat("path/to/file");
+    /// await op.write("path/to/file", "new content");
+    /// await op.restore("path/to/file", { version });
     /// ```
     #[napi(ts_return_type = "Promise<void>")]
     pub fn restore<'env>(
@@ -594,8 +598,12 @@ impl Operator {
     ///
     /// ### Example
     /// ```javascript
+    /// op.deleteSync("path/to/file");
     /// op.restoreSync("path/to/file");
-    /// op.restoreSync("path/to/file", { version: "v1" });
+    ///
+    /// const { version } = op.statSync("path/to/file");
+    /// op.writeSync("path/to/file", "new content");
+    /// op.restoreSync("path/to/file", { version });
     /// ```
     #[napi]
     pub fn restore_sync(

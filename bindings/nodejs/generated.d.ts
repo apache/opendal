@@ -676,7 +676,7 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * await op.copy("path/to/file", "path/to/dest");
-   * await op.copy("path/to/file", "path/to/dest", { ifNotExists: true });
+   * await op.copy("path/to/file", "path/to/new", { ifNotExists: true });
    * ```
    */
   copy(from: string, to: string, options?: CopyOptions | undefined | null): Promise<void>
@@ -686,7 +686,7 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * op.copySync("path/to/file", "path/to/dest");
-   * op.copySync("path/to/file", "path/to/dest", { ifNotExists: true });
+   * op.copySync("path/to/file", "path/to/new", { ifNotExists: true });
    * ```
    */
   copySync(from: string, to: string, options?: CopyOptions | undefined | null): void
@@ -698,7 +698,7 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * await op.rename("path/to/file", "path/to/dest");
-   * await op.rename("path/to/file", "path/to/dest", { ifNotExists: true });
+   * await op.rename("path/to/other", "path/to/new", { ifNotExists: true });
    * ```
    */
   rename(from: string, to: string, options?: RenameOptions | undefined | null): Promise<void>
@@ -710,7 +710,7 @@ export declare class Operator {
    * ### Example
    * ```javascript
    * op.renameSync("path/to/file", "path/to/dest");
-   * op.renameSync("path/to/file", "path/to/dest", { ifNotExists: true });
+   * op.renameSync("path/to/other", "path/to/new", { ifNotExists: true });
    * ```
    */
   renameSync(from: string, to: string, options?: RenameOptions | undefined | null): void
@@ -724,8 +724,12 @@ export declare class Operator {
    *
    * ### Example
    * ```javascript
+   * await op.delete("path/to/file");
    * await op.restore("path/to/file");
-   * await op.restore("path/to/file", { version: "v1" });
+   *
+   * const { version } = await op.stat("path/to/file");
+   * await op.write("path/to/file", "new content");
+   * await op.restore("path/to/file", { version });
    * ```
    */
   restore(path: string, options?: RestoreOptions | undefined | null): Promise<void>
@@ -739,8 +743,12 @@ export declare class Operator {
    *
    * ### Example
    * ```javascript
+   * op.deleteSync("path/to/file");
    * op.restoreSync("path/to/file");
-   * op.restoreSync("path/to/file", { version: "v1" });
+   *
+   * const { version } = op.statSync("path/to/file");
+   * op.writeSync("path/to/file", "new content");
+   * op.restoreSync("path/to/file", { version });
    * ```
    */
   restoreSync(path: string, options?: RestoreOptions | undefined | null): void

@@ -41,6 +41,14 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? ClientSecret { get; init; }
         /// <summary>
+        /// Base64-encoded Google credentials JSON for OAuth 2.0 authentication.
+        /// </summary>
+        public string? Credential { get; init; }
+        /// <summary>
+        /// Local path to the Google credentials JSON file for OAuth 2.0 authentication.
+        /// </summary>
+        public string? CredentialPath { get; init; }
+        /// <summary>
         /// Shared drive (formerly Team Drive) id for gdrive. When set, gdrive resolves `root` inside this shared drive instead of the user's My Drive.
         /// </summary>
         public string? DriveId { get; init; }
@@ -52,6 +60,10 @@ namespace OpenDAL.ServiceConfig
         /// The root for gdrive
         /// </summary>
         public string? Root { get; init; }
+        /// <summary>
+        /// OAuth 2.0 scope to request when obtaining Drive access tokens. Defaults to `https://www.googleapis.com/auth/drive`.
+        /// </summary>
+        public string? Scope { get; init; }
 
         public string Scheme => "gdrive";
 
@@ -70,6 +82,14 @@ namespace OpenDAL.ServiceConfig
             {
                 map["client_secret"] = Utilities.ToOptionString(ClientSecret);
             }
+            if (Credential is not null)
+            {
+                map["credential"] = Utilities.ToOptionString(Credential);
+            }
+            if (CredentialPath is not null)
+            {
+                map["credential_path"] = Utilities.ToOptionString(CredentialPath);
+            }
             if (DriveId is not null)
             {
                 map["drive_id"] = Utilities.ToOptionString(DriveId);
@@ -81,6 +101,10 @@ namespace OpenDAL.ServiceConfig
             if (Root is not null)
             {
                 map["root"] = Utilities.ToOptionString(Root);
+            }
+            if (Scope is not null)
+            {
+                map["scope"] = Utilities.ToOptionString(Scope);
             }
             return map;
         }

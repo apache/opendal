@@ -625,12 +625,18 @@ class GdriveConfig(TypedDict):
     """Client id for gdrive."""
     client_secret: NotRequired[str]
     """Client secret for gdrive."""
+    credential: NotRequired[str]
+    """Base64-encoded Google credentials JSON for OAuth 2.0 authentication."""
+    credential_path: NotRequired[str]
+    """Local path to the Google credentials JSON file for OAuth 2.0 authentication."""
     drive_id: NotRequired[str]
     """Shared drive (formerly Team Drive) id for gdrive.  When set, gdrive resolves `root` inside this shared drive instead of the user's My Drive."""
     refresh_token: NotRequired[str]
     """Refresh token for gdrive."""
     root: NotRequired[str | os.PathLike[str]]
     """The root for gdrive"""
+    scope: NotRequired[str]
+    """OAuth 2.0 scope to request when obtaining Drive access tokens. Defaults to `https://www.googleapis.com/auth/drive`."""
 
 
 class GhacConfig(TypedDict):

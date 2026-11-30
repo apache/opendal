@@ -45,3 +45,6 @@ mod writer;
 
 pub use backend::GdriveBuilder as Gdrive;
 pub use config::GdriveConfig;
+
+/// Reqsign Google credential types used by [`Gdrive::credential_provider`].
+pub use reqsign_google;

@@ -776,9 +776,10 @@ mod tests {
 
     fn mock_gdrive_core() -> Arc<GdriveCore> {
         let info = ServiceInfo::new("gdrive", "", "");
-        let auth = Arc::new(GdriveAuth::new(Arc::new(
-            reqsign_google::TokenCredentialProvider::new("test-token"),
-        )));
+        let auth = Arc::new(GdriveAuth::new(
+            Arc::new(reqsign_google::TokenCredentialProvider::new("test-token")),
+            crate::auth::DEFAULT_SCOPE.to_string(),
+        ));
 
         Arc::new(GdriveCore {
             info,

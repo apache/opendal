@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use http::{Method, Request, Response, StatusCode, header};
 use opendal_core::{Buffer, ErrorKind, HttpBody, HttpTransport, HttpTransporter, OperationContext};
 use opendal_core::{Operator, Result};
-use opendal_service_gdrive::Gdrive;
+use opendal_service_gdrive::{Gdrive, reqsign_google};
 
 const LIST_RESPONSE: &str = r#"{"files":[]}"#;
 
@@ -123,7 +123,8 @@ async fn access_token_signs_path_lookup_and_revision_requests() {
         Gdrive::default()
             .drive_id("test-drive")
             .access_token("test-access")
-            .client_id("unused-client"),
+            .client_id("unused-client")
+            .credential("invalid base64"),
     )
     .unwrap()
     .with_context(transport.context());
@@ -174,7 +175,7 @@ async fn refresh_exchange_uses_the_operation_transport_and_caches_per_transport(
         response(r#"{"access_token":"second-token","expires_in":3600}"#),
         response(LIST_RESPONSE),
     ]);
-    let op = Operator::new(refresh_builder())
+    let op = Operator::new(refresh_builder().credential("invalid base64"))
         .unwrap()
         .with_context(first.context());
     let other = op.clone().with_context(second.context());
@@ -205,6 +206,31 @@ async fn refresh_exchange_uses_the_operation_transport_and_caches_per_transport(
             assert_bearer(req, token);
         }
     }
+}
+
+#[tokio::test]
+async fn custom_provider_replaces_configured_credentials() {
+    let transport = ScriptedTransport::new([response(LIST_RESPONSE)]);
+    let op = Operator::new(
+        refresh_builder()
+            .credential_provider(reqsign_google::TokenCredentialProvider::new("custom-token")),
+    )
+    .unwrap()
+    .with_context(transport.context());
+
+    op.list("/").await.unwrap();
+
+    let requests = transport.take_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].uri().host(), Some("www.googleapis.com"));
+    assert_bearer(&requests[0], "custom-token");
+}
+
+#[test]
+fn rejects_invalid_inline_credential() {
+    let err = Operator::new(Gdrive::default().credential("invalid base64")).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.to_string().contains("invalid base64 credential"));
 }
 
 #[tokio::test]

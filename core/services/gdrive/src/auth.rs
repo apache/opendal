@@ -23,19 +23,31 @@ use opendal_core::{Buffer, OperationContext, Result};
 use reqsign_core::{Context, ProvideCredentialDyn, Signer};
 use reqsign_google::{Credential, RequestSigner};
 
+pub(super) const DEFAULT_SCOPE: &str = "https://www.googleapis.com/auth/drive";
+
 pub(super) struct GdriveAuth {
     context: Context,
     credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
+    scope: String,
     signers: HttpTransportCache<Signer<Credential>>,
 }
 
 impl GdriveAuth {
     pub(super) fn new(
         credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
+        scope: String,
     ) -> Self {
+        let context = reqsign_context();
+        #[cfg(not(target_arch = "wasm32"))]
+        let context = context
+            .with_env(reqsign_core::OsEnv)
+            .with_file_read(reqsign_file_read_tokio::TokioFileRead)
+            .with_command_execute(reqsign_command_execute_tokio::TokioCommandExecute);
+
         Self {
-            context: reqsign_context(),
+            context,
             credential_provider,
+            scope,
             signers: HttpTransportCache::new(),
         }
     }
@@ -50,7 +62,7 @@ impl GdriveAuth {
             Signer::new(
                 self.context.clone().with_http_send(transport),
                 self.credential_provider.clone(),
-                RequestSigner::new("drive"),
+                RequestSigner::new("drive").with_scope(&self.scope),
             )
         });
 

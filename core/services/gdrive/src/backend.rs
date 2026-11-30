@@ -18,10 +18,24 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use asyncband::mutex::Mutex;
 use bytes::Buf;
 use http::StatusCode;
+use log::debug;
+use reqsign_core::{ProvideCredential, ProvideCredentialDyn};
+use reqsign_google::{
+    AuthorizedUserCredentialProvider, Credential, DefaultCredentialProvider,
+    FileCredentialProvider, OAuth2Credentials, StaticCredentialProvider, TokenCredentialProvider,
+    VmMetadataCredentialProvider,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use reqsign_google::{EnvCredentialProvider, WellKnownCredentialProvider};
 
+use super::GDRIVE_SCHEME;
+use super::auth::{DEFAULT_SCOPE, GdriveAuth};
+use super::config::GdriveConfig;
 use super::core::GdriveFile;
+use super::core::GdrivePathQuery;
 use super::core::GdriveRecentPathState;
 use super::core::GdriveRevision;
 use super::core::metadata_from_gdrive_file;
@@ -31,29 +45,18 @@ use super::core::{ErrorContext, GdriveCore};
 use super::deleter::GdriveDeleter;
 use super::lister::GdriveFlatLister;
 use super::lister::GdriveLister;
+use super::path_index::GdrivePathIndex;
 use super::reader::*;
 use super::writer::GdriveWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
-
-use asyncband::mutex::Mutex;
-use log::debug;
-
-use super::GDRIVE_SCHEME;
-use super::auth::GdriveAuth;
-use super::config::GdriveConfig;
-use super::core::GdrivePathQuery;
-use super::path_index::GdrivePathIndex;
-use reqsign_core::ProvideCredentialDyn;
-use reqsign_google::{
-    AuthorizedUserCredentialProvider, Credential, OAuth2Credentials, TokenCredentialProvider,
-};
 
 /// [GoogleDrive](https://drive.google.com/) backend support.
 #[derive(Default)]
 #[doc = include_str!("docs.md")]
 pub struct GdriveBuilder {
     pub(super) config: GdriveConfig,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for GdriveBuilder {
@@ -131,6 +134,39 @@ impl GdriveBuilder {
         self.config.client_secret = Some(client_secret.to_string());
         self
     }
+
+    /// Set the OAuth 2.0 scope to request when obtaining a Drive access token.
+    ///
+    /// The default is `https://www.googleapis.com/auth/drive`.
+    pub fn scope(mut self, scope: &str) -> Self {
+        self.config.scope = Some(scope.to_string());
+        self
+    }
+
+    /// Set base64-encoded Google credentials JSON.
+    pub fn credential(mut self, credential: &str) -> Self {
+        self.config.credential = Some(credential.to_string());
+        self
+    }
+
+    /// Set the path to a local Google credentials JSON file on native targets.
+    pub fn credential_path(mut self, path: &str) -> Self {
+        self.config.credential_path = Some(path.to_string());
+        self
+    }
+
+    /// Use a custom Google credential provider in place of the configured sources.
+    ///
+    /// The provider must return a credential when an operation needs to sign a
+    /// request. Implement it against [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_google`] to use the same types as this service.
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
+        self
+    }
 }
 
 impl Builder for GdriveBuilder {
@@ -166,9 +202,11 @@ impl Builder for GdriveBuilder {
             ..Default::default()
         };
 
-        let credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>> =
+        let token_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>> =
             match (self.config.access_token, self.config.refresh_token) {
-                (Some(access_token), None) => Arc::new(TokenCredentialProvider::new(access_token)),
+                (Some(access_token), None) => {
+                    Some(Arc::new(TokenCredentialProvider::new(access_token)))
+                }
                 (None, Some(refresh_token)) => {
                     let client_id = self.config.client_id.ok_or_else(|| {
                         Error::new(
@@ -185,11 +223,13 @@ impl Builder for GdriveBuilder {
                         .with_context("service", GDRIVE_SCHEME)
                     })?;
 
-                    Arc::new(AuthorizedUserCredentialProvider::new(OAuth2Credentials {
-                        client_id,
-                        client_secret,
-                        refresh_token,
-                    }))
+                    Some(Arc::new(AuthorizedUserCredentialProvider::new(
+                        OAuth2Credentials {
+                            client_id,
+                            client_secret,
+                            refresh_token,
+                        },
+                    )))
                 }
                 (Some(_), Some(_)) => {
                     return Err(Error::new(
@@ -198,16 +238,38 @@ impl Builder for GdriveBuilder {
                     )
                     .with_context("service", GDRIVE_SCHEME));
                 }
-                (None, None) => {
-                    return Err(Error::new(
-                        ErrorKind::ConfigInvalid,
-                        "access_token or refresh_token must be set",
-                    )
-                    .with_context("service", GDRIVE_SCHEME));
-                }
+                (None, None) => None,
             };
 
-        let auth = Arc::new(GdriveAuth::new(credential_provider));
+        let scope = self
+            .config
+            .scope
+            .filter(|scope| !scope.is_empty())
+            .unwrap_or_else(|| DEFAULT_SCOPE.to_string());
+        let credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>> =
+            if let Some(provider) = self.credential_provider.or(token_provider) {
+                provider
+            } else if let Some(content) = self.config.credential {
+                let provider = StaticCredentialProvider::from_base64(content).map_err(|err| {
+                    Error::new(ErrorKind::ConfigInvalid, "invalid base64 credential")
+                        .with_context("service", GDRIVE_SCHEME)
+                        .set_source(err)
+                })?;
+                Arc::new(provider.with_scope(&scope))
+            } else if let Some(path) = self.config.credential_path {
+                Arc::new(FileCredentialProvider::new(path).with_scope(&scope))
+            } else {
+                let provider = DefaultCredentialProvider::builder()
+                    .vm_metadata(VmMetadataCredentialProvider::new().with_scope(&scope));
+                #[cfg(not(target_arch = "wasm32"))]
+                let provider = provider
+                    .env(EnvCredentialProvider::new().with_scope(&scope))
+                    .well_known(WellKnownCredentialProvider::new().with_scope(&scope));
+                #[cfg(target_arch = "wasm32")]
+                let provider = provider.no_env().no_well_known();
+                Arc::new(provider.build())
+            };
+        let auth = Arc::new(GdriveAuth::new(credential_provider, scope));
         let drive_id = self.config.drive_id.filter(|v| !v.is_empty());
 
         Ok(GdriveBackend {

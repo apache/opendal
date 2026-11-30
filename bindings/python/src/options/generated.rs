@@ -336,6 +336,7 @@ pub struct ReadOptions {
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
     /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    /// `0` has the same behavior as `1`.
     pub concurrent: Option<usize>,
     /// Set `chunk` for the operation.
     ///
@@ -570,6 +571,7 @@ pub struct WriteOptions {
     /// ## Behavior
     ///
     /// - By default, OpenDAL writes files sequentially
+    /// - `0` has the same behavior as `1`
     /// - When concurrent is set:
     ///   - Multiple write operations can execute in parallel
     ///   - Write operations return immediately without waiting if tasks space are available

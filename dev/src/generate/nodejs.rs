@@ -1438,7 +1438,7 @@ mod tests {
             "Reader::metadata",
             "A later stat",
             "crate::Operator",
-            "`0` has",
+            "`0` has the same behavior as omitting it",
             "WriteOptions::",
             "if_not_exists",
         ] {

@@ -93,10 +93,12 @@ const WRITE_OPTION_KEYS: &[&str] = &[
     "content_type",
     "content_disposition",
     "content_encoding",
+    "content_language",
     "if_match",
     "if_none_match",
     "if_not_exists",
     "user_metadata",
+    "expires",
     "checksum",
 ];
 

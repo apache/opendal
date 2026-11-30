@@ -16,6 +16,7 @@
 # under the License.
 
 import contextlib
+from datetime import timedelta
 
 import pytest
 
@@ -271,10 +272,12 @@ NONE_WRITE_OPTIONS = {
     "content_type": None,
     "content_disposition": None,
     "content_encoding": None,
+    "content_language": None,
     "if_match": None,
     "if_none_match": None,
     "if_not_exists": None,
     "user_metadata": None,
+    "expires": None,
     "checksum": None,
     "offset": None,
 }
@@ -296,6 +299,8 @@ NONE_READ_OPTIONS = {
     "content_type": None,
     "cache_control": None,
     "content_disposition": None,
+    "content_language": None,
+    "expires": None,
 }
 
 
@@ -328,6 +333,8 @@ INVALID_OPEN_KWARGS = [
     ("rb", {"checksum": "crc32c"}, "checksum"),
     ("rb", {"if_not_exists": True}, "if_not_exists"),
     ("rb", {"content_encoding": "gzip"}, "content_encoding"),
+    ("rb", {"content_language": "fr"}, "content_language"),
+    ("rb", {"expires": timedelta(seconds=1)}, "expires"),
     ("rb", {"user_metadata": {"a": "b"}}, "user_metadata"),
     ("rb", {"content_type": "text/plain"}, "content_type"),
     ("rb", {"cache_control": "no-cache"}, "cache_control"),

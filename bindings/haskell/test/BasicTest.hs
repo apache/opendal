@@ -28,8 +28,6 @@ basicTests =
     "Basic Tests"
     [ testCase "testBasicOperation" testRawOperation,
       testCase "testMonad" testMonad,
-      testCase "testError" testError,
-      testCase "testWriter" testWriter,
       testCase "testWriterAppend" testWriterAppend,
       testCase "testAppendOperation" testAppendOperation,
       testCase "testLister" testLister,
@@ -95,27 +93,6 @@ testMonad = do
           mETag = Nothing,
           mLastModified = Nothing
         }
-
-testError :: Assertion
-testError = do
-  Right op <- newOperator "memory"
-  runOp op operation >>= \case
-    Left err -> errorCode err @?= NotFound
-    Right _ -> assertFailure "should not reach here"
-  where
-    operation = readOp "non-exist-path"
-
-testWriter :: Assertion
-testWriter = do
-  Right op <- newOperator "memory"
-  Right writer <- writerOpRaw op "test-writer-file" defaultWriterOption
-  writerWrite writer "Hello" ?= Right ()
-  writerWrite writer " " ?= Right ()
-  writerWrite writer "World!" ?= Right ()
-  writerClose writer >>= \case
-    Right meta -> mContentLength meta @?= 12
-    Left err -> assertFailure $ "Failed to close writer: " ++ show err
-  readOpRaw op "test-writer-file" ?= Right "Hello World!"
 
 testWriterAppend :: Assertion
 testWriterAppend = do

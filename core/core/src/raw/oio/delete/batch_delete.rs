@@ -219,7 +219,8 @@ mod tests {
         }
 
         async fn delete_batch(&self, batch: Vec<(String, OpDelete)>) -> Result<BatchDeleteResult> {
-            let paths = batch.iter().map(|(path, _)| path.clone()).collect();
+            let mut paths: Vec<_> = batch.iter().map(|(path, _)| path.clone()).collect();
+            paths.sort_unstable();
             self.delete_batch_calls.lock().unwrap().push(paths);
             let respond = self
                 .responses
@@ -316,11 +317,15 @@ mod tests {
             "temporary batch failure must stay retryable: {err:?}"
         );
         assert!(err.to_string().contains("path: "));
-        assert_eq!(deleter.buffer.len(), 2);
 
         deleter.close().await.unwrap();
-        assert_eq!(deleter.inner.delete_batch_calls.lock().unwrap().len(), 2);
-        assert!(deleter.buffer.is_empty());
+        // A later close must not resubmit completed deletes.
+        let _ = deleter.close().await;
+        assert_eq!(
+            deleter.inner.delete_batch_calls.lock().unwrap().as_slice(),
+            &[["a", "b"], ["a", "b"]]
+        );
+        assert!(deleter.inner.delete_once_paths.lock().unwrap().is_empty());
     }
 
     /// A result accounting for zero input paths is a backend bug and must
@@ -358,9 +363,11 @@ mod tests {
 
         assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
         assert!(err.to_string().contains("path: c"));
-        // "c" stays queued; only the failed path remains in the buffer.
-        assert_eq!(deleter.buffer.len(), 1);
-        assert!(deleter.buffer.iter().all(|(p, _)| p == "c"));
+        deleter.close().await.unwrap();
+        assert_eq!(
+            deleter.inner.delete_once_paths.lock().unwrap().as_slice(),
+            &["c"]
+        );
     }
 
     /// Temporary per-object errors alongside progress keep the failed
@@ -382,6 +389,7 @@ mod tests {
             deleter.delete(path, OpDelete::new()).await.unwrap();
         }
         deleter.close().await.unwrap();
+        let _ = deleter.close().await;
 
         assert_eq!(deleter.inner.delete_batch_calls.lock().unwrap().len(), 2);
         // "c" drains through the single-object `delete_once` path.
@@ -389,6 +397,5 @@ mod tests {
             deleter.inner.delete_once_paths.lock().unwrap().as_slice(),
             &["c"]
         );
-        assert!(deleter.buffer.is_empty());
     }
 }

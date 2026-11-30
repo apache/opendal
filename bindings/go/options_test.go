@@ -315,28 +315,50 @@ func TestListOptionsOnMemory(t *testing.T) {
 	}
 }
 
-// TestListWithLimitReachesC covers the option that memory ignores: a limit
-// other than 0 reaches opendal_list_options_set_limit, and 0 leaves it unset.
-func TestListWithLimitReachesC(t *testing.T) {
+// Memory ignores the per-request limit and cannot distinguish an unsupported
+// versions request from an unsupported deleted request. Check those values
+// and the difference between an empty and an omitted start_after at the C API.
+func TestListOptionsReachC(t *testing.T) {
+	type values struct {
+		limits     []uint
+		startAfter []string
+		versions   bool
+		deleted    bool
+	}
 	for _, tc := range []struct {
-		limit uint
-		want  []uint
-	}{{0, nil}, {7, []uint{7}}} {
-		var got []uint
-		ctx := context.Background()
-		ctx = context.WithValue(ctx, ffiListOptionsNew.sym, func() *opendalListOptions { return &opendalListOptions{} })
-		ctx = context.WithValue(ctx, ffiListOptionsSetRecursive.sym, func(*opendalListOptions, bool) {})
-		ctx = context.WithValue(ctx, ffiListOptionsSetVersions.sym, func(*opendalListOptions, bool) {})
-		ctx = context.WithValue(ctx, ffiListOptionsSetDeleted.sym, func(*opendalListOptions, bool) {})
-		ctx = context.WithValue(ctx, ffiListOptionsSetLimit.sym, func(_ *opendalListOptions, limit uint) {
-			got = append(got, limit)
+		name string
+		opts []WithListFn
+		want values
+	}{
+		{"omitted", nil, values{}},
+		{"zero_limit", []WithListFn{ListWithLimit(0)}, values{}},
+		{"limit", []WithListFn{ListWithLimit(7)}, values{limits: []uint{7}}},
+		{"last_limit", []WithListFn{ListWithLimit(50), ListWithLimit(7)}, values{limits: []uint{7}}},
+		{"empty_start_after", []WithListFn{ListWithStartAfter("")}, values{startAfter: []string{""}}},
+		{"versions", []WithListFn{ListWithVersions(true), ListWithDeleted(true), ListWithDeleted(false)}, values{versions: true}},
+		{"deleted", []WithListFn{ListWithDeleted(true), ListWithVersions(true), ListWithVersions(false)}, values{deleted: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got values
+			ctx := context.Background()
+			ctx = context.WithValue(ctx, ffiListOptionsNew.sym, func() *opendalListOptions { return &opendalListOptions{} })
+			ctx = context.WithValue(ctx, ffiListOptionsSetRecursive.sym, func(*opendalListOptions, bool) {})
+			ctx = context.WithValue(ctx, ffiListOptionsSetLimit.sym, func(_ *opendalListOptions, limit uint) {
+				got.limits = append(got.limits, limit)
+			})
+			ctx = context.WithValue(ctx, ffiListOptionsSetStartAfter.sym, func(_ *opendalListOptions, key string) error {
+				got.startAfter = append(got.startAfter, key)
+				return nil
+			})
+			ctx = context.WithValue(ctx, ffiListOptionsSetVersions.sym, func(_ *opendalListOptions, versions bool) { got.versions = versions })
+			ctx = context.WithValue(ctx, ffiListOptionsSetDeleted.sym, func(_ *opendalListOptions, deleted bool) { got.deleted = deleted })
+			if _, err := newOpendalListOptions(ctx, parseListOptions(tc.opts...)); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("C list options = %#v, want %#v", got, tc.want)
+			}
 		})
-		if _, err := newOpendalListOptions(ctx, parseListOptions(ListWithLimit(tc.limit))); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(got, tc.want) {
-			t.Fatalf("ListWithLimit(%d) set limits %v, want %v", tc.limit, got, tc.want)
-		}
 	}
 }
 

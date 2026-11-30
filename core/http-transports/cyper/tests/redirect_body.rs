@@ -73,22 +73,20 @@ fn read_request(listener: &TcpListener) -> (TcpStream, Method, String, Vec<u8>) 
     (connection, method, path, body)
 }
 
-/// Serve `hops` redirects followed by `200 OK`, and return every request body.
+/// Check the request body at each hop before returning the final response.
 fn serve(
     hops: usize,
     status: StatusCode,
     expected_body: Vec<u8>,
-) -> (String, thread::JoinHandle<Vec<Vec<u8>>>) {
+) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = thread::spawn(move || {
-        let mut bodies = Vec::with_capacity(hops + 1);
         for hop in 0..=hops {
             let (mut connection, method, path, body) = read_request(&listener);
             assert_eq!(method, Method::PUT);
             assert_eq!(path, format!("/hop{hop}"));
             assert_eq!(body, expected_body);
-            bodies.push(body);
 
             if hop < hops {
                 write!(
@@ -108,7 +106,6 @@ fn serve(
             }
             connection.flush().unwrap();
         }
-        bodies
     });
     (endpoint, server)
 }
@@ -140,8 +137,7 @@ fn assert_replays(body: Buffer, hops: usize, status: StatusCode) {
     );
     assert_eq!(response_body, b"ok"[..]);
 
-    let bodies = server.join().unwrap();
-    assert_eq!(bodies.len(), hops + 1);
+    server.join().unwrap();
 }
 
 fn contiguous_body() -> Buffer {

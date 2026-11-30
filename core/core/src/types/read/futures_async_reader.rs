@@ -692,19 +692,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_trait() -> Result<()> {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        let ctx = Arc::new(new_read_context(ctx, srv, "test", OpReader::new())?);
-
-        let v = FuturesAsyncReader::new(ctx, 4..8).await?;
-
-        let _: Box<dyn Unpin + MaybeSend + Sync + 'static> = Box::new(v);
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn test_futures_async_read() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
         op.write(

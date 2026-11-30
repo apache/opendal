@@ -1409,7 +1409,6 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Instant;
 
-    use futures::StreamExt;
     use futures::stream;
 
     use super::*;
@@ -1649,58 +1648,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_http_transport_error_records_status_error() {
-        let mock = MockInterceptor::default();
-        let fetcher = build_metrics_http_fetcher(
-            mock.clone(),
-            MockFetchBehavior::Respond(StatusCode::NOT_FOUND, vec![]),
-        );
-
-        let resp = fetcher.fetch(build_http_request()).await.unwrap();
-
-        // The status error is counted as soon as the headers arrive, while
-        // `http_executing` stays elevated until the response body is dropped.
-        assert_eq!(
-            mock.count_metric_with_status(
-                "opendal_http_status_errors_total",
-                StatusCode::NOT_FOUND
-            ),
-            1
-        );
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 1);
-
-        // An unread error body is normal control flow, not a connection error.
-        drop(resp);
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
-        assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 0);
-    }
-
-    #[tokio::test]
-    async fn test_http_server_error_records_status_error() {
-        let mock = MockInterceptor::default();
-        let fetcher = build_metrics_http_fetcher(
-            mock.clone(),
-            MockFetchBehavior::Respond(StatusCode::INTERNAL_SERVER_ERROR, vec![]),
-        );
-
-        let resp = fetcher.fetch(build_http_request()).await.unwrap();
-
-        assert_eq!(
-            mock.count_metric_with_status(
-                "opendal_http_status_errors_total",
-                StatusCode::INTERNAL_SERVER_ERROR
-            ),
-            1
-        );
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 1);
-
-        // An unread error body is normal control flow, not a connection error.
-        drop(resp);
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
-        assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 0);
-    }
-
-    #[tokio::test]
     async fn test_http_error_response_records_full_metrics() {
         let mock = MockInterceptor::default();
         let response_body = Buffer::from("<Error><Code>NoSuchKey</Code></Error>");
@@ -1760,35 +1707,37 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_error_response_dropped_early_records_metrics() {
-        let mock = MockInterceptor::default();
-        let fetcher = build_metrics_http_fetcher(
-            mock.clone(),
-            MockFetchBehavior::Respond(
+        for (status, chunks) in [
+            (StatusCode::NOT_FOUND, vec![]),
+            (StatusCode::INTERNAL_SERVER_ERROR, vec![]),
+            (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 vec![Ok(Buffer::from("internal error"))],
             ),
-        );
+        ] {
+            let mock = MockInterceptor::default();
+            let fetcher = build_metrics_http_fetcher(
+                mock.clone(),
+                MockFetchBehavior::Respond(status, chunks),
+            );
 
-        // Services routinely drop error responses without reading the body.
-        // That must still decrement `http_executing` and record the response
-        // metrics observed so far, but it is not a connection error.
-        let resp = fetcher.fetch(build_http_request()).await.unwrap();
-        drop(resp);
+            let resp = fetcher.fetch(build_http_request()).await.unwrap();
+            assert_eq!(
+                mock.count_metric_with_status("opendal_http_status_errors_total", status),
+                1
+            );
+            assert_eq!(mock.gauge_value("opendal_http_executing"), 1);
 
-        assert_eq!(
-            mock.count_metric_with_status(
-                "opendal_http_status_errors_total",
-                StatusCode::INTERNAL_SERVER_ERROR
-            ),
-            1
-        );
-        assert_eq!(mock.get_value_u64("opendal_http_response_bytes"), Some(0));
-        assert!(
-            mock.get_duration_seconds("opendal_http_response_duration_seconds")
-                .is_some()
-        );
-        assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 0);
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
+            drop(resp);
+            assert_eq!(mock.count_metric("opendal_http_status_errors_total"), 1);
+            assert_eq!(mock.get_value_u64("opendal_http_response_bytes"), Some(0));
+            assert!(
+                mock.get_duration_seconds("opendal_http_response_duration_seconds")
+                    .is_some()
+            );
+            assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 0);
+            assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
+        }
     }
 
     #[tokio::test]
@@ -1911,86 +1860,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_stream_completed_records_response_metrics() {
+    async fn test_http_success_body_dropped_early_records_connection_error() {
         let mock = MockInterceptor::default();
-        let labels = test_labels();
-        mock.observe(labels.clone(), MetricValue::HttpExecuting(1));
-        let inner = stream::iter(vec![Ok(Buffer::from("hello"))]);
+        let fetcher = build_metrics_http_fetcher(
+            mock.clone(),
+            MockFetchBehavior::Respond(
+                StatusCode::OK,
+                vec![Ok(Buffer::from("chunk1")), Ok(Buffer::from("chunk2"))],
+            ),
+        );
 
-        let mut s = MetricsStream {
-            inner,
-            interceptor: mock.clone(),
-            labels,
-            size: 0,
-            start: Instant::now(),
-            succeeded: false,
-            is_status_error: false,
-            polled: false,
-        };
-
-        while s.next().await.is_some() {}
-        drop(s);
-
-        assert_eq!(mock.get_value_u64("opendal_http_response_bytes"), Some(5));
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
-        assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 0);
-    }
-
-    #[tokio::test]
-    async fn test_stream_dropped_early_records_response_metrics() {
-        let mock = MockInterceptor::default();
-        let labels = test_labels();
-        mock.observe(labels.clone(), MetricValue::HttpExecuting(1));
-        let inner = stream::iter(vec![Ok(Buffer::from("chunk1")), Ok(Buffer::from("chunk2"))]);
-
-        let mut s = MetricsStream {
-            inner,
-            interceptor: mock.clone(),
-            labels,
-            size: 0,
-            start: Instant::now(),
-            succeeded: false,
-            is_status_error: false,
-            polled: false,
-        };
-
-        let _ = s.next().await;
-        drop(s);
+        let mut body = fetcher
+            .fetch(build_http_request())
+            .await
+            .unwrap()
+            .into_body();
+        assert_eq!(
+            oio::ReadStream::read(&mut body).await.unwrap().to_vec(),
+            b"chunk1"
+        );
+        drop(body);
 
         assert_eq!(mock.get_value_u64("opendal_http_response_bytes"), Some(6));
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
-        assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 1);
-    }
-
-    #[tokio::test]
-    async fn test_stream_error_records_response_metrics() {
-        let mock = MockInterceptor::default();
-        let labels = test_labels();
-        mock.observe(labels.clone(), MetricValue::HttpExecuting(1));
-        let inner = stream::iter(vec![
-            Ok(Buffer::from("data")),
-            Err(Error::new(ErrorKind::Unexpected, "read error")),
-        ]);
-
-        let mut s = MetricsStream {
-            inner,
-            interceptor: mock.clone(),
-            labels,
-            size: 0,
-            start: Instant::now(),
-            succeeded: false,
-            is_status_error: false,
-            polled: false,
-        };
-
-        while let Some(res) = s.next().await {
-            if res.is_err() {
-                break;
-            }
-        }
-        drop(s);
-
-        assert_eq!(mock.get_value_u64("opendal_http_response_bytes"), Some(4));
         assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
         assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 1);
     }
@@ -2006,33 +1897,6 @@ mod tests {
         assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 1);
         assert!(mock.has_metric("opendal_http_request_duration_seconds"));
         assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
-    }
-
-    #[test]
-    fn test_http_guard_completed_only_decrements_executing() {
-        let mock = MockInterceptor::default();
-        let labels = test_labels();
-        mock.observe(labels.clone(), MetricValue::HttpExecuting(1));
-        let mut guard = ExecutingGuard::new_http(mock.clone(), labels, Instant::now());
-        guard.complete();
-        drop(guard);
-
-        assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 0);
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 0);
-    }
-
-    #[test]
-    fn test_http_guard_defused_records_nothing() {
-        let mock = MockInterceptor::default();
-        let labels = test_labels();
-        mock.observe(labels.clone(), MetricValue::HttpExecuting(1));
-        let mut guard = ExecutingGuard::new_http(mock.clone(), labels, Instant::now());
-        guard.complete();
-        guard.defuse();
-        drop(guard);
-
-        assert_eq!(mock.gauge_value("opendal_http_executing"), 1);
-        assert_eq!(mock.count_metric("opendal_http_connection_errors_total"), 0);
     }
 
     #[test]

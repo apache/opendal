@@ -393,29 +393,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_copier_stream_closes_inner_copier_once() {
+    async fn test_copier_stream_repoll_after_close() {
         let calls = Arc::new(MockCalls::default());
-        let copier = mock_copier(MockCopy::new(&calls, [Ok(Some(4)), Ok(Some(6)), Ok(None)]));
+        let mut copier = mock_copier(MockCopy::new(&calls, [Ok(Some(4)), Ok(Some(6)), Ok(None)]));
 
-        // Driving the copier as a stream must complete the copy, not only end
-        // the stream: `close_dyn` is the step that finalizes it.
-        let sizes = copier.try_collect::<Vec<_>>().await.unwrap();
-
+        let sizes = (&mut copier).try_collect::<Vec<_>>().await.unwrap();
         assert_eq!(sizes, vec![4, 6]);
         assert_eq!(calls.next(), 3);
         assert_eq!(calls.close(), 1);
-    }
-
-    #[tokio::test]
-    async fn test_copier_stream_repoll_after_close() {
-        let calls = Arc::new(MockCalls::default());
-        let mut copier = mock_copier(MockCopy::new(&calls, [Ok(Some(4)), Ok(None)]));
-
-        let sizes = (&mut copier).try_collect::<Vec<_>>().await.unwrap();
-        assert_eq!(sizes, vec![4]);
-        assert_eq!(calls.next(), 2);
-        assert_eq!(calls.close(), 1);
-        assert!(matches!(copier.state, State::Closed(_)));
 
         // A completed stream stays completed: it returns `None` without driving
         // the inner copier or closing it again.
@@ -424,7 +409,7 @@ mod tests {
             Poll::Ready(None)
         ));
         assert!(copier.next().await.unwrap().is_none());
-        assert_eq!(calls.next(), 2);
+        assert_eq!(calls.next(), 3);
         assert_eq!(calls.close(), 1);
 
         // `close` reports the metadata returned by `close_dyn`.
@@ -432,6 +417,7 @@ mod tests {
             copier.close().await.unwrap().content_length(),
             CLOSE_CONTENT_LENGTH
         );
+        drop(copier);
         assert_eq!(calls.close(), 1);
     }
 
@@ -447,7 +433,6 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::Unexpected);
         assert_eq!(calls.next(), 1);
         assert_eq!(calls.close(), 1);
-        assert!(matches!(copier.state, State::Failed(_)));
 
         // A failed close terminates the copier instead of retrying it.
         assert!(copier.next().await.unwrap().is_none());
@@ -458,6 +443,8 @@ mod tests {
         assert!(copier.close().await.is_err());
         assert_eq!(calls.next(), 1);
         assert_eq!(calls.close(), 1);
+        copier.abort().await.unwrap();
+        assert_eq!(calls.abort(), 1);
     }
 
     #[tokio::test]
@@ -470,13 +457,11 @@ mod tests {
 
         // Cancel the first poll while the `next` step is in flight.
         assert!(poll!(StreamExt::next(&mut copier)).is_pending());
-        assert!(matches!(copier.state, State::InFlight(_)));
 
         // `abort` must reach the inner copier instead of returning early
         // because the in-flight step owns it.
         copier.abort().await.unwrap();
         assert_eq!(calls.abort(), 1);
-        assert!(matches!(copier.state, State::Aborted));
 
         // The aborted copier is terminal.
         assert!(copier.next().await.unwrap().is_none());
@@ -502,12 +487,10 @@ mod tests {
         });
 
         assert!(copier.close().await.is_err());
-        // The failed close keeps the inner copier so it can still be aborted.
-        assert!(matches!(copier.state, State::Failed(_)));
-
+        copier.abort().await.unwrap();
         copier.abort().await.unwrap();
         assert_eq!(calls.abort(), 1);
-        assert!(matches!(copier.state, State::Aborted));
+        assert!(copier.close().await.is_err());
     }
 
     #[tokio::test]

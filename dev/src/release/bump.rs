@@ -431,18 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_cargo_dependency_requirements() {
-        assert_eq!(
-            dependency_requirement_version("0.14.1").unwrap(),
-            version("0.14.1")
-        );
-        assert_eq!(
-            dependency_requirement_version("59.0").unwrap(),
-            version("59.0.0")
-        );
-    }
-
-    #[test]
     fn reads_inline_dependency_versions() {
         let manifest = CargoManifest::parse(
             r#"

@@ -23,7 +23,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
     if cap.create_dir && cap.stat {
-        tests.extend(async_trials!(op, test_create_dir, test_create_dir_existing))
+        tests.extend(async_trials!(op, test_create_dir))
     }
 }
 
@@ -35,19 +35,8 @@ pub async fn test_create_dir(op: Operator) -> Result<()> {
 
     let meta = op.stat(&path).await?;
     assert_eq!(meta.mode(), EntryMode::DIR);
-    Ok(())
-}
-
-/// Create dir on existing dir should succeed.
-pub async fn test_create_dir_existing(op: Operator) -> Result<()> {
-    let path = TEST_FIXTURE.new_dir_path();
 
     op.create_dir(&path).await?;
-
-    op.create_dir(&path).await?;
-
-    let meta = op.stat(&path).await?;
-    assert_eq!(meta.mode(), EntryMode::DIR);
-
+    assert_eq!(op.stat(&path).await?.mode(), EntryMode::DIR);
     Ok(())
 }

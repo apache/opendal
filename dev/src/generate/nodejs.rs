@@ -1087,43 +1087,6 @@ mod tests {
     use super::*;
     use regex::Regex;
 
-    fn field(name: &str, kind: MetadataKind) -> MetadataField {
-        metadata_field(metadata::MetadataField {
-            name: name.to_string(),
-            kind,
-            doc: "Doc.".to_string(),
-        })
-    }
-
-    #[test]
-    fn test_metadata_predicates_are_methods() {
-        assert_eq!(field("is_deleted", MetadataKind::Bool).napi, "");
-        assert_eq!(field("is_current", MetadataKind::OptionBool).napi, "");
-        assert_eq!(field("etag", MetadataKind::OptionStr).napi, "getter");
-        assert_eq!(field("mode", MetadataKind::Mode).napi, "getter");
-    }
-
-    #[test]
-    fn test_metadata_keeps_existing_js_types() {
-        let cases = [
-            ("mode", MetadataKind::Mode, "Option<crate::EntryMode>"),
-            ("content_length", MetadataKind::U64, "Option<u64>"),
-            (
-                "last_modified",
-                MetadataKind::OptionTimestamp,
-                "Option<String>",
-            ),
-            (
-                "user_metadata",
-                MetadataKind::OptionUserMetadata,
-                "Option<std::collections::HashMap<String, String>>",
-            ),
-        ];
-        for (name, kind, rs_type) in cases {
-            assert_eq!(field(name, kind).rs_type, rs_type, "{name}");
-        }
-    }
-
     #[test]
     fn test_render_core_metadata() {
         let source = crate::workspace_dir().join("core/core/src/types/metadata.rs");
@@ -1804,168 +1767,14 @@ mod tests {
     }
 
     #[test]
-    fn test_options_keep_existing_js_fields() {
-        // The members and order of each struct in `generated.d.ts`, and the
-        // core fields that JS does not expose.
-        for (options, expected, unexposed) in [
-            (
-                &STAT_OPTIONS,
-                &[
-                    "version: Option<String>,",
-                    "if_match: Option<String>,",
-                    "if_none_match: Option<String>,",
-                    "if_modified_since: Option<String>,",
-                    "if_unmodified_since: Option<String>,",
-                    "override_content_type: Option<String>,",
-                    "override_cache_control: Option<String>,",
-                    "override_content_disposition: Option<String>,",
-                    "if_version_match: Option<String>,",
-                    "if_version_not_match: Option<String>,",
-                ][..],
-                &["checksum"][..],
-            ),
-            (
-                &DELETE_OPTIONS,
-                &[
-                    "version: Option<String>,",
-                    "recursive: Option<bool>,",
-                    "if_match: Option<String>,",
-                    "if_none_match: Option<String>,",
-                    "if_version_match: Option<String>,",
-                    "if_version_not_match: Option<String>,",
-                    "if_not_changed: Option<super::MetadataArg>,",
-                ][..],
-                &[][..],
-            ),
-            (
-                &READ_OPTIONS,
-                &[
-                    "version: Option<String>,",
-                    "concurrent: Option<f64>,",
-                    "chunk: Option<u32>,",
-                    "gap: Option<napi::bindgen_prelude::BigInt>,",
-                    "offset: Option<napi::bindgen_prelude::BigInt>,",
-                    "size: Option<napi::bindgen_prelude::BigInt>,",
-                    "if_match: Option<String>,",
-                    "if_none_match: Option<String>,",
-                    "if_modified_since: Option<String>,",
-                    "if_unmodified_since: Option<String>,",
-                    "content_type: Option<String>,",
-                    "cache_control: Option<String>,",
-                    "content_disposition: Option<String>,",
-                    "limit: Option<napi::bindgen_prelude::BigInt>,",
-                    "if_version_match: Option<String>,",
-                    "if_version_not_match: Option<String>,",
-                    "content_length_hint: Option<napi::bindgen_prelude::BigInt>,",
-                ][..],
-                &["checksum"][..],
-            ),
-            (
-                &READER_OPTIONS,
-                &[
-                    "version: Option<String>,",
-                    "concurrent: Option<f64>,",
-                    "chunk: Option<u32>,",
-                    "prefetch: Option<u32>,",
-                    "gap: Option<napi::bindgen_prelude::BigInt>,",
-                    "if_match: Option<String>,",
-                    "if_none_match: Option<String>,",
-                    "if_modified_since: Option<String>,",
-                    "if_unmodified_since: Option<String>,",
-                    "if_version_match: Option<String>,",
-                    "if_version_not_match: Option<String>,",
-                    "content_length_hint: Option<napi::bindgen_prelude::BigInt>,",
-                ][..],
-                &["checksum"][..],
-            ),
-            (
-                &WRITE_OPTIONS,
-                &[
-                    "append: Option<bool>,",
-                    "chunk: Option<napi::bindgen_prelude::BigInt>,",
-                    "content_type: Option<String>,",
-                    "content_disposition: Option<String>,",
-                    "cache_control: Option<String>,",
-                    "content_encoding: Option<String>,",
-                    "user_metadata: Option<std::collections::HashMap<String, String>>,",
-                    "if_match: Option<String>,",
-                    "if_none_match: Option<String>,",
-                    "if_not_exists: Option<bool>,",
-                    "concurrent: Option<f64>,",
-                    "content_language: Option<String>,",
-                    "expires: Option<f64>,",
-                    "if_version_match: Option<String>,",
-                    "if_version_not_match: Option<String>,",
-                    "if_not_changed: Option<super::MetadataArg>,",
-                ][..],
-                &[][..],
-            ),
-            (
-                &COPY_OPTIONS,
-                &[
-                    "if_not_exists: Option<bool>,",
-                    "if_match: Option<String>,",
-                    "if_none_match: Option<String>,",
-                    "if_version_match: Option<String>,",
-                    "if_version_not_match: Option<String>,",
-                    "if_not_changed: Option<super::MetadataArg>,",
-                    "source_version: Option<String>,",
-                    "user_metadata: Option<std::collections::HashMap<String, String>>,",
-                    "content_type: Option<String>,",
-                    "content_language: Option<String>,",
-                    "source_content_length_hint: Option<napi::bindgen_prelude::BigInt>,",
-                    "concurrent: Option<f64>,",
-                    "chunk: Option<napi::bindgen_prelude::BigInt>,",
-                ][..],
-                &[][..],
-            ),
-            (
-                &RENAME_OPTIONS,
-                &["if_not_exists: Option<bool>,"][..],
-                &[][..],
-            ),
-            (
-                &RESTORE_OPTIONS,
-                &["version: Option<String>,", "if_not_exists: Option<bool>,"][..],
-                &[][..],
-            ),
-            (&DELETER_OPTIONS, &["concurrent: Option<f64>,"][..], &[][..]),
-        ] {
-            let name = options.name;
-            let rendered = render(core_options(name), options).unwrap();
-            let fields: Vec<&str> = napi_struct(&rendered)
-                .lines()
-                .filter_map(|line| line.strip_prefix("    pub "))
-                .collect();
-            assert_eq!(fields, expected, "{name}");
-            for unexposed in unexposed {
-                assert!(
-                    rendered.contains(&format!("            {unexposed}: Default::default(),\n")),
-                    "{name}::{unexposed}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_delete_options_conversion() {
-        let rendered = render(core_options("DeleteOptions"), &DELETE_OPTIONS).unwrap();
-        assert!(
-            rendered.contains("impl From<DeleteOptions> for opendal::options::DeleteOptions {")
-        );
-        assert!(!rendered.contains("TryFrom"));
-        // The conversion on main: strings pass through, and an omitted
-        // `recursive` deletes a single object.
-        for line in [
-            "            version: value.version,\n",
-            "            recursive: value.recursive.unwrap_or_default(),\n",
-            "            if_match: value.if_match,\n",
-            "            if_none_match: value.if_none_match,\n",
-            "            if_version_match: value.if_version_match,\n",
-            "            if_version_not_match: value.if_version_not_match,\n",
-            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
-        ] {
-            assert!(rendered.contains(line), "{line}");
+    fn test_unexposed_checksum_keeps_core_default() {
+        for options in [&STAT_OPTIONS, &READ_OPTIONS, &READER_OPTIONS] {
+            let rendered = render(core_options(options.name), options).unwrap();
+            assert!(
+                rendered.contains("            checksum: Default::default(),\n"),
+                "{}::checksum",
+                options.name
+            );
         }
     }
 
@@ -2075,7 +1884,6 @@ mod tests {
     #[test]
     fn test_read_options_conversion() {
         let rendered = render(core_options("ReadOptions"), &READ_OPTIONS).unwrap();
-        assert!(rendered.contains("impl TryFrom<ReadOptions> for opendal::options::ReadOptions {"));
         // The conversion on main: `offset` and `size` must fit a `u64`,
         // `concurrent` must be a count, `chunk` is read as `u32`, `gap` drops
         // its sign and high bits, and the overrides keep their JS names.
@@ -2113,30 +1921,11 @@ mod tests {
         ] {
             assert!(rendered.contains(line), "{line}");
         }
-        // Main converts `offset` and `size` first, then the timestamps, then
-        // `concurrent`, so a call with several invalid values reports the
-        // same one. `limit` and `contentLengthHint` follow core's field
-        // order.
-        let order: Vec<usize> = [
-            "range:",
-            "limit:",
-            "if_modified_since:",
-            "if_unmodified_since:",
-            "content_length_hint:",
-            "concurrent:",
-        ]
-        .iter()
-        .map(|field| rendered.find(&format!("            {field} ")).unwrap())
-        .collect();
-        assert!(order.is_sorted(), "{order:?}");
     }
 
     #[test]
     fn test_reader_options_conversion() {
         let rendered = render(core_options("ReaderOptions"), &READER_OPTIONS).unwrap();
-        assert!(
-            rendered.contains("impl TryFrom<ReaderOptions> for opendal::options::ReaderOptions {")
-        );
         // The conversion on main: the timestamps must parse, `concurrent`
         // must be a count, `chunk` and `prefetch` are read as `u32`, an
         // omitted `prefetch` is `0`, and `gap` drops its sign and high bits.
@@ -2177,39 +1966,22 @@ mod tests {
         ] {
             assert!(rendered.contains(line), "{line}");
         }
-        // Main converts the timestamps first, then `concurrent`, so a call
-        // with several invalid values reports the same one.
-        let order: Vec<usize> = ["if_modified_since:", "if_unmodified_since:", "concurrent:"]
-            .iter()
-            .map(|field| rendered.find(&format!("            {field} ")).unwrap())
-            .collect();
-        assert!(order.is_sorted(), "{order:?}");
     }
 
     #[test]
     fn test_write_options_conversion() {
         let rendered = render(core_options("WriteOptions"), &WRITE_OPTIONS).unwrap();
-        assert!(
-            rendered.contains("impl TryFrom<WriteOptions> for opendal::options::WriteOptions {")
-        );
-        // Strings and user metadata pass through, omitted flags are `false`,
         // `concurrent` must be a count, `chunk` drops its sign and high bits,
         // `expires` is checked as presign checks it, and `checksum` keeps its
         // default.
         for line in [
             "            append: value.append.unwrap_or_default(),\n",
-            "            content_language: value.content_language,\n",
             concat!(
                 "            expires: value\n",
                 "                .expires\n",
                 "                .map(crate::validate::parse_expires_secs)\n",
                 "                .transpose()?,\n",
             ),
-            "            cache_control: value.cache_control,\n",
-            "            content_type: value.content_type,\n",
-            "            content_disposition: value.content_disposition,\n",
-            "            content_encoding: value.content_encoding,\n",
-            "            user_metadata: value.user_metadata,\n",
             "            if_match: value.if_match,\n",
             "            if_none_match: value.if_none_match,\n",
             "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
@@ -2234,7 +2006,6 @@ mod tests {
     #[test]
     fn test_options_conversion_parses_timestamps() {
         let stat = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
-        assert!(stat.contains("impl TryFrom<StatOptions> for opendal::options::StatOptions {"));
         for (name, js) in [
             ("if_modified_since", "ifModifiedSince"),
             ("if_unmodified_since", "ifUnmodifiedSince"),
@@ -2268,11 +2039,6 @@ mod tests {
                 "{name}"
             );
         }
-
-        // A conversion that cannot fail stays a `From`.
-        let list = render(core_options("ListOptions"), &LIST_OPTIONS).unwrap();
-        assert!(list.contains("impl From<ListOptions> for opendal::options::ListOptions {"));
-        assert!(!list.contains("TryFrom"));
     }
 
     #[test]

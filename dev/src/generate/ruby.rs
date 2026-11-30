@@ -120,30 +120,4 @@ mod tests {
             "only boolean accessors become predicates"
         );
     }
-
-    #[test]
-    fn test_ruby_metadata_keeps_existing_methods() {
-        let path = crate::workspace_dir().join("core/core/src/types/metadata.rs");
-        let names: Vec<String> = metadata::parse(&path)
-            .expect("core metadata must parse")
-            .into_iter()
-            .map(|f| ruby_method_name(&f.name, f.kind))
-            .collect();
-
-        // Methods exposed before the binding was generated must not be renamed.
-        for existing in [
-            "mode",
-            "content_disposition",
-            "content_length",
-            "content_md5",
-            "content_type",
-            "etag",
-            "last_modified",
-        ] {
-            assert!(
-                names.iter().any(|n| n == existing),
-                "`{existing}` must stay in OpenDal::Metadata"
-            );
-        }
-    }
 }

@@ -7843,7 +7843,7 @@
           "type": "string",
           "required": false,
           "group": "General",
-          "comments": "The endpoint for Swift."
+          "comments": "The endpoint for Swift.\n\nWith Keystone authentication, omitting it selects the public\nobject-store endpoint from the service catalog."
         },
         {
           "name": "container",
@@ -7864,7 +7864,49 @@
           "type": "string",
           "required": false,
           "group": "General",
-          "comments": "The token for Swift."
+          "comments": "A pre-issued Swift token. Used with an explicit Swift endpoint."
+        },
+        {
+          "name": "auth_url",
+          "type": "string",
+          "required": false,
+          "group": "General",
+          "comments": "The Keystone v3 identity URL, including the `/v3` path."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "required": false,
+          "group": "General",
+          "comments": "The Keystone v3 username."
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "required": false,
+          "group": "General",
+          "comments": "The Keystone v3 password."
+        },
+        {
+          "name": "user_domain_name",
+          "type": "string",
+          "required": false,
+          "group": "General",
+          "comments": "The Keystone user domain name. Defaults to `Default`."
+        },
+        {
+          "name": "project_name",
+          "type": "string",
+          "required": false,
+          "group": "General",
+          "comments": "The Keystone project name for project-scoped authentication."
+        },
+        {
+          "name": "project_domain_name",
+          "type": "string",
+          "required": false,
+          "group": "General",
+          "comments": "The Keystone project domain name. Defaults to `Default`."
         },
         {
           "name": "temp_url_key",
@@ -7886,31 +7928,31 @@
           "binding": "rust",
           "language": "rust",
           "minimal": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"swift\", [\n])?;",
-          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"swift\", [\n    // The endpoint for Swift.\n    // (\"endpoint\".to_string(), \"...\".to_string()),\n\n    // The container for Swift.\n    // (\"container\".to_string(), \"...\".to_string()),\n\n    // The root for Swift.\n    // (\"root\".to_string(), \"...\".to_string()),\n\n    // The token for Swift.\n    // (\"token\".to_string(), \"...\".to_string()),\n\n    // The TempURL key for generating presigned URLs.\n    //\n    // This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n    // `X-Container-Meta-Temp-URL-Key` header value configured on the\n    // Swift account or container.\n    // (\"temp_url_key\".to_string(), \"...\".to_string()),\n\n    // The hash algorithm for TempURL signing.\n    //\n    // Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n    // The cluster must have the chosen algorithm in its\n    // `tempurl.allowed_digests` (check `GET /info`).\n    // (\"temp_url_hash_algorithm\".to_string(), \"...\".to_string()),\n])?;"
+          "full": "use opendal::Operator;\n\nlet operator = Operator::via_iter(\"swift\", [\n    // The endpoint for Swift.\n    //\n    // With Keystone authentication, omitting it selects the public\n    // object-store endpoint from the service catalog.\n    // (\"endpoint\".to_string(), \"...\".to_string()),\n\n    // The container for Swift.\n    // (\"container\".to_string(), \"...\".to_string()),\n\n    // The root for Swift.\n    // (\"root\".to_string(), \"...\".to_string()),\n\n    // A pre-issued Swift token. Used with an explicit Swift endpoint.\n    // (\"token\".to_string(), \"...\".to_string()),\n\n    // The Keystone v3 identity URL, including the `/v3` path.\n    // (\"auth_url\".to_string(), \"...\".to_string()),\n\n    // The Keystone v3 username.\n    // (\"username\".to_string(), \"...\".to_string()),\n\n    // The Keystone v3 password.\n    // (\"password\".to_string(), \"...\".to_string()),\n\n    // The Keystone user domain name. Defaults to `Default`.\n    // (\"user_domain_name\".to_string(), \"...\".to_string()),\n\n    // The Keystone project name for project-scoped authentication.\n    // (\"project_name\".to_string(), \"...\".to_string()),\n\n    // The Keystone project domain name. Defaults to `Default`.\n    // (\"project_domain_name\".to_string(), \"...\".to_string()),\n\n    // The TempURL key for generating presigned URLs.\n    //\n    // This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n    // `X-Container-Meta-Temp-URL-Key` header value configured on the\n    // Swift account or container.\n    // (\"temp_url_key\".to_string(), \"...\".to_string()),\n\n    // The hash algorithm for TempURL signing.\n    //\n    // Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n    // The cluster must have the chosen algorithm in its\n    // `tempurl.allowed_digests` (check `GET /info`).\n    // (\"temp_url_hash_algorithm\".to_string(), \"...\".to_string()),\n])?;"
         },
         {
           "binding": "java",
           "language": "java",
           "minimal": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\nOperator operator = Operator.of(\"swift\", config);",
-          "full": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\n// The endpoint for Swift.\n// config.put(\"endpoint\", \"...\");\n\n// The container for Swift.\n// config.put(\"container\", \"...\");\n\n// The root for Swift.\n// config.put(\"root\", \"...\");\n\n// The token for Swift.\n// config.put(\"token\", \"...\");\n\n// The TempURL key for generating presigned URLs.\n//\n// This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n// `X-Container-Meta-Temp-URL-Key` header value configured on the\n// Swift account or container.\n// config.put(\"temp_url_key\", \"...\");\n\n// The hash algorithm for TempURL signing.\n//\n// Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n// The cluster must have the chosen algorithm in its\n// `tempurl.allowed_digests` (check `GET /info`).\n// config.put(\"temp_url_hash_algorithm\", \"...\");\nOperator operator = Operator.of(\"swift\", config);"
+          "full": "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\n// The endpoint for Swift.\n//\n// With Keystone authentication, omitting it selects the public\n// object-store endpoint from the service catalog.\n// config.put(\"endpoint\", \"...\");\n\n// The container for Swift.\n// config.put(\"container\", \"...\");\n\n// The root for Swift.\n// config.put(\"root\", \"...\");\n\n// A pre-issued Swift token. Used with an explicit Swift endpoint.\n// config.put(\"token\", \"...\");\n\n// The Keystone v3 identity URL, including the `/v3` path.\n// config.put(\"auth_url\", \"...\");\n\n// The Keystone v3 username.\n// config.put(\"username\", \"...\");\n\n// The Keystone v3 password.\n// config.put(\"password\", \"...\");\n\n// The Keystone user domain name. Defaults to `Default`.\n// config.put(\"user_domain_name\", \"...\");\n\n// The Keystone project name for project-scoped authentication.\n// config.put(\"project_name\", \"...\");\n\n// The Keystone project domain name. Defaults to `Default`.\n// config.put(\"project_domain_name\", \"...\");\n\n// The TempURL key for generating presigned URLs.\n//\n// This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n// `X-Container-Meta-Temp-URL-Key` header value configured on the\n// Swift account or container.\n// config.put(\"temp_url_key\", \"...\");\n\n// The hash algorithm for TempURL signing.\n//\n// Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n// The cluster must have the chosen algorithm in its\n// `tempurl.allowed_digests` (check `GET /info`).\n// config.put(\"temp_url_hash_algorithm\", \"...\");\nOperator operator = Operator.of(\"swift\", config);"
         },
         {
           "binding": "python",
           "language": "python",
           "minimal": "import opendal\n\noperator = opendal.Operator(\n    \"swift\",\n)",
-          "full": "import opendal\n\noperator = opendal.Operator(\n    \"swift\",\n    # The endpoint for Swift.\n    # endpoint=\"...\",\n\n    # The container for Swift.\n    # container=\"...\",\n\n    # The root for Swift.\n    # root=\"...\",\n\n    # The token for Swift.\n    # token=\"...\",\n\n    # The TempURL key for generating presigned URLs.\n    #\n    # This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n    # `X-Container-Meta-Temp-URL-Key` header value configured on the\n    # Swift account or container.\n    # temp_url_key=\"...\",\n\n    # The hash algorithm for TempURL signing.\n    #\n    # Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n    # The cluster must have the chosen algorithm in its\n    # `tempurl.allowed_digests` (check `GET /info`).\n    # temp_url_hash_algorithm=\"...\",\n)"
+          "full": "import opendal\n\noperator = opendal.Operator(\n    \"swift\",\n    # The endpoint for Swift.\n    #\n    # With Keystone authentication, omitting it selects the public\n    # object-store endpoint from the service catalog.\n    # endpoint=\"...\",\n\n    # The container for Swift.\n    # container=\"...\",\n\n    # The root for Swift.\n    # root=\"...\",\n\n    # A pre-issued Swift token. Used with an explicit Swift endpoint.\n    # token=\"...\",\n\n    # The Keystone v3 identity URL, including the `/v3` path.\n    # auth_url=\"...\",\n\n    # The Keystone v3 username.\n    # username=\"...\",\n\n    # The Keystone v3 password.\n    # password=\"...\",\n\n    # The Keystone user domain name. Defaults to `Default`.\n    # user_domain_name=\"...\",\n\n    # The Keystone project name for project-scoped authentication.\n    # project_name=\"...\",\n\n    # The Keystone project domain name. Defaults to `Default`.\n    # project_domain_name=\"...\",\n\n    # The TempURL key for generating presigned URLs.\n    #\n    # This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n    # `X-Container-Meta-Temp-URL-Key` header value configured on the\n    # Swift account or container.\n    # temp_url_key=\"...\",\n\n    # The hash algorithm for TempURL signing.\n    #\n    # Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n    # The cluster must have the chosen algorithm in its\n    # `tempurl.allowed_digests` (check `GET /info`).\n    # temp_url_hash_algorithm=\"...\",\n)"
         },
         {
           "binding": "nodejs",
           "language": "javascript",
           "minimal": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"swift\", {\n});",
-          "full": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"swift\", {\n  // The endpoint for Swift.\n  // endpoint: \"...\",\n\n  // The container for Swift.\n  // container: \"...\",\n\n  // The root for Swift.\n  // root: \"...\",\n\n  // The token for Swift.\n  // token: \"...\",\n\n  // The TempURL key for generating presigned URLs.\n  //\n  // This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n  // `X-Container-Meta-Temp-URL-Key` header value configured on the\n  // Swift account or container.\n  // temp_url_key: \"...\",\n\n  // The hash algorithm for TempURL signing.\n  //\n  // Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n  // The cluster must have the chosen algorithm in its\n  // `tempurl.allowed_digests` (check `GET /info`).\n  // temp_url_hash_algorithm: \"...\",\n});"
+          "full": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"swift\", {\n  // The endpoint for Swift.\n  //\n  // With Keystone authentication, omitting it selects the public\n  // object-store endpoint from the service catalog.\n  // endpoint: \"...\",\n\n  // The container for Swift.\n  // container: \"...\",\n\n  // The root for Swift.\n  // root: \"...\",\n\n  // A pre-issued Swift token. Used with an explicit Swift endpoint.\n  // token: \"...\",\n\n  // The Keystone v3 identity URL, including the `/v3` path.\n  // auth_url: \"...\",\n\n  // The Keystone v3 username.\n  // username: \"...\",\n\n  // The Keystone v3 password.\n  // password: \"...\",\n\n  // The Keystone user domain name. Defaults to `Default`.\n  // user_domain_name: \"...\",\n\n  // The Keystone project name for project-scoped authentication.\n  // project_name: \"...\",\n\n  // The Keystone project domain name. Defaults to `Default`.\n  // project_domain_name: \"...\",\n\n  // The TempURL key for generating presigned URLs.\n  //\n  // This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n  // `X-Container-Meta-Temp-URL-Key` header value configured on the\n  // Swift account or container.\n  // temp_url_key: \"...\",\n\n  // The hash algorithm for TempURL signing.\n  //\n  // Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n  // The cluster must have the chosen algorithm in its\n  // `tempurl.allowed_digests` (check `GET /info`).\n  // temp_url_hash_algorithm: \"...\",\n});"
         },
         {
           "binding": "go",
           "language": "go",
           "minimal": "import (\n\t\"github.com/apache/opendal-go-services/swift\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(swift.Scheme, opendal.OperatorOptions{\n})",
-          "full": "import (\n\t\"github.com/apache/opendal-go-services/swift\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(swift.Scheme, opendal.OperatorOptions{\n\t// The endpoint for Swift.\n\t// \"endpoint\": \"...\",\n\n\t// The container for Swift.\n\t// \"container\": \"...\",\n\n\t// The root for Swift.\n\t// \"root\": \"...\",\n\n\t// The token for Swift.\n\t// \"token\": \"...\",\n\n\t// The TempURL key for generating presigned URLs.\n\t//\n\t// This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n\t// `X-Container-Meta-Temp-URL-Key` header value configured on the\n\t// Swift account or container.\n\t// \"temp_url_key\": \"...\",\n\n\t// The hash algorithm for TempURL signing.\n\t//\n\t// Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n\t// The cluster must have the chosen algorithm in its\n\t// `tempurl.allowed_digests` (check `GET /info`).\n\t// \"temp_url_hash_algorithm\": \"...\",\n})"
+          "full": "import (\n\t\"github.com/apache/opendal-go-services/swift\"\n\topendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator(swift.Scheme, opendal.OperatorOptions{\n\t// The endpoint for Swift.\n\t//\n\t// With Keystone authentication, omitting it selects the public\n\t// object-store endpoint from the service catalog.\n\t// \"endpoint\": \"...\",\n\n\t// The container for Swift.\n\t// \"container\": \"...\",\n\n\t// The root for Swift.\n\t// \"root\": \"...\",\n\n\t// A pre-issued Swift token. Used with an explicit Swift endpoint.\n\t// \"token\": \"...\",\n\n\t// The Keystone v3 identity URL, including the `/v3` path.\n\t// \"auth_url\": \"...\",\n\n\t// The Keystone v3 username.\n\t// \"username\": \"...\",\n\n\t// The Keystone v3 password.\n\t// \"password\": \"...\",\n\n\t// The Keystone user domain name. Defaults to `Default`.\n\t// \"user_domain_name\": \"...\",\n\n\t// The Keystone project name for project-scoped authentication.\n\t// \"project_name\": \"...\",\n\n\t// The Keystone project domain name. Defaults to `Default`.\n\t// \"project_domain_name\": \"...\",\n\n\t// The TempURL key for generating presigned URLs.\n\t//\n\t// This corresponds to the `X-Account-Meta-Temp-URL-Key` or\n\t// `X-Container-Meta-Temp-URL-Key` header value configured on the\n\t// Swift account or container.\n\t// \"temp_url_key\": \"...\",\n\n\t// The hash algorithm for TempURL signing.\n\t//\n\t// Supported values: `sha1`, `sha256`, `sha512`. Defaults to `sha256`.\n\t// The cluster must have the chosen algorithm in its\n\t// `tempurl.allowed_digests` (check `GET /info`).\n\t// \"temp_url_hash_algorithm\": \"...\",\n})"
         }
       ]
     },

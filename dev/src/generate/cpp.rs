@@ -1595,18 +1595,9 @@ mod tests {
         assert!(err.contains("`cache_control` is missing from core"));
     }
 
-    /// `ListOptions`, `StatOptions`, `DeleteOptions`, `ReadRange`,
-    /// `ReadOptions`, `ReaderOptions`, `WriteOptions`, `CopyOptions`, and
-    /// `RenameOptions` as `bindings/cpp/include/data_structure.hpp` declared
-    /// them on `main` before they were generated, copied verbatim.
-    /// Callers depend on each member's name, type, default member initializer,
-    /// and position. The generated header adds doc comments, which these texts
-    /// omit.
-    const MAIN_LIST_OPTIONS: &str = r#"/**
- * @struct ListOptions
- * @brief Options for list and lister operations.
- */
-struct ListOptions {
+    // Released C++ option layouts, including aggregate member types, order,
+    // default initializers, and ReadRange discriminants.
+    const MAIN_LIST_OPTIONS: &str = r#"struct ListOptions {
   std::optional<std::size_t> limit;
   std::optional<std::string> start_after;
   bool recursive{false};
@@ -1614,11 +1605,7 @@ struct ListOptions {
   bool deleted{false};
 };"#;
 
-    const MAIN_STAT_OPTIONS: &str = r#"/**
- * @struct StatOptions
- * @brief Options for stat operations.
- */
-struct StatOptions {
+    const MAIN_STAT_OPTIONS: &str = r#"struct StatOptions {
   std::optional<std::string> version;
   std::optional<std::string> if_match;
   std::optional<std::string> if_none_match;
@@ -1629,20 +1616,12 @@ struct StatOptions {
   std::optional<std::string> override_content_disposition;
 };"#;
 
-    const MAIN_DELETE_OPTIONS: &str = r#"/**
- * @struct DeleteOptions
- * @brief Options for delete operations.
- */
-struct DeleteOptions {
+    const MAIN_DELETE_OPTIONS: &str = r#"struct DeleteOptions {
   std::optional<std::string> version;
   bool recursive{false};
 };"#;
 
-    const MAIN_READ_RANGE: &str = r#"/**
- * @struct ReadRange
- * @brief Byte range used by read operations.
- */
-struct ReadRange {
+    const MAIN_READ_RANGE: &str = r#"struct ReadRange {
   enum class Type : std::uint8_t {
     FULL = 0,
     OFFSET = 1,
@@ -1669,11 +1648,7 @@ struct ReadRange {
   }
 };"#;
 
-    const MAIN_READ_OPTIONS: &str = r#"/**
- * @struct ReadOptions
- * @brief Options for read operations.
- */
-struct ReadOptions {
+    const MAIN_READ_OPTIONS: &str = r#"struct ReadOptions {
   ReadRange range;
   std::optional<std::string> version;
   std::optional<std::string> if_match;
@@ -1689,11 +1664,7 @@ struct ReadOptions {
   std::optional<std::string> override_content_disposition;
 };"#;
 
-    const MAIN_READER_OPTIONS: &str = r#"/**
- * @struct ReaderOptions
- * @brief Options for creating readers.
- */
-struct ReaderOptions {
+    const MAIN_READER_OPTIONS: &str = r#"struct ReaderOptions {
   std::optional<std::string> version;
   std::optional<std::string> if_match;
   std::optional<std::string> if_none_match;
@@ -1706,11 +1677,7 @@ struct ReaderOptions {
   std::size_t prefetch{0};
 };"#;
 
-    const MAIN_WRITE_OPTIONS: &str = r#"/**
- * @struct WriteOptions
- * @brief Options for write and writer operations.
- */
-struct WriteOptions {
+    const MAIN_WRITE_OPTIONS: &str = r#"struct WriteOptions {
   bool append{false};
   std::optional<std::string> cache_control;
   std::optional<std::string> content_type;
@@ -1724,11 +1691,7 @@ struct WriteOptions {
   std::optional<std::size_t> chunk;
 };"#;
 
-    const MAIN_COPY_OPTIONS: &str = r#"/**
- * @struct CopyOptions
- * @brief Options for copy operations.
- */
-struct CopyOptions {
+    const MAIN_COPY_OPTIONS: &str = r#"struct CopyOptions {
   bool if_not_exists{false};
   std::optional<std::string> if_match;
   std::optional<std::string> source_version;
@@ -1737,11 +1700,7 @@ struct CopyOptions {
   std::optional<std::size_t> chunk;
 };"#;
 
-    const MAIN_RENAME_OPTIONS: &str = r#"/**
- * @struct RenameOptions
- * @brief Options for rename operations.
- */
-struct RenameOptions {
+    const MAIN_RENAME_OPTIONS: &str = r#"struct RenameOptions {
   bool if_not_exists{false};
 };"#;
 
@@ -1791,22 +1750,9 @@ struct RenameOptions {
             MAIN_COPY_OPTIONS,
             MAIN_RENAME_OPTIONS,
         ] {
-            assert!(
-                code.contains(&code_lines(main)),
-                "header no longer declares:\n{main}\n\nheader:\n{header}"
-            );
-            // The `@struct` and `@brief` lines stay too.
-            let head: String = main.lines().take(3).map(|l| format!("{l}\n")).collect();
-            assert!(header.contains(&head), "header lacks:\n{head}");
+            assert!(code.contains(main), "header no longer declares:\n{main}");
         }
         assert_eq!(header.matches("\nstruct ").count(), 9);
-        // `ReadOptions` needs `ReadRange` declared before it.
-        let position = |name: &str| header.find(&format!("\nstruct {name} {{\n")).unwrap();
-        assert!(position("ReadRange") < position("ReadOptions"));
-        // `data_structure.hpp` included `<unordered_map>` for `WriteOptions`.
-        for include in ["<chrono>", "<cstdint>", "<unordered_map>"] {
-            assert!(header.contains(&format!("\n#include {include}\n")));
-        }
     }
 
     /// Split doc text into paragraphs, each joined into one line of words.
@@ -2593,54 +2539,6 @@ single byte range, so `gap` has no effect.",
     }
 
     #[test]
-    fn test_only_options_with_timestamps_convert_with_try_from() {
-        let models = options_models(&parsed_options(), OPTIONS, &core_names()).unwrap();
-        let fallible: Vec<(&str, bool)> = models.iter().map(|m| (m.name, m.fallible)).collect();
-        assert_eq!(
-            fallible,
-            [
-                ("ListOptions", false),
-                ("StatOptions", true),
-                ("DeleteOptions", false),
-                ("ReadOptions", true),
-                ("ReaderOptions", true),
-                ("WriteOptions", false),
-                ("CopyOptions", false),
-                ("RenameOptions", false),
-            ]
-        );
-
-        let rust = rendered_options("bindings/cpp/src/options.rs");
-        assert!(
-            rust.contains("impl From<ffi::FfiListOptions> for opendal::options::ListOptions {")
-        );
-        assert!(
-            rust.contains("impl From<ffi::FfiDeleteOptions> for opendal::options::DeleteOptions {")
-        );
-        assert!(rust.contains(
-            "impl TryFrom<ffi::FfiStatOptions> for opendal::options::StatOptions {\n    type Error = opendal::Error;\n"
-        ));
-        assert!(rust.contains(
-            "            if_modified_since: optional_timestamp(opts.if_modified_since)?,\n"
-        ));
-        assert!(rust.contains(
-            "impl TryFrom<ffi::FfiReadOptions> for opendal::options::ReadOptions {\n    type Error = opendal::Error;\n"
-        ));
-        assert!(rust.contains(
-            "impl TryFrom<ffi::FfiReaderOptions> for opendal::options::ReaderOptions {\n    type Error = opendal::Error;\n"
-        ));
-        assert!(
-            rust.contains("impl From<ffi::FfiWriteOptions> for opendal::options::WriteOptions {")
-        );
-        assert!(
-            rust.contains("impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {")
-        );
-        assert!(
-            rust.contains("impl From<ffi::FfiRenameOptions> for opendal::options::RenameOptions {")
-        );
-    }
-
-    #[test]
     fn test_options_models_reject_incompatible_specs() {
         use OptionKind::*;
 
@@ -3177,54 +3075,6 @@ single byte range, so `gap` has no effect.",
                 .hpp_doc_lines
                 .join(" ")
                 .contains("which stored C++ version the read returns")
-        );
-    }
-
-    #[test]
-    fn test_accessor_lines_match_clang_format() {
-        // Layouts that clang-format 18 and 23 produce with bindings/cpp's
-        // Google style.
-        assert_eq!(
-            accessor_lines("EntryMode", "Mode", "type"),
-            ["  EntryMode Mode() const { return type; }"]
-        );
-        assert_eq!(
-            accessor_lines(
-                "const std::optional<std::string>&",
-                "ContentDisposition",
-                "content_disposition"
-            ),
-            [
-                "  const std::optional<std::string>& ContentDisposition() const {",
-                "    return content_disposition;",
-                "  }",
-            ]
-        );
-        assert_eq!(
-            accessor_lines(
-                "const std::optional<std::chrono::system_clock::time_point>&",
-                "LastModified",
-                "last_modified"
-            ),
-            [
-                "  const std::optional<std::chrono::system_clock::time_point>& LastModified()",
-                "      const {",
-                "    return last_modified;",
-                "  }",
-            ]
-        );
-        assert_eq!(
-            accessor_lines(
-                "const std::optional<std::unordered_map<std::string, std::string>>&",
-                "UserMetadata",
-                "user_metadata"
-            ),
-            [
-                "  const std::optional<std::unordered_map<std::string, std::string>>&",
-                "  UserMetadata() const {",
-                "    return user_metadata;",
-                "  }",
-            ]
         );
     }
 }

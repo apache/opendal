@@ -202,9 +202,12 @@ mod tests {
                 ..Default::default()
             },
             root: "/".to_string(),
-            endpoint: "http://127.0.0.1:8080/v1/AUTH_test".to_string(),
+            endpoint: Some("http://127.0.0.1:8080/v1/AUTH_test".to_string()),
             container: "container".to_string(),
-            token: "test-token".to_string(),
+            credential_provider: Some(Arc::new(
+                reqsign_openstack_keystone::StaticCredentialProvider::new("test-token"),
+            )),
+            signers: HttpTransportCache::new(),
             temp_url_key: String::new(),
             temp_url_hash_algorithm: TempUrlHashAlgorithm::Sha256,
         });

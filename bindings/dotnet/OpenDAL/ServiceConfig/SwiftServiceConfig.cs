@@ -29,13 +29,29 @@ namespace OpenDAL.ServiceConfig
     public sealed class SwiftServiceConfig : IServiceConfig
     {
         /// <summary>
+        /// The Keystone v3 identity URL, including the `/v3` path.
+        /// </summary>
+        public string? AuthUrl { get; init; }
+        /// <summary>
         /// The container for Swift.
         /// </summary>
         public string? Container { get; init; }
         /// <summary>
-        /// The endpoint for Swift.
+        /// The endpoint for Swift. With Keystone authentication, omitting it selects the public object-store endpoint from the service catalog.
         /// </summary>
         public string? Endpoint { get; init; }
+        /// <summary>
+        /// The Keystone v3 password.
+        /// </summary>
+        public string? Password { get; init; }
+        /// <summary>
+        /// The Keystone project domain name. Defaults to `Default`.
+        /// </summary>
+        public string? ProjectDomainName { get; init; }
+        /// <summary>
+        /// The Keystone project name for project-scoped authentication.
+        /// </summary>
+        public string? ProjectName { get; init; }
         /// <summary>
         /// The root for Swift.
         /// </summary>
@@ -49,15 +65,27 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? TempUrlKey { get; init; }
         /// <summary>
-        /// The token for Swift.
+        /// A pre-issued Swift token. Used with an explicit Swift endpoint.
         /// </summary>
         public string? Token { get; init; }
+        /// <summary>
+        /// The Keystone user domain name. Defaults to `Default`.
+        /// </summary>
+        public string? UserDomainName { get; init; }
+        /// <summary>
+        /// The Keystone v3 username.
+        /// </summary>
+        public string? Username { get; init; }
 
         public string Scheme => "swift";
 
         public IReadOnlyDictionary<string, string> ToOptions()
         {
             var map = new Dictionary<string, string>();
+            if (AuthUrl is not null)
+            {
+                map["auth_url"] = Utilities.ToOptionString(AuthUrl);
+            }
             if (Container is not null)
             {
                 map["container"] = Utilities.ToOptionString(Container);
@@ -65,6 +93,18 @@ namespace OpenDAL.ServiceConfig
             if (Endpoint is not null)
             {
                 map["endpoint"] = Utilities.ToOptionString(Endpoint);
+            }
+            if (Password is not null)
+            {
+                map["password"] = Utilities.ToOptionString(Password);
+            }
+            if (ProjectDomainName is not null)
+            {
+                map["project_domain_name"] = Utilities.ToOptionString(ProjectDomainName);
+            }
+            if (ProjectName is not null)
+            {
+                map["project_name"] = Utilities.ToOptionString(ProjectName);
             }
             if (Root is not null)
             {
@@ -81,6 +121,14 @@ namespace OpenDAL.ServiceConfig
             if (Token is not null)
             {
                 map["token"] = Utilities.ToOptionString(Token);
+            }
+            if (UserDomainName is not null)
+            {
+                map["user_domain_name"] = Utilities.ToOptionString(UserDomainName);
+            }
+            if (Username is not null)
+            {
+                map["username"] = Utilities.ToOptionString(Username);
             }
             return map;
         }

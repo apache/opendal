@@ -29,13 +29,28 @@ use super::backend::SwiftBuilder;
 #[non_exhaustive]
 pub struct SwiftConfig {
     /// The endpoint for Swift.
+    ///
+    /// With Keystone authentication, omitting it selects the public
+    /// object-store endpoint from the service catalog.
     pub endpoint: Option<String>,
     /// The container for Swift.
     pub container: Option<String>,
     /// The root for Swift.
     pub root: Option<String>,
-    /// The token for Swift.
+    /// A pre-issued Swift token. Used with an explicit Swift endpoint.
     pub token: Option<String>,
+    /// The Keystone v3 identity URL, including the `/v3` path.
+    pub auth_url: Option<String>,
+    /// The Keystone v3 username.
+    pub username: Option<String>,
+    /// The Keystone v3 password.
+    pub password: Option<String>,
+    /// The Keystone user domain name. Defaults to `Default`.
+    pub user_domain_name: Option<String>,
+    /// The Keystone project name for project-scoped authentication.
+    pub project_name: Option<String>,
+    /// The Keystone project domain name. Defaults to `Default`.
+    pub project_domain_name: Option<String>,
     /// The TempURL key for generating presigned URLs.
     ///
     /// This corresponds to the `X-Account-Meta-Temp-URL-Key` or
@@ -69,10 +84,10 @@ impl opendal_core::Configurator for SwiftConfig {
         if let Some(authority) = uri.authority() {
             map.entry("endpoint".to_string())
                 .or_insert_with(|| format!("https://{authority}"));
-        } else if !map.contains_key("endpoint") {
+        } else if !map.contains_key("endpoint") && !map.contains_key("auth_url") {
             return Err(opendal_core::Error::new(
                 opendal_core::ErrorKind::ConfigInvalid,
-                "endpoint is required",
+                "endpoint or auth_url is required",
             )
             .with_context("service", SWIFT_SCHEME));
         }
@@ -102,7 +117,10 @@ impl opendal_core::Configurator for SwiftConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        SwiftBuilder { config: self }
+        SwiftBuilder {
+            config: self,
+            ..Default::default()
+        }
     }
 }
 

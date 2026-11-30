@@ -118,8 +118,7 @@ mod tests {
     use opendal_core::raw::oio::List;
 
     use super::*;
-    use crate::UPYUN_SCHEME;
-    use crate::core::UpyunSigner;
+    use crate::backend::UpyunBuilder;
 
     #[derive(Clone)]
     struct ScriptedListTransport {
@@ -160,20 +159,15 @@ mod tests {
         }
     }
 
-    fn make_lister(path: &str, transport: ScriptedListTransport) -> oio::PageLister<UpyunLister> {
-        let core = Arc::new(UpyunCore {
-            info: ServiceInfo::new(UPYUN_SCHEME, "/", ""),
-            capability: Capability::default(),
-            root: "/".to_string(),
-            operator: "op".to_string(),
-            bucket: "bucket".to_string(),
-            signer: UpyunSigner {
-                operator: "op".to_string(),
-                password: "secret".to_string(),
-            },
-        });
+    fn make_lister(path: &str, transport: ScriptedListTransport) -> impl List {
+        let backend = UpyunBuilder::default()
+            .bucket("bucket")
+            .operator("op")
+            .password("secret")
+            .build()
+            .unwrap();
         let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(transport));
-        oio::PageLister::new(UpyunLister::new(core, ctx, path, None))
+        backend.list(&ctx, path, OpList::default()).unwrap()
     }
 
     #[tokio::test]

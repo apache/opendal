@@ -17,7 +17,6 @@
 
 use std::collections::VecDeque;
 use std::fmt::Debug;
-use std::sync::Arc;
 
 use asyncband::mutex::Mutex;
 use asyncband::once::OnceCell;
@@ -27,14 +26,14 @@ use http::Request;
 use http::Response;
 use http::StatusCode;
 use http::header;
-use http::request;
+use reqsign_koofr::{Credential, RequestSigner};
 use serde::Deserialize;
 use serde_json::json;
 
 use opendal_core::raw::*;
+use opendal_core::reqsign_core::{Context, SignRequest};
 use opendal_core::*;
 
-#[derive(Clone)]
 pub struct KoofrCore {
     pub info: ServiceInfo,
     pub capability: Capability,
@@ -47,8 +46,8 @@ pub struct KoofrCore {
     /// Koofr password
     pub password: String,
 
-    /// signer of this backend.
-    pub signer: Arc<Mutex<KoofrSigner>>,
+    pub credential: Mutex<Credential>,
+    pub signing_context: Context,
 
     // Koofr mount_id.
     pub mount_id: OnceCell<String>,
@@ -65,23 +64,17 @@ impl Debug for KoofrCore {
 }
 
 impl KoofrCore {
-    #[inline]
-    pub async fn send(
-        &self,
-        ctx: &OperationContext,
-        req: Request<Buffer>,
-    ) -> Result<Response<Buffer>> {
+    async fn send(&self, ctx: &OperationContext, req: Request<Buffer>) -> Result<Response<Buffer>> {
+        let req = self.sign(ctx, req).await?;
         ctx.http_transport().send(req).await
     }
 
     pub async fn get_mount_id(&self, ctx: &OperationContext) -> Result<&String> {
         self.mount_id
             .get_or_try_init(|| async {
-                let req = Request::get(format!("{}/api/v2/mounts", self.endpoint));
-
-                let req = self.sign(ctx, req).await?;
-
-                let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+                let req = Request::get(format!("{}/api/v2/mounts", self.endpoint))
+                    .body(Buffer::new())
+                    .map_err(new_request_build_error)?;
 
                 let resp = self.send(ctx, req).await?;
 
@@ -110,19 +103,22 @@ impl KoofrCore {
             .await
     }
 
-    pub async fn sign(
-        &self,
-        ctx: &OperationContext,
-        req: request::Builder,
-    ) -> Result<request::Builder> {
-        let mut signer = self.signer.lock().await;
-        if !signer.token.is_empty() {
-            return Ok(req.header(
-                header::AUTHORIZATION,
-                format!("Token token={}", signer.token),
-            ));
+    async fn sign(&self, ctx: &OperationContext, req: Request<Buffer>) -> Result<Request<Buffer>> {
+        let mut credential = self.credential.lock().await;
+        if credential.token().is_empty() {
+            *credential = self.login(ctx).await?;
         }
 
+        let (mut parts, body) = req.into_parts();
+        RequestSigner
+            .sign_request(&self.signing_context, &mut parts, Some(&credential), None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
+    }
+
+    // Preserve Koofr's response mapping and the transport's typed errors.
+    async fn login(&self, ctx: &OperationContext) -> Result<Credential> {
         let url = format!("{}/token", self.endpoint);
 
         let body = json!({
@@ -152,12 +148,7 @@ impl KoofrCore {
         let resp: TokenResponse =
             serde_json::from_reader(bs.reader()).map_err(new_json_deserialize_error)?;
 
-        signer.token = resp.token;
-
-        Ok(req.header(
-            header::AUTHORIZATION,
-            format!("Token token={}", signer.token),
-        ))
+        Ok(Credential::new(resp.token))
     }
 }
 
@@ -206,18 +197,14 @@ impl KoofrCore {
 
                 let bs = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
 
-                let req = Request::post(url);
-
-                let req = self.sign(ctx, req).await?;
-
-                let req = req
+                let req = Request::post(url)
                     .header(header::CONTENT_TYPE, "application/json")
                     .extension(Operation::CreateDir)
                     .extension(ServiceOperation("CreateFolder"))
                     .body(Buffer::from(Bytes::from(bs)))
                     .map_err(new_request_build_error)?;
 
-                let resp = ctx.http_transport().send(req).await?;
+                let resp = self.send(ctx, req).await?;
 
                 let status = resp.status();
 
@@ -249,11 +236,7 @@ impl KoofrCore {
             percent_encode_path(path)
         );
 
-        let req = Request::get(url);
-
-        let req = self.sign(ctx, req).await?;
-
-        let req = req
+        let req = Request::get(url)
             .extension(Operation::Stat)
             .extension(ServiceOperation("FilesInfo"))
             .body(Buffer::new())
@@ -279,16 +262,14 @@ impl KoofrCore {
             percent_encode_path(&path)
         );
 
-        let req = Request::get(url).header(header::RANGE, range.to_header());
-
-        let req = self.sign(ctx, req).await?;
-
-        let req = req
+        let req = Request::get(url)
+            .header(header::RANGE, range.to_header())
             .extension(Operation::Read)
             .extension(ServiceOperation("FilesGet"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
+        let req = self.sign(ctx, req).await?;
         ctx.http_transport().fetch(req).await
     }
 
@@ -324,11 +305,7 @@ impl KoofrCore {
 
         let multipart = Multipart::new().part(file_part);
 
-        let req = Request::post(url);
-
-        let req = self.sign(ctx, req).await?;
-
-        let req = req
+        let req = Request::post(url)
             .extension(Operation::Write)
             .extension(ServiceOperation("FilesPut"));
 
@@ -349,11 +326,7 @@ impl KoofrCore {
             percent_encode_path(&path)
         );
 
-        let req = Request::delete(url);
-
-        let req = self.sign(ctx, req).await?;
-
-        let req = req
+        let req = Request::delete(url)
             .extension(Operation::Delete)
             .extension(ServiceOperation("FilesRemove"))
             .body(Buffer::new())
@@ -387,11 +360,7 @@ impl KoofrCore {
 
         let bs = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
 
-        let req = Request::put(url);
-
-        let req = self.sign(ctx, req).await?;
-
-        let req = req
+        let req = Request::put(url)
             .header(header::CONTENT_TYPE, "application/json")
             .extension(Operation::Copy)
             .extension(ServiceOperation("FilesCopy"))
@@ -426,11 +395,7 @@ impl KoofrCore {
 
         let bs = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
 
-        let req = Request::put(url);
-
-        let req = self.sign(ctx, req).await?;
-
-        let req = req
+        let req = Request::put(url)
             .header(header::CONTENT_TYPE, "application/json")
             .extension(Operation::Rename)
             .extension(ServiceOperation("FilesMove"))
@@ -452,11 +417,7 @@ impl KoofrCore {
             percent_encode_path(&path)
         );
 
-        let req = Request::get(url);
-
-        let req = self.sign(ctx, req).await?;
-
-        let req = req
+        let req = Request::get(url)
             .extension(Operation::List)
             .extension(ServiceOperation("FilesList"))
             .body(Buffer::new())
@@ -464,11 +425,6 @@ impl KoofrCore {
 
         self.send(ctx, req).await
     }
-}
-
-#[derive(Clone, Default)]
-pub struct KoofrSigner {
-    pub token: String,
 }
 
 #[derive(Debug, Deserialize)]

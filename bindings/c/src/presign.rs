@@ -252,6 +252,16 @@ pub unsafe extern "C" fn opendal_operator_presign_write(
 /// writes the request to `*req` and returns NULL; free the request with
 /// `opendal_presigned_request_free()`. On failure, writes NULL to `*req` and
 /// returns an error that must be freed with `opendal_error_free()`.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A non-NULL
+///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+///   key and value in them to a readable, nul-terminated C string, until this function
+///   returns. A string that is not valid UTF-8 makes this function panic. The
+///   `opendal_write_options` string and user metadata setters store the caller's
+///   pointers, not copies.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_write_with(
     op: &opendal_operator,
@@ -268,6 +278,16 @@ pub unsafe extern "C" fn opendal_operator_presign_write_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*req` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A non-NULL
+///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+///   key and value in them to a readable, nul-terminated C string, until this function
+///   returns. A string that is not valid UTF-8 makes this function panic. The
+///   `opendal_write_options` string and user metadata setters store the caller's
+///   pointers, not copies.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_write_with_cancel(
     op: &opendal_operator,

@@ -33,10 +33,11 @@ pub(crate) struct Mutation<T> {
 
 impl Write for Mutation<oio::Writer> {
     async fn write(&mut self, data: Buffer) -> Result<()> {
+        // In-place and append writers can mutate storage before `close`, while
+        // buffered or multipart writers commit on `close`. Guard both paths.
+        self.state.begin_mutation(&[self.destination]);
         let result = self.inner.write(data).await;
-        if result.is_err() {
-            self.state.invalidate(&[self.destination]).await;
-        }
+        self.state.invalidate(&[self.destination]).await;
         result
     }
 
@@ -49,7 +50,7 @@ impl Write for Mutation<oio::Writer> {
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.state.begin_mutation(&[self.destination]).await;
+        self.state.begin_mutation(&[self.destination]);
         let result = self.inner.close().await;
         self.state.invalidate(&[self.destination]).await;
         result
@@ -64,15 +65,16 @@ impl Write for Mutation<oio::Writer> {
 
 impl Copy for Mutation<oio::Copier> {
     async fn next(&mut self) -> Result<Option<usize>> {
+        // One-shot copiers commit the destination during `next`, while
+        // multipart copiers commit on `close`. Guard both paths.
+        self.state.begin_mutation(&[self.destination]);
         let result = self.inner.next().await;
-        if result.is_err() {
-            self.state.invalidate(&[self.destination]).await;
-        }
+        self.state.invalidate(&[self.destination]).await;
         result
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.state.begin_mutation(&[self.destination]).await;
+        self.state.begin_mutation(&[self.destination]);
         let result = self.inner.close().await;
         self.state.invalidate(&[self.destination]).await;
         result
@@ -95,7 +97,7 @@ impl Compose for Mutation<oio::Composer> {
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.state.begin_mutation(&[self.destination]).await;
+        self.state.begin_mutation(&[self.destination]);
         let result = self.inner.close().await;
         self.state.invalidate(&[self.destination]).await;
         result
@@ -107,7 +109,6 @@ pub(crate) struct CacheDeleter {
     state: Arc<State>,
     source: ServiceInfo,
     subjects: HashSet<Subject>,
-    recursive: bool,
 }
 
 impl CacheDeleter {
@@ -117,43 +118,40 @@ impl CacheDeleter {
             state,
             source,
             subjects: HashSet::new(),
-            recursive: false,
         }
     }
 }
 
 impl Delete for CacheDeleter {
     async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        if args.recursive() {
+            return self.inner.delete(path, args).await;
+        }
         let mut subjects = vec![subject(&self.source, path, None)];
         if let Some(version) = args.version() {
             subjects.push(subject(&self.source, path, Some(version)));
         }
-        let recursive = args.recursive();
-        self.state.begin_mutation(&subjects).await;
+        // Track before calling `inner.delete` so buffered deleters that retain
+        // a path on flush error are still invalidated on a subsequent `close`.
+        self.subjects.extend(subjects.iter().copied());
+        self.state.begin_mutation(&subjects);
         let result = self.inner.delete(path, args).await;
         if result.is_ok() {
-            self.subjects.extend(subjects);
-            self.recursive |= recursive;
-        } else if recursive {
-            self.state.bump_generation().await;
-        } else {
             self.state.invalidate(&subjects).await;
+        } else {
+            let all: Vec<_> = self.subjects.iter().copied().collect();
+            self.state.invalidate(&all).await;
         }
         result
     }
 
     async fn close(&mut self) -> Result<()> {
         let subjects: Vec<_> = self.subjects.iter().copied().collect();
-        self.state.begin_mutation(&subjects).await;
+        self.state.begin_mutation(&subjects);
         let result = self.inner.close().await;
-        if self.recursive {
-            self.state.bump_generation().await;
-        } else {
-            self.state.invalidate(&subjects).await;
-        }
+        self.state.invalidate(&subjects).await;
         if result.is_ok() {
             self.subjects.clear();
-            self.recursive = false;
         }
         result
     }

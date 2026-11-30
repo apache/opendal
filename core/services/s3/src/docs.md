@@ -16,6 +16,22 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+## Read and stat checksums
+
+For signed requests to standard AWS S3 endpoints, use
+[`opendal_core::Operator::stat_with`] or [`opendal_core::Operator::reader_with`]
+with `.checksum(true)` to request stored full-object checksums. Stat returns the
+metadata directly. A reader that observes a full-object response first exposes
+its metadata through [`opendal_core::Reader::metadata`].
+[`opendal_core::Operator::read_with`] returns the bytes.
+
+OpenDAL exposes full-object CRC-64/NVME, CRC-32C, and SHA-256 checksums when S3
+returns them. A ranged read can expose a checksum when the response covers the
+whole object. Composite checksums and responses that cover only part of the
+object leave [`opendal_core::Metadata::checksum`] empty. OpenDAL omits checksum mode by default
+and for presigned requests, anonymous access, directory buckets, and
+S3-compatible endpoints and presets.
+
 ## Object restoration
 
 S3 restoration requires bucket versioning. [`opendal_core::Operator::restore`]
@@ -39,6 +55,54 @@ op.restore_with("path/to/file")
 Add `.if_not_exists(true)` when a selected version must not overwrite an
 object recreated by another writer. This condition requires an explicit
 version.
+
+## Write verification
+
+On general-purpose AWS S3 buckets, use [`opendal_core::WriteChecksum::Any`] or
+[`opendal_core::WriteChecksum::Fast`] to compute and verify a full-object
+CRC-64/NVME checksum. Explicit algorithm and expected checksum requests
+support CRC-32C and CRC-64/NVME. The write returns the confirmed checksum in
+[`opendal_core::Metadata::checksum`] for both a single PUT and multipart upload.
+
+On S3 Express One Zone directory buckets, signed writes use full-object
+CRC-32C for `Any` and `Fast`. Explicit algorithm and expected checksum requests
+also support CRC-32C. The write returns the confirmed checksum for both a
+single PUT and multipart upload. Directory buckets reject other requested
+algorithms with [`opendal_core::ErrorKind::Unsupported`].
+
+OpenDAL returns `Unsupported` for checksum intents on append writes and on
+S3 Express presigned writes. The MinIO, SeaweedFS, and Ceph RADOS Gateway
+presets also accept write checksum intents. See each preset's documentation
+for its supported algorithms and server behavior.
+
+A per-write intent takes precedence over [`crate::S3Config::checksum_algorithm`]
+for HTTP checksum headers. The configured algorithm still disables native writer
+copy, and configuring `md5` still limits writes to a single PUT.
+
+To apply a checksum policy to an entire operator, enable the `services-s3` and
+`layers-checksum` features on `opendal` and attach
+[`ChecksumLayer`](https://docs.rs/opendal/latest/opendal/layers/struct.ChecksumLayer.html).
+The default policy requests a fast native checksum for writes without an
+explicit checksum intent and verifies available whole-object checksums on reads.
+
+<!-- This example uses the facade, which depends on this service crate. -->
+
+```rust,ignore
+use opendal::layers::ChecksumLayer;
+use opendal::services::S3;
+use opendal::{Operator, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let op = Operator::new(S3::default().bucket("example-bucket").region("us-west-2"))?
+        .layer(ChecksumLayer::new());
+
+    op.write("example.txt", "hello").await?;
+    let data = op.read("example.txt").await?;
+    assert_eq!(data.to_vec(), b"hello");
+    Ok(())
+}
+```
 
 ## Configuration
 
@@ -75,9 +139,10 @@ environment, profile, SSO, web identity, or external process providers.
 Configured static credentials retain their higher priority. [`crate::S3::role_arn`]
 continues to use the assembled provider as the source for role assumption, and
 [`crate::S3::credential_provider_chain`] continues to replace the assembled
-chain. [`crate::S3::disable_config_load`] disables automatic endpoint loading
-and the environment/profile credential slots. Region environment lookup and
-other credential providers, including container credentials, remain enabled.
+chain. [`crate::S3::disable_config_load`] disables automatic endpoint loading and
+the environment, profile, SSO, web-identity, and external process credential
+slots. Region environment lookup and compute metadata credential providers,
+including container credentials and EC2 instance metadata, remain enabled.
 
 ## S3 Express One Zone
 
@@ -193,7 +258,7 @@ async fn main() -> Result<()> {
       .root("/path/to/dir")
       // Set the bucket name. This is required.
       .bucket("test")
-      // Set the region. This is required for some services, if you don't care about it, for example Minio service, just set it to "auto", it will be ignored.
+      // Set the signing region. Compatible services define their own region rules.
       .region("us-east-1")
       // Set the endpoint.
       //

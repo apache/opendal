@@ -32,14 +32,16 @@ is queued.
 
 Weekly preparation reads the merged PRs between the last published source commit
 and the fixed cutoff. It validates their optional breaking change declarations,
-then calls `update-version --patch --breaking <package>` for each affected package.
-Unmarked PRs require no release metadata and retain the normal patch policy.
+then calls `update-version --patch` and adds `--breaking <package>` for each
+affected package in `dev/src/release/package.rs`. Unmarked PRs require no release
+metadata and retain the normal patch policy.
 
 Each package receives at least a patch increment from the latest published final
-GitHub Release. Declared breaking changes require an incompatible increment:
-minor for `0.x` packages, major for stable `1.x` and later packages (`0.0.x` follows
-Cargo's patch compatibility boundary). Multiple breaking PRs increment a package
-only once. Higher configured versions and new package versions are preserved.
+GitHub Release. For a declared breaking change to a release package, the weekly
+plan increments the minor version for `0.x` packages and the major version for
+stable `1.x` and later packages. Packages at `0.0.x` follow Cargo's patch
+compatibility boundary. Multiple breaking PRs increment a package only once.
+Higher configured versions and new package versions are preserved.
 Public dependency compatibility changes also raise affected integration versions;
 a core breaking change does not automatically require an incompatible binding
 version. Existing manifest and dependency update code applies the resulting plan.
@@ -68,9 +70,16 @@ Migration:
 - Replace `old_api()` with `new_api()`.
 ```
 
-Use comma-separated package names from `dev/src/release/package.rs`. Include
-bindings whose public behavior changes even when their source files do not.
-Explain the migration or the available alternatives for removed functionality.
+Use comma-separated package names from `dev/src/release/package.rs`. You can also
+declare `bindings/zig` on its own or alongside those packages. The candidate plan
+records the Zig migration instructions, and the candidate discussion and final
+release notes identify Zig as a component with no standalone artifact in the
+release. A Zig-only declaration keeps the normal patch policy. A mixed
+declaration applies breaking increments to the listed release packages.
+
+Include bindings whose public behavior changes even when their source files do
+not. Explain the migration or the available alternatives for removed
+functionality.
 The **Breaking change declaration** CI check provides feedback on the label,
 package names and migration text on PR changes and label/description edits. It
 does not add a required merge check. Weekly preparation validates declarations
@@ -141,20 +150,26 @@ checks passed. The RM independently verifies the candidate before opening voting
 
 ## Vote and community notification
 
+ATR uses the final version, such as `0.60.0`, as the release name. Each Git RC keeps its own tag and commit. After a vote is withdrawn, the next compose replaces the entire draft with the next signed bundle, including signatures and checksums. Compose verifies the paths and digests in ATR's accepted revision and records that revision on the Git RC commit.
+
+Before starting the vote, check **Publish location** on the ATR vote form. The vote API uses the configured location. If the field differs from the final version, enter the final version and start the vote in the form. For example, `0.60.0` publishes to `downloads.apache.org/opendal/0.60.0/`.
+
+For an existing ATR draft registered as `X.Y.Z-rc.N`, continue using its full ATR name. When starting its vote in the ATR web form, set **Publish location** to `X.Y.Z`. To replace an older candidate with a new Git RC, withdraw any active vote first. Once the final-version ATR record exists, the lifecycle follows its revisions for that version.
+
 Use the [official ATR CLI](https://github.com/apache/tooling-releases-client/blob/main/RELEASE-PROCESS.md)
-or ATR's browser controls. The candidate Discussion substitutes the real RC and
+or ATR's browser controls. The candidate Discussion substitutes the ATR release name and
 revision into these commands:
 
 ```bash
-atr check status opendal 0.59.3-rc.1 00001
+atr check status opendal 0.60.0 00004
 uv run --python 3.13 --with "apache-trusted-releases @ git+https://github.com/apache/tooling-releases-client" python - <<'PYTHON'
 from atrclient import api
 from atrclient.models.api import VoteStartArgs
 
 task = api.vote_start(VoteStartArgs(
     project="opendal",
-    version="0.59.3-rc.1",
-    revision="00001",
+    version="0.60.0",
+    revision="00004",
     email_to="dev@opendal.apache.org",
     automatic_resolve_when_finished=True,
     automatic_publish_when_resolved=True,
@@ -184,8 +199,8 @@ count as ATR Trusted Vote ballots; follow ATR's instructions to cast a ballot.
 For manual recovery, inspect the tally and resolve according to the result:
 
 ```bash
-atr vote tabulate opendal 0.59.3-rc.1
-atr vote resolve opendal 0.59.3-rc.1 passed
+atr vote tabulate opendal 0.60.0
+atr vote resolve opendal 0.60.0 passed
 ```
 
 Use ATR's browser controls to cancel a vote or inspect the tally if the CLI is
@@ -259,10 +274,7 @@ one.
 For new `releases/<version>-rc.N` candidates, the hourly workflow calls
 `release_publish.yml` once ATR reports a resolved passing vote. It:
 
-1. Verifies the RC branch and tag identify the same commit. Creates the retained
-   `releases/<version>` branch and signed `v<version>` tag at that commit. Existing
-   final refs must agree; they are never moved. ATR's OIDC `commit_hash` is not
-   used because the upload workflow starts on main before generating the RC.
+1. Matches the vote's locked revision and its full file manifest to the compose status on the Git RC commit. The RC branch and tag must point to that commit. Creates the retained `releases/<version>` branch and signed `v<version>` tag there, or verifies existing final refs on a retry.
 2. Creates the GitHub Release and asks ATR to send the announcement to
    `announce@apache.org`. ATR checks source publication and download propagation.
    Posts the reviewed announcement in GitHub Announcements, which the repository

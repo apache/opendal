@@ -38,6 +38,25 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_presign_delete
         ))
     }
+
+    if op.info().scheme() == "s3"
+        && cap.presign_write
+        && cap.stat
+        && cap.write_with_cache_control
+        && cap.write_with_content_disposition
+        && cap.write_with_content_language
+        && cap.write_with_content_type
+    {
+        tests.extend(async_trials!(op, test_presign_write_with_metadata));
+    }
+
+    if op.info().scheme() == "b2" && cap.presign_write {
+        tests.extend(async_trials!(op, test_presign_write_b2_headers));
+    }
+
+    if op.info().scheme() == "swift" && cap.write && cap.presign_read {
+        tests.extend(async_trials!(op, test_presign_read_with_range));
+    }
 }
 
 /// Presign write should succeed.
@@ -70,6 +89,179 @@ pub async fn test_presign_write(op: Operator) -> Result<()> {
     assert_eq!(meta.content_length(), size as u64);
 
     op.delete(&path).await.expect("delete must succeed");
+    Ok(())
+}
+
+/// A presigned PUT should store the metadata supplied when it was generated.
+async fn test_presign_write_with_metadata(op: Operator) -> Result<()> {
+    let path = TEST_FIXTURE.new_file_path();
+    let content_type = "text/plain";
+    let content_language = "fr-CA";
+    let content_disposition = "attachment; filename=\"greeting.txt\"";
+    let cache_control = "max-age=300";
+    let signed_req = op
+        .presign_write_options(
+            &path,
+            Duration::from_secs(3600),
+            options::WriteOptions {
+                content_type: Some(content_type.to_owned()),
+                content_language: Some(content_language.to_owned()),
+                content_disposition: Some(content_disposition.to_owned()),
+                cache_control: Some(cache_control.to_owned()),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let url = Url::parse(&signed_req.uri().to_string())?;
+    // The anonymous S3 fixture also exercises metadata forwarding without signing.
+    if let Some((_, signed_headers)) = url
+        .query_pairs()
+        .find(|(name, _)| name == "X-Amz-SignedHeaders")
+    {
+        for header in [
+            header::CONTENT_TYPE,
+            header::CONTENT_LANGUAGE,
+            header::CONTENT_DISPOSITION,
+            header::CACHE_CONTROL,
+        ] {
+            assert!(
+                signed_headers
+                    .split(';')
+                    .any(|name| name == header.as_str()),
+                "{header} must be signed"
+            );
+        }
+    }
+
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
+        .request(signed_req.method().clone(), url)
+        .headers(signed_req.header().clone())
+        .body("bonjour")
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?;
+    let status = response.status();
+    assert!(
+        status.is_success(),
+        "presigned PUT returned {status}: {}",
+        response.text().await?
+    );
+
+    let metadata = op.stat(&path).await?;
+    assert_eq!(metadata.content_type(), Some(content_type));
+    assert_eq!(metadata.content_language(), Some(content_language));
+    assert_eq!(metadata.content_disposition(), Some(content_disposition));
+    assert_eq!(metadata.cache_control(), Some(cache_control));
+    Ok(())
+}
+
+async fn test_presign_write_b2_headers(op: Operator) -> Result<()> {
+    fn assert_header_values(headers: &http::HeaderMap, name: &str, expected: &[&str]) {
+        let mut values: Vec<_> = headers
+            .get_all(name)
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect();
+        values.sort_unstable();
+        assert_eq!(values, expected, "{name}");
+    }
+
+    let path = uuid::Uuid::new_v4().to_string();
+    let expire = Duration::from_secs(60);
+    let default_request = op.presign_write(&path, expire).await?;
+    assert_header_values(default_request.header(), "content-type", &["b2/x-auto"]);
+    assert!(
+        !default_request
+            .header()
+            .contains_key("x-bz-info-cache-control")
+    );
+
+    let mut options = options::WriteOptions {
+        user_metadata: Some(
+            [
+                ("Application-Validation", "b2 trial + café %"),
+                ("cache-control", "no-cache"),
+                ("Cache-Control", "no-store"),
+                ("b2-cache-control", "max-age=30"),
+                ("B2-Cache-Control", "max-age=60"),
+                ("B2-Content-Disposition", "inline"),
+                ("Content-Disposition", "attachment"),
+                ("B2-Content-Encoding", "identity"),
+                ("Content-Encoding", "br"),
+                ("B2-Content-Language", "de"),
+                ("Content-Language", "es"),
+                ("CoNtEnT-TyPe", "text/plain"),
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .into(),
+        ),
+        ..Default::default()
+    };
+    let metadata_only = op
+        .presign_write_options(&path, expire, options.clone())
+        .await?;
+    options.content_type = Some("application/json".to_owned());
+    options.cache_control = Some("private, max-age=137".to_owned());
+    options.content_disposition =
+        Some("attachment; filename=\"OpenDAL %20 + probe.txt\"".to_owned());
+    options.content_encoding = Some("gzip".to_owned());
+    options.content_language = Some("fr-CA, en".to_owned());
+    let combined = op.presign_write_options(&path, expire, options).await?;
+
+    assert_header_values(metadata_only.header(), "content-type", &["b2/x-auto"]);
+    assert_header_values(combined.header(), "content-type", &["application/json"]);
+    let reserved: [(&str, &[&str], &str); 4] = [
+        (
+            "x-bz-info-b2-cache-control",
+            &["max-age%3D30", "max-age%3D60"],
+            "private%2C%20max-age%3D137",
+        ),
+        (
+            "x-bz-info-b2-content-disposition",
+            &["inline"],
+            "attachment%3B%20filename%3D%22OpenDAL%20%2520%20%2B%20probe.txt%22",
+        ),
+        ("x-bz-info-b2-content-encoding", &["identity"], "gzip"),
+        ("x-bz-info-b2-content-language", &["de"], "fr-CA%2C%20en"),
+    ];
+    for (name, metadata_values, dedicated_value) in reserved {
+        assert_header_values(default_request.header(), name, &[]);
+        assert_header_values(metadata_only.header(), name, metadata_values);
+        assert_header_values(combined.header(), name, &[dedicated_value]);
+    }
+
+    for headers in [metadata_only.header(), combined.header()] {
+        for (name, values) in [
+            ("x-bz-info-cache-control", &["no-cache", "no-store"][..]),
+            ("x-bz-info-content-disposition", &["attachment"][..]),
+            ("x-bz-info-content-encoding", &["br"][..]),
+            ("x-bz-info-content-language", &["es"][..]),
+            ("x-bz-info-content-type", &["text/plain"][..]),
+            (
+                "x-bz-info-application-validation",
+                &["b2%20trial%20%2B%20caf%C3%A9%20%25"][..],
+            ),
+        ] {
+            assert_header_values(headers, name, values);
+        }
+    }
+    for headers in [
+        default_request.header(),
+        metadata_only.header(),
+        combined.header(),
+    ] {
+        for name in [
+            "cache-control",
+            "content-disposition",
+            "content-encoding",
+            "content-language",
+        ] {
+            assert_header_values(headers, name, &[]);
+        }
+    }
     Ok(())
 }
 
@@ -131,6 +323,35 @@ pub async fn test_presign_read(op: Operator) -> Result<()> {
     assert_eq!(sha256_digest(&bs), sha256_digest(&content), "read content");
 
     op.delete(&path).await.expect("delete must succeed");
+    Ok(())
+}
+
+/// A presigned read should return only the requested bytes.
+async fn test_presign_read_with_range(op: Operator) -> Result<()> {
+    let path = TEST_FIXTURE.new_file_path();
+    op.write(&path, "abcdefgh").await?;
+
+    let signed_req = op
+        .presign_read_options(
+            &path,
+            Duration::from_secs(3600),
+            options::ReadOptions {
+                range: (2..5).into(),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let resp = reqwest::Client::new()
+        .request(signed_req.method().clone(), signed_req.uri().to_string())
+        .headers(signed_req.header().clone())
+        .send()
+        .await?;
+    let status = resp.status();
+    let body = resp.bytes().await?;
+
+    assert_eq!(status, http::StatusCode::PARTIAL_CONTENT, "body: {body:?}");
+    assert_eq!(body.as_ref(), b"cde");
     Ok(())
 }
 

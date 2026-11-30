@@ -54,8 +54,12 @@ impl FsBuilder {
     ///
     /// # Notes
     ///
-    /// - When append is enabled, we will not use atomic write
-    ///   to avoid data loss and performance issue.
+    /// - Unconditional append writes directly to the target file without
+    ///   staging.
+    /// - Staged writes with `if_not_exists` publish without replacing an
+    ///   existing destination, through `RENAME_NOREPLACE` on Linux and through
+    ///   a hard link elsewhere. Both need the staging directory and the
+    ///   destination on the same filesystem.
     pub fn atomic_write_dir(mut self, dir: &str) -> Self {
         if !dir.is_empty() {
             self.config.atomic_write_dir = Some(dir.to_string());
@@ -172,6 +176,7 @@ impl Builder for FsBuilder {
                     list: true,
                     list_with_recursive: true,
                     list_with_start_after: true,
+                    list_with_glob: true,
 
                     copy: true,
                     rename: true,
@@ -257,7 +262,7 @@ impl Service for FsBackend {
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        Ok(FsLister::new(self.core.clone(), path, args))
+        FsLister::new(self.core.clone(), path, args)
     }
 
     fn copy(

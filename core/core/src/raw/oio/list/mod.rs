@@ -16,6 +16,7 @@
 // under the License.
 
 mod api;
+pub(crate) use api::BufferedEntries;
 pub use api::List;
 pub use api::ListDyn;
 pub use api::Lister;
@@ -24,9 +25,6 @@ mod page_list;
 pub use page_list::PageContext;
 pub use page_list::PageList;
 pub use page_list::PageLister;
-
-mod flat_list;
-pub use flat_list::FlatLister;
 
 mod hierarchy_list;
 pub use hierarchy_list::HierarchyLister;

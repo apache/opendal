@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::time::Duration;
 
 use anyhow::Result;
 use futures::StreamExt;
@@ -37,6 +38,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_list_prefix,
             test_list_rich_dir,
             test_list_empty_dir,
+            test_list_empty_hidden_dir,
             test_list_non_exist_dir,
             test_list_sub_dir,
             test_list_nested_dir,
@@ -55,8 +57,23 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
+    if cap.write && cap.list && cap.delete {
+        tests.extend(async_trials!(op, test_list_non_ascii_prefix));
+    }
+
     if cap.write && cap.list_with_glob && matches!(op.info().scheme(), "memory" | "fs") {
         tests.extend(async_trials!(op, test_list_with_glob));
+    }
+
+    if cap.write && cap.list && op.info().scheme() == "redis" {
+        tests.extend(async_trials!(op, test_redis_list_literal_prefix));
+    }
+
+    if op.info().scheme() == "etcd" {
+        tests.extend(async_trials!(
+            op,
+            test_etcd_recursive_list_without_simulation
+        ));
     }
 
     if cap.read && !cap.write && cap.list {
@@ -124,6 +141,38 @@ pub async fn test_list_prefix(op: Operator) -> Result<()> {
     Ok(())
 }
 
+/// List entries under a directory whose prefix contains non-ASCII characters.
+pub async fn test_list_non_ascii_prefix(op: Operator) -> Result<()> {
+    let prefix = format!("测试编码文件-{}/", uuid::Uuid::new_v4());
+    let path = format!("{prefix}aaaaaa.jpg");
+    let listing = async {
+        op.write(&path, "data").await?;
+
+        // COS ListObjects can temporarily omit a newly written key. See apache/opendal#7502.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut entries = op.list(&prefix).await?;
+            entries.retain(|entry| entry.path() != prefix);
+            if !entries.is_empty() || tokio::time::Instant::now() >= deadline {
+                return Ok::<_, opendal::Error>(entries);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+    .await;
+
+    let delete_file = op.delete(&path).await;
+    let delete_dir = op.delete(&prefix).await;
+
+    let entries = listing?;
+    delete_file?;
+    delete_dir?;
+    assert_eq!(entries.len(), 1, "expected one file under {prefix:?}");
+    assert_eq!(entries[0].path(), path);
+    assert_eq!(entries[0].metadata().mode(), EntryMode::FILE);
+    Ok(())
+}
+
 /// Glob filters a streamed directory tree and preserves the service cursor.
 pub async fn test_list_with_glob(op: Operator) -> Result<()> {
     let root = format!("{}/", uuid::Uuid::new_v4());
@@ -167,6 +216,73 @@ pub async fn test_list_with_glob(op: Operator) -> Result<()> {
     Ok(())
 }
 
+/// Listing uses literal prefixes and keeps the same paths across scan pages.
+pub async fn test_redis_list_literal_prefix(op: Operator) -> Result<()> {
+    let base = format!("{}/", uuid::Uuid::new_v4());
+    let prefix = format!("{base}literal[*]?\\/");
+    let paths = ["a.jpg", "empty", "nested/猫.jpg", "nested/other.jpg"];
+    for path in paths {
+        let value = if path == "empty" { "" } else { "data" };
+        op.write(&format!("{prefix}{path}"), value).await?;
+    }
+    let sibling = format!("{base}literal-other/a.jpg");
+    op.write(&sibling, "data").await?;
+
+    let entries = op.list_with(&prefix).limit(1).await?;
+    let mut actual: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.path().strip_prefix(&prefix).unwrap(),
+                entry.metadata().mode(),
+                entry.metadata().content_length(),
+            )
+        })
+        .collect();
+    actual.sort_unstable_by_key(|entry| entry.0);
+    assert_eq!(
+        actual,
+        [
+            ("a.jpg", EntryMode::FILE, 4),
+            ("empty", EntryMode::FILE, 0),
+            ("nested/", EntryMode::DIR, 0),
+        ]
+    );
+
+    let entries = op.list_with(&prefix).limit(1).glob("**/?.jpg").await?;
+    let mut actual: Vec<_> = entries
+        .iter()
+        .map(|entry| entry.path().strip_prefix(&prefix).unwrap())
+        .collect();
+    actual.sort_unstable();
+    assert_eq!(actual, ["a.jpg", "nested/猫.jpg"]);
+
+    op.delete_with(&base).recursive(true).await?;
+    Ok(())
+}
+
+/// Native etcd listings include descendants and stored directory markers.
+pub async fn test_etcd_recursive_list_without_simulation(op: Operator) -> Result<()> {
+    let native = Operator::from_parts(op.base_context().clone(), op.base_service().clone());
+    let prefix = format!("{}/", uuid::Uuid::new_v4());
+    let empty_dir = format!("{prefix}empty/");
+    let nested_file = format!("{prefix}implicit/file.txt");
+    TEST_FIXTURE.add_path(empty_dir.clone());
+    TEST_FIXTURE.add_path(nested_file.clone());
+    op.create_dir(&empty_dir).await?;
+    op.write(&nested_file, "data").await?;
+
+    let mut entries = native.list_with(&prefix).recursive(true).await?;
+    entries.sort_unstable_by(|left, right| left.path().cmp(right.path()));
+    assert_eq!(
+        entries.iter().map(Entry::path).collect::<Vec<_>>(),
+        [empty_dir.as_str(), nested_file.as_str()]
+    );
+    assert_eq!(entries[0].metadata().mode(), EntryMode::DIR);
+    assert!(native.info().capability().list_with_recursive);
+    Ok(())
+}
+
 /// listing a directory, which contains more objects than a single page can take.
 pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
     if !op.info().capability().create_dir {
@@ -203,6 +319,32 @@ pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
     assert_eq!(actual, expected);
 
     op.delete_with(parent).recursive(true).await?;
+    Ok(())
+}
+
+/// List an empty directory whose name starts with a dot should return the
+/// directory itself. Some servers hide dot entries from their parent's
+/// listing, so the directory must be confirmed without it.
+pub async fn test_list_empty_hidden_dir(op: Operator) -> Result<()> {
+    if !op.info().capability().create_dir {
+        return Ok(());
+    }
+    if skip_cos_create_dir_list_check(&op) {
+        return Ok(());
+    }
+    let dir = format!(".{}/", uuid::Uuid::new_v4());
+
+    op.create_dir(&dir).await.expect("create dir must succeed");
+
+    let objects: Vec<_> = op.lister(&dir).await?.try_collect().await?;
+    assert_eq!(
+        objects.iter().map(|e| e.path()).collect::<Vec<_>>(),
+        vec![dir.as_str()],
+        "only return the dir itself"
+    );
+    assert_eq!(objects[0].metadata().mode(), EntryMode::DIR);
+
+    op.delete(&dir).await.expect("delete must succeed");
     Ok(())
 }
 
@@ -609,21 +751,21 @@ pub async fn test_list_dir_with_recursive_no_trailing_slash(op: Operator) -> Res
 
 pub async fn test_list_file_with_recursive(op: Operator) -> Result<()> {
     let parent = uuid::Uuid::new_v4().to_string();
-
-    let paths = ["y", "yy"];
-    for path in paths.iter() {
-        if path.ends_with('/') {
-            op.create_dir(&format!("{parent}/{path}")).await?;
-        } else {
-            op.write(&format!("{parent}/{path}"), "test_scan").await?;
-        }
+    for path in ["y", "yy", "other"] {
+        op.write(&format!("{parent}/{path}"), "test_scan").await?;
     }
-    let w = op
-        .lister_with(&format!("{parent}/y"))
+
+    let prefix = format!("{parent}/y");
+    if op.info().scheme() == "webdav" {
+        let entries = op.list(&prefix).await?;
+        let mut paths: Vec<_> = entries.iter().map(Entry::path).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, [prefix.clone(), format!("{parent}/yy")]);
+    }
+
+    let mut actual = op
+        .list_with(&prefix)
         .recursive(true)
-        .await?;
-    let mut actual = w
-        .try_collect::<Vec<_>>()
         .await?
         .into_iter()
         .map(|v| {
@@ -742,17 +884,47 @@ pub async fn test_list_files_with_deleted(op: Operator) -> Result<()> {
     );
 
     op.write(file_path.as_str(), "2").await?;
+    let gcs_generation = if op.info().scheme() == "gcs" {
+        let metadata = op.stat(&file_path).await?;
+        Some(metadata.version().expect("GCS generation").to_string())
+    } else {
+        None
+    };
     op.delete(file_path.as_str()).await?;
 
-    // This file has been deleted, list with deleted should contain its versions and delete marker.
+    let mut gcs_archives = Vec::new();
+    if let Some(generation) = &gcs_generation {
+        // A versioned GCS bucket archives a name-deleted generation. Delete
+        // it explicitly only when the ordinary version listing still finds it.
+        for entry in op.list_with(&file_path).versions(true).await? {
+            if entry.path() == file_path {
+                let version = entry.metadata().version().expect("GCS generation");
+                if version == generation {
+                    op.delete_with(&file_path).version(version).await?;
+                } else {
+                    gcs_archives.push(version.to_string());
+                }
+            }
+        }
+    }
+
     let mut ds = op.list_with(&file_path).deleted(true).await?;
-    ds.retain(|de| de.path() == file_path && de.metadata().is_deleted());
+    ds.retain(|de| {
+        de.path() == file_path
+            && de.metadata().is_deleted()
+            && gcs_generation
+                .as_deref()
+                .is_none_or(|generation| de.metadata().version() == Some(generation))
+    });
 
     assert_eq!(
         ds.len(),
         1,
         "deleted file should be found and only have one"
     );
+    for version in gcs_archives {
+        op.delete_with(&file_path).version(&version).await?;
+    }
 
     Ok(())
 }

@@ -61,20 +61,18 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
 
       - name: Install Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: 'stable'
 
-      - name: Check generated bridge code is sync
-        working-directory: bindings/dart
-        run: |
-          set -eux -o pipefail
-          git diff
-
       - name: Flutter pub get
         working-directory: bindings/dart
         run: flutter pub get
+
+      - name: Analyze Dart package
+        working-directory: bindings/dart
+        run: dart analyze
 
       # Useful for debugging
       - name: Print Clippy version
@@ -96,6 +94,6 @@ jobs:
       - name: test
         working-directory: bindings/dart
         run: |
-          dart run tests/opendal_test.dart
+          dart test
           dart run examples/basic.dart
           dart run examples/getting_started.dart

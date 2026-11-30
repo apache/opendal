@@ -32,6 +32,9 @@
 //!
 //! For examples, you may see the examples subdirectory
 
+mod cancel;
+pub use cancel::opendal_cancel_token;
+
 mod error;
 pub use error::opendal_code;
 pub use error::opendal_error;
@@ -56,20 +59,29 @@ pub use operator::opendal_operator;
 
 mod operator_info;
 
+mod capability;
+pub use capability::opendal_capability;
+
 mod presign;
 pub use presign::opendal_http_header_pair;
 pub use presign::opendal_presigned_request;
 
+// cbindgen writes functions in module order, so `buffer`, the generated
+// `options`, and `types` stay in this order to keep the order of opendal.h.
+mod buffer;
+pub use buffer::opendal_bytes;
+
+mod options;
+pub use options::opendal_copy_options;
+pub use options::opendal_delete_options;
+pub use options::opendal_list_options;
+pub use options::opendal_read_options;
+pub use options::opendal_reader_options;
+pub use options::opendal_stat_options;
+pub use options::opendal_write_options;
+
 mod types;
-pub use types::opendal_bytes;
-pub use types::opendal_copy_options;
-pub use types::opendal_delete_options;
-pub use types::opendal_list_options;
 pub use types::opendal_operator_options;
-pub use types::opendal_read_options;
-pub use types::opendal_reader_options;
-pub use types::opendal_stat_options;
-pub use types::opendal_write_options;
 pub use types::opendal_write_user_metadata_pair;
 
 mod entry;

@@ -20,7 +20,32 @@ from uuid import uuid4
 
 import pytest
 
-from opendal.exceptions import IsADirectory, IsSameFile, NotFound, Unsupported
+from opendal.exceptions import (
+    ConditionNotMatch,
+    ConfigInvalid,
+    IsADirectory,
+    IsSameFile,
+    NotFound,
+    Unsupported,
+)
+
+COPY_CONDITIONS = (
+    "if_match",
+    "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
+)
+COPY_METADATA = {
+    "content_type": "text/csv",
+    "content_language": "fr-CA",
+    "user_metadata": {"origin": "copy"},
+}
+
+
+def has_identity(meta):
+    return meta.version is not None or (
+        meta.etag is not None and not meta.etag.startswith('W/"')
+    )
 
 
 @pytest.mark.need_capability("read", "write", "copy")
@@ -129,3 +154,103 @@ def test_sync_copy_if_not_exists_unsupported(service_name, operator):
     finally:
         operator.delete(source_path)
         operator.delete(target_path)
+
+
+@pytest.mark.need_capability("read", "write", "stat", "delete", "copy")
+def test_sync_copy_with_conditions(operator):
+    source, target = f"random_file_{uuid4()}", f"random_file_{uuid4()}"
+    operator.write(source, b"source")
+    operator.write(target, b"target")
+    try:
+        cap = operator.capability()
+        for name in COPY_CONDITIONS:
+            if not getattr(cap, f"copy_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    operator.copy(source, target, **{name: "1"})
+        meta = operator.stat(target)
+        if cap.copy_with_if_none_match and meta.etag is not None:
+            with pytest.raises(ConditionNotMatch):
+                operator.copy(source, target, if_none_match=meta.etag)
+        if cap.copy_with_if_version_match and meta.version is not None:
+            with pytest.raises(ConditionNotMatch):
+                operator.copy(source, target, if_version_match=f"{meta.version}0")
+        if cap.copy_with_if_version_not_match and meta.version is not None:
+            with pytest.raises(ConditionNotMatch):
+                operator.copy(source, target, if_version_not_match=meta.version)
+        if cap.copy_with_if_match and meta.etag is not None:
+            with pytest.raises(ConditionNotMatch):
+                operator.copy(source, target, if_match='"stale"')
+            assert operator.read(target) == b"target"
+            operator.copy(source, target, if_match=meta.etag)
+            assert operator.read(target) == b"source"
+        else:
+            assert operator.read(target) == b"target"
+    finally:
+        operator.delete(source)
+        operator.delete(target)
+
+
+@pytest.mark.need_capability("read", "write", "stat", "delete", "copy")
+def test_sync_copy_if_not_changed(operator):
+    source, target = f"random_file_{uuid4()}", f"random_file_{uuid4()}"
+    operator.write(source, b"source")
+    operator.write(target, b"first")
+    stale = operator.stat(target)
+    operator.write(target, b"second")
+    try:
+        cap = operator.capability()
+        if not has_identity(stale):
+            with pytest.raises(ConfigInvalid):
+                operator.copy(source, target, if_not_changed=stale)
+        elif not (cap.copy_with_if_match or cap.copy_with_if_version_match):
+            with pytest.raises(Unsupported):
+                operator.copy(source, target, if_not_changed=stale)
+        else:
+            with pytest.raises(ConditionNotMatch):
+                operator.copy(source, target, if_not_changed=stale)
+            assert operator.read(target) == b"second"
+            operator.copy(source, target, if_not_changed=operator.stat(target))
+            assert operator.read(target) == b"source"
+    finally:
+        operator.delete(source)
+        operator.delete(target)
+
+
+@pytest.mark.need_capability("read", "write", "stat", "delete", "copy")
+def test_sync_copy_with_metadata(operator):
+    source, target = f"random_file_{uuid4()}", f"random_file_{uuid4()}"
+    operator.write(source, b"a,b")
+    try:
+        cap = operator.capability()
+        for name, value in COPY_METADATA.items():
+            if not getattr(cap, f"copy_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    operator.copy(source, target, **{name: value})
+        if all(getattr(cap, f"copy_with_{name}") for name in COPY_METADATA):
+            operator.copy(source, target, **COPY_METADATA)
+            meta = operator.stat(target)
+            assert meta.content_type == COPY_METADATA["content_type"]
+            assert meta.content_language == COPY_METADATA["content_language"]
+            assert meta.user_metadata == COPY_METADATA["user_metadata"]
+            assert operator.read(target) == b"a,b"
+    finally:
+        operator.delete(source)
+        operator.delete(target)
+
+
+@pytest.mark.need_capability("read", "write", "stat", "delete", "copy")
+def test_sync_copy_source_version(operator):
+    source, target = f"random_file_{uuid4()}", f"random_file_{uuid4()}"
+    operator.write(source, b"first")
+    first = operator.stat(source).version
+    operator.write(source, b"second")
+    try:
+        if not operator.capability().copy_with_source_version:
+            with pytest.raises(Unsupported, match="source_version"):
+                operator.copy(source, target, source_version="1")
+        elif first is not None:
+            operator.copy(source, target, source_version=first)
+            assert operator.read(target) == b"first"
+    finally:
+        operator.delete(source)
+        operator.delete(target)

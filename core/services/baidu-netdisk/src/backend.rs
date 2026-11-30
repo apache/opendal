@@ -24,7 +24,9 @@ use crate::{
     reader::BaiduNetdiskReader,
     writer::{BaiduNetdiskWriter, MAX_WRITE_SIZE},
 };
+use opendal_core::reqsign_core::{Context, Signer};
 use opendal_core::{raw::*, *};
+use reqsign_baidu_netdisk::{RequestSigner, StaticCredentialProvider};
 use std::sync::{Arc, OnceLock};
 
 /// Builds an operator for the Baidu Netdisk Open Platform.
@@ -76,7 +78,11 @@ impl Builder for BaiduNetdiskBuilder {
             core: Arc::new(BaiduNetdiskCore {
                 info: ServiceInfo::new(BAIDU_NETDISK_SCHEME, &root, ""),
                 root,
-                access_token,
+                signer: Signer::new(
+                    Context::new(),
+                    StaticCredentialProvider::new(access_token),
+                    RequestSigner::new(),
+                ),
             }),
         })
     }

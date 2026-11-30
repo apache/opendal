@@ -29,6 +29,8 @@ on:
       - "core/layers/retry/**"
       - "core/layers/throttle/**"
       - "core/layers/timeout/**"
+      - "core/core/src/types/metadata.rs"
+      - "dev/src/generate/**"
       - "bindings/ruby/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_ruby.yml"
@@ -52,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
         with:
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
           working-directory: bindings/ruby
@@ -69,6 +71,14 @@ jobs:
         working-directory: "bindings/ruby"
         run: cargo clippy -- -D warnings
 
+      - name: Regenerate code from core
+        run: |
+          cargo run --manifest-path=dev/Cargo.toml -- generate -l ruby
+          cargo fmt --manifest-path bindings/ruby/Cargo.toml --all
+
+      - name: Check diff
+        run: git diff --exit-code
+
       - name: Run lint
         working-directory: bindings/ruby
         run: |
@@ -83,7 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
         with:
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
           working-directory: bindings/ruby

@@ -18,6 +18,7 @@
 use std::fmt::Debug;
 use std::fmt::Display;
 use std::fmt::Write;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -29,6 +30,7 @@ use crc_fast::Digest as CrcDigest;
 use http::HeaderValue;
 use http::Request;
 use http::Response;
+use http::StatusCode;
 use http::header::CACHE_CONTROL;
 use http::header::CONTENT_DISPOSITION;
 use http::header::CONTENT_ENCODING;
@@ -42,9 +44,13 @@ use http::header::IF_MODIFIED_SINCE;
 use http::header::IF_NONE_MATCH;
 use http::header::IF_UNMODIFIED_SINCE;
 use quick_xml::de;
+use reqsign_aws_v4::AssumeRoleCredentialProvider;
 use reqsign_aws_v4::Credential;
-use reqsign_core::{Context, ErrorKind as ReqsignErrorKind, Signer};
+use reqsign_aws_v4::RequestSigner as AwsV4Signer;
+use reqsign_aws_v4::S3ExpressSessionProvider;
+use reqsign_core::{Context, ErrorKind as ReqsignErrorKind, ProvideCredentialDyn, Signer};
 use serde::Deserialize;
+use serde::Deserializer;
 use serde::Serialize;
 
 use opendal_core::raw::*;
@@ -85,6 +91,8 @@ pub mod constants {
     pub const X_AMZ_META_PREFIX: &str = "x-amz-meta-";
 
     pub const X_AMZ_VERSION_ID: &str = "x-amz-version-id";
+    pub const X_AMZ_CHECKSUM_MODE: &str = "x-amz-checksum-mode";
+    pub const X_AMZ_CHECKSUM_TYPE: &str = "x-amz-checksum-type";
     pub const X_AMZ_OBJECT_SIZE: &str = "x-amz-object-size";
 
     pub const X_AMZ_ACL: &str = "x-amz-acl";
@@ -115,10 +123,88 @@ pub struct S3Core {
     pub enable_request_payer: bool,
     pub default_acl: Option<String>,
 
-    pub(crate) signers: S3Signers,
+    pub(crate) signer_spec: S3SignerSpec,
+    pub(crate) signers: HttpTransportCache<S3Signers>,
     pub checksum_algorithm: Option<ChecksumAlgorithm>,
 }
 
+pub(crate) struct S3AssumeRoleConfig {
+    pub(crate) role_arn: String,
+    pub(crate) external_id: Option<String>,
+    pub(crate) role_session_name: Option<String>,
+    pub(crate) duration_seconds: Option<u32>,
+    pub(crate) tags: Option<Vec<(String, String)>>,
+}
+
+pub(crate) struct S3SignerSpec {
+    pub(crate) sign_ctx: Context,
+    pub(crate) base_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
+    pub(crate) assume_role: Option<S3AssumeRoleConfig>,
+    pub(crate) region: String,
+    pub(crate) bucket: String,
+    pub(crate) is_express: bool,
+}
+
+impl S3SignerSpec {
+    pub(crate) fn build(&self, ctx: Context) -> S3Signers {
+        let provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>> =
+            if let Some(assume_role) = &self.assume_role {
+                let sts_signer = Signer::new(
+                    ctx.clone(),
+                    self.base_provider.clone(),
+                    AwsV4Signer::new("sts", &self.region),
+                );
+                let mut assume_role_provider =
+                    AssumeRoleCredentialProvider::new(assume_role.role_arn.clone(), sts_signer)
+                        .with_region(self.region.clone())
+                        .with_regional_sts_endpoint();
+
+                if let Some(external_id) = &assume_role.external_id {
+                    assume_role_provider =
+                        assume_role_provider.with_external_id(external_id.clone());
+                }
+                if let Some(role_session_name) = &assume_role.role_session_name {
+                    assume_role_provider =
+                        assume_role_provider.with_role_session_name(role_session_name.clone());
+                }
+                if let Some(duration_seconds) = assume_role.duration_seconds {
+                    assume_role_provider =
+                        assume_role_provider.with_duration_seconds(duration_seconds);
+                }
+                if let Some(tags) = &assume_role.tags {
+                    assume_role_provider = assume_role_provider.with_tags(tags.clone());
+                }
+                // Use AssumeRole directly so its STS error reaches the signer.
+                Arc::new(assume_role_provider)
+            } else {
+                self.base_provider.clone()
+            };
+
+        if self.is_express {
+            let iam = Signer::new(
+                ctx.clone(),
+                provider.clone(),
+                AwsV4Signer::new("s3express", &self.region).with_standard_session_token(),
+            );
+            let session_provider =
+                S3ExpressSessionProvider::new(&self.bucket, provider).with_region(&self.region);
+            let session = Signer::new(
+                ctx,
+                session_provider,
+                AwsV4Signer::new("s3express", &self.region),
+            );
+            S3Signers::Express { iam, session }
+        } else {
+            S3Signers::General(Signer::new(
+                ctx,
+                provider,
+                AwsV4Signer::new("s3", &self.region),
+            ))
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) enum S3Signers {
     General(Signer<Credential>),
     Express {
@@ -141,10 +227,6 @@ impl S3Signers {
         match self {
             Self::General(signer) | Self::Express { iam: signer, .. } => signer,
         }
-    }
-
-    fn is_express(&self) -> bool {
-        matches!(self, Self::Express { .. })
     }
 }
 
@@ -170,6 +252,19 @@ fn format_crc32c_iter(body: Buffer) -> String {
     BASE64_STANDARD.encode(crc.to_be_bytes())
 }
 
+fn format_crc64nvme_iter(body: Buffer) -> String {
+    let mut digest = CrcDigest::new(CrcAlgorithm::Crc64Nvme);
+    body.for_each(|b| digest.update(&b));
+
+    BASE64_STANDARD.encode(digest.finalize().to_be_bytes())
+}
+
+/// Parse a checksum S3 reports for `algo` from a base64 value.
+pub fn parse_s3_checksum(algo: ChecksumAlgo, value: &str) -> Option<Checksum> {
+    let value = BASE64_STANDARD.decode(value).ok()?;
+    (value.len() == algo.digest_len()).then(|| Checksum::new(algo, value))
+}
+
 impl Debug for S3Core {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("S3Core")
@@ -181,10 +276,53 @@ impl Debug for S3Core {
 }
 
 impl S3Core {
+    /// Select an algorithm that verifies the full object before PutObject and
+    /// multipart uploads commit. With no requested algorithm, use the service default.
+    pub fn write_checksum_algorithm(
+        &self,
+        requested: Option<ChecksumAlgo>,
+    ) -> Result<ChecksumAlgorithm> {
+        if self.signer_spec.is_express {
+            return match requested {
+                None | Some(ChecksumAlgo::Crc32c) => Ok(ChecksumAlgorithm::Crc32c),
+                Some(algo) => Err(Error::new(
+                    ErrorKind::Unsupported,
+                    format!("S3 Express does not support a full-object {algo:?} checksum"),
+                )),
+            };
+        }
+        match (self.info.scheme(), requested) {
+            (_, Some(ChecksumAlgo::Crc32c)) | (crate::CEPH_RGW_SCHEME, None) => {
+                Ok(ChecksumAlgorithm::Crc32c)
+            }
+            // RGW can commit a multipart upload with an incorrect CRC64NVME.
+            (crate::CEPH_RGW_SCHEME, Some(ChecksumAlgo::Crc64Nvme)) => Err(Error::new(
+                ErrorKind::Unsupported,
+                "Ceph RGW does not support full-object CRC64NVME verification",
+            )),
+            (_, None | Some(ChecksumAlgo::Crc64Nvme)) => Ok(ChecksumAlgorithm::Crc64Nvme),
+            (_, Some(algo)) => Err(Error::new(
+                ErrorKind::Unsupported,
+                format!("S3 does not support a full-object {algo:?} checksum"),
+            )),
+        }
+    }
+
+    pub(crate) fn signers(&self, ctx: &OperationContext) -> S3Signers {
+        self.signers.get_or_init(ctx.http_transport(), |transport| {
+            self.signer_spec
+                .build(self.signer_spec.sign_ctx.clone().with_http_send(transport))
+        })
+    }
+
     fn sign_error(&self, err: reqsign_core::Error) -> Error {
         let retryable = err.is_retryable();
-        if !self.signers.is_express() {
+        if !self.signer_spec.is_express {
             return new_request_sign_error(err.into()).with_temporary(retryable);
+        }
+
+        if let Some(error) = new_crypto_provider_missing_error(&err) {
+            return error.with_operation("S3Core::sign").set_source(err);
         }
 
         let kind = match err.kind() {
@@ -215,15 +353,8 @@ impl S3Core {
         // Sign the request with presigned URL
         let (mut parts, body) = req.into_parts();
 
-        self.signers
+        self.signers(ctx)
             .iam()
-            .clone()
-            .with_context(
-                Context::new()
-                    .with_file_read(reqsign_file_read_tokio::TokioFileRead)
-                    .with_http_send(ctx.http_transport().clone())
-                    .with_env(reqsign_core::OsEnv),
-            )
             .sign(&mut parts, Some(duration))
             .await
             .map_err(|err| self.sign_error(err))?;
@@ -239,26 +370,15 @@ impl S3Core {
         Ok(Request::from_parts(parts, body))
     }
 
-    pub async fn send(
+    async fn send_with_signer(
         &self,
         ctx: &OperationContext,
         req: Request<Buffer>,
         signer: &Signer<Credential>,
     ) -> Result<Response<Buffer>> {
-        if self.skip_signature {
-            return ctx.http_transport().send(req).await;
-        }
-
         let (mut parts, body) = req.into_parts();
 
         signer
-            .clone()
-            .with_context(
-                Context::new()
-                    .with_file_read(reqsign_file_read_tokio::TokioFileRead)
-                    .with_http_send(ctx.http_transport().clone())
-                    .with_env(reqsign_core::OsEnv),
-            )
             .sign(&mut parts, None)
             .await
             .map_err(|err| self.sign_error(err))?;
@@ -276,6 +396,32 @@ impl S3Core {
             .await
     }
 
+    pub async fn send(
+        &self,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+    ) -> Result<Response<Buffer>> {
+        if self.skip_signature {
+            return ctx.http_transport().send(req).await;
+        }
+
+        let signers = self.signers(ctx);
+        self.send_with_signer(ctx, req, signers.default()).await
+    }
+
+    pub async fn send_iam(
+        &self,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+    ) -> Result<Response<Buffer>> {
+        if self.skip_signature {
+            return ctx.http_transport().send(req).await;
+        }
+
+        let signers = self.signers(ctx);
+        self.send_with_signer(ctx, req, signers.iam()).await
+    }
+
     pub async fn fetch(
         &self,
         ctx: &OperationContext,
@@ -287,15 +433,8 @@ impl S3Core {
 
         let (mut parts, body) = req.into_parts();
 
-        self.signers
+        self.signers(ctx)
             .default()
-            .clone()
-            .with_context(
-                Context::new()
-                    .with_file_read(reqsign_file_read_tokio::TokioFileRead)
-                    .with_http_send(ctx.http_transport().clone())
-                    .with_env(reqsign_core::OsEnv),
-            )
             .sign(&mut parts, None)
             .await
             .map_err(|err| self.sign_error(err))?;
@@ -373,11 +512,8 @@ impl S3Core {
         req
     }
     pub fn calculate_checksum(&self, body: &Buffer) -> Option<String> {
-        match self.checksum_algorithm {
-            None => None,
-            Some(ChecksumAlgorithm::Crc32c) => Some(format_crc32c_iter(body.clone())),
-            Some(ChecksumAlgorithm::Md5) => Some(format_content_md5_iter(body.clone())),
-        }
+        self.checksum_algorithm
+            .map(|algorithm| algorithm.calculate(body))
     }
     pub fn insert_checksum_header(
         &self,
@@ -428,14 +564,6 @@ impl S3Core {
 
         if let Some(cache_control) = args.cache_control() {
             req = req.header(CACHE_CONTROL, cache_control)
-        }
-
-        if let Some(if_match) = args.if_match() {
-            req = req.header(IF_MATCH, if_match);
-        }
-
-        if args.if_not_exists() {
-            req = req.header(IF_NONE_MATCH, "*");
         }
 
         // Set storage class header
@@ -633,7 +761,13 @@ impl S3Core {
         range: BytesRange,
         args: &OpRead,
     ) -> Result<Response<HttpBody>> {
-        let req = self.s3_get_object_request(path, range, args)?;
+        let mut req = self.s3_get_object_request(path, range, args)?;
+        if args.checksum_for_range(range) && self.capability.read_with_checksum {
+            req.headers_mut().insert(
+                constants::X_AMZ_CHECKSUM_MODE,
+                HeaderValue::from_static("ENABLED"),
+            );
+        }
         self.fetch(ctx, req).await
     }
 
@@ -642,6 +776,7 @@ impl S3Core {
         path: &str,
         size: Option<u64>,
         args: &OpWrite,
+        checksum: Option<(ChecksumAlgorithm, &str)>,
         body: Buffer,
     ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
@@ -651,6 +786,13 @@ impl S3Core {
         let mut req = Request::put(&url);
 
         req = self.insert_metadata_headers(req, size, args);
+
+        if let Some(if_match) = args.if_match() {
+            req = req.header(IF_MATCH, if_match);
+        }
+        if args.if_not_exists() {
+            req = req.header(IF_NONE_MATCH, "*");
+        }
 
         // Set request payer header if enabled.
         req = self.insert_request_payer_header(req);
@@ -664,8 +806,19 @@ impl S3Core {
             );
         }
 
-        // Calculate Checksum.
-        if let Some(checksum) = self.calculate_checksum(&body) {
+        // A per-write checksum takes precedence over the configured one.
+        if let Some((algorithm, value)) = checksum {
+            req = req.header(algorithm.to_header_name(), value);
+            if self.info.scheme() == crate::CEPH_RGW_SCHEME {
+                // RGW 20.2.5 ignores a checksum on PutObject without an algorithm header.
+                req = req.header("x-amz-sdk-checksum-algorithm", algorithm.to_string());
+            }
+        } else if size.is_some()
+            // Calculate checksum only when we have an actual payload (`size.is_some()`).
+            // Presigned PUT requests pass `size = None` with a placeholder empty buffer
+            // and must not sign an empty-body checksum header into the presigned URL.
+            && let Some(checksum) = self.calculate_checksum(&body)
+        {
             // Set Checksum header.
             req = self.insert_checksum_header(req, &checksum);
         }
@@ -687,18 +840,32 @@ impl S3Core {
         position: u64,
         size: u64,
         args: &OpWrite,
+        include_conditions: bool,
         body: Buffer,
     ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
         let url = format!("{}/{}", self.endpoint, percent_encode_path(&p));
         let mut req = Request::put(&url);
 
-        // Only include full metadata headers when creating a new object via append (position == 0)
-        // For existing objects or subsequent appends, only include content-length
+        // Only include full metadata headers when creating a new object via append (position == 0).
+        // For existing objects or subsequent appends, only include content-length.
         if position == 0 {
             req = self.insert_metadata_headers(req, Some(size), args);
         } else {
             req = req.header(CONTENT_LENGTH, size.to_string());
+        }
+
+        // Apply caller preconditions on the writer's first append regardless of whether
+        // the object already exists (position > 0) or is being created (position == 0).
+        // Subsequent chunks from the same writer omit these headers because the first
+        // append already created the object or updated its ETag.
+        if include_conditions {
+            if let Some(if_match) = args.if_match() {
+                req = req.header(IF_MATCH, if_match);
+            }
+            if args.if_not_exists() {
+                req = req.header(IF_NONE_MATCH, "*");
+            }
         }
 
         req = req.header(constants::X_AMZ_WRITE_OFFSET_BYTES, position.to_string());
@@ -738,8 +905,15 @@ impl S3Core {
         path: &str,
         args: OpStat,
     ) -> Result<Response<Buffer>> {
-        let req = self.s3_head_object_request(path, args)?;
-        self.send(ctx, req, self.signers.default()).await
+        let checksum = args.checksum() && self.capability.read_with_checksum;
+        let mut req = self.s3_head_object_request(path, args)?;
+        if checksum {
+            req.headers_mut().insert(
+                constants::X_AMZ_CHECKSUM_MODE,
+                HeaderValue::from_static("ENABLED"),
+            );
+        }
+        self.send(ctx, req).await
     }
 
     pub fn s3_delete_object_request(&self, path: &str, args: &OpDelete) -> Result<Request<Buffer>> {
@@ -788,7 +962,7 @@ impl S3Core {
         args: &OpDelete,
     ) -> Result<Response<Buffer>> {
         let req = self.s3_delete_object_request(path, args)?;
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 
     pub async fn s3_copy_object(
@@ -907,7 +1081,7 @@ impl S3Core {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.iam()).await
+        self.send_iam(ctx, req).await
     }
 
     pub async fn s3_list_objects_v1(
@@ -947,7 +1121,7 @@ impl S3Core {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 
     pub async fn s3_list_objects_v2(
@@ -999,7 +1173,7 @@ impl S3Core {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 
     pub async fn s3_initiate_multipart_upload(
@@ -1007,6 +1181,7 @@ impl S3Core {
         ctx: &OperationContext,
         path: &str,
         args: &OpWrite,
+        full_object_checksum: Option<ChecksumAlgorithm>,
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
@@ -1066,14 +1241,20 @@ impl S3Core {
         // Set checksum type headers.
         // For multipart upload creation, only CRC32 | CRC32C | SHA1 | SHA256 | CRC64NVME are accepted.
         // Reference: https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateMultipartUpload.html
-        if matches!(self.checksum_algorithm, Some(ChecksumAlgorithm::Md5)) {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "checksum_algorithm \"md5\" is not supported for multipart uploads. \
-                 S3 CreateMultipartUpload only accepts: CRC32, CRC32C, SHA1, SHA256.",
-            ));
+        if let Some(algorithm) = full_object_checksum {
+            req = req
+                .header("x-amz-checksum-algorithm", algorithm.to_string())
+                .header("x-amz-checksum-type", "FULL_OBJECT");
+        } else {
+            if matches!(self.checksum_algorithm, Some(ChecksumAlgorithm::Md5)) {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "checksum_algorithm \"md5\" is not supported for multipart uploads. \
+                     S3 CreateMultipartUpload only accepts: CRC32, CRC32C, SHA1, SHA256.",
+                ));
+            }
+            req = self.insert_checksum_type_header(req);
         }
-        req = self.insert_checksum_type_header(req);
 
         // Inject operation to the request.
         req = req
@@ -1082,7 +1263,7 @@ impl S3Core {
 
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 
     pub async fn s3_initiate_multipart_copy(
@@ -1138,7 +1319,7 @@ impl S3Core {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 
     pub(crate) fn s3_upload_part_copy_request(
@@ -1236,6 +1417,7 @@ impl S3Core {
             .extension(ServiceOperation("UploadPartCopy"))
             .header(constants::X_AMZ_COPY_SOURCE, source)
             .header(constants::X_AMZ_COPY_SOURCE_RANGE, input.range.to_header())
+            .header(CONTENT_LENGTH, 0)
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
@@ -1249,7 +1431,7 @@ impl S3Core {
         part_number: usize,
         size: u64,
         body: Buffer,
-        checksum: Option<String>,
+        checksum: Option<(ChecksumAlgorithm, &str)>,
     ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
@@ -1271,9 +1453,8 @@ impl S3Core {
         // Set SSE headers.
         req = self.insert_sse_headers(req, false);
 
-        if let Some(checksum) = checksum {
-            // Set Checksum header.
-            req = self.insert_checksum_header(req, &checksum);
+        if let Some((algorithm, checksum)) = checksum {
+            req = req.header(algorithm.to_header_name(), checksum);
         }
 
         // Inject operation to the request.
@@ -1294,6 +1475,7 @@ impl S3Core {
         upload_id: &str,
         parts: Vec<CompleteMultipartUploadRequestPart>,
         args: &OpWrite,
+        checksum: Option<(ChecksumAlgorithm, &str)>,
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
@@ -1324,6 +1506,14 @@ impl S3Core {
             req = req.header(IF_NONE_MATCH, "*");
         }
 
+        // S3 compares the full-object checksum with the assembled object
+        // before committing the upload.
+        if let Some((algorithm, value)) = checksum {
+            req = req
+                .header(algorithm.to_header_name(), value)
+                .header("x-amz-checksum-type", "FULL_OBJECT");
+        }
+
         // Set request payer header if enabled.
         req = self.insert_request_payer_header(req);
 
@@ -1336,7 +1526,7 @@ impl S3Core {
             .body(Buffer::from(Bytes::from(content)))
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 
     pub async fn s3_complete_multipart_copy(
@@ -1384,16 +1574,17 @@ impl S3Core {
             .body(Buffer::from(Bytes::from(content)))
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 
-    /// Abort an on-going multipart upload.
+    /// Abort the multipart upload of a write or copy.
     pub async fn s3_abort_multipart_upload(
         &self,
         ctx: &OperationContext,
         path: &str,
         upload_id: &str,
-    ) -> Result<Response<Buffer>> {
+        operation: Operation,
+    ) -> Result<()> {
         let p = build_absolute_path(&self.root, path);
 
         let url = format!(
@@ -1408,44 +1599,20 @@ impl S3Core {
         // Set request payer header if enabled.
         req = self.insert_request_payer_header(req);
 
+        let service_operation = ServiceOperation("AbortMultipartUpload");
         let req = req
-            // Inject operation to the request.
-            .extension(Operation::Write)
-            .extension(ServiceOperation("AbortMultipartUpload"))
+            .extension(operation)
+            .extension(service_operation)
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
-    }
-
-    /// Abort an on-going multipart copy.
-    pub async fn s3_abort_multipart_copy(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-        upload_id: &str,
-    ) -> Result<Response<Buffer>> {
-        let p = build_absolute_path(&self.root, path);
-
-        let url = format!(
-            "{}/{}?uploadId={}",
-            self.endpoint,
-            percent_encode_path(&p),
-            percent_encode_path(upload_id)
-        );
-
-        let mut req = Request::delete(&url);
-
-        // Set request payer header if enabled.
-        req = self.insert_request_payer_header(req);
-
-        let req = req
-            .extension(Operation::Copy)
-            .extension(ServiceOperation("AbortMultipartUpload"))
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
-
-        self.send(ctx, req, self.signers.default()).await
+        let resp = self.send(ctx, req).await?;
+        match resp.status() {
+            StatusCode::NO_CONTENT => Ok(()),
+            // Supabase Storage returns an empty 200 after aborting the upload.
+            StatusCode::OK if resp.body().is_empty() => Ok(()),
+            _ => Err(parse_error(ErrorContext::new(service_operation), resp)),
+        }
     }
 
     pub async fn s3_delete_objects(
@@ -1489,7 +1656,7 @@ impl S3Core {
             .body(Buffer::from(Bytes::from(content)))
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 
     pub async fn s3_list_object_versions(
@@ -1540,7 +1707,7 @@ impl S3Core {
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        self.send(ctx, req, self.signers.default()).await
+        self.send(ctx, req).await
     }
 }
 
@@ -1595,6 +1762,8 @@ pub struct CompleteMultipartUploadRequestPart {
     pub etag: String,
     #[serde(rename = "ChecksumCRC32C", skip_serializing_if = "Option::is_none")]
     pub checksum_crc32c: Option<String>,
+    #[serde(rename = "ChecksumCRC64NVME", skip_serializing_if = "Option::is_none")]
+    pub checksum_crc64nvme: Option<String>,
 }
 
 /// Output of `CompleteMultipartUpload` operation
@@ -1604,8 +1773,13 @@ pub struct CompleteMultipartUploadResult {
     pub bucket: String,
     pub key: String,
     pub location: String,
+    pub checksum_type: Option<String>,
     #[serde(rename = "ETag")]
     pub etag: String,
+    #[serde(rename = "ChecksumCRC32C")]
+    pub checksum_crc32c: Option<String>,
+    #[serde(rename = "ChecksumCRC64NVME")]
+    pub checksum_crc64nvme: Option<String>,
     pub code: String,
     pub message: String,
     pub request_id: String,
@@ -1657,7 +1831,16 @@ pub struct DeleteObjectsResultError {
     pub code: String,
     pub key: String,
     pub message: String,
+    #[serde(deserialize_with = "deserialize_delete_error_version_id")]
     pub version_id: Option<String>,
+}
+
+fn deserialize_delete_error_version_id<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    // Ceph RGW emits an empty VersionId element for unversioned delete errors.
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|version| !version.is_empty()))
 }
 
 /// Output of ListBucket/ListObjects (a.k.a ListObjectsV1).
@@ -1746,16 +1929,37 @@ pub struct ListObjectVersionsOutputDeleteMarker {
     pub last_modified: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChecksumAlgorithm {
     Crc32c,
+    /// Used by per-write checksum intents. The builder config does not accept it.
+    Crc64Nvme,
     /// Mapping to the `Content-MD5` header from S3.
     Md5,
 }
 impl ChecksumAlgorithm {
-    pub fn to_header_name(&self) -> HeaderName {
+    pub fn checksum_algo(self) -> ChecksumAlgo {
+        match self {
+            Self::Crc32c => ChecksumAlgo::Crc32c,
+            Self::Crc64Nvme => ChecksumAlgo::Crc64Nvme,
+            Self::Md5 => ChecksumAlgo::Md5,
+        }
+    }
+
+    pub fn to_header_name(self) -> HeaderName {
         match self {
             Self::Crc32c => HeaderName::from_static("x-amz-checksum-crc32c"),
+            Self::Crc64Nvme => HeaderName::from_static("x-amz-checksum-crc64nvme"),
             Self::Md5 => HeaderName::from_static("content-md5"),
+        }
+    }
+
+    /// Compute the base64 digest of `body` in the format S3 expects.
+    pub fn calculate(self, body: &Buffer) -> String {
+        match self {
+            Self::Crc32c => format_crc32c_iter(body.clone()),
+            Self::Crc64Nvme => format_crc64nvme_iter(body.clone()),
+            Self::Md5 => format_content_md5_iter(body.clone()),
         }
     }
 }
@@ -1766,6 +1970,7 @@ impl Display for ChecksumAlgorithm {
             "{}",
             match self {
                 Self::Crc32c => "CRC32C",
+                Self::Crc64Nvme => "CRC64NVME",
                 Self::Md5 => "MD5",
             }
         )
@@ -1778,6 +1983,75 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
+
+    struct AbortResponse(Option<(StatusCode, &'static str)>);
+
+    impl HttpTransport for AbortResponse {
+        async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let Some((status, body)) = self.0 else {
+                return Err(Error::new(ErrorKind::Unexpected, "connection reset").set_temporary());
+            };
+            let body = HttpBody::new(futures::stream::iter([Ok(Buffer::from(body))]), None);
+            Ok(Response::builder().status(status).body(body).unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn abort_multipart_upload_checks_status_and_body() {
+        let backend = crate::S3::default()
+            .bucket("example")
+            .region("us-east-1")
+            .skip_signature()
+            .build_with_scheme(crate::S3_SCHEME)
+            .unwrap();
+        let cases = [
+            (Some((StatusCode::NO_CONTENT, "")), None),
+            (
+                Some((StatusCode::NO_CONTENT, "custom transport body")),
+                None,
+            ),
+            (Some((StatusCode::OK, "")), None),
+            (
+                Some((
+                    StatusCode::OK,
+                    "<Error><Code>SlowDown</Code><Message>Retry later</Message></Error>",
+                )),
+                Some((ErrorKind::RateLimited, true)),
+            ),
+            (
+                Some((StatusCode::OK, "<html>Proxy error</html>")),
+                Some((ErrorKind::Unexpected, false)),
+            ),
+            (
+                Some((StatusCode::OK, " ")),
+                Some((ErrorKind::Unexpected, false)),
+            ),
+            (
+                Some((StatusCode::ACCEPTED, "")),
+                Some((ErrorKind::Unexpected, false)),
+            ),
+            (
+                Some((StatusCode::FORBIDDEN, "")),
+                Some((ErrorKind::PermissionDenied, false)),
+            ),
+            (None, Some((ErrorKind::Unexpected, true))),
+        ];
+        for (response, expected) in cases {
+            let ctx = OperationContext::new()
+                .with_http_transport(HttpTransporter::new(AbortResponse(response)));
+            let result = backend
+                .core
+                .s3_abort_multipart_upload(&ctx, "target", "upload-id", Operation::Write)
+                .await;
+            if let Some((kind, temporary)) = expected {
+                let error = result.expect_err("abort must fail");
+                assert_eq!(error.kind(), kind, "{response:?}");
+                assert_eq!(error.is_temporary(), temporary, "{response:?}");
+            } else {
+                result.unwrap();
+            }
+        }
+    }
 
     /// This example is from https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateMultipartUpload.html#API_CreateMultipartUpload_Examples
     #[test]
@@ -1963,6 +2237,28 @@ mod tests {
         assert_eq!(out.error[0].key, "sample2.txt");
         assert_eq!(out.error[0].code, "AccessDenied");
         assert_eq!(out.error[0].message, "Access Denied");
+        assert_eq!(out.error[0].version_id, None);
+    }
+
+    #[test]
+    fn test_deserialize_delete_objects_error_version_id() {
+        for (version_xml, expected) in [
+            ("<VersionId></VersionId>", None),
+            ("<VersionId/>", None),
+            ("<VersionId>null</VersionId>", Some("null")),
+            ("<VersionId>abc123</VersionId>", Some("abc123")),
+        ] {
+            let xml = format!(
+                "<DeleteResult><Error><Key>sample.txt</Key>{version_xml}\
+                 <Code>PreconditionFailed</Code></Error></DeleteResult>"
+            );
+            let result: DeleteObjectsResult = quick_xml::de::from_str(&xml).expect("must succeed");
+            assert_eq!(
+                result.error[0].version_id.as_deref(),
+                expected,
+                "{version_xml}"
+            );
+        }
     }
 
     /// This example is from https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjects.html#API_ListObjects_Examples
@@ -2305,10 +2601,13 @@ pub fn parse_s3_error_code(ctx: ErrorContext, code: &str) -> Option<(ErrorKind, 
         // Although the status code is 404, NoSuchBucket is
         // a config invalid error, and it's not retryable from OpenDAL.
         "NoSuchBucket" => Some((ErrorKind::ConfigInvalid, false)),
-        // S3 Express can return 200 OK with an embedded NoSuchKey error for
-        // CopyObject. Classify the error code explicitly because the HTTP
-        // status alone cannot preserve the NotFound semantics in this case.
         "NoSuchKey" => Some((ErrorKind::NotFound, false)),
+        // On CompleteMultipartUpload, NoSuchUpload means the upload session no
+        // longer exists rather than a missing target key, so it must not map to
+        // NotFound or be rewritten to ConditionNotMatch under if_match.
+        "NoSuchUpload" if ctx.service_operation == ServiceOperation("CompleteMultipartUpload") => {
+            Some((ErrorKind::Unexpected, false))
+        }
         // > Your socket connection to the server was not read from
         // > or written to within the timeout period."
         //
@@ -2343,6 +2642,12 @@ pub fn parse_s3_error_code(ctx: ErrorContext, code: &str) -> Option<(ErrorKind, 
         | "ExceedBucketQPSLimit"
         | "ExceedBucketRateLimit" => Some((ErrorKind::RateLimited, true)),
         "InvalidRange" => Some((ErrorKind::RangeNotSatisfied, false)),
+        // > The Content-MD5 or checksum value that you specified did not
+        // > match what the server received.
+        //
+        // MinIO reports the same failure for `x-amz-checksum-*` headers as
+        // XAmzContentChecksumMismatch.
+        "BadDigest" | "XAmzContentChecksumMismatch" => Some((ErrorKind::ChecksumMismatch, false)),
         "PreconditionFailed" | "412 Precondition Failed" if ctx.caller_condition => {
             Some((ErrorKind::ConditionNotMatch, false))
         }
@@ -2360,6 +2665,16 @@ pub fn parse_s3_error_code(ctx: ErrorContext, code: &str) -> Option<(ErrorKind, 
 #[cfg(test)]
 mod error_tests {
     use super::*;
+
+    #[test]
+    fn checksum_mismatch_codes() {
+        for code in ["BadDigest", "XAmzContentChecksumMismatch"] {
+            assert_eq!(
+                parse_s3_error_code(ErrorContext::new(ServiceOperation("PutObject")), code),
+                Some((ErrorKind::ChecksumMismatch, false))
+            );
+        }
+    }
 
     #[test]
     fn precondition_failed_uses_operation_context() {
@@ -2395,6 +2710,77 @@ mod error_tests {
             let err = parse_error(ErrorContext::new(ServiceOperation("GetObject")), resp);
             assert_eq!(err.kind(), ErrorKind::PermissionDenied, "status {status}");
             assert!(!err.is_temporary(), "status {status}");
+        }
+    }
+
+    #[test]
+    fn complete_multipart_upload_no_such_upload_and_no_such_key() {
+        let no_such_upload_xml = "<Error><Code>NoSuchUpload</Code><Message>The specified upload does not exist.</Message></Error>";
+        let no_such_key_xml = "<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>";
+
+        for caller_condition in [false, true] {
+            let complete_ctx = ErrorContext::new(ServiceOperation("CompleteMultipartUpload"))
+                .with_caller_condition(caller_condition);
+
+            assert_eq!(
+                parse_s3_error_code(complete_ctx, "NoSuchUpload"),
+                Some((ErrorKind::Unexpected, false)),
+                "caller_condition {caller_condition}"
+            );
+            for status in [404, 200] {
+                let resp = Response::builder()
+                    .status(status)
+                    .body(Buffer::from(no_such_upload_xml))
+                    .unwrap();
+                let err = parse_error(complete_ctx, resp);
+                assert_eq!(
+                    err.kind(),
+                    ErrorKind::Unexpected,
+                    "status {status}, caller_condition {caller_condition}"
+                );
+                assert!(
+                    !err.is_temporary(),
+                    "status {status}, caller_condition {caller_condition}"
+                );
+            }
+
+            assert_eq!(
+                parse_s3_error_code(complete_ctx, "NoSuchKey"),
+                Some((ErrorKind::NotFound, false)),
+                "caller_condition {caller_condition}"
+            );
+            for status in [404, 200] {
+                let resp = Response::builder()
+                    .status(status)
+                    .body(Buffer::from(no_such_key_xml))
+                    .unwrap();
+                let err = parse_error(complete_ctx, resp);
+                assert_eq!(
+                    err.kind(),
+                    ErrorKind::NotFound,
+                    "status {status}, caller_condition {caller_condition}"
+                );
+                assert!(
+                    !err.is_temporary(),
+                    "status {status}, caller_condition {caller_condition}"
+                );
+            }
+        }
+
+        for operation in ["UploadPart", "UploadPartCopy", "AbortMultipartUpload"] {
+            let ctx = ErrorContext::new(ServiceOperation(operation));
+            assert_eq!(
+                parse_s3_error_code(ctx, "NoSuchUpload"),
+                None,
+                "{operation} must leave NoSuchUpload unclassified"
+            );
+            let resp = Response::builder()
+                .status(404)
+                .body(Buffer::from(no_such_upload_xml))
+                .unwrap();
+            let err = parse_error(ctx, resp);
+            assert_eq!(err.kind(), ErrorKind::NotFound, "{operation}");
+            assert!(!err.is_temporary(), "{operation}");
         }
     }
 }

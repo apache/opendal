@@ -40,6 +40,7 @@
 //! regeneration.
 
 use anyhow::{Result, bail};
+use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
 use std::fs;
@@ -244,7 +245,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
     ];
     for (template, relative) in outputs {
         let tmpl = env.get_template(template)?;
-        let rendered = tmpl.render(context! { fields => fields })?;
+        let rendered = tmpl.render(context! { fields => Serde(&fields) })?;
         write_rendered(&workspace_dir.join(relative), rendered)?;
     }
 
@@ -280,7 +281,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     ];
     for (template, relative) in outputs {
         let tmpl = env.get_template(template)?;
-        let rendered = tmpl.render(context! { fields => fields })?;
+        let rendered = tmpl.render(context! { fields => Serde(&fields) })?;
         write_rendered(&workspace_dir.join(relative), rendered)?;
     }
 
@@ -510,7 +511,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 
     let rendered = env
         .get_template("options_rs")?
-        .render(context! { classes => classes })?;
+        .render(context! { classes => Serde(&classes) })?;
     write_rendered(
         &workspace_dir.join("bindings/dotnet/src/options.rs"),
         rendered,
@@ -518,7 +519,7 @@ fn generate_options(workspace_dir: &Path) -> Result<()> {
 
     let tmpl = env.get_template("options_cs")?;
     for class in &classes {
-        let rendered = tmpl.render(context! { class => class })?;
+        let rendered = tmpl.render(context! { class => Serde(class) })?;
         let output =
             workspace_dir.join(format!("bindings/dotnet/OpenDAL/Options/{}.cs", class.name));
         write_rendered(&output, rendered)?;
@@ -556,7 +557,15 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
             pascal: pascal.clone(),
             cs_type: cs_type.to_string(),
             initializer: initializer.to_string(),
-            summary: ctx.summary(&f.doc),
+            summary: if options.name == "ReadOptions" && key == "gap" {
+                "If specified, the value must be positive. It has no effect on single-range reads \
+                 through the <see cref=\"Operator.Read(string, ReadOptions)\"/> and \
+                 <see cref=\"Operator.ReadAsync(string, ReadOptions, CancellationToken)\"/> overloads \
+                 or on sequential reads from <see cref=\"Operator.OpenReadStream\"/>."
+                    .to_string()
+            } else {
+                ctx.summary(&f.doc)
+            },
             see_also: capability_refs(&f.doc),
         };
         let part = |name: &str, rs_type: &str, cs_type: &str| OptionPart {
@@ -900,7 +909,8 @@ fn capability_refs(lines: &[String]) -> Vec<String> {
 fn enabled_service(srv: &str) -> bool {
     match srv {
         // not enabled in bindings/dotnet/Cargo.toml
-        "foundationdb" | "foyer" | "ftp" | "git" | "hdfs" | "rocksdb" | "smb" => false,
+        "foundationdb" | "foyer" | "ftp" | "git" | "hdfs" | "hf3fs" | "remotestorage"
+        | "rocksdb" => false,
         _ => true,
     }
 }
@@ -929,17 +939,14 @@ fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<
         let fields = srvs[name]
             .config
             .iter()
-            // A HashMap config has no string encoding in the options map, so
-            // it cannot be expressed through IServiceConfig.ToOptions.
-            .filter(|config| config.value != ConfigType::HashMap)
             .map(config_field)
-            .collect::<Result<Vec<ConfigField>>>()?;
+            .collect::<Vec<ConfigField>>();
 
         let rendered = tmpl.render(context! {
             service => name,
-            class_name => class_name,
+            class_name => &class_name,
             scheme => scheme,
-            fields => fields,
+            fields => Serde(&fields),
         })?;
         let output = workspace_dir.join(format!(
             "bindings/dotnet/OpenDAL/ServiceConfig/{class_name}ServiceConfig.cs"
@@ -950,7 +957,7 @@ fn generate_service_configs(workspace_dir: &Path, services: Services) -> Result<
     Ok(())
 }
 
-fn config_field(config: &Config) -> Result<ConfigField> {
+fn config_field(config: &Config) -> ConfigField {
     let pascal = heck::AsUpperCamelCase(&config.name).to_string();
 
     // Strings and durations stay nullable even when core requires them, so a
@@ -979,9 +986,11 @@ fn config_field(config: &Config) -> Result<ConfigField> {
             true,
             format!("string.Join(\",\", {pascal})"),
         ),
-        ConfigType::HashMap => bail!(
-            "config `{}` is a HashMap and should have been filtered out",
-            config.name
+        // Core reads a map-valued option from a JSON object string.
+        ConfigType::HashMap => (
+            "IReadOnlyDictionary<string, string>?",
+            true,
+            format!("Utilities.ToOptionJson({pascal})"),
         ),
     };
 
@@ -990,7 +999,7 @@ fn config_field(config: &Config) -> Result<ConfigField> {
         None => String::new(),
     };
 
-    Ok(ConfigField {
+    ConfigField {
         pascal,
         key: config.name.clone(),
         cs_type: cs_type.to_string(),
@@ -998,7 +1007,7 @@ fn config_field(config: &Config) -> Result<ConfigField> {
         value_expr,
         deprecated,
         doc: xml_escape(&single_line(&config.comments)),
-    })
+    }
 }
 
 fn to_option_string(pascal: &str) -> String {

@@ -34,11 +34,13 @@ use futures::future::Either;
 use futures::future::select;
 use http::Request;
 use http::Response;
+use http::StatusCode;
 use opendal_core::Buffer;
 use opendal_core::Error;
 use opendal_core::ErrorKind;
 use opendal_core::HttpBody;
 use opendal_core::HttpTransport;
+use opendal_core::HttpUri;
 use opendal_core::Result;
 use opendal_core::raw::parse_content_encoding;
 use opendal_core::raw::parse_content_length;
@@ -201,36 +203,44 @@ async fn fetch(
         .map_err(|err| {
             Error::new(ErrorKind::Unexpected, "request url is invalid")
                 .with_operation("cyper::fetch")
-                .with_context("url", uri.to_string())
+                .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                 .set_source(err)
         })?
         .headers(parts.headers)
         .version(parts.version);
 
     if !body.is_empty() {
-        let stream = futures::stream::iter(Iterator::map(body, Ok::<_, cyper::Error>));
-        req_builder = req_builder.body(cyper::Body::stream(stream));
+        // `Buffer` is already fully buffered in memory, and cyper can only replay
+        // a `Bytes` body on 307 and 308 redirects; it returns the redirect
+        // response for a stream body. Converting a contiguous `Buffer` is
+        // zero-copy, and only a multi-chunk `Buffer` is copied, so release the
+        // source chunks before sending.
+        let bytes = body.to_bytes();
+        drop(body);
+        req_builder = req_builder.body(cyper::Body::from(bytes));
     }
 
     let mut resp = client.execute(req_builder.build()).await.map_err(|err| {
         Error::new(ErrorKind::Unexpected, "send http request")
             .with_operation("cyper::send")
-            .with_context("url", uri.to_string())
+            .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
             .with_temporary(is_temporary_error(&err))
             .set_source(err)
     })?;
 
-    // HEAD responses have no body even when their headers describe the resource
-    // size. Encoded response bodies do not have the encoded content length after
-    // decoding.
-    let content_length = if is_head || parse_content_encoding(resp.headers())?.is_some() {
+    // RFC 9110 §8.6: HEAD and 304 responses may carry the Content-Length
+    // of the selected representation even though they have no body.
+    // Encoded bodies also have a different length after decoding.
+    let status = resp.status();
+    let is_bodyless = is_head || status == StatusCode::NOT_MODIFIED;
+    let content_length = if is_bodyless || parse_content_encoding(resp.headers())?.is_some() {
         None
     } else {
         parse_content_length(resp.headers())?
     };
 
     let mut builder = Response::builder()
-        .status(resp.status())
+        .status(status)
         .version(resp.version())
         .extension(uri.clone());
     *builder.headers_mut().unwrap() = std::mem::take(resp.headers_mut());
@@ -242,7 +252,7 @@ async fn fetch(
         .map_err(move |err| {
             Error::new(ErrorKind::Unexpected, "read data from http response")
                 .with_operation("cyper::fetch")
-                .with_context("url", uri.to_string())
+                .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
                 .with_temporary(is_temporary_error(&err))
                 .set_source(err)
         });

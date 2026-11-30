@@ -34,9 +34,8 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyIOError;
 use pyo3::exceptions::PyValueError;
 use pyo3::types::PyBytes;
-use pyo3_async_runtimes::tokio::future_into_py;
-use pyo3_async_runtimes::tokio::get_runtime;
 
+use crate::runtime::{check_runtime_process, future_into_py, get_runtime, runtime_is_inherited};
 use crate::*;
 
 /// A file-like object for reading and writing data.
@@ -66,10 +65,18 @@ impl File {
 
 impl Drop for File {
     fn drop(&mut self) {
-        if matches!(self.0, FileState::Writer(_)) {
+        if matches!(self.0, FileState::Closed) {
+            return;
+        }
+        let state = std::mem::replace(&mut self.0, FileState::Closed);
+        if runtime_is_inherited() {
+            // Dropping a blocking reader or pending write can touch Tokio.
+            std::mem::forget(state);
+        } else if matches!(state, FileState::Writer(_)) {
             // Pending operations can own runtime resources even without close.
-            let _guard = get_runtime().enter();
-            drop(std::mem::replace(&mut self.0, FileState::Closed));
+            let runtime = get_runtime().expect("runtime belongs to this process");
+            let _guard = runtime.enter();
+            drop(state);
         }
     }
 }
@@ -113,6 +120,7 @@ impl File {
             }
         };
 
+        check_runtime_process()?;
         let buffer = py
             .detach(|| match size {
                 Some(size) => reader.read_buffer(size),
@@ -161,6 +169,7 @@ impl File {
             }
         };
 
+        check_runtime_process()?;
         let buffer = py
             .detach(|| -> std::io::Result<Vec<u8>> {
                 let mut buffer = Vec::new();
@@ -210,18 +219,37 @@ impl File {
             return Err(PyIOError::new_err("Buffer is not C contiguous."));
         }
 
+        check_runtime_process()?;
         let size = buffer.len_bytes();
+        if size == 0 {
+            return Ok(0);
+        }
         // Wait using owned storage, without exposing the Python buffer to I/O.
         let data = py.detach(|| reader.read_buffer(size))?;
         let len = data.len();
-        let target = buffer.as_mut_slice(py).expect("buffer was validated above");
+        if len == 0 {
+            return Ok(0);
+        }
+        let target = buffer
+            .as_slice_ptr()
+            .ok_or_else(|| PyIOError::new_err("Buffer pointer is null or not C contiguous."))?;
+        assert!(len <= target.len());
         let mut offset = 0;
         for chunk in data {
-            for (dst, src) in target[offset..offset + chunk.len()]
-                .iter()
-                .zip(chunk.iter())
-            {
-                dst.set(*src);
+            // SAFETY: the buffer is writable, C-contiguous, and `as_slice_ptr`
+            // covers `target.len()` elements with `len <= target.len()`, so
+            // writing `chunk.len()` bytes at `offset` stays within the buffer.
+            // `data` is owned storage that cannot overlap the Python buffer.
+            // Callers must not mutate or read the same buffer from another
+            // thread while `readinto` runs (possible under free-threaded
+            // Python). Only the prefix holding `len` bytes is overwritten; the
+            // buffer tail is left untouched.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    chunk.as_ptr(),
+                    target.as_ptr().cast::<u8>().add(offset),
+                    chunk.len(),
+                );
             }
             offset += chunk.len();
         }
@@ -239,6 +267,12 @@ impl File {
     /// -------
     /// int
     ///     The number of bytes written.
+    ///
+    /// Raises
+    /// ------
+    /// ChecksumMismatch
+    ///     If checksum verification fails during the write. This error also
+    ///     inherits from `OSError`.
     #[pyo3(signature = (bs: "bytes"))]
     pub fn write(&mut self, py: Python<'_>, bs: &Bound<PyBytes>) -> PyResult<usize> {
         let writer = match &mut self.0 {
@@ -260,9 +294,10 @@ impl File {
         if len == 0 {
             return Ok(0);
         }
-        py.detach(|| get_runtime().handle().block_on(writer.send(bs)))
+        let runtime = get_runtime()?;
+        py.detach(|| runtime.handle().block_on(writer.send(bs)))
             .map(|_| len)
-            .map_err(|err| PyIOError::new_err(err.to_string()))
+            .map_err(format_pyerr_from_write_error)
     }
 
     /// Change the position of this file to the given byte offset.
@@ -308,12 +343,16 @@ impl File {
         };
 
         let whence = match whence {
-            0 => SeekFrom::Start(pos as u64),
+            0 => SeekFrom::Start(
+                u64::try_from(pos)
+                    .map_err(|_| PyValueError::new_err(format!("negative seek value {pos}")))?,
+            ),
             1 => SeekFrom::Current(pos),
             2 => SeekFrom::End(pos),
             _ => return Err(PyValueError::new_err("invalid whence")),
         };
 
+        check_runtime_process()?;
         py.detach(|| reader.seek(whence))
             .map_err(|err| PyIOError::new_err(err.to_string()))
     }
@@ -341,6 +380,7 @@ impl File {
             }
         };
 
+        check_runtime_process()?;
         py.detach(|| reader.stream_position())
             .map_err(|err| PyIOError::new_err(err.to_string()))
     }
@@ -353,10 +393,11 @@ impl File {
     /// -----
     /// A closed file cannot be used for further I/O operations.
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
+        let runtime = get_runtime()?;
         py.detach(|| {
-            let _guard = get_runtime().enter();
+            let _guard = runtime.enter();
             if let FileState::Writer(w) = &mut self.0 {
-                get_runtime().handle().block_on(w.close())?;
+                runtime.handle().block_on(w.close())?;
             }
             self.0 = FileState::Closed;
             Ok(())
@@ -390,13 +431,20 @@ impl File {
     /// Passes pending input to the core writer. Storage chunks can remain
     /// buffered until more data arrives or `close()` completes the write.
     /// Is a no-op if the file is not `writable`.
+    ///
+    /// Raises
+    /// ------
+    /// ChecksumMismatch
+    ///     If checksum verification fails while flushing. This error also
+    ///     inherits from `OSError`.
     pub fn flush(&mut self, py: Python<'_>) -> PyResult<()> {
         if matches!(self.0, FileState::Reader(_)) {
             Ok(())
         } else if let FileState::Writer(w) = &mut self.0 {
-            match py.detach(|| get_runtime().handle().block_on(w.flush())) {
+            let runtime = get_runtime()?;
+            match py.detach(|| runtime.handle().block_on(w.flush())) {
                 Ok(_) => Ok(()),
-                Err(e) => Err(std::io::Error::from(e).into()),
+                Err(e) => Err(format_pyerr_from_write_error(e)),
             }
         } else {
             Ok(())
@@ -732,12 +780,14 @@ impl AsyncFile {
     /// -------
     /// coroutine
     ///     An awaitable that returns the number of bytes written.
+    ///
+    /// Raises
+    /// ------
+    /// ChecksumMismatch
+    ///     If checksum verification fails during the write. This error also
+    ///     inherits from `OSError`.
     #[pyo3(signature = (bs: "bytes") -> "collections.abc.Awaitable[int]")]
-    pub fn write<'p>(
-        &'p mut self,
-        py: Python<'p>,
-        bs: &Bound<PyBytes>,
-    ) -> PyResult<Bound<'p, PyAny>> {
+    pub fn write<'p>(&'p self, py: Python<'p>, bs: &Bound<PyBytes>) -> PyResult<Bound<'p, PyAny>> {
         let state = self.0.clone();
         let bs = py_bytes_like_into_buffer(bs.as_any())?;
 
@@ -765,7 +815,7 @@ impl AsyncFile {
                 .send(bs)
                 .await
                 .map(|_| len)
-                .map_err(|err| PyIOError::new_err(err.to_string()))
+                .map_err(format_pyerr_from_write_error)
         })
     }
 
@@ -791,16 +841,14 @@ impl AsyncFile {
     /// coroutine
     ///     An awaitable that returns the current absolute position.
     #[pyo3(signature = (pos, whence = 0) -> "collections.abc.Awaitable[int]")]
-    pub fn seek<'p>(
-        &'p mut self,
-        py: Python<'p>,
-        pos: i64,
-        whence: u8,
-    ) -> PyResult<Bound<'p, PyAny>> {
+    pub fn seek<'p>(&'p self, py: Python<'p>, pos: i64, whence: u8) -> PyResult<Bound<'p, PyAny>> {
         let state = self.0.clone();
 
         let whence = match whence {
-            0 => SeekFrom::Start(pos as u64),
+            0 => SeekFrom::Start(
+                u64::try_from(pos)
+                    .map_err(|_| PyValueError::new_err(format!("negative seek value {pos}")))?,
+            ),
             1 => SeekFrom::Current(pos),
             2 => SeekFrom::End(pos),
             _ => return Err(PyValueError::new_err("invalid whence")),
@@ -832,7 +880,7 @@ impl AsyncFile {
     /// ValueError
     ///     If the file is closed.
     #[pyo3(signature = () -> "collections.abc.Awaitable[int]")]
-    pub fn tell<'p>(&'p mut self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
+    pub fn tell<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
         let state = self.0.clone();
 
         future_into_py(py, async move {
@@ -861,7 +909,7 @@ impl AsyncFile {
     /// -----
     /// A closed file cannot be used for further I/O operations.
     #[pyo3(signature = () -> "collections.abc.Awaitable[None]")]
-    fn close<'p>(&'p mut self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
+    fn close<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
         let state = self.0.clone();
         future_into_py(py, async move {
             let mut state = state.lock().await;
@@ -885,7 +933,7 @@ impl AsyncFile {
         exc_value: "BaseException | None",
         traceback: "types.TracebackType | None") -> "collections.abc.Awaitable[None]")]
     fn __aexit__<'a>(
-        &'a mut self,
+        &'a self,
         py: Python<'a>,
         exc_type: &Bound<'a, PyAny>,
         exc_value: &Bound<'a, PyAny>,
@@ -1025,7 +1073,8 @@ mod tests {
     #[test]
     fn test_unclosed_file_drops_pending_input_in_runtime() {
         let op = ocore::Operator::via_iter("memory", []).unwrap();
-        let writer = get_runtime()
+        let runtime = get_runtime().unwrap();
+        let writer = runtime
             .block_on(async { op.writer_with("pending").chunk(256 * 1024).await })
             .unwrap();
         let dropped_in_runtime = Arc::new(AtomicBool::new(false));
@@ -1034,7 +1083,7 @@ mod tests {
         let FileState::Writer(sink) = &mut file.0 else {
             unreachable!();
         };
-        get_runtime().block_on(sink.send(data.into())).unwrap();
+        runtime.block_on(sink.send(data.into())).unwrap();
         assert!(!dropped_in_runtime.load(Ordering::SeqCst));
         assert!(tokio::runtime::Handle::try_current().is_err());
         drop(file);

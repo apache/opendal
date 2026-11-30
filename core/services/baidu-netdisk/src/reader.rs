@@ -75,11 +75,10 @@ impl oio::StreamRead for BaiduNetdiskReader {
         if !range.is_full() {
             builder = builder.header(header::RANGE, range.to_header());
         }
-        let req = self.core.sign(
-            builder
-                .body(Buffer::new())
-                .map_err(new_request_build_error)?,
-        )?;
+        let req = builder
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let req = self.core.sign(req).await?;
         let mut response = self.ctx.http_transport().fetch(req).await?;
         match response.status() {
             StatusCode::RANGE_NOT_SATISFIABLE => Err(Error::new(

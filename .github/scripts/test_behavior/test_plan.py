@@ -87,25 +87,67 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertFalse(result["components"]["core"])
         self.assertTrue(any("github" in note for note in result["notes"]))
 
-    def test_smb_fixture_is_core_only(self):
-        result = plan([
-            ".github/services/smb/samba/action.yml",
-            "core/services/fs/src/lib.rs",
-        ])
-        core = {
-            case["service"]
-            for target in result["core"]
-            for case in target["cases"]
-        }
-        self.assertEqual(core, {"smb", "fs"})
-        for language in LANGUAGE_BINDING:
-            self.assertFalse(result["components"][f"binding_{language}"], language)
-
     def test_core_services_hdfs_native_mapping(self):
         result = plan(["core/services/hdfs-native/src/lib.rs"])
         self.assertTrue(result["components"]["core"])
         cases = [v["service"] for v in result["core"][0]["cases"]]
         self.assertEqual(cases, ["hdfs_native"])
+
+    def test_s3_crate_schedules_local_presets(self):
+        result = plan(["core/services/s3/src/lib.rs"])
+        core_cases = {
+            (case["service"], case["feature"])
+            for target in result["core"]
+            for case in target["cases"]
+        }
+        self.assertEqual(
+            core_cases,
+            {("s3", "services-s3"), ("minio", "services-minio")},
+        )
+        for language in LANGUAGE_BINDING:
+            self.assertFalse(result["components"][f"binding_{language}"], language)
+
+    def test_nightly_presets_keep_independent_features_and_binding_support(self):
+        provider_cases = set()
+        ruby_services = set()
+        go_services = set()
+        for mode in ("nightly-local", "nightly-live"):
+            result = plan([], mode=mode)
+            provider_cases.update(
+                (case["service"], case["feature"])
+                for target in result["core"]
+                for case in target["cases"]
+                if case["service"] in {"s3", "minio", "r2"}
+            )
+            for language, services in (("ruby", ruby_services), ("go", go_services)):
+                services.update(
+                    case["service"]
+                    for target in result[f"binding_{language}"]
+                    for case in target["cases"]
+                )
+        self.assertEqual(
+            provider_cases,
+            {
+                ("s3", "services-s3"),
+                ("minio", "services-minio"),
+            },
+        )
+        self.assertTrue({"minio", "r2"}.isdisjoint(go_services))
+        self.assertIn("minio", ruby_services)
+        self.assertNotIn("r2", ruby_services)
+
+    def test_hf3fs_uses_ubuntu_22(self):
+        result = plan(["core/services/hf3fs/src/lib.rs"])
+        self.assertEqual(result["core"], [{
+            "os": "ubuntu-22.04",
+            "cases": [{
+                "service": "hf3fs",
+                "feature": "services-hf3fs",
+                "setups": ["single_node"],
+            }],
+        }])
+        for language in ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotnet"]:
+            self.assertEqual(result[f"binding_{language}"], [])
 
     def test_group_core_cases_by_service(self):
         cases = [
@@ -266,6 +308,46 @@ class BehaviorTestPlan(unittest.TestCase):
 
         go_oses = {target["os"] for target in result["binding_go"]}
         self.assertEqual(go_oses, {"ubuntu-latest", "windows-latest", "macos-latest"})
+
+    def test_nightly_local_keeps_ftp_for_core_and_respects_native_binding_support(self):
+        result = plan([], mode="nightly-local")
+        core_setups = {
+            (case["service"], setup)
+            for target in result["core"]
+            for case in target["cases"]
+            for setup in case["setups"]
+        }
+        self.assertIn(("ftp", "vsftpd"), core_setups)
+
+        for language in ("java", "dotnet"):
+            with self.subTest(language=language):
+                binding_services = {
+                    case["service"]
+                    for target in result[f"binding_{language}"]
+                    for case in target["cases"]
+                }
+                self.assertNotIn("ftp", binding_services)
+
+    def test_nightly_local_keeps_remotestorage_for_bindings_that_enable_it(self):
+        result = plan([], mode="nightly-local")
+        core_setups = {
+            setup
+            for target in result["core"]
+            for case in target["cases"]
+            if case["service"] == "remotestorage"
+            for setup in case["setups"]
+        }
+        self.assertIn("armadietto", core_setups)
+        self.assertIn("rsilo", core_setups)
+
+        bindings = {
+            language
+            for language in LANGUAGE_BINDING
+            for target in result[f"binding_{language}"]
+            for case in target["cases"]
+            if case["service"] == "remotestorage"
+        }
+        self.assertEqual(bindings, {"c", "cpp", "go", "nodejs", "python"})
 
     def test_nightly_live_ignores_empty_diff_and_excludes_local_setups(self):
         result = plan([], mode="nightly-live")

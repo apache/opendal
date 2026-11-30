@@ -95,6 +95,23 @@ impl PostgresqlBuilder {
     }
 }
 
+fn validate_identifier(name: &str, value: &str) -> Result<()> {
+    if value.is_empty() {
+        return Err(
+            Error::new(ErrorKind::ConfigInvalid, format!("{name} is empty"))
+                .with_context("service", POSTGRESQL_SCHEME),
+        );
+    }
+    if value.contains('\0') {
+        return Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            format!("{name} must not contain NUL bytes"),
+        )
+        .with_context("service", POSTGRESQL_SCHEME));
+    }
+    Ok(())
+}
+
 impl Builder for PostgresqlBuilder {
     type Config = PostgresqlConfig;
 
@@ -122,13 +139,16 @@ impl Builder for PostgresqlBuilder {
                     .with_context("service", POSTGRESQL_SCHEME));
             }
         };
+        validate_identifier("table", &table)?;
 
         let key_field = self.config.key_field.unwrap_or_else(|| "key".to_string());
+        validate_identifier("key_field", &key_field)?;
 
         let value_field = self
             .config
             .value_field
             .unwrap_or_else(|| "value".to_string());
+        validate_identifier("value_field", &value_field)?;
 
         let root = normalize_root(self.config.root.unwrap_or_else(|| "/".to_string()).as_str());
 
@@ -157,6 +177,7 @@ impl PostgresqlBackend {
             delete: true,
             copy: true,
             rename: true,
+            rename_with_if_not_exists: true,
             shared: true,
             ..Default::default()
         };
@@ -284,11 +305,11 @@ impl Service for PostgresqlBackend {
         _ctx: &OperationContext,
         from: &str,
         to: &str,
-        _args: OpRename,
+        args: OpRename,
     ) -> Result<RpRename> {
         let from = build_absolute_path(&self.root, from);
         let to = build_absolute_path(&self.root, to);
-        self.core.rename(&from, &to).await?;
+        self.core.rename(&from, &to, args.if_not_exists()).await?;
         Ok(RpRename::new())
     }
 
@@ -302,5 +323,85 @@ impl Service for PostgresqlBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_config() -> PostgresqlConfig {
+        PostgresqlConfig {
+            connection_string: Some("postgresql://user:pass@127.0.0.1:5432/testdb".to_string()),
+            table: Some("data".to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn build_rejects_empty_and_nul_identifiers() {
+        for config in [
+            PostgresqlConfig {
+                table: None,
+                ..valid_config()
+            },
+            PostgresqlConfig {
+                table: Some(String::new()),
+                ..valid_config()
+            },
+            PostgresqlConfig {
+                key_field: Some(String::new()),
+                ..valid_config()
+            },
+            PostgresqlConfig {
+                value_field: Some(String::new()),
+                ..valid_config()
+            },
+            PostgresqlConfig {
+                table: Some("data\0bad".to_string()),
+                ..valid_config()
+            },
+            PostgresqlConfig {
+                key_field: Some("key\0bad".to_string()),
+                ..valid_config()
+            },
+            PostgresqlConfig {
+                value_field: Some("val\0bad".to_string()),
+                ..valid_config()
+            },
+        ] {
+            let err = config.into_builder().build().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+
+        for builder in [
+            PostgresqlBuilder::default()
+                .connection_string("postgresql://user:pass@127.0.0.1:5432/testdb")
+                .table(""),
+            PostgresqlBuilder::default()
+                .connection_string("postgresql://user:pass@127.0.0.1:5432/testdb")
+                .table("data\0bad"),
+            PostgresqlBuilder::default()
+                .connection_string("postgresql://user:pass@127.0.0.1:5432/testdb")
+                .table("data")
+                .key_field("key\0bad"),
+            PostgresqlBuilder::default()
+                .connection_string("postgresql://user:pass@127.0.0.1:5432/testdb")
+                .table("data")
+                .value_field("val\0bad"),
+        ] {
+            let err = builder.build().unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+    }
+
+    #[test]
+    fn build_preserves_unquoted_table_name_in_service_info() {
+        let config = PostgresqlConfig {
+            table: Some("my\"table".to_string()),
+            ..valid_config()
+        };
+        let service = config.into_builder().build().unwrap();
+        assert_eq!(service.info().name().as_ref(), "my\"table");
     }
 }

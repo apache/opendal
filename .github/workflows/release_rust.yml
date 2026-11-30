@@ -51,6 +51,10 @@ jobs:
         id: plan
         run: python3 .github/scripts/release_rust/plan.py --github-output
 
+  docsrs:
+    if: ${{ github.event_name != 'pull_request' && (!startsWith(github.ref, 'refs/tags/') || contains(github.ref, '-')) }}
+    uses: ./.github/workflows/ci_docsrs.yml
+
   publish:
     if: ${{ startsWith(github.ref, 'refs/tags/') && !contains(github.ref, '-') }}
     needs: plan
@@ -62,11 +66,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Checkout python env
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Checkout java env
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: zulu
           java-version: 25

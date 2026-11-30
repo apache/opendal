@@ -39,7 +39,7 @@ edition = "2024"
 homepage = "https://opendal.apache.org/"
 license = "Apache-2.0"
 repository = "https://github.com/apache/opendal"
-rust-version = "1.91"
+rust-version = "1.95"
 version = "0.59.5"
 
 [workspace.dependencies]
@@ -47,6 +47,7 @@ asyncband = { version = "0.8.0" }
 base64 = "0.23"
 bytes = "1.10"
 compio = "0.19.1"
+crc-fast = "1.9.0"
 ctor = "1.0.7"
 cyper = { version = "0.9.0", default-features = false }
 futures = { version = "0.3", default-features = false }
@@ -83,8 +84,15 @@ unused_async = "warn"
 
 [package.metadata.docs.rs]
 all-features = true
+# Skip compiling RocksDB C++ from source on docs.rs: librocksdb-sys spawns
+# NUM_JOBS parallel c++ compilers and OOMs the 6.4 GB sandbox, while
+# `cargo rustdoc --lib` only runs bindgen and never links librocksdb.
+cargo-args = ["--config", 'env.ROCKSDB_LIB_DIR="/usr/lib"']
 
 [features]
+# Sign requests with reqsign's RustCrypto provider unless the application
+# installs a process-wide `CryptoProvider` before building operators.
+reqsign-rustcrypto = ["opendal-core/reqsign-rustcrypto"]
 # Install facade defaults before `main`: register enabled services and, when
 # configured, install the default HTTP transport. Disable this feature when the
 # application needs to install its own process-wide HTTP transport.
@@ -100,6 +108,7 @@ default = [
   "layers-logging",
   "layers-retry",
   "layers-timeout",
+  "reqsign-rustcrypto",
 ]
 executors-compio = ["dep:opendal-executor-compio"]
 executors-tokio = ["dep:opendal-executor-tokio"]
@@ -133,11 +142,13 @@ http-transport-reqwest-rustls-no-provider = [
   "opendal-http-transport-reqwest/rustls-no-provider",
 ]
 internal-tokio-rt = ["opendal-core/internal-tokio-rt"]
+layers-aimd = ["dep:opendal-layer-aimd"]
 layers-async-backtrace = ["dep:opendal-layer-async-backtrace"]
 layers-await-tree = ["dep:opendal-layer-await-tree"]
 layers-cache = ["dep:opendal-layer-cache"]
 layers-capability-check = ["dep:opendal-layer-capability-check"]
 layers-chaos = ["dep:opendal-layer-chaos"]
+layers-checksum = ["dep:opendal-layer-checksum"]
 layers-concurrent-limit = ["dep:opendal-layer-concurrent-limit"]
 layers-dtrace = ["dep:opendal-layer-dtrace"]
 layers-fastmetrics = ["dep:opendal-layer-fastmetrics"]
@@ -161,34 +172,37 @@ layers-throttle = ["dep:opendal-layer-throttle"]
 layers-timeout = ["dep:opendal-layer-timeout"]
 layers-tracing = ["dep:opendal-layer-tracing"]
 # Deprecated since 0.58; Will delete in 0.59.
-reqwest-rustls-no-provider-tls = [
-  "http-transport-reqwest",
-  "http-transport-reqwest-rustls-no-provider",
-]
+reqwest-rustls-no-provider-tls = ["http-transport-reqwest-rustls-no-provider"]
 # Deprecated since 0.58; Will delete in 0.59.
 reqwest-rustls-tls = ["http-transport-reqwest", "http-transport-reqwest-rustls"]
+services-akamai = ["dep:opendal-service-s3"]
 services-aliyun-drive = ["dep:opendal-service-aliyun-drive"]
-services-alluxio = ["dep:opendal-service-alluxio"]
 services-azblob = ["dep:opendal-service-azblob"]
 services-azdls = ["dep:opendal-service-azdls"]
 services-azfile = ["dep:opendal-service-azfile"]
 services-b2 = ["dep:opendal-service-b2"]
+services-b2-s3 = ["dep:opendal-service-s3"]
 services-baidu-netdisk = ["dep:opendal-service-baidu-netdisk"]
 services-cacache = ["dep:opendal-service-cacache"]
+services-ceph-rgw = ["dep:opendal-service-s3"]
 services-cloudflare-kv = ["dep:opendal-service-cloudflare-kv"]
 services-compfs = ["dep:opendal-service-compfs"]
 services-cos = ["dep:opendal-service-cos"]
+services-cos-s3 = ["dep:opendal-service-s3"]
 services-d1 = ["dep:opendal-service-d1"]
 services-dashmap = ["dep:opendal-service-dashmap"]
 services-dbfs = ["dep:opendal-service-dbfs"]
 services-dropbox = ["dep:opendal-service-dropbox"]
 services-etcd = ["dep:opendal-service-etcd"]
+services-exoscale = ["dep:opendal-service-s3"]
 services-foundationdb = ["dep:opendal-service-foundationdb"]
 services-foyer = ["dep:opendal-service-foyer"]
 services-fs = ["dep:opendal-service-fs"]
 services-ftp = ["dep:opendal-service-ftp"]
+services-garage = ["dep:opendal-service-s3"]
 services-gcs = ["dep:opendal-service-gcs"]
 services-gcs-grpc = ["dep:opendal-service-gcs-grpc"]
+services-gcs-s3 = ["dep:opendal-service-s3"]
 services-gdrive = ["dep:opendal-service-gdrive"]
 services-ghac = ["dep:opendal-service-ghac"]
 services-git = ["dep:opendal-service-git"]
@@ -197,52 +211,76 @@ services-goosefs = ["dep:opendal-service-goosefs"]
 services-gridfs = ["dep:opendal-service-gridfs"]
 services-hdfs = ["dep:opendal-service-hdfs"]
 services-hdfs-native = ["dep:opendal-service-hdfs-native"]
+services-hetzner = ["dep:opendal-service-s3"]
 services-hf = ["dep:opendal-service-hf"]
+services-hf3fs = ["dep:opendal-service-hf3fs"]
 services-http = ["dep:opendal-service-http"]
 services-huggingface = ["services-hf"]
+services-ibm-cos = ["dep:opendal-service-s3"]
+services-idrive-e2 = ["dep:opendal-service-s3"]
+services-ionos = ["dep:opendal-service-s3"]
 services-ipfs = ["dep:opendal-service-ipfs"]
 services-ipmfs = ["dep:opendal-service-ipmfs"]
 services-koofr = ["dep:opendal-service-koofr"]
 services-lakefs = ["dep:opendal-service-lakefs"]
+services-lakefs-s3 = ["dep:opendal-service-s3"]
 services-memcached = ["dep:opendal-service-memcached"]
 # Deprecated: memory service is always enabled.
 services-memory = ["opendal-core/services-memory"]
 services-mini-moka = ["dep:opendal-service-mini-moka"]
+services-minio = ["dep:opendal-service-s3"]
 services-moka = ["dep:opendal-service-moka"]
 services-mongodb = ["dep:opendal-service-mongodb"]
 services-monoiofs = ["dep:opendal-service-monoiofs"]
 services-mysql = ["dep:opendal-service-mysql"]
+services-neon = ["dep:opendal-service-s3"]
 services-obs = ["dep:opendal-service-obs"]
+services-obs-s3 = ["dep:opendal-service-s3"]
+services-oci = ["dep:opendal-service-s3"]
 services-onedrive = ["dep:opendal-service-onedrive"]
 services-opfs = ["dep:opendal-service-opfs"]
 services-oss = ["dep:opendal-service-oss"]
+services-oss-s3 = ["dep:opendal-service-s3"]
+services-ovhcloud = ["dep:opendal-service-s3"]
 services-pcloud = ["dep:opendal-service-pcloud"]
 services-persy = ["dep:opendal-service-persy"]
 services-postgresql = ["dep:opendal-service-postgresql"]
+services-qingstor = ["dep:opendal-service-s3"]
+services-r2 = ["dep:opendal-service-s3"]
 services-redb = ["dep:opendal-service-redb"]
 services-redis = ["dep:opendal-service-redis", "opendal-service-redis?/rustls"]
 services-redis-native-tls = [
   "dep:opendal-service-redis",
   "opendal-service-redis?/native-tls",
 ]
+services-remotestorage = ["dep:opendal-service-remotestorage"]
 services-rocksdb = ["dep:opendal-service-rocksdb"]
+services-rustfs = ["dep:opendal-service-s3"]
 services-s3 = ["dep:opendal-service-s3"]
+services-scaleway = ["dep:opendal-service-s3"]
 services-seafile = ["dep:opendal-service-seafile"]
+services-seaweedfs = ["dep:opendal-service-s3"]
 services-sftp = ["dep:opendal-service-sftp"]
 services-sled = ["dep:opendal-service-sled"]
-services-smb = ["dep:opendal-service-smb"]
+services-spaces = ["dep:opendal-service-s3"]
 services-sqlite = ["dep:opendal-service-sqlite"]
+services-storj = ["dep:opendal-service-s3"]
+services-supabase = ["dep:opendal-service-s3"]
 services-surrealdb = ["dep:opendal-service-surrealdb"]
 services-swift = ["dep:opendal-service-swift"]
+services-swift-s3api = ["dep:opendal-service-s3"]
+services-tigris = ["dep:opendal-service-s3"]
 services-tikv = ["dep:opendal-service-tikv"]
 services-tos = ["dep:opendal-service-tos"]
+services-tos-s3 = ["dep:opendal-service-s3"]
 services-upyun = ["dep:opendal-service-upyun"]
 services-vercel-artifacts = ["dep:opendal-service-vercel-artifacts"]
 services-vercel-blob = ["dep:opendal-service-vercel-blob"]
+services-wasabi = ["dep:opendal-service-s3"]
 services-webdav = ["dep:opendal-service-webdav"]
 services-webhdfs = ["dep:opendal-service-webhdfs"]
 services-yandex-disk = ["dep:opendal-service-yandex-disk"]
-tests = ["opendal-testkit"]
+tests = ["blocking", "opendal-testkit"]
 
 [lib]
 bench = false
@@ -272,11 +310,13 @@ opendal-core = { path = "core", version = "0.59.5", default-features = false }
 opendal-executor-tokio = { path = "executors/tokio", version = "0.59.5", optional = true }
 opendal-http-transport-cyper = { path = "http-transports/cyper", version = "0.59.5", optional = true, default-features = false }
 opendal-http-transport-reqwest = { path = "http-transports/reqwest", version = "0.59.5", optional = true, default-features = false }
+opendal-layer-aimd = { path = "layers/aimd", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-async-backtrace = { path = "layers/async-backtrace", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-await-tree = { path = "layers/await-tree", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-cache = { path = "layers/cache", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-capability-check = { path = "layers/capability-check", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-chaos = { path = "layers/chaos", version = "0.59.5", optional = true, default-features = false }
+opendal-layer-checksum = { path = "layers/checksum", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-concurrent-limit = { path = "layers/concurrent-limit", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-fastmetrics = { path = "layers/fastmetrics", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-fastrace = { path = "layers/fastrace", version = "0.59.5", optional = true, default-features = false }
@@ -300,7 +340,6 @@ opendal-layer-throttle = { path = "layers/throttle", version = "0.59.5", optiona
 opendal-layer-timeout = { path = "layers/timeout", version = "0.59.5", optional = true, default-features = false }
 opendal-layer-tracing = { path = "layers/tracing", version = "0.59.5", optional = true, default-features = false }
 opendal-service-aliyun-drive = { path = "services/aliyun-drive", version = "0.59.5", optional = true, default-features = false }
-opendal-service-alluxio = { path = "services/alluxio", version = "0.59.5", optional = true, default-features = false }
 opendal-service-azblob = { path = "services/azblob", version = "0.59.5", optional = true, default-features = false }
 opendal-service-azdls = { path = "services/azdls", version = "0.59.5", optional = true, default-features = false }
 opendal-service-azfile = { path = "services/azfile", version = "0.59.5", optional = true, default-features = false }
@@ -330,6 +369,7 @@ opendal-service-gridfs = { path = "services/gridfs", version = "0.59.5", optiona
 opendal-service-hdfs = { path = "services/hdfs", version = "0.59.5", optional = true, default-features = false }
 opendal-service-hdfs-native = { path = "services/hdfs-native", version = "0.59.5", optional = true, default-features = false }
 opendal-service-hf = { path = "services/hf", version = "0.59.5", optional = true, default-features = false }
+opendal-service-hf3fs = { path = "services/hf3fs", version = "0.59.5", optional = true, default-features = false }
 opendal-service-http = { path = "services/http", version = "0.59.5", optional = true, default-features = false }
 opendal-service-ipfs = { path = "services/ipfs", version = "0.59.5", optional = true, default-features = false }
 opendal-service-ipmfs = { path = "services/ipmfs", version = "0.59.5", optional = true, default-features = false }
@@ -349,12 +389,12 @@ opendal-service-persy = { path = "services/persy", version = "0.59.5", optional 
 opendal-service-postgresql = { path = "services/postgresql", version = "0.59.5", optional = true, default-features = false }
 opendal-service-redb = { path = "services/redb", version = "0.59.5", optional = true, default-features = false }
 opendal-service-redis = { path = "services/redis", version = "0.59.5", optional = true, default-features = false }
+opendal-service-remotestorage = { path = "services/remotestorage", version = "0.59.5", optional = true, default-features = false }
 opendal-service-rocksdb = { path = "services/rocksdb", version = "0.59.5", optional = true, default-features = false }
 opendal-service-s3 = { path = "services/s3", version = "0.59.5", optional = true, default-features = false }
 opendal-service-seafile = { path = "services/seafile", version = "0.59.5", optional = true, default-features = false }
 opendal-service-sftp = { path = "services/sftp", version = "0.59.5", optional = true, default-features = false }
 opendal-service-sled = { path = "services/sled", version = "0.59.5", optional = true, default-features = false }
-opendal-service-smb = { path = "services/smb", version = "0.59.5", optional = true, default-features = false }
 opendal-service-sqlite = { path = "services/sqlite", version = "0.59.5", optional = true, default-features = false }
 opendal-service-surrealdb = { path = "services/surrealdb", version = "0.59.5", optional = true, default-features = false }
 opendal-service-swift = { path = "services/swift", version = "0.59.5", optional = true, default-features = false }
@@ -380,6 +420,7 @@ opendal-service-opfs = { path = "services/opfs", version = "0.59.5", optional = 
 [dev-dependencies]
 anyhow = "1.0"
 bytes = { workspace = true }
+crc-fast = { workspace = true }
 divan = "0.1"
 futures = { workspace = true, default-features = true }
 http = { workspace = true }
@@ -389,6 +430,12 @@ logforth = { workspace = true }
 rand = { workspace = true }
 reqwest = "0.13.2"
 sha2 = { workspace = true }
-size = "0.5"
+size = "0.6"
 tokio = { workspace = true, features = ["fs", "macros", "rt-multi-thread"] }
 uuid = { workspace = true, features = ["serde", "v4"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+  "registry",
+] }

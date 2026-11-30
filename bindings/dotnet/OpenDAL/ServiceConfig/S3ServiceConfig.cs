@@ -42,6 +42,10 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public int? AssumeRoleDurationSeconds { get; init; }
         /// <summary>
+        /// assume_role_session_tags for this backend.
+        /// </summary>
+        public IReadOnlyDictionary<string, string>? AssumeRoleSessionTags { get; init; }
+        /// <summary>
         /// Deprecated: S3 delete batch capability is enabled by default.
         /// </summary>
         [System.Obsolete("S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.")]
@@ -92,7 +96,7 @@ namespace OpenDAL.ServiceConfig
         [System.Obsolete("S3 delete batch capability is enabled by default. Use CapabilityOverrideLayer to override delete_max_size for specific endpoints.")]
         public long? DeleteMaxSize { get; init; }
         /// <summary>
-        /// Disable automatic endpoint loading and the environment/profile credential providers. This skips endpoint environment variables and removes the static environment and shared-profile credential slots. Region environment lookup and other credential providers, including AWS container credentials and EC2 instance metadata, remain enabled.
+        /// Disable automatic endpoint loading and ambient environment/profile credential providers. This skips endpoint environment variables and removes the static environment, shared-profile, SSO, web-identity, and external process credential slots. Region environment lookup and compute metadata credential providers, including AWS container credentials and EC2 instance metadata, remain enabled.
         /// </summary>
         public bool? DisableConfigLoad { get; init; }
         /// <summary>
@@ -214,6 +218,10 @@ namespace OpenDAL.ServiceConfig
             if (AssumeRoleDurationSeconds is not null)
             {
                 map["assume_role_duration_seconds"] = Utilities.ToOptionString(AssumeRoleDurationSeconds);
+            }
+            if (AssumeRoleSessionTags is not null)
+            {
+                map["assume_role_session_tags"] = Utilities.ToOptionJson(AssumeRoleSessionTags);
             }
 #pragma warning disable CS0618
             if (BatchMaxOperations is not null)

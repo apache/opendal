@@ -72,7 +72,7 @@ impl AwaitTreeLayer {
 
 impl Layer for AwaitTreeLayer {
     fn apply_service(&self, inner: Servicer) -> Servicer {
-        Arc::new(self.layer(inner))
+        Arc::new(AwaitTreeService { inner })
     }
 
     fn apply_context(&self, _service: Servicer, inner: OperationContext) -> OperationContext {
@@ -151,25 +151,18 @@ impl Execute for AwaitTreeExecutor {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-impl AwaitTreeLayer {
-    fn layer(&self, inner: Servicer) -> AwaitTreeAccessor {
-        AwaitTreeAccessor { inner }
-    }
-}
-
-#[doc(hidden)]
 #[derive(Debug)]
-pub struct AwaitTreeAccessor {
+struct AwaitTreeService {
     inner: Servicer,
 }
 
-impl Service for AwaitTreeAccessor {
+impl Service for AwaitTreeService {
     type Reader = AwaitTreeWrapper<oio::Reader>;
     type Writer = AwaitTreeWrapper<oio::Writer>;
     type Lister = AwaitTreeWrapper<oio::Lister>;
     type Deleter = AwaitTreeWrapper<oio::Deleter>;
     type Copier = AwaitTreeWrapper<oio::Copier>;
-    type Composer = oio::Composer;
+    type Composer = AwaitTreeWrapper<oio::Composer>;
 
     fn info(&self) -> ServiceInfo {
         self.inner.info()
@@ -180,7 +173,7 @@ impl Service for AwaitTreeAccessor {
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
-        self.inner.compose(ctx, to, args)
+        self.inner.compose(ctx, to, args).map(AwaitTreeWrapper::new)
     }
 
     async fn create_dir(
@@ -268,8 +261,7 @@ impl Service for AwaitTreeAccessor {
     }
 }
 
-#[doc(hidden)]
-pub struct AwaitTreeWrapper<R> {
+struct AwaitTreeWrapper<R> {
     inner: R,
 }
 
@@ -350,13 +342,32 @@ impl<R: oio::List> oio::List for AwaitTreeWrapper<R> {
 
 impl<R: oio::Delete> oio::Delete for AwaitTreeWrapper<R> {
     async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
-        self.inner.delete(path, args).await
+        self.inner
+            .delete(path, args)
+            .instrument_await(format!("opendal::{}", Operation::Delete))
+            .await
     }
 
     async fn close(&mut self) -> Result<()> {
         self.inner
             .close()
             .instrument_await(format!("opendal::{}", Operation::Delete))
+            .await
+    }
+}
+
+impl<C: oio::Compose> oio::Compose for AwaitTreeWrapper<C> {
+    async fn compose(&mut self, path: &str, args: OpRead) -> Result<()> {
+        self.inner
+            .compose(path, args)
+            .instrument_await(format!("opendal::{}", Operation::Compose))
+            .await
+    }
+
+    async fn close(&mut self) -> Result<Metadata> {
+        self.inner
+            .close()
+            .instrument_await(format!("opendal::{}", Operation::Compose))
             .await
     }
 }

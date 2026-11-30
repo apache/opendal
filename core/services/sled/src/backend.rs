@@ -66,10 +66,15 @@ impl Builder for SledBuilder {
     type Config = SledConfig;
 
     fn build(self) -> Result<impl Service> {
-        let datadir_path = self.config.datadir.ok_or_else(|| {
-            Error::new(ErrorKind::ConfigInvalid, "datadir is required but not set")
-                .with_context("service", SLED_SCHEME)
-        })?;
+        // Sled resolves an empty data directory to the current working directory.
+        let datadir_path = self
+            .config
+            .datadir
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                Error::new(ErrorKind::ConfigInvalid, "datadir is required but not set")
+                    .with_context("service", SLED_SCHEME)
+            })?;
 
         let db = sled::open(&datadir_path).map_err(|e| {
             Error::new(ErrorKind::ConfigInvalid, "open db")
@@ -176,10 +181,14 @@ impl Service for SledBackend {
         } else {
             let bs = self.core.get(&p)?;
             match bs {
-                Some(bs) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(bs.len() as u64);
-                    metadata.build()
-                })),
+                Some(bs) => {
+                    let metadata = if p.ends_with('/') {
+                        MetadataBuilder::dir()
+                    } else {
+                        MetadataBuilder::file(bs.len() as u64)
+                    };
+                    Ok(RpStat::new(metadata.build()))
+                }
                 None => Err(Error::new(ErrorKind::NotFound, "kv not found in sled")),
             }
         }
@@ -261,5 +270,194 @@ impl Service for SledBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use opendal_core::raw::oio::Write as _;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(prefix: &str) -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("opendal-sled-{prefix}-{}-{id}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            Self(path)
+        }
+
+        fn path_str(&self) -> &str {
+            self.0
+                .to_str()
+                .expect("temp dir path should be valid utf-8")
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_create_dir_root_and_list() -> Result<()> {
+        for root in ["/", "/sub/"] {
+            let dir = TempDir::new("create-dir-root");
+            let builder = SledBuilder::default().datadir(dir.path_str());
+            let builder = if root == "/" {
+                builder
+            } else {
+                builder.root(root)
+            };
+            let op = Operator::new(builder)?.layer(layers::SimulateLayer::default());
+
+            op.create_dir("/").await?;
+
+            for entries in [
+                op.list("/").await?,
+                op.list_with("/").recursive(true).await?,
+            ] {
+                let actual: Vec<_> = entries
+                    .iter()
+                    .map(|e| (e.path(), e.metadata().mode()))
+                    .collect();
+                assert_eq!(actual, vec![("/", EntryMode::DIR)], "root {root}");
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_root_stat() -> Result<()> {
+        let ctx = OperationContext::default();
+        for root in ["/", "/sub/"] {
+            let dir = TempDir::new("root-stat");
+            let builder = SledBuilder::default().datadir(dir.path_str());
+            let builder = if root == "/" {
+                builder
+            } else {
+                builder.root(root)
+            };
+            let service = builder.build()?;
+
+            assert_eq!(
+                service
+                    .stat(&ctx, "/", OpStat::default())
+                    .await?
+                    .into_metadata()
+                    .mode(),
+                EntryMode::DIR,
+                "root {root}"
+            );
+
+            let mut writer = service.write(&ctx, "/", OpWrite::default())?;
+            writer.close().await?;
+
+            assert_eq!(
+                service
+                    .stat(&ctx, "/", OpStat::default())
+                    .await?
+                    .into_metadata()
+                    .mode(),
+                EntryMode::DIR,
+                "root {root}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_dir_marker_stat_metadata() -> Result<()> {
+        for root in ["/", "/sub/"] {
+            let dir = TempDir::new("dir-marker-stat");
+            let builder = SledBuilder::default().datadir(dir.path_str());
+            let builder = if root == "/" {
+                builder
+            } else {
+                builder.root(root)
+            };
+            let srv: Servicer = Arc::new(builder.build()?);
+            let op = Operator::from_parts(OperationContext::default(), srv)
+                .layer(layers::SimulateLayer::default().with_stat_dir(false));
+
+            op.create_dir("a/").await?;
+            assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR, "root {root}");
+
+            op.write("a/file.txt", "hello").await?;
+            let meta = op.stat("a/file.txt").await?;
+            assert_eq!(meta.mode(), EntryMode::FILE, "root {root}");
+            assert_eq!(meta.content_length(), 5, "root {root}");
+
+            let err = op.stat("missing/").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::NotFound, "root {root}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_empty_datadir() -> Result<()> {
+        let err = SledBuilder::default().datadir("").build().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let err = SledBuilder::default()
+            .datadir("/some/path")
+            .datadir("")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let err = SledConfig::from_iter([("datadir".to_string(), String::new())])?
+            .into_builder()
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_empty_tree_keeps_its_own_keys() -> Result<()> {
+        let dir = TempDir::new("empty-tree");
+        {
+            let db = sled::open(dir.path_str()).expect("open sled database");
+            db.insert("k", b"default".as_slice())
+                .expect("seed default tree");
+            db.open_tree("")
+                .expect("open empty tree")
+                .insert("k", b"empty".as_slice())
+                .expect("seed empty tree");
+            db.flush().expect("flush seeded trees");
+        }
+        {
+            let op = Operator::new(SledBuilder::default().datadir(dir.path_str()).tree(""))?;
+            assert_eq!(op.read("k").await?.to_bytes().as_ref(), b"empty");
+            op.write("k", "updated").await?;
+        }
+        {
+            let op = Operator::from_config(SledConfig {
+                datadir: Some(dir.path_str().to_string()),
+                tree: Some(String::new()),
+                ..SledConfig::default()
+            })?;
+            assert_eq!(op.read("k").await?.to_bytes().as_ref(), b"updated");
+        }
+        {
+            let builder = SledConfig::from_iter([
+                ("datadir".to_string(), dir.path_str().to_string()),
+                ("tree".to_string(), String::new()),
+            ])?
+            .into_builder();
+            let op = Operator::new(builder)?;
+            assert_eq!(op.read("k").await?.to_bytes().as_ref(), b"default");
+        }
+
+        Ok(())
     }
 }

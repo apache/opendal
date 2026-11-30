@@ -32,6 +32,7 @@ on:
       - "core/core/src/**"
       - "!core/core/src/docs/**"
       - "core/http-transports/**"
+      - "dev/src/generate/**"
       - "bindings/c/**"
       - "bindings/go/**"
       - ".github/actions/setup/**"
@@ -52,20 +53,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: bindings/go/go.mod
           cache-dependency-path: bindings/go/go.sum
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: "v2.12.2"
           working-directory: bindings/go
+
+  check_generated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: bindings/go/go.mod
+          cache-dependency-path: bindings/go/go.sum
+      - name: Check compiled C and Go capability layouts
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          probe_dir=$(mktemp -d)
+          trap 'rm -r -- "$probe_dir"' EXIT
+          cp bindings/c/include/opendal.h bindings/go/testdata/capability_layout.go "$probe_dir/"
+          sed 's/^package opendal$/package main/' bindings/go/capability.go > "$probe_dir/capability.go"
+          go run "$probe_dir/capability_layout.go" "$probe_dir/capability.go"
+      - name: Regenerate code from core
+        run: |
+          cargo run --manifest-path=dev/Cargo.toml -- generate -l go
+          unformatted=$(gofmt -l bindings/go)
+          if [ -n "$unformatted" ]; then echo "gofmt needed: $unformatted"; exit 1; fi
+      - name: Check diff
+        run: git diff --exit-code
 
   run_examples:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: bindings/go/go.mod
           cache-dependency-path: bindings/go/examples/guide/go.sum
@@ -87,7 +115,7 @@ jobs:
         uses: ./.github/actions/setup
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: bindings/go/go.mod
           cache-dependency-path: bindings/go/go.sum

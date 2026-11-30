@@ -25,7 +25,7 @@ edition = { workspace = true }
 homepage = { workspace = true }
 license = { workspace = true }
 repository = { workspace = true }
-rust-version = "1.95"
+rust-version = { workspace = true }
 version = { workspace = true }
 
 [package.metadata.docs.rs]
@@ -51,4 +51,4 @@ rustix = { version = "1", features = ["fs"] }
 bytes = { workspace = true }
 rand = { workspace = true }
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

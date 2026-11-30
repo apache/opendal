@@ -15,10 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::auth;
 use bytes::Buf;
 use http::{Request, Response, StatusCode, header};
+use opendal_core::reqsign_core::Signer;
 use opendal_core::{raw::*, *};
+use reqsign_baidu_netdisk::Credential;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -27,7 +28,7 @@ pub const FILE_API: &str = "https://pan.baidu.com/rest/2.0/xpan/file";
 pub struct BaiduNetdiskCore {
     pub info: ServiceInfo,
     pub root: String,
-    pub access_token: String,
+    pub signer: Signer<Credential>,
 }
 
 impl std::fmt::Debug for BaiduNetdiskCore {
@@ -44,8 +45,17 @@ impl BaiduNetdiskCore {
             .trim_end_matches('/')
             .to_string()
     }
-    pub fn sign<T>(&self, req: Request<T>) -> Result<Request<T>> {
-        auth::sign(req, &self.access_token)
+    pub async fn sign(&self, req: Request<Buffer>) -> Result<Request<Buffer>> {
+        let (mut parts, body) = req.into_parts();
+        parts.headers.insert(
+            header::USER_AGENT,
+            header::HeaderValue::from_static("pan.baidu.com"),
+        );
+        self.signer
+            .sign(&mut parts, None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
     }
 
     pub async fn send(&self, ctx: &OperationContext, req: Request<Buffer>) -> Result<Value> {
@@ -55,7 +65,7 @@ impl BaiduNetdiskCore {
                 .split('&')
                 .find_map(|pair| pair.strip_prefix("method="))
         });
-        let req = self.sign(req)?;
+        let req = self.sign(req).await?;
         let commit = matches!(method, Some("create" | "filemanager"));
         let response = ctx
             .http_transport()

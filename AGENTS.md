@@ -55,11 +55,16 @@ attention and uphold project quality.
 - **Governance boundaries:** Maintenance agents may triage issues, check for
   duplicates and security boundaries (`SECURITY-THREAT-MODEL.md`), screen pull
   requests for evidence and scope, review code, assist with reproduction, and
-  prepare routine maintenance pull requests. Every pull request requires at
-  least one human OpenDAL committer to review, approve, and merge it; do not
-  approve or merge PRs, declare PMC consensus, issue official security
-  decisions, or cast Apache release votes without explicit human committer or
-  PMC review and action.
+  prepare routine maintenance pull requests. Escalate decisions about project
+  direction to human committers or the PMC as described in
+  [Reviews & Approvals](CONTRIBUTING.md#reviews--approvals). Within established
+  direction, a committer may explicitly delegate routine review, approval, and
+  merge to an agent acting from the committer's account. The committer remains
+  accountable for each approval and merge. Before merging, verify that an
+  independent review covers the exact head commit, substantive findings have
+  been addressed, and required CI checks pass on that commit. Agents must never
+  declare PMC consensus, cast Apache release votes, or issue official security
+  decisions.
 - **Fast-fail screening:** Screen incoming Issues and Pull Requests in order:
   duplicates, threat-model and project scope, linked issue or consensus, real
   reproduction and evidence, change scope and contract alignment, and CI
@@ -81,24 +86,56 @@ attention and uphold project quality.
   contracts. Flag or reject bloated mock tests that mirror implementation
   details without proving real behavior.
 
-## Helper Functions
+## Optimizing for Reading
 
-- Extract a helper only when it owns a stable, cohesive responsibility, such as
-  a non-trivial invariant or algorithm, shared protocol encoding with identical
-  semantics, a state-machine transition, or a trait or interface boundary.
-- Do not introduce an intermediate type or helper merely to deduplicate a short
-  condition, merge, forwarding step, request parameter, or error mapping.
-  Prefer a few duplicated lines when they keep each operation easier to read
-  and maintain in isolation.
+OpenDAL optimizes code for reading top-to-bottom within a single file or module.
+Local duplication is acceptable—and often preferred—when it keeps call chains
+short and each component self-contained.
+
+### Abstractions and Duplication
+
 - Keep operation-specific validation, lowering, request construction, and
   response handling at the dispatch, request-builder, or response-processing
-  boundary that owns the behavior. A reader should be able to see how one
-  operation maps its options without following a chain of generic helpers.
+  boundary that owns the behavior. A reader should see how one operation maps
+  its options and executes without following a chain of generic helpers or
+  indirection layers.
+- Extract a helper or shared abstraction only when it owns a stable, cohesive
+  responsibility, such as a non-trivial invariant or algorithm, shared protocol
+  encoding with identical semantics, a state-machine transition, or a trait or
+  interface boundary.
+- Do not introduce an intermediate type, wrapper, or helper merely to
+  deduplicate a short condition, merge, forwarding step, request parameter,
+  error mapping, or similar logic across distinct operations, layers, or crates.
+  Prefer self-contained local code over shared abstractions that add cross-file
+  jumps or mode flags.
 - Before sharing code, verify that the call sites have the same contract,
   inputs, failure semantics, and reasons to change. Similar syntax alone does
-  not justify an abstraction.
-- Reuse an existing helper only when it already expresses the same contract. Do
-  not broaden it with operation-specific branches merely to obtain reuse.
+  not justify an abstraction. Reuse an existing helper only when it already
+  expresses the same contract; do not broaden it with operation-specific
+  branches merely to obtain reuse.
+- When cleaning up or refactoring, prioritize removing indirection and traps
+  over deduplicating honest local code:
+  - Remove dead branches, unused trait implementations, single-purpose
+    conversion traits, pass-through shells, unused generics, and transitional
+    trampolines.
+  - Consolidate duplicate implementations only when duplication creates a real
+    reading trap or divergence hazard—for example, an uncalled legacy copy left
+    in a public module that misses bug fixes applied to the live copy, or
+    parallel validation layers on the same request path that drift apart.
+
+### State, Naming, and Comments
+
+- Make state-machine invariants readable in one place. When a type coordinates
+  multiple lifecycle phases and payload fields (especially around `close` /
+  `abort` or async poll states), represent valid states as enum variants that
+  own their payloads rather than loose booleans, `Option`s, and `debug_assert!`
+  checks spread across methods.
+- Leave small, single-screen state structs alone when their invariants are
+  already obvious at a glance; do not add boilerplate enums for symmetry.
+- Keep internal names, visibility, and safety comments aligned with the current
+  code: name wrapped layer services `*Service` (not legacy `*Accessor`), rename
+  types whose responsibility has changed, and keep `unsafe` invariants and doc
+  comments accurate for the exact type they annotate.
 
 ## Documentation Style
 
@@ -115,6 +152,11 @@ OpenDAL splits documentation by audience. The website carries only content
 that holds for OpenDAL across languages; Rust-specific documentation lives in
 rustdoc.
 
+- `DESIGN.md` defines OpenDAL's living architectural model, ownership
+  boundaries, public API invariants, and design principles across core,
+  services, layers, and bindings. Consult it before introducing public APIs,
+  new layers, fallbacks, or cross-boundary changes, and update it when
+  architectural invariants change.
 - `core/core/src/docs/specs/` contains the living portable contracts, the one
   set of documents published to both destinations. Rustdoc publishes them
   under `opendal::docs::specs`; the website reads the same Markdown at
@@ -247,6 +289,14 @@ When adding or changing a service:
 6. Obtain runtime resources from the operation's `OperationContext` rather than caching them in the service constructed by the builder.
 7. Run focused clippy/tests first, then broaden validation based on the blast radius.
 
+### Capabilities and Upstream Bug Workarounds
+
+- Expose standard capabilities a service declares directly through `capability()` without gating them behind `enable_*` configuration switches. Letting an individual server reject an unsupported request is valid.
+- Withhold a capability only when exposing it risks incorrectness—such as wrong results, silent omissions, or skipped verification—and document why in the service or preset docs.
+- A service-level opt-in can be appropriate for a non-standard protocol extension that most servers lack. Callers can still request a standard capability for an individual operation. For example, `WriteChecksum` requests verification for one write.
+- Verify capability decisions and upstream quirks against a current release rather than an outdated pinned fixture; document version-specific caveats instead of withholding a capability or adding a workaround for already-fixed server behavior.
+- Before working around an upstream service bug, weigh how many users it affects. Report the bug upstream and track it in an OpenDAL issue first; add a client-side workaround only when a mainstream service blocks a broad user base, and keep it small and easy to remove once upstream fixes it.
+
 ## Layer Implementation Pattern
 
 Reusable layers live under `core/layers/<layer>/` as `opendal-layer-*` crates. Core layers that are required by `opendal-core` itself live under `core/core/src/layers/`.
@@ -258,7 +308,7 @@ When adding or changing a public optional layer:
 3. Add or update the corresponding `layers-*` feature and optional dependency in `core/Cargo.toml`.
 4. Re-export it from the facade when users should access it through `opendal::layers`.
 
-Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward unchanged operations with their context, and report the wrapped stack's capabilities. Context hooks receive the final service stack. Resource wrappers should forward through the previous transport or executor when earlier layers must remain effective.
+Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward unchanged operations with their context, and report the wrapped stack's capabilities. Construct the internal `*Service` wrapper directly inside `Layer::apply_service` and keep it private unless external callers need to name it; avoid leftover `layer()` trampolines and `#[doc(hidden)] pub` service structs. Context hooks receive the final service stack. Resource wrappers should forward through the previous transport or executor when earlier layers must remain effective.
 
 ## Testing Expectations
 
@@ -277,9 +327,15 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 - Do not add AI-tool marketing banners or AI co-author trailers to commits or PR descriptions; record AI usage in the AI Usage Statement section.
 - If public APIs or user-facing behavior change, update docs and call out the user-facing impact in the PR template.
 
+## Discussions and Mailing Lists
+
+- GitHub Discussions sync to `dev@opendal.apache.org` (configured in `.asf.yaml` under `notifications.discussions`).
+- Start or continue public development discussions—such as design proposals, RFC feedback requests, and general community threads—in GitHub Discussions rather than sending a separate email to `dev@opendal.apache.org`.
+- GitHub commits, issues, and pull requests mirror to `commits@opendal.apache.org`, not `dev@opendal.apache.org`.
+
 ## Important Notes
 
-- Minimum Rust version is 1.91, configured in `core/Cargo.toml` and checked by CI.
+- Minimum Rust version is 1.95, configured in `core/Cargo.toml` and checked by CI.
 - Use `opendal_core::raw::{Service, ServiceInfo, ServiceDyn, Servicer, Layer}` for internal service and layer boundaries, and `opendal_core::OperationContext` for runtime resources.
 - Use `opendal_core::raw::oio::{Read, Write, List, Delete, Copy, Compose}` for service operation bodies. `Read` opens range streams that implement `ReadStream`; type-erased handles use the corresponding `*Dyn` adapters.
 - Use `Operator` and `blocking::Operator` as the public API entry points.

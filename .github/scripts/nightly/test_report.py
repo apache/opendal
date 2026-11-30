@@ -17,7 +17,11 @@
 
 """Unit tests for the nightly CI status reporter."""
 
+import json
 import unittest
+from io import BytesIO
+from unittest import mock
+from urllib.error import HTTPError, URLError
 
 import report
 
@@ -72,6 +76,127 @@ class FakeGitHub:
         self.closed.append((number, comment))
 
 
+class GitHubTests(unittest.TestCase):
+    def setUp(self):
+        self.github = report.GitHub("apache/opendal", "unused-token")
+        self.jobs_url = "https://api.github.com/repos/apache/opendal/actions/runs/10/jobs"
+        self.urlopen = self.enterContext(mock.patch("report.urllib.request.urlopen"))
+        self.sleep = self.enterContext(mock.patch("report.time.sleep"))
+
+    @staticmethod
+    def job_page(total_count, ids):
+        jobs = [{"id": job_id} for job_id in ids]
+        return BytesIO(json.dumps({"total_count": total_count, "jobs": jobs}).encode())
+
+    def test_run_jobs_stops_at_reported_total(self):
+        for total in (0, 50, 384, 3100):
+            with self.subTest(total=total):
+                offsets = range(0, max(1, total), 25)
+                self.urlopen.reset_mock()
+                self.urlopen.side_effect = [
+                    self.job_page(total, range(offset, min(offset + 25, total)))
+                    for offset in offsets
+                ]
+
+                self.assertEqual(
+                    self.github.list_run_jobs(10),
+                    [{"id": job_id} for job_id in range(total)],
+                )
+                self.assertEqual(
+                    [args.args[0].full_url for args in self.urlopen.call_args_list],
+                    [
+                        f"{self.jobs_url}?per_page=25&page={page}"
+                        for page in range(1, len(offsets) + 1)
+                    ],
+                )
+
+    def test_run_jobs_retries_timeouts_on_the_same_page(self):
+        stalled_response = BytesIO()
+        stalled_response.read = mock.Mock(side_effect=TimeoutError("read timed out"))
+        self.urlopen.side_effect = [
+            self.job_page(26, range(25)),
+            URLError(TimeoutError("connect timed out")),
+            stalled_response,
+            self.job_page(26, [25]),
+        ]
+
+        self.assertEqual(
+            self.github.list_run_jobs(10), [{"id": job_id} for job_id in range(26)]
+        )
+        self.assertEqual(
+            [args.args[0].full_url for args in self.urlopen.call_args_list],
+            [f"{self.jobs_url}?per_page=25&page={page}" for page in (1, 2, 2, 2)],
+        )
+        self.assertEqual(self.sleep.call_args_list, [mock.call(1), mock.call(2)])
+
+    def test_run_jobs_shares_retry_budget_for_http_errors_and_timeouts(self):
+        last_error = TimeoutError("last attempt timed out")
+        page_url = f"{self.jobs_url}?per_page=25&page=2"
+        self.urlopen.side_effect = [
+            self.job_page(26, range(25)),
+            HTTPError(page_url, 502, "Bad Gateway", {}, None),
+            TimeoutError("read timed out"),
+            last_error,
+        ]
+
+        with self.assertRaises(TimeoutError) as raised:
+            self.github.list_run_jobs(10)
+        self.assertIs(raised.exception, last_error)
+        self.assertEqual(self.urlopen.call_count, 4)
+        self.assertEqual(self.sleep.call_args_list, [mock.call(1), mock.call(2)])
+
+    def test_run_jobs_rejects_inconsistent_pages(self):
+        first_ids = range(25)
+        for total, ids in ((27, [25]), (27, [24, 25]), (27, [25, 25]), (28, [25, 26])):
+            with self.subTest(total=total, ids=ids):
+                self.urlopen.side_effect = [
+                    self.job_page(27, first_ids), self.job_page(total, ids)
+                ]
+                with self.assertRaisesRegex(RuntimeError, "incomplete job listing .* at page 2"):
+                    self.github.list_run_jobs(10)
+
+    def test_run_jobs_rejects_totals_over_the_limit(self):
+        self.urlopen.return_value = self.job_page(3101, [])
+
+        with self.assertRaisesRegex(RuntimeError, "pagination limit exceeded .*3101 jobs"):
+            self.github.list_run_jobs(10)
+        self.urlopen.assert_called_once()
+
+    def test_other_transport_errors_are_not_retried(self):
+        timeout = TimeoutError("read timed out")
+        wrapped_timeout = URLError(TimeoutError("connect timed out"))
+        refused = URLError(ConnectionRefusedError("connection refused"))
+        for operation, args, error in (
+            (self.github.create_issue, ("title", "body", ["ci/nightly"]), timeout),
+            (self.github.close_issue, (42, "comment"), wrapped_timeout),
+            (self.github.list_open_issues, ("ci/nightly",), timeout),
+            (self.github.ensure_labels, (["ci/nightly"],), timeout),
+            (self.github.list_run_jobs, (10,), refused),
+        ):
+            with self.subTest(operation=operation.__name__):
+                self.urlopen.reset_mock()
+                self.urlopen.side_effect = error
+                with self.assertRaises(type(error)) as raised:
+                    operation(*args)
+                self.assertIs(raised.exception, error)
+                self.urlopen.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_create_issue_posts_the_original_payload(self):
+        self.urlopen.return_value = BytesIO(b'{"number": 42}')
+
+        self.assertEqual(
+            self.github.create_issue("title", "body", ["ci/nightly"]), {"number": 42}
+        )
+        self.urlopen.assert_called_once()
+        request = self.urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.github.com/repos/apache/opendal/issues")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(
+            json.loads(request.data), {"title": "title", "body": "body", "labels": ["ci/nightly"]}
+        )
+
+
 class NightlyReportTests(unittest.TestCase):
     def test_tier_a_opens_on_first_failure_and_ignores_self_job(self):
         gh = FakeGitHub(
@@ -115,46 +240,61 @@ class NightlyReportTests(unittest.TestCase):
         self.assertEqual(summary["counts"], {"passed": 0, "failed": 1, "unknown": 0})
 
     def test_extracts_top_level_test_and_retry_steps(self):
-        jobs = [
-            {
-                "name": "behavior / core / ubuntu-latest / s3 / aws_s3",
-                "status": "completed",
-                "conclusion": "success",
-                "labels": ["ubuntu-latest"],
-                "html_url": "https://example.invalid/s3",
-                "steps": [
-                    {"name": "Test Core", "conclusion": "failure"},
-                    {"name": "Retry Test Core", "conclusion": "success"},
-                ],
-            },
-            {
-                "name": "behavior / core / ubuntu-latest / s3 / aws_s3_sse",
-                "status": "completed",
-                "conclusion": "failure",
-                "labels": ["ubuntu-latest"],
-                "html_url": "https://example.invalid/s3-sse",
-                "steps": [
-                    {"name": "Test Core", "conclusion": "failure"},
-                    {"name": "Retry Test Core", "conclusion": "failure"},
-                ],
-            },
-        ]
-        outcomes = report.extract_outcomes(jobs, "tier-b", "Report Nightly Status")
-        by_id = {o.item_id: o for o in outcomes}
-        self.assertEqual(
-            by_id["behavior / core / ubuntu-latest / s3 / aws_s3"].state, "passed"
-        )
-        self.assertEqual(
-            by_id["behavior / core / ubuntu-latest / s3 / aws_s3"].first_attempt,
-            "failure",
-        )
-        self.assertEqual(
-            by_id["behavior / core / ubuntu-latest / s3 / aws_s3"].retry_attempt,
-            "success",
-        )
-        self.assertEqual(
-            by_id["behavior / core / ubuntu-latest / s3 / aws_s3_sse"].state, "failed"
-        )
+        for test_name, retry_name in (
+            ("Test Core", "Retry Test Core"),
+            ("Test", "Retry Test"),
+            ("Test service", "Retry Test service"),
+        ):
+            for retry_result, job_result, state, first_attempt in (
+                ("success", "success", "passed", "failure"),
+                ("failure", "failure", "failed", "failure"),
+                ("skipped", "success", "passed", "success"),
+                ("cancelled", "cancelled", "unknown", "success"),
+            ):
+                with self.subTest(test=test_name, retry=retry_result):
+                    job = {
+                        "name": "behavior_live / live-service",
+                        "status": "completed",
+                        "conclusion": job_result,
+                        "steps": [
+                            {
+                                "name": test_name,
+                                "status": "completed",
+                                "conclusion": "success",
+                            },
+                            {
+                                "name": retry_name,
+                                "status": "completed",
+                                "conclusion": retry_result,
+                            },
+                        ],
+                    }
+                    [outcome] = report.extract_outcomes(
+                        [job], "tier-b", "Report Nightly Status"
+                    )
+                    self.assertEqual(outcome.state, state)
+                    self.assertEqual(outcome.first_attempt, first_attempt)
+                    self.assertEqual(
+                        outcome.retry_attempt,
+                        None if retry_result == "skipped" else retry_result,
+                    )
+                    self.assertEqual(
+                        outcome.failed_step,
+                        retry_name if retry_result == "failure" else None,
+                    )
+
+    def test_unrelated_retry_does_not_change_first_attempt(self):
+        job = {
+            "name": "behavior_live / live-service",
+            "status": "completed",
+            "conclusion": "success",
+            "steps": [
+                {"name": "Test Core", "status": "completed", "conclusion": "success"},
+                {"name": "Retry Test", "status": "completed", "conclusion": "success"},
+            ],
+        }
+        [outcome] = report.extract_outcomes([job], "tier-b", "Report Nightly Status")
+        self.assertEqual(outcome.first_attempt, "success")
 
     def test_tier_b_requires_two_consecutive_failures(self):
         job_fail = [
@@ -165,8 +305,8 @@ class NightlyReportTests(unittest.TestCase):
                 "labels": ["ubuntu-latest"],
                 "html_url": "https://example.invalid/s3",
                 "steps": [
-                    {"name": "Test Core", "conclusion": "failure"},
-                    {"name": "Retry Test Core", "conclusion": "failure"},
+                    {"name": "Test Core", "status": "completed", "conclusion": "success"},
+                    {"name": "Retry Test Core", "status": "completed", "conclusion": "failure"},
                 ],
             }
         ]
@@ -222,6 +362,7 @@ class NightlyReportTests(unittest.TestCase):
             gh_second.created[0]["title"],
             "[Nightly Live] behavior / core / ubuntu-latest / s3 / aws_s3",
         )
+        self.assertIn("**First Attempt:** `failure`", gh_second.created[0]["body"])
 
     def test_only_explicit_pass_closes_open_issue_not_cancelled_or_missing(self):
         open_issues = [

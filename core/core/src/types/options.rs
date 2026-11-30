@@ -18,6 +18,7 @@
 //! Options module provides options definitions for operations.
 
 use crate::Metadata;
+use crate::WriteChecksum;
 use crate::raw::{Duration, Timestamp};
 use crate::types::BytesRange;
 use std::collections::HashMap;
@@ -36,8 +37,8 @@ use std::collections::HashMap;
 /// - A service-side conflict unrelated to these conditions surfaces as
 ///   [`crate::ErrorKind::Conflict`].
 ///
-/// Once every condition holds, deleting a missing file remains a successful
-/// no-op.
+/// With valid, supported options, deleting a missing file remains a
+/// successful no-op once every condition holds.
 ///
 /// See the [conditional operation specification][crate::docs::specs::conditional_operations]
 /// for the complete cross-operation contract.
@@ -58,6 +59,10 @@ pub struct DeleteOptions {
     /// descendants across services. Prefix matching for paths without a
     /// trailing slash is service-specific. On prefix-based services such as
     /// `memory`, `"a"` also matches entries under `"ab/"`.
+    ///
+    /// With `true`, the operation returns [`crate::ErrorKind::Unsupported`]
+    /// when the service does not advertise
+    /// [`crate::Capability::delete_with_recursive`].
     pub recursive: bool,
     /// Delete only when the file at the delete path has this exact ETag.
     ///
@@ -122,6 +127,21 @@ pub struct DeleteOptions {
     pub if_not_changed: Option<Metadata>,
 }
 
+/// Options for creating a [`crate::Deleter`].
+///
+/// # Groups
+/// - Execution: `concurrent`.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct DeleterOptions {
+    /// Maximum number of in-flight backend tasks.
+    ///
+    /// Defaults to `0`. Both `0` and `1` run one backend task at a time. Each
+    /// task handles an individual deletion or one batch when the service
+    /// supports batching. A service can use multiple requests to process a
+    /// single task.
+    pub concurrent: usize,
+}
+
 /// Options for list operations.
 ///
 /// # Groups
@@ -140,6 +160,9 @@ pub struct ListOptions {
     /// Setting this requires [`Capability::list_with_start_after`](crate::Capability::list_with_start_after).
     pub start_after: Option<String>,
     /// Whether to list recursively under the prefix; default `false`.
+    ///
+    /// Setting this option to `true` requires the operator's effective
+    /// [`Capability::list_with_recursive`](crate::Capability::list_with_recursive) capability.
     pub recursive: bool,
     /// Include object versions; default `false`.
     ///
@@ -164,8 +187,12 @@ pub struct ListOptions {
     /// - A backslash escapes the next character within a component.
     /// - A trailing slash restricts matches to directories.
     ///
-    /// Requires [`Capability::list_with_glob`](crate::Capability::list_with_glob). Standard operators use native
-    /// glob support when available and otherwise filter entries client-side.
+    /// Requires [`Capability::list_with_glob`](crate::Capability::list_with_glob). Services with native glob
+    /// support handle patterns directly; otherwise [`crate::layers::SimulateLayer`]
+    /// (installed automatically by the default `auto-simulate` feature) evaluates
+    /// patterns client-side. Combining a multi-directory pattern with
+    /// `start_after`, `versions`, or `deleted` during client-side simulation
+    /// also requires [`Capability::list_with_recursive`](crate::Capability::list_with_recursive).
     /// Empty or malformed patterns fail with [`crate::ErrorKind::ConfigInvalid`].
     pub glob: Option<String>,
 }
@@ -173,11 +200,11 @@ pub struct ListOptions {
 /// Options for read operations.
 ///
 /// Each condition checks the file being read, and every condition must hold
-/// for the read to proceed. A missing file fails the read with
-/// [`crate::ErrorKind::NotFound`] no matter which conditions are set. An
-/// existing file that fails a condition returns
-/// [`crate::ErrorKind::ConditionNotMatch`], and a condition the service does
-/// not advertise through its capability returns
+/// for the read to proceed. Once the option and capability checks pass, a
+/// read that reaches storage fails with [`crate::ErrorKind::NotFound`] for a
+/// missing file, no matter which conditions are set. An existing file that
+/// fails a condition returns [`crate::ErrorKind::ConditionNotMatch`], and a
+/// condition the service does not advertise through its capability returns
 /// [`crate::ErrorKind::Unsupported`]; OpenDAL never silently drops a
 /// condition. A read with a zero limit or an empty range validates the read
 /// options and capabilities, then returns an empty buffer without accessing
@@ -209,6 +236,9 @@ pub struct ReadOptions {
     ///
     /// Setting a limit with a positive `chunk`, with `concurrent` greater
     /// than one, or when presigning a read returns [`crate::ErrorKind::ConfigInvalid`].
+    ///
+    /// [`crate::Writer::copy_from_options`] copies at most the same number of
+    /// bytes from the start of the selected range.
     pub limit: Option<u64>,
     /// Read the given version of the file instead of the current one.
     ///
@@ -297,20 +327,30 @@ pub struct ReadOptions {
 
     /// Set `concurrent` for the operation.
     ///
-    /// OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-    /// read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-    /// on support storage services.
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the give chunk size.
+    /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    /// `0` has the same behavior as `1`.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
     pub concurrent: usize,
     /// Set `chunk` for the operation.
     ///
-    /// OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    /// By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
+    /// based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
+    ///
+    /// A read with a positive `chunk` and an open-ended or nonempty suffix range first
+    /// stats the file to learn its length, unless `content_length_hint` is set.
+    /// That stat carries the read's version and conditions, so each of them
+    /// also needs its stat capability, such as
+    /// [`crate::Capability::stat_with_if_modified_since`] for
+    /// `if_modified_since`; otherwise the read returns
+    /// [`crate::ErrorKind::Unsupported`].
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
@@ -333,31 +373,38 @@ pub struct ReadOptions {
     /// for more details.
     pub gap: Option<usize>,
 
-    /// Specify the content-type header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-type` response header override from services that
+    /// support it, including for presigned read requests.
     pub override_content_type: Option<String>,
-    /// Specify the `cache-control` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `cache-control` response header override from services that
+    /// support it, including for presigned read requests.
     pub override_cache_control: Option<String>,
-    /// Specify the `content-disposition` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-disposition` response header override from services
+    /// that support it, including for presigned read requests.
     pub override_content_disposition: Option<String>,
+
+    /// Request full-file checksum metadata when the service can provide it.
+    ///
+    /// This hint defaults to `false`. Services can ignore it or return checksum
+    /// metadata by default. It does not require a checksum or verify the read.
+    /// Use [`crate::Reader::metadata`] to inspect metadata from a reader.
+    ///
+    /// See the [checksum specification][crate::docs::specs::checksum].
+    pub checksum: bool,
 }
 
 /// Options for reader operations.
 ///
 /// Each condition checks the file being read, and every condition must hold
-/// for the reader to produce data. A missing file fails with
-/// [`crate::ErrorKind::NotFound`] no matter which conditions are set. An
-/// existing file that fails a condition returns
+/// for the reader to produce data. Once the option and capability checks
+/// pass, a read that reaches storage fails with
+/// [`crate::ErrorKind::NotFound`] for a missing file, no matter which
+/// conditions are set. An existing file that fails a condition returns
 /// [`crate::ErrorKind::ConditionNotMatch`], and a condition the service does
 /// not advertise through its capability returns
 /// [`crate::ErrorKind::Unsupported`]; OpenDAL never silently drops a
-/// condition. Depending on the service, a conditional error may surface when
-/// creating the reader or while reading from it.
+/// condition. Creating the reader checks the options and capabilities
+/// without accessing storage.
 ///
 /// See the [conditional operation specification][crate::docs::specs::conditional_operations]
 /// for the complete cross-operation contract.
@@ -450,20 +497,33 @@ pub struct ReaderOptions {
 
     /// Set `concurrent` for the operation.
     ///
-    /// OpenDAL by default to read file without concurrent. This is not efficient for cases when users
-    /// read large chunks of data. By setting `concurrent`, opendal will reading files concurrently
-    /// on support storage services.
+    /// OpenDAL reads a file without concurrency by default. This is not efficient for cases when users
+    /// read large chunks of data. By setting `concurrent` together with `chunk`, opendal will read
+    /// files concurrently on supported storage services.
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
-    /// the give chunk size.
+    /// the given chunk size. Without `chunk`, only [`crate::Reader::fetch`]
+    /// reads concurrently, with one request per merged range.
+    /// `0` has the same behavior as `1`.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
     pub concurrent: usize,
     /// Set `chunk` for the operation.
     ///
-    /// OpenDAL will use services' preferred chunk size by default. Users can set chunk based on their own needs.
+    /// By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
+    /// chunk based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
+    ///
+    /// A read with a positive `chunk` and an open-ended or suffix range first
+    /// stats the file to learn its length, unless `content_length_hint` is set
+    /// or an earlier read from this reader observed the length. Unlike with
+    /// [`ReadOptions::chunk`], an empty suffix range also stats the file.
+    /// That stat carries the reader's version and conditions, so each of them
+    /// also needs its stat capability, such as
+    /// [`crate::Capability::stat_with_if_modified_since`] for
+    /// `if_modified_since`; otherwise the read returns
+    /// [`crate::ErrorKind::Unsupported`].
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
@@ -485,28 +545,31 @@ pub struct ReaderOptions {
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
     pub gap: Option<usize>,
-    /// Controls the number of prefetched bytes ranges that can be buffered in memory
-    /// during concurrent reading.
+    /// Controls read-ahead during concurrent range reads.
     ///
-    /// When performing concurrent reads with `Reader`, this option limits how many
-    /// completed-but-not-yet-read chunks can be buffered. Once the number of buffered
-    /// chunks reaches this limit, no new read tasks will be spawned until some of the
-    /// buffered chunks are consumed.
+    /// Up to `prefetch` finished reads can each free a slot for another range
+    /// read before OpenDAL collects their results.
     ///
-    /// - Default value: 0 (no prefetching, strict back-pressure control)
-    /// - Set to a higher value to allow more aggressive prefetching at the cost of memory
+    /// The default, `0`, disables these extra slots. Reads already submitted
+    /// under `concurrent` can still finish and wait to be collected.
     ///
-    /// This option helps prevent memory exhaustion when reading large files with high
-    /// concurrency settings.
+    /// Serial reads collect each result before starting the next read. Higher
+    /// values can increase memory use.
     pub prefetch: usize,
+
+    /// Request full-file checksum metadata for reads through this reader.
+    ///
+    /// This hint defaults to `false` and follows the same rules as
+    /// [`ReadOptions::checksum`].
+    pub checksum: bool,
 }
 
 /// Options for stat operations.
 ///
 /// Each condition checks the file being observed, and every condition must
-/// hold for the stat to return metadata. A missing file fails the stat with
-/// [`crate::ErrorKind::NotFound`] no matter which conditions are set. An
-/// existing file that fails a condition returns
+/// hold for the stat to return metadata. With valid, supported options, stat
+/// returns [`crate::ErrorKind::NotFound`] for a missing file. An existing
+/// file that fails a condition returns
 /// [`crate::ErrorKind::ConditionNotMatch`], and a condition the service does
 /// not advertise through its capability returns
 /// [`crate::ErrorKind::Unsupported`]; OpenDAL never silently drops a
@@ -594,18 +657,23 @@ pub struct StatOptions {
     /// [`crate::Capability::stat_with_if_unmodified_since`].
     pub if_unmodified_since: Option<Timestamp>,
 
-    /// Specify the content-type header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-type` response header override from services that
+    /// support it, including for presigned stat requests.
     pub override_content_type: Option<String>,
-    /// Specify the `cache-control` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `cache-control` response header override from services that
+    /// support it, including for presigned stat requests.
     pub override_cache_control: Option<String>,
-    /// Specify the `content-disposition` header that should be sent back by the operation.
-    ///
-    /// This option is only meaningful when used along with presign.
+    /// Request a `content-disposition` response header override from services
+    /// that support it, including for presigned stat requests.
     pub override_content_disposition: Option<String>,
+
+    /// Request full-file checksum metadata when the service can provide it.
+    ///
+    /// This hint defaults to `false`. Services can ignore it or return checksum
+    /// metadata by default. OpenDAL does not read object data to obtain it.
+    ///
+    /// See the [checksum specification][crate::docs::specs::checksum].
+    pub checksum: bool,
 }
 
 /// Options for write operations.
@@ -615,8 +683,11 @@ pub struct StatOptions {
 ///
 /// - A false condition fails the write with
 ///   [`crate::ErrorKind::ConditionNotMatch`] and leaves the previously
-///   visible file unchanged. Depending on the service, the error may surface
-///   when the write starts, while writing, or when closing the writer.
+///   visible file unchanged. Creating a writer does not access storage, so
+///   depending on the service, a check against the stored file fails while
+///   writing or when closing the writer. Combining `if_not_changed` with a
+///   conflicting `if_match` or `if_version_match` fails before the writer
+///   exists, without accessing storage.
 /// - A condition the service does not advertise through its capability fails
 ///   the write with [`crate::ErrorKind::Unsupported`]; OpenDAL never
 ///   silently drops a condition. A service that cannot preserve a
@@ -739,7 +810,7 @@ pub struct WriteOptions {
     ///
     /// - If supported, the user metadata will be attached to the object during write
     /// - Accepts key-value pairs where both key and value are strings
-    /// - Keys are case-insensitive in most services
+    /// - Some services, such as `s3`, return keys in lowercase
     /// - Services may have limitations for user metadata, for example:
     ///   - Key length is typically limited (e.g., 1024 bytes)
     ///   - Value length is typically limited (e.g., 4096 bytes)
@@ -748,7 +819,8 @@ pub struct WriteOptions {
     /// - If not supported, the metadata will be ignored
     ///
     /// User metadata provides a way to attach custom metadata to objects during write operations.
-    /// This metadata can be retrieved later when reading the object.
+    /// A later stat returns this metadata when the service exposes user metadata.
+    /// [`crate::Reader::metadata`] may omit it, for example on `fs`.
     pub user_metadata: Option<HashMap<String, String>>,
 
     /// Sets how long the new file lives after the write commits.
@@ -761,6 +833,38 @@ pub struct WriteOptions {
     /// advertise [`crate::Capability::write_with_expires`]. A zero or
     /// unrepresentable duration returns [`crate::ErrorKind::ConfigInvalid`].
     pub expires: Option<Duration>,
+    /// Request native checksum verification for this write.
+    ///
+    /// [`WriteChecksum::Any`] and [`WriteChecksum::Fast`] allow verification
+    /// at the part or block level. [`WriteChecksum::Algo`] and
+    /// [`WriteChecksum::Expected`] require full-file verification before
+    /// commit. The write result's [`Metadata::checksum`] carries a verified
+    /// full-file checksum when the service produces one.
+    ///
+    /// A writer with a checksum reads every copied range from the source and
+    /// uploads it again when using [`crate::Writer::copy_from`]. Each copied
+    /// byte costs download and upload bandwidth.
+    ///
+    /// Returns [`crate::ErrorKind::Unsupported`] before I/O if the service
+    /// lacks [`crate::Capability::write_with_checksum`] or cannot fulfill the
+    /// requested intent, algorithm, or write mode. Append always rejects
+    /// `Algo` and `Expected`. An expected digest of the wrong length returns
+    /// [`crate::ErrorKind::ConfigInvalid`].
+    ///
+    /// A checksum rejection before commit leaves previously committed data
+    /// intact, including earlier successful append blocks. A rejected
+    /// whole-file creation leaves the key absent. OpenDAL returns
+    /// [`crate::ErrorKind::ChecksumMismatch`] for a recognized pre-commit
+    /// checksum rejection. If OpenDAL cannot identify the rejection in the
+    /// service response, it propagates the service error, which may be
+    /// a non-temporary [`crate::ErrorKind::Unexpected`].
+    ///
+    /// Failure to confirm a required checksum after commit returns a
+    /// non-temporary [`crate::ErrorKind::Unexpected`] and new data may already
+    /// be visible. `Unexpected` alone leaves the commit status unknown.
+    ///
+    /// See the [checksum specification][crate::docs::specs::checksum].
+    pub checksum: Option<WriteChecksum>,
 
     /// Write only when the file at the write path has this exact ETag.
     ///
@@ -842,12 +946,18 @@ pub struct WriteOptions {
     /// ## Behavior
     ///
     /// - By default, OpenDAL writes files sequentially
-    /// - When concurrent is set:
+    /// - `0` has the same behavior as `1`
+    /// - When concurrent is greater than `1`:
     ///   - Multiple write operations can execute in parallel
     ///   - Write operations return immediately without waiting if tasks space are available
     ///   - Close operation ensures all writes complete in order
     ///   - Memory usage increases with concurrency level
     /// - If not supported, falls back to sequential writes
+    ///
+    /// [`crate::Operator::write_with`] and [`crate::Operator::write_options`]
+    /// without `chunk` pass the whole buffer to the service writer as one
+    /// write. A service that splits the buffer internally, such as `fs` with
+    /// `direct_io` on Linux, can write the parts concurrently.
     ///
     /// This feature significantly improves performance when:
     /// - Writing large files
@@ -870,14 +980,22 @@ pub struct WriteOptions {
     ///
     /// ### Behavior
     ///
-    /// - By default, OpenDAL sets optimal chunk size based on service capabilities
+    /// - By default, OpenDAL buffers data until it reaches the service's
+    ///   [`crate::Capability::write_multi_min_size`] and then writes everything
+    ///   buffered at once; a service without that minimum receives each write
+    ///   as it arrives
     /// - `Some(0)` has the same behavior as `None`
     /// - When chunk size is set:
     ///   - Data will be buffered until reaching chunk size
-    ///   - One API call will be made per chunk
+    ///   - Each chunk reaches the service writer as one write; a service may
+    ///     add requests, such as the ones that start and complete an S3
+    ///     multipart upload
     ///   - Last chunk may be smaller than chunk size
     /// - Important considerations:
-    ///   - Some services require minimum chunk sizes (e.g. S3's EntityTooSmall error)
+    ///   - Some services require minimum chunk sizes, so OpenDAL raises a chunk
+    ///     size below [`crate::Capability::write_multi_min_size`] to that minimum
+    ///     and lowers one above [`crate::Capability::write_multi_max_size`] to
+    ///     that maximum
     ///   - Smaller chunks increase API calls and costs
     ///   - Larger chunks increase memory usage, but improve performance and reduce costs
     ///
@@ -1129,7 +1247,8 @@ pub struct CopyOptions {
     /// Sets concurrent copy operations for this copier.
     ///
     /// This is a best-effort execution option. Services that cannot split copy
-    /// into concurrent server-side tasks can ignore it.
+    /// into concurrent server-side tasks can ignore it. `0` has the same
+    /// behavior as `1`.
     pub concurrent: usize,
 
     /// Sets chunk size for segmented copy operations.

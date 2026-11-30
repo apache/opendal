@@ -21,6 +21,13 @@
 
 import { Writable, Readable } from 'node:stream'
 
+function toWriterInput(chunk, encoding) {
+  if (typeof chunk === 'string' && encoding && encoding !== 'utf8' && encoding !== 'utf-8') {
+    return Buffer.from(chunk, encoding)
+  }
+  return chunk
+}
+
 class ReadStream extends Readable {
   constructor(reader, options) {
     super(options)
@@ -55,15 +62,20 @@ class BlockingReadStream extends Readable {
     try {
       // Node can request size 0 when highWaterMark is 0.
       const buf = Buffer.alloc(Math.max(size, 1))
-      let s = this.reader.read(buf)
+      const s = this.reader.read(buf)
       if (s === 0n) {
         this.push(null)
       } else {
         this.push(buf.subarray(0, Number(s)))
       }
-    } catch (e) {
-      this.emit('error', e)
+    } catch (error) {
+      this.destroy(error)
     }
+  }
+
+  _destroy(error, callback) {
+    this.reader = null
+    callback(error)
   }
 }
 
@@ -71,28 +83,50 @@ class WriteStream extends Writable {
   constructor(writer, options) {
     super(options)
     this.writer = writer
+    this.pending = null
+    this.committed = false
   }
 
-  _write(chunk, encoding, callback) {
-    this.writer
-      .write(chunk)
-      .then(() => {
-        callback()
-      })
-      .catch((e) => {
-        callback(e)
-      })
+  async _write(chunk, encoding, callback) {
+    try {
+      this.pending = this.writer.write(toWriterInput(chunk, encoding))
+      await this.pending
+    } catch (error) {
+      callback(error)
+      return
+    }
+    callback()
   }
 
-  _final(callback) {
-    this.writer
-      .close()
-      .then(() => {
-        callback()
-      })
-      .catch((e) => {
-        callback(e)
-      })
+  async _final(callback) {
+    try {
+      this.pending = this.writer.close()
+      await this.pending
+    } catch (error) {
+      callback(error)
+      return
+    }
+    this.committed = true
+    callback()
+  }
+
+  async _destroy(error, callback) {
+    // Wait for construction and any I/O before deciding whether to abort.
+    // A pending write may start a multipart upload, and a pending close may commit it.
+    try {
+      await this.pending
+    } catch (operationError) {
+      error = error || operationError
+    }
+
+    if (!this.committed) {
+      try {
+        await this.writer.abort()
+      } catch (abortError) {
+        error = error || abortError
+      }
+    }
+    callback(error)
   }
 }
 
@@ -104,10 +138,10 @@ class BlockingWriteStream extends Writable {
 
   _write(chunk, encoding, callback) {
     try {
-      this.writer.write(chunk)
+      this.writer.write(toWriterInput(chunk, encoding))
       callback()
-    } catch (e) {
-      callback(e)
+    } catch (error) {
+      callback(error)
     }
   }
 
@@ -115,18 +149,20 @@ class BlockingWriteStream extends Writable {
     try {
       this.writer.close()
       callback()
-    } catch (e) {
-      callback(e)
+    } catch (error) {
+      callback(error)
     }
   }
 }
 
 import * as generated from './generated.js'
 const {
-  Operator,
   CapabilityOverrideLayer,
-  RetryLayer,
   ConcurrentLimitLayer,
+  LoggingLayer,
+  RetryLayer,
+  ThrottleLayer,
+  TimeoutLayer,
   BlockingReader,
   Reader,
   BlockingWriter,
@@ -151,8 +187,11 @@ Writer.prototype.createWriteStream = function (options) {
 
 export const layers = {
   CapabilityOverrideLayer,
-  RetryLayer,
   ConcurrentLimitLayer,
+  LoggingLayer,
+  RetryLayer,
+  ThrottleLayer,
+  TimeoutLayer,
 }
 
 export * from './generated.js'

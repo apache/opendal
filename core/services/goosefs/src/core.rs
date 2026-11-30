@@ -33,8 +33,9 @@ use opendal_core::*;
 ///
 /// # Connection architecture
 ///
-/// Unlike AlluxioCore which directly builds HTTP requests, `GoosefsCore`
-/// delegates to the goosefs-sdk high-level API which handles:
+/// `GoosefsCore` delegates connection management and streaming I/O to the
+/// goosefs-sdk high-level API.
+///
 /// - HA master discovery (`PollingMasterInquireClient`)
 /// - Consistent hash worker routing (`WorkerRouter`)
 /// - Block-level bidirectional streaming I/O (`GrpcBlockReader/Writer`)
@@ -266,8 +267,7 @@ impl GoosefsCore {
     /// `get_status`. Destination must never be deleted when `if_not_exists` is
     /// true.
     ///
-    /// Mirror HDFS / Alluxio semantics so GooseFS passes OpenDAL's behavior
-    /// contract for rename:
+    /// GooseFS handles three cases to satisfy OpenDAL's rename contract.
     ///
     /// 1. Destination parent directory is created on demand — but only when
     ///    Master reports it missing. Under `CACHE_THROUGH`,

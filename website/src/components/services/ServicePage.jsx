@@ -356,14 +356,19 @@ export default function ServicePage({ data }) {
 
             <p className={styles.hint}>
               Every option is passed as a string key; OpenDAL parses it into the
-              right type. Some services may require building the binding with the
+              right type. For a <code>map</code> option, pass a string
+              containing a JSON object whose values are strings, such
+              as <code>{'{"key":"value"}'}</code>. Some services may require
+              building the binding with the
               matching <code>services-*</code> feature enabled.
             </p>
           </section>
         )}
 
         <section className={styles.section}>
-          <h2>Configuration reference</h2>
+          <Heading as="h2" id="configuration-reference">
+            Configuration reference
+          </Heading>
           {service.configs.length === 0 ? (
             <p>This service takes no configuration options.</p>
           ) : (

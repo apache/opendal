@@ -23,6 +23,12 @@ You can run the base tests with the following command:
 ./mvnw clean verify
 ```
 
+Run the JNI panic regression tests with the test-only native fixture enabled.
+
+```shell
+./mvnw test -Dtest=NativePanicTest -Dopendal.test-native-panics=true
+```
+
 ## Code style
 
 This project uses [spotless](https://github.com/diffplug/spotless) for code formatting so that all developers share a consistent code style without bikeshedding on it.
@@ -31,6 +37,14 @@ You can apply the code style with the following command:
 
 ```shell
 ./mvnw spotless:apply
+```
+
+## Code generation
+
+`ServiceConfig.java`, `Capability.java`, `Metadata.java`, `*Options.java`, `src/capability.rs`, `src/metadata.rs`, and `src/options.rs` are generated from OpenDAL core definitions. After changing service configurations, `core/core/src/types/capability.rs`, `core/core/src/types/metadata.rs`, or `core/core/src/types/options.rs`, regenerate them from the repository root:
+
+```shell
+just generate java
 ```
 
 ## Run behavior tests
@@ -89,4 +103,3 @@ convention for `linux-x86_64`, `linux-x86_64-musl`, `linux-aarch_64`,
 `linux-aarch_64-musl`, `osx-x86_64`, `osx-aarch_64`, and `windows-x86_64`.
 The profile builds the default and `all` JARs in `target/` using the supplied JNI
 libraries.
-</content>

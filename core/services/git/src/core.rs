@@ -169,31 +169,25 @@ impl GitCore {
                     })?;
             }
 
-            prepare = prepare.configure_connection(
-                move |conn| -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
-                    if let (Some(username), Some(password)) = (username.clone(), password.clone()) {
-                        #[expect(
-                            clippy::result_large_err,
-                            reason = "gix fixes the credential callback's error type"
-                        )]
-                        let credentials = move |action| match action {
-                            gix::credentials::helper::Action::Get(ctx) => {
-                                Ok(Some(gix::credentials::protocol::Outcome {
-                                    identity: gix::sec::identity::Account {
-                                        username: username.clone(),
-                                        password: password.clone(),
-                                        oauth_refresh_token: None,
-                                    },
-                                    next: ctx.into(),
-                                }))
-                            }
-                            _ => Ok(None),
-                        };
-                        conn.set_credentials(credentials);
-                    }
-                    Ok(())
-                },
-            );
+            prepare = prepare.configure_connection(move |conn| {
+                if let (Some(username), Some(password)) = (username.clone(), password.clone()) {
+                    let credentials = move |action| match action {
+                        gix::credentials::helper::Action::Get(ctx) => {
+                            Ok(Some(gix::credentials::protocol::Outcome {
+                                credentials: gix::sec::identity::Credentials::UsernamePassword {
+                                    username: username.clone(),
+                                    password: password.clone(),
+                                    oauth_refresh_token: None,
+                                },
+                                next: ctx.into(),
+                            }))
+                        }
+                        _ => Ok(None),
+                    };
+                    conn.set_credentials(credentials);
+                }
+                Ok(())
+            });
 
             let (repo, _) = prepare
                 .fetch_only(gix::progress::Discard, &gix::interrupt::IS_INTERRUPTED)
@@ -283,6 +277,7 @@ impl GitCore {
         let (tree, commit_time) = self.get_commit_tree(&repo, commit_oid)?;
 
         let rooted_path = build_rooted_absolute_path(&self.root, path);
+        let is_dir_path = rooted_path.ends_with('/');
         let path = rooted_path.trim_matches('/');
         if path.is_empty() {
             return Ok(GitEntry::dir(commit_time));
@@ -300,6 +295,9 @@ impl GitCore {
                 ErrorKind::Unsupported,
                 "submodule entries are not supported",
             ));
+        }
+        if is_dir_path {
+            return Err(Error::new(ErrorKind::NotFound, "path not found"));
         }
 
         let blob_oid = entry.oid().to_string();
@@ -343,11 +341,14 @@ impl GitCore {
             else {
                 return Ok(Vec::new());
             };
-            if !entry.mode().is_tree() {
+            if entry.mode().is_commit() {
                 return Err(Error::new(
-                    ErrorKind::NotADirectory,
-                    "path is not a directory",
+                    ErrorKind::Unsupported,
+                    "submodule entries are not supported",
                 ));
+            }
+            if !entry.mode().is_tree() {
+                return Ok(Vec::new());
             }
             tree = entry
                 .object()

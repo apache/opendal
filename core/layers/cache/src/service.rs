@@ -15,10 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::sync::{Arc, RwLock};
+
 use opendal_core::raw::*;
 use opendal_core::{Capability, ErrorKind, OperationContext, Result};
 
-use crate::key::subject;
+use crate::key::{is_immutable_version, subject};
 use crate::mutation::{CacheDeleter, Mutation};
 use crate::reader::CachedReader;
 use crate::{CacheDecision, CacheLayer, CacheReadRequest};
@@ -55,9 +57,12 @@ impl Service for CacheService {
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
+        if args.version().is_some_and(|v| !is_immutable_version(v)) {
+            return self.inner.stat(ctx, path, args).await;
+        }
         let subject = subject(&self.info(), path, args.version());
         let state = &self.layer.state;
-        let epoch = state.epoch(&subject).await;
+        let epoch = state.epoch(&subject);
         let observed_at = Timestamp::now();
         let result = self.inner.stat(ctx, path, args).await;
         if result
@@ -77,10 +82,7 @@ impl Service for CacheService {
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let decision = self
-            .layer
-            .policy
-            .on_read(&CacheReadRequest { path, args: &args });
+        let decision = self.layer.policy.on_read(&CacheReadRequest { path });
         let ttl = match decision {
             CacheDecision::Bypass => return self.inner.read(ctx, path, args),
             CacheDecision::Cache => self.layer.ttl,
@@ -89,6 +91,7 @@ impl Service for CacheService {
         let capability = self.inner.capability();
         if !capability.read
             || (args.version().is_some() && !capability.read_with_version)
+            || args.version().is_some_and(|v| !is_immutable_version(v))
             || args.is_conditional()
             || args.override_content_type().is_some()
             || args.override_cache_control().is_some()
@@ -106,6 +109,7 @@ impl Service for CacheService {
             subject,
             chunk_size: self.layer.chunk_size as u64,
             ttl,
+            last_pointer: Arc::new(RwLock::new(None)),
         }))
     }
 
@@ -160,7 +164,7 @@ impl Service for CacheService {
     ) -> Result<RpRename> {
         let info = self.info();
         let subjects = [subject(&info, from, None), subject(&info, to, None)];
-        self.layer.state.begin_mutation(&subjects).await;
+        self.layer.state.begin_mutation(&subjects);
         let result = self.inner.rename(ctx, from, to, args).await;
         self.layer.state.invalidate(&subjects).await;
         result
@@ -177,7 +181,7 @@ impl Service for CacheService {
         if let Some(version) = args.version() {
             subjects.push(subject(&info, path, Some(version)));
         }
-        self.layer.state.begin_mutation(&subjects).await;
+        self.layer.state.begin_mutation(&subjects);
         let result = self.inner.restore(ctx, path, args).await;
         self.layer.state.invalidate(&subjects).await;
         result

@@ -35,6 +35,10 @@ LANGUAGE_BINDING = ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotne
 
 INTEGRATIONS = ["object_store"]
 
+SHARED_SERVICE_SCHEMES = {
+    "s3": {"s3", "minio"},
+}
+
 VALID_MODES = ("pr", "nightly-local", "nightly-live")
 
 # Setups that access external network services without 1Password secrets.
@@ -144,7 +148,7 @@ def calculate_hint(changed_files: list[str]) -> Hint:
     def mark_service_affected(service: str) -> None:
         for svc in _expand_service_dependents(service):
             if svc not in SERVICE_HELPER_CRATES:
-                hint.core_services.add(svc)
+                hint.core_services.update(SHARED_SERVICE_SCHEMES.get(svc, {svc}))
 
     for p in changed_files:
         # Behavior workflow / planner wiring changes.
@@ -273,7 +277,11 @@ def _filter_binding_cases(
     cases = [v for v in cases if v["service"] != "aliyun_drive"]
 
     # These fixtures target core services without enabling bindings.
-    cases = [v for v in cases if v["service"] not in ["github", "smb"]]
+    cases = [v for v in cases if v["service"] not in ["github", "hf3fs"]]
+
+    # The default Java and .NET native libraries omit FTP and remoteStorage.
+    if language in ("java", "dotnet"):
+        cases = [v for v in cases if v["service"] not in {"ftp", "remotestorage"}]
 
     if language == "java":
         cases = [
@@ -309,8 +317,9 @@ def _filter_binding_cases(
             for v in cases
             if v["service"]
             not in [
-                # opendal-go-services doesn't provide TOS yet.
+                # opendal-go-services does not provide these services yet.
                 "tos",
+                "minio",
             ]
         ]
 
@@ -332,6 +341,7 @@ def _filter_binding_cases(
                 "memory",
                 "obs",
                 "oss",
+                "minio",
                 "s3",
                 "webdav",
                 "webhdfs",
@@ -466,7 +476,15 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
 
     if len(core_cases) > 0:
         jobs["components"]["core"] = True
-        jobs["core"].append({"os": "ubuntu-latest", "cases": core_cases})
+        linux_cases = [v for v in core_cases if v["service"] != "hf3fs"]
+        hf3fs_cases = [v for v in core_cases if v["service"] == "hf3fs"]
+        if linux_cases:
+            jobs["core"].append({"os": "ubuntu-latest", "cases": linux_cases})
+        if hf3fs_cases:
+            # Ubuntu 24.04 Azure runners currently omit rdma_rxe; see
+            # .github/services/hf3fs/README.md for the transition plan before
+            # Ubuntu 22.04 leaves standard support in May 2027.
+            jobs["core"].append({"os": "ubuntu-22.04", "cases": hf3fs_cases})
 
         # fs is the only service tested on Windows core runners.
         if "fs" in [v["service"] for v in core_cases]:

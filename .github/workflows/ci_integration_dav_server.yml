@@ -47,3 +47,16 @@ jobs:
       - name: Cargo clippy
         working-directory: integrations/dav-server
         run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Cargo test
+        working-directory: integrations/dav-server
+        run: cargo test
+
+      - name: Cargo doc
+        working-directory: integrations/dav-server
+        env:
+          RUSTDOCFLAGS: >-
+            -D rustdoc::broken_intra_doc_links
+            -D rustdoc::invalid_rust_codeblocks
+            -D rustdoc::bare_urls
+        run: cargo doc --lib --no-deps --all-features

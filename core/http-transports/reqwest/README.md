@@ -11,13 +11,13 @@ OpenDAL does not add another TLS backend selector on top of reqwest. Pick the
 Cargo feature set you need, build a `reqwest::Client` with reqwest's
 `ClientBuilder`, and pass that client to `ReqwestTransport::new`.
 
-The default feature is `rustls`. When `ReqwestTransport::default()` is used on
-native targets, this crate explicitly asks reqwest for the Rustls backend if the
-`rustls` feature is compiled in.
+The default feature is `rustls`. Both `ReqwestTransport::default()` and the
+`context.http.*` factory use reqwest's automatic TLS backend selection.
 
 If this crate is built with only `rustls-no-provider`, install a Rustls default
-crypto provider before using `ReqwestTransport::default()`, or build a
-preconfigured `reqwest::Client` yourself and pass it to `ReqwestTransport::new`.
+crypto provider before using `ReqwestTransport::default()` or loading an
+operator that builds a client from `context.http.*` options. You can also pass a
+preconfigured `reqwest::Client` to `ReqwestTransport::new`.
 
 ### Reqwest TLS resolution
 
@@ -72,6 +72,29 @@ opendal = { version = "0.58", default-features = false, features = [
 ] }
 ```
 
+## Configure HTTP per operator
+
+Use `context.http.*` options with [`Operator::from_uri`] or
+[`Operator::via_iter`] to set a proxy, timeout, or user agent on an individual
+operator. On Wasm, only `user_agent` is supported, and the host Fetch API
+controls whether it is sent.
+
+The facade's `opendal::install_default()` registers the provider when a
+`http-transport-reqwest*` feature is enabled. The default
+`auto-register-services` feature uses a startup constructor to call it. Call
+`opendal::install_default()` explicitly before loading operators if you
+turn off this feature or your linker or target skips the constructor, as
+can happen with `staticlib` builds.
+
+With the split crates, call [`register_http_context`] with
+[`OperatorRegistry::get`] before loading the operator. The operator's
+configured layers wrap its resulting base context.
+
+[`Operator::from_uri`]: https://opendal.apache.org/docs/rust/opendal_core/struct.Operator.html#method.from_uri
+[`Operator::via_iter`]: https://opendal.apache.org/docs/rust/opendal_core/struct.Operator.html#method.via_iter
+[`register_http_context`]: https://opendal.apache.org/docs/rust/opendal_http_transport_reqwest/fn.register_http_context.html
+[`OperatorRegistry::get`]: https://opendal.apache.org/docs/rust/opendal_core/struct.OperatorRegistry.html#method.get
+
 ## Use with `opendal-core`
 
 Applications that use the split crates can attach reqwest to an operator
@@ -111,6 +134,7 @@ Use reqwest's Rustls backend explicitly when you build the client:
 opendal = { version = "0.58", default-features = false, features = [
     "http-transport-reqwest-rustls",
 ] }
+opendal-http-transport-reqwest = { version = "0.58", default-features = false }
 reqwest = { version = "0.13.4", default-features = false, features = [
     "rustls",
     "stream",
@@ -121,7 +145,7 @@ reqwest = { version = "0.13.4", default-features = false, features = [
 use std::time::Duration;
 
 use opendal::HttpTransporter;
-use opendal::ReqwestTransport;
+use opendal_http_transport_reqwest::ReqwestTransport;
 
 fn build_transport() -> Result<HttpTransporter, Box<dyn std::error::Error>> {
     let client = reqwest::Client::builder()
@@ -142,6 +166,7 @@ Use `native-tls` when you want reqwest to delegate TLS to the platform stack:
 opendal = { version = "0.58", default-features = false, features = [
     "http-transport-reqwest-native-tls",
 ] }
+opendal-http-transport-reqwest = { version = "0.58", default-features = false }
 reqwest = { version = "0.13.4", default-features = false, features = [
     "native-tls",
     "stream",
@@ -150,7 +175,7 @@ reqwest = { version = "0.13.4", default-features = false, features = [
 
 ```rust,ignore
 use opendal::HttpTransporter;
-use opendal::ReqwestTransport;
+use opendal_http_transport_reqwest::ReqwestTransport;
 
 fn build_transport() -> Result<HttpTransporter, Box<dyn std::error::Error>> {
     let client = reqwest::Client::builder()
@@ -163,18 +188,16 @@ fn build_transport() -> Result<HttpTransporter, Box<dyn std::error::Error>> {
 
 ### rustls-no-provider
 
-When using `wekpki-roots`, you could use `rustls-no-provider`.
-
 Use `rustls-no-provider` when the application owns the Rustls provider and
-certificate roots. This example only configures Mozilla roots from
-`webpki-roots`; install or configure the Rustls crypto provider in application
-startup.
+certificate roots. Install a Rustls crypto provider before building the client
+configuration. This example uses Mozilla roots from `webpki-roots`.
 
 ```toml
 [dependencies]
 opendal = { version = "0.58", default-features = false, features = [
     "http-transport-reqwest-rustls-no-provider",
 ] }
+opendal-http-transport-reqwest = { version = "0.58", default-features = false }
 reqwest = { version = "0.13.4", default-features = false, features = [
     "rustls-no-provider",
     "stream",
@@ -185,7 +208,7 @@ webpki-roots = "1"
 
 ```rust,ignore
 use opendal::HttpTransporter;
-use opendal::ReqwestTransport;
+use opendal_http_transport_reqwest::ReqwestTransport;
 
 fn build_transport() -> Result<HttpTransporter, Box<dyn std::error::Error>> {
     let root_store =
@@ -203,7 +226,53 @@ fn build_transport() -> Result<HttpTransporter, Box<dyn std::error::Error>> {
 }
 ```
 
-To use `ring` crate, please refer `rustls` documentation.
+### FIPS TLS
+
+Enable `http-transport-reqwest-rustls-no-provider` with OpenDAL's default
+features disabled, and enable `fips` on Rustls 0.23 in your application. If you
+depend directly on `opendal-http-transport-reqwest` to construct a
+`ReqwestTransport`, disable its default features as well. Cargo features are
+additive across the dependency graph.
+
+The [standalone FIPS TLS example](https://github.com/apache/opendal/tree/main/examples/rust/fips-tls)
+installs `rustls::crypto::default_fips_provider()`, builds a client configuration
+with Mozilla roots, and asserts that `ClientConfig::fips()` returns `true`.
+It passes that configuration to reqwest and uses the resulting transport for
+an OpenDAL HTTPS read. Run the example from the repository root with network
+access to `www.iana.org` and the [AWS-LC FIPS build prerequisites](https://github.com/aws/aws-lc-rs/blob/main/aws-lc-fips-sys/README.md#build-prerequisites).
+
+```shell
+cargo run --locked --manifest-path examples/rust/fips-tls/Cargo.toml
+```
+
+Rustls's `fips` feature can include `aws-lc-sys` in the dependency graph even
+though the provider used here selects `aws-lc-fips-sys`. Verify the cryptographic
+module and version, target platform, build configuration, and approved operating
+mode for your deployment.
+
+### Request signing with a custom crypto provider
+
+Reqsign 0.21 selects a separate crypto provider for request signing. To use S3
+with the TLS configuration above, keep OpenDAL's default features disabled,
+enable `services-s3`, and add `reqsign-crypto-boring = "1.0"` under
+`[dependencies]`. Install the signing provider before constructing the operator
+and attach the `OperationContext` containing your configured transport.
+
+```rust,ignore
+use opendal::Operator;
+use opendal::reqsign_core::crypto::install_default;
+use opendal::services::S3;
+use reqsign_crypto_boring::BoringCryptoProvider;
+
+install_default(BoringCryptoProvider::new()).expect("install the signing provider once");
+let op = Operator::new(S3::default().bucket("bucket").region("us-east-1"))?
+    .with_context(context);
+```
+
+This configures the providers for TLS and S3 signing. Protocol digests remain
+part of OpenDAL's dependency graph, including `md-5` in `opendal-core`. Follow
+[#7592](https://github.com/apache/opendal/issues/7592) for the broader FIPS
+readiness work.
 
 ## WASM targets
 

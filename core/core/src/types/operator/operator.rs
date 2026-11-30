@@ -22,6 +22,9 @@ use futures::Stream;
 use futures::StreamExt;
 use futures::TryStreamExt;
 
+#[cfg(feature = "auto-simulate")]
+use crate::layers::SimulateLayer;
+use crate::layers::{CompleteLayer, ErrorContextLayer};
 use crate::operator_futures::*;
 use crate::raw::*;
 use crate::types::delete::Deleter;
@@ -250,6 +253,32 @@ impl Operator {
     /// and starts with an empty layer list.
     pub fn into_parts(self) -> (OperationContext, Servicer) {
         (self.ctx, self.srv)
+    }
+
+    pub(crate) fn assemble(
+        base_srv: Servicer,
+        base_ctx: OperationContext,
+        user_layers: Vec<Arc<dyn Layer>>,
+    ) -> Self {
+        let mut layers: Vec<Arc<dyn Layer>> = Vec::with_capacity(
+            2 + usize::from(cfg!(feature = "auto-simulate")) + user_layers.len(),
+        );
+        layers.push(Arc::new(ErrorContextLayer));
+        // Simulated directory traversal needs the service's raw entries before
+        // metadata completion resolves symlinks.
+        #[cfg(feature = "auto-simulate")]
+        layers.push(Arc::new(SimulateLayer::default()));
+        layers.push(Arc::new(CompleteLayer));
+        layers.extend(user_layers);
+
+        let (srv, ctx) = Self::apply_layers(&base_srv, &base_ctx, &layers);
+        Self {
+            base_srv,
+            base_ctx,
+            layers: Arc::new(layers),
+            srv,
+            ctx,
+        }
     }
 
     /// Replay layers over the base providers to compute composed dispatch state.
@@ -528,7 +557,9 @@ impl Operator {
         path: String,
         opts: options::StatOptions,
     ) -> Result<Metadata> {
-        let rp = srv.stat(&ctx, &path, opts.into()).await?;
+        let args = OpStat::from_options(&srv.capability(), opts)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
+        let rp = srv.stat(&ctx, &path, args).await?;
         Ok(rp.into_metadata())
     }
 
@@ -711,8 +742,8 @@ impl Operator {
             ));
         }
 
-        let (mut range, args, opts) = opts.into();
-        // Creating a reader validates capabilities without opening the object.
+        let (mut range, args, opts) = OpRead::from_options(&srv.capability(), opts)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         let reader = srv.read(&ctx, &path, args.clone())?;
         if limit == Some(0) || range.size() == Some(0) {
             return Ok(Buffer::new());
@@ -840,7 +871,8 @@ impl Operator {
             );
         }
 
-        let (args, opts) = options.into();
+        let (args, opts) = OpRead::from_reader_options(&srv.capability(), options)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         let reader = srv.read(&ctx, &path, args.clone())?;
         let read_context = ReadContext::new(ctx, srv, path, args, opts, reader);
         Ok(Reader::new(read_context))
@@ -1016,25 +1048,32 @@ impl Operator {
         }
 
         let mut w = Self::writer_inner(ctx, srv, path, opts).await?;
-        w.write(bs).await?;
-        w.close().await
+        if let Err(err) = w.write(bs).await {
+            let _ = w.abort().await;
+            return Err(err);
+        }
+        match w.close().await {
+            Ok(meta) => Ok(meta),
+            Err(err) => {
+                let _ = w.abort().await;
+                Err(err)
+            }
+        }
     }
 
-    /// Create a new writer of given path.
+    /// Create a writer for the specified path.
     ///
-    /// # Notes
+    /// Streaming data in multiple writes to the service requires
+    /// [`Capability::write_can_multi`]. This includes [`FuturesAsyncWriter`]
+    /// when its 256 KiB buffer or calls to `flush()` produce multiple chunks.
     ///
-    /// ## Writer Features
+    /// When this capability is false, pass the complete [`Buffer`] to
+    /// [`Operator::write`] or to a single [`Writer::write`] call. If you know
+    /// the payload size in advance, set `chunk(size)` with [`Operator::writer_with`]
+    /// to buffer the full payload in one chunk.
     ///
-    /// The writer provides several powerful capabilities:
-    /// - Streaming writes for continuous data transfer
-    /// - Automatic multipart upload handling
-    /// - Memory-efficient chunk-based writing
-    ///
-    /// ## Extra Options
-    ///
-    /// [`Operator::writer`] is a simplified version that does not include additional options.
-    /// For advanced features such as `chunk` and `concurrent`, use [`Operator::writer_with`] or [`Operator::writer_options`] instead.
+    /// Use [`Operator::writer_with`] or [`Operator::writer_options`] to set
+    /// chunk size and concurrency.
     ///
     /// # Examples
     ///
@@ -1055,18 +1094,15 @@ impl Operator {
         self.writer_with(path).await
     }
 
-    /// Create a new writer of given path with additional options.
+    /// Create a writer for the specified path with additional options.
     ///
-    /// # Notes
+    /// Streaming data in multiple writes to the service requires
+    /// [`Capability::write_can_multi`]. When this capability is false, pass the
+    /// complete [`Buffer`] to [`Operator::write`] or to a single [`Writer::write`]
+    /// call on a default writer. If you know the payload size in advance, set
+    /// [`chunk(size)`][FutureWriter::chunk] to buffer the full payload in one chunk.
     ///
-    /// ## Writer Features
-    ///
-    /// The writer provides several powerful capabilities:
-    /// - Streaming writes for continuous data transfer
-    /// - Automatic multipart upload handling
-    /// - Memory-efficient chunk-based writing
-    ///
-    /// ## Chunk Size Handling
+    /// # Chunk Size Handling
     ///
     /// Storage services often have specific requirements for chunk sizes:
     /// - Services like `s3` may return `EntityTooSmall` errors for undersized chunks
@@ -1186,7 +1222,6 @@ impl Operator {
 
         let (args, opts) = OpWrite::from_options(&srv.capability(), opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        crate::layers::check_write_args(srv.info().scheme(), srv.capability(), &args)?;
         let write_context = WriteContext::new(ctx, srv, path, args, opts);
         let w = Writer::new(write_context)?;
         Ok(w)
@@ -1339,7 +1374,8 @@ impl Operator {
             );
         }
 
-        let args = OpCompose::from_options(&srv.capability(), opts)
+        let capability = srv.capability();
+        let args = OpCompose::from_options(&capability, opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         Composer::create(ctx, srv, to, args)
     }
@@ -1601,7 +1637,6 @@ impl Operator {
         let capability = srv.capability();
         let args = OpCopy::from_options(&capability, opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        crate::layers::check_copy_metadata_args(srv.info().scheme(), capability, &args)?;
         Copier::create(ctx, srv, &from, &to, args)
     }
 
@@ -1744,7 +1779,9 @@ impl Operator {
             );
         }
 
-        srv.rename(&ctx, &from, &to, opts.into()).await?;
+        let args = OpRename::from_options(&srv.capability(), opts)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
+        srv.rename(&ctx, &from, &to, args).await?;
 
         Ok(())
     }
@@ -1823,17 +1860,11 @@ impl Operator {
                 .with_context("path", path));
         }
 
-        if opts.if_not_exists && opts.version.is_none() {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "if_not_exists requires a restore version",
-            )
-            .with_operation(Operation::Restore)
-            .with_context("service", srv.info().scheme())
-            .with_context("path", path));
-        }
-
-        srv.restore(&ctx, &path, opts.into()).await?;
+        let args = OpRestore::from_options(&srv.capability(), opts).map_err(|err| {
+            err.with_context("service", srv.info().scheme())
+                .with_context("path", &path)
+        })?;
+        srv.restore(&ctx, &path, args).await?;
         Ok(())
     }
 
@@ -2040,7 +2071,68 @@ impl Operator {
     // Keep this async to preserve the public API.
     #[allow(clippy::unused_async)]
     pub async fn deleter(&self) -> Result<Deleter> {
-        Deleter::create(self.context().clone(), self.service().clone())
+        self.deleter_options(options::DeleterOptions::default())
+            .await
+    }
+
+    /// Create a [`Deleter`] with extra options.
+    ///
+    /// Refer to [`Self::deleter_with`] and [`options::DeleterOptions`] for
+    /// details on each option.
+    // Keep this async to match the other `*_options` methods.
+    #[allow(clippy::unused_async)]
+    pub async fn deleter_options(&self, opts: options::DeleterOptions) -> Result<Deleter> {
+        Self::deleter_inner(
+            self.context().clone(),
+            self.service().clone(),
+            String::new(),
+            opts,
+        )
+        .await
+    }
+
+    /// Create a [`Deleter`] with a configurable concurrency limit.
+    ///
+    /// The default limit of one preserves [`Self::deleter`] behavior. Higher
+    /// limits require an executor that can run background tasks on the active
+    /// runtime. Use the OpenDAL facade's default executor or supply one through
+    /// [`Self::with_context`]. Operations that dispatch work return an error if
+    /// the executor is missing or rejects a task.
+    ///
+    /// A one-shot service can process one entry per task. A batch service accumulates a full batch
+    /// before dispatching a task, and [`Deleter::close`] submits any remaining
+    /// entries. A recursive delete uses one task for the entire entry, including
+    /// any deletion work expanded by the service stack. Concurrent tasks may
+    /// complete in any order, including tasks that contain the same path.
+    ///
+    /// ```
+    /// # use opendal_core::{Operator, Result};
+    /// # async fn example(op: Operator) -> Result<()> {
+    /// let mut deleter = op.deleter_with().concurrent(4).await?;
+    /// deleter.delete_iter(["path/a", "path/b"]).await?;
+    /// deleter.close().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn deleter_with(&self) -> FutureDeleter<impl Future<Output = Result<Deleter>>> {
+        OperatorFuture::new(
+            self.context().clone(),
+            self.service().clone(),
+            String::new(),
+            options::DeleterOptions::default(),
+            Self::deleter_inner,
+        )
+    }
+
+    // Keep this async so it can be used as an `OperatorFuture` factory.
+    #[allow(clippy::unused_async)]
+    async fn deleter_inner(
+        ctx: OperationContext,
+        srv: Servicer,
+        _path: String,
+        opts: options::DeleterOptions,
+    ) -> Result<Deleter> {
+        Deleter::create_with(ctx, srv, opts.concurrent.max(1))
     }
 
     /// Recursively delete entries at the given path.
@@ -2386,7 +2478,8 @@ impl Operator {
         path: String,
         opts: options::ListOptions,
     ) -> Result<Lister> {
-        let args = OpList::from_options(opts)?;
+        let args = OpList::from_options(&srv.capability(), opts)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         Lister::create(ctx, srv, &path, args)
     }
 }
@@ -2405,10 +2498,7 @@ impl Operator {
     ///
     /// async fn test(op: Operator) -> Result<()> {
     ///     let signed_req = op.presign_stat("test",Duration::from_secs(3600)).await?;
-    ///     let req = http::Request::builder()
-    ///         .method(signed_req.method())
-    ///         .uri(signed_req.uri())
-    ///         .body(())?;
+    ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())
     /// # }
@@ -2471,10 +2561,7 @@ impl Operator {
     ///             ..Default::default()
     ///         }
     ///     ).await?;
-    ///     let req = http::Request::builder()
-    ///         .method(signed_req.method())
-    ///         .uri(signed_req.uri())
-    ///         .body(())?;
+    ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())
     /// # }
@@ -2502,7 +2589,9 @@ impl Operator {
         path: String,
         (opts, expire): (options::StatOptions, Duration),
     ) -> Result<PresignedRequest> {
-        let op = OpPresign::new(OpStat::from(opts), expire);
+        let op_stat = OpStat::from_options(&srv.capability(), opts)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
+        let op = OpPresign::new(op_stat, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }
@@ -2533,12 +2622,12 @@ impl Operator {
     ///
     /// - `signed_req.method()`: `GET`
     /// - `signed_req.uri()`: `https://s3.amazonaws.com/examplebucket/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=access_key_id/20130721/us-east-1/s3/aws4_request&X-Amz-Date=20130721T201207Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=<signature-value>`
-    /// - `signed_req.headers()`: `{ "host": "s3.amazonaws.com" }`
+    /// - `signed_req.header()`: `{ "host": "s3.amazonaws.com" }`
     ///
     /// We can download this file via `curl` or other tools without credentials:
     ///
     /// ```shell
-    /// curl "https://s3.amazonaws.com/examplebucket/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=access_key_id/20130721/us-east-1/s3/aws4_request&X-Amz-Date=20130721T201207Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=<signature-value>" -O /tmp/test.txt
+    /// curl "https://s3.amazonaws.com/examplebucket/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=access_key_id/20130721/us-east-1/s3/aws4_request&X-Amz-Date=20130721T201207Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=<signature-value>" -o /tmp/test.txt
     /// ```
     pub async fn presign_read(&self, path: &str, expire: Duration) -> Result<PresignedRequest> {
         self.presign_read_with(path, expire).await
@@ -2606,10 +2695,7 @@ impl Operator {
     ///             ..Default::default()
     ///         }
     ///     ).await?;
-    ///     let req = http::Request::builder()
-    ///         .method(signed_req.method())
-    ///         .uri(signed_req.uri())
-    ///         .body(())?;
+    ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())
     /// # }
@@ -2644,7 +2730,8 @@ impl Operator {
             ));
         }
 
-        let (range, op_read, _) = opts.into();
+        let (range, op_read, _) = OpRead::from_options(&srv.capability(), opts)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         let op = OpPresign::new(PresignOperation::Read(range, op_read), expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
@@ -2678,7 +2765,7 @@ impl Operator {
     ///
     /// - `signed_req.method()`: `PUT`
     /// - `signed_req.uri()`: `https://s3.amazonaws.com/examplebucket/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=access_key_id/20130721/us-east-1/s3/aws4_request&X-Amz-Date=20130721T201207Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=<signature-value>`
-    /// - `signed_req.headers()`: `{ "host": "s3.amazonaws.com" }`
+    /// - `signed_req.header()`: `{ "host": "s3.amazonaws.com" }`
     ///
     /// We can upload file as this file via `curl` or other tools without credential:
     ///
@@ -2708,10 +2795,7 @@ impl Operator {
     ///         .presign_write_with("test", Duration::from_secs(3600))
     ///         .cache_control("no-store")
     ///         .await?;
-    ///     let req = http::Request::builder()
-    ///         .method(signed_req.method())
-    ///         .uri(signed_req.uri())
-    ///         .body(())?;
+    ///     let req: http::Request<()> = signed_req.into();
     ///
     ///     Ok(())
     /// }
@@ -2757,10 +2841,7 @@ impl Operator {
     ///             ..Default::default()
     ///         }
     ///     ).await?;
-    ///     let req = http::Request::builder()
-    ///         .method(signed_req.method())
-    ///         .uri(signed_req.uri())
-    ///         .body(())?;
+    ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())
     /// # }
@@ -2790,7 +2871,6 @@ impl Operator {
     ) -> Result<PresignedRequest> {
         let (op_write, _) = OpWrite::from_options(&srv.capability(), opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        crate::layers::check_write_args(srv.info().scheme(), srv.capability(), &op_write)?;
         let op = OpPresign::new(op_write, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
@@ -2822,7 +2902,7 @@ impl Operator {
     ///
     /// - `signed_req.method()`: `DELETE`
     /// - `signed_req.uri()`: `https://s3.amazonaws.com/examplebucket/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=access_key_id/20130721/us-east-1/s3/aws4_request&X-Amz-Date=20130721T201207Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=<signature-value>`
-    /// - `signed_req.headers()`: `{ "host": "s3.amazonaws.com" }`
+    /// - `signed_req.header()`: `{ "host": "s3.amazonaws.com" }`
     ///
     /// We can delete file as this file via `curl` or other tools without credential:
     ///
@@ -2872,10 +2952,7 @@ impl Operator {
     ///             ..Default::default()
     ///         }
     ///     ).await?;
-    ///     let req = http::Request::builder()
-    ///         .method(signed_req.method())
-    ///         .uri(signed_req.uri())
-    ///         .body(())?;
+    ///     let req: http::Request<()> = signed_req.into();
     ///
     /// #    Ok(())
     /// # }
@@ -2905,7 +2982,6 @@ impl Operator {
     ) -> Result<PresignedRequest> {
         let op_delete = OpDelete::from_options(&srv.capability(), opts)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        crate::layers::check_delete_args(srv.info().scheme(), srv.capability(), &op_delete)?;
         let op = OpPresign::new(op_delete, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
@@ -3067,5 +3143,196 @@ mod tests {
         .expect("blocking read task must complete")?;
         assert_eq!(buf.to_bytes(), "ta");
         Ok(())
+    }
+
+    #[derive(Debug)]
+    struct AbortRecordingService {
+        fail_on_write: Option<usize>,
+        fail_on_close: bool,
+        fail_on_abort: bool,
+        write_calls: Arc<std::sync::atomic::AtomicUsize>,
+        abort_calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    struct AbortRecordingWriter {
+        fail_on_write: Option<usize>,
+        fail_on_close: bool,
+        fail_on_abort: bool,
+        write_calls: Arc<std::sync::atomic::AtomicUsize>,
+        abort_calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl oio::Write for AbortRecordingWriter {
+        async fn write(&mut self, _: Buffer) -> Result<()> {
+            let attempt = self
+                .write_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            if self.fail_on_write == Some(attempt) {
+                return Err(Error::new(ErrorKind::Unexpected, "injected write failure"));
+            }
+            Ok(())
+        }
+
+        async fn close(&mut self) -> Result<Metadata> {
+            if self.fail_on_close {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "injected close failure",
+                ));
+            }
+            Ok(MetadataBuilder::unknown().build())
+        }
+
+        async fn abort(&mut self) -> Result<()> {
+            self.abort_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.fail_on_abort {
+                return Err(Error::new(ErrorKind::Unexpected, "injected abort failure"));
+            }
+            Ok(())
+        }
+    }
+
+    impl Service for AbortRecordingService {
+        type Reader = ();
+        type Writer = AbortRecordingWriter;
+        type Lister = ();
+        type Deleter = ();
+        type Copier = ();
+        type Composer = ();
+
+        fn info(&self) -> ServiceInfo {
+            ServiceInfo::new("mock", "/", "abort-recording")
+        }
+
+        fn capability(&self) -> Capability {
+            Capability {
+                write: true,
+                write_can_multi: true,
+                write_can_empty: true,
+                ..Default::default()
+            }
+        }
+
+        async fn create_dir(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: OpCreateDir,
+        ) -> Result<RpCreateDir> {
+            unreachable!()
+        }
+
+        async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
+            unreachable!()
+        }
+
+        fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
+            unreachable!()
+        }
+
+        fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
+            Ok(AbortRecordingWriter {
+                fail_on_write: self.fail_on_write,
+                fail_on_close: self.fail_on_close,
+                fail_on_abort: self.fail_on_abort,
+                write_calls: self.write_calls.clone(),
+                abort_calls: self.abort_calls.clone(),
+            })
+        }
+
+        fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
+            unreachable!()
+        }
+
+        fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
+            unreachable!()
+        }
+
+        fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
+            unreachable!()
+        }
+
+        async fn rename(
+            &self,
+            _: &OperationContext,
+            _: &str,
+            _: &str,
+            _: OpRename,
+        ) -> Result<RpRename> {
+            unreachable!()
+        }
+
+        async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
+            unreachable!()
+        }
+    }
+
+    fn abort_recording_operator(
+        fail_on_write: Option<usize>,
+        fail_on_close: bool,
+        fail_on_abort: bool,
+    ) -> (
+        Operator,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let write_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let abort_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let op = Operator::from_parts(
+            OperationContext::new(),
+            Arc::new(AbortRecordingService {
+                fail_on_write,
+                fail_on_close,
+                fail_on_abort,
+                write_calls: write_calls.clone(),
+                abort_calls: abort_calls.clone(),
+            }),
+        );
+        (op, write_calls, abort_calls)
+    }
+
+    #[tokio::test]
+    async fn test_write_aborts_on_write_failure() {
+        for fail_on_abort in [false, true] {
+            let (op, write_calls, abort_calls) =
+                abort_recording_operator(Some(2), false, fail_on_abort);
+
+            let err = op
+                .write_options(
+                    "target",
+                    "abcdefghi",
+                    options::WriteOptions {
+                        chunk: Some(4),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect_err("second chunk write must fail");
+
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert_eq!(err.message(), "injected write failure");
+            assert_eq!(write_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert_eq!(abort_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_write_aborts_on_close_failure() {
+        for fail_on_abort in [false, true] {
+            let (op, write_calls, abort_calls) =
+                abort_recording_operator(None, true, fail_on_abort);
+
+            let err = op
+                .write_options("target", "hello", options::WriteOptions::default())
+                .await
+                .expect_err("close must fail");
+
+            assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+            assert_eq!(err.message(), "injected close failure");
+            assert_eq!(write_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(abort_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
     }
 }

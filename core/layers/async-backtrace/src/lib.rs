@@ -64,7 +64,7 @@ impl AsyncBacktraceLayer {
 
 impl Layer for AsyncBacktraceLayer {
     fn apply_service(&self, inner: Servicer) -> Servicer {
-        Arc::new(self.layer(inner))
+        Arc::new(AsyncBacktraceService { inner })
     }
 
     fn apply_context(&self, _service: Servicer, inner: OperationContext) -> OperationContext {
@@ -75,12 +75,6 @@ impl Layer for AsyncBacktraceLayer {
                 inner: executor.into_inner(),
             }),
         )
-    }
-}
-
-impl AsyncBacktraceLayer {
-    fn layer(&self, inner: Servicer) -> AsyncBacktraceAccessor {
-        AsyncBacktraceAccessor { inner }
     }
 }
 
@@ -129,19 +123,18 @@ impl Execute for AsyncBacktraceExecutor {
     }
 }
 
-#[doc(hidden)]
 #[derive(Debug)]
-pub struct AsyncBacktraceAccessor {
+struct AsyncBacktraceService {
     inner: Servicer,
 }
 
-impl Service for AsyncBacktraceAccessor {
+impl Service for AsyncBacktraceService {
     type Reader = AsyncBacktraceWrapper<oio::Reader>;
     type Writer = AsyncBacktraceWrapper<oio::Writer>;
     type Lister = AsyncBacktraceWrapper<oio::Lister>;
     type Deleter = AsyncBacktraceWrapper<oio::Deleter>;
-    type Copier = oio::Copier;
-    type Composer = oio::Composer;
+    type Copier = AsyncBacktraceWrapper<oio::Copier>;
+    type Composer = AsyncBacktraceWrapper<oio::Composer>;
 
     fn info(&self) -> ServiceInfo {
         self.inner.info()
@@ -152,7 +145,9 @@ impl Service for AsyncBacktraceAccessor {
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
-        self.inner.compose(ctx, to, args)
+        self.inner
+            .compose(ctx, to, args)
+            .map(AsyncBacktraceWrapper::new)
     }
 
     #[async_backtrace::framed]
@@ -184,7 +179,9 @@ impl Service for AsyncBacktraceAccessor {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        self.inner.copy(ctx, from, to, args)
+        self.inner
+            .copy(ctx, from, to, args)
+            .map(AsyncBacktraceWrapper::new)
     }
 
     #[async_backtrace::framed]
@@ -234,8 +231,7 @@ impl Service for AsyncBacktraceAccessor {
     }
 }
 
-#[doc(hidden)]
-pub struct AsyncBacktraceWrapper<R> {
+struct AsyncBacktraceWrapper<R> {
     inner: R,
 }
 
@@ -305,6 +301,35 @@ impl<R: oio::Delete> oio::Delete for AsyncBacktraceWrapper<R> {
 
     #[async_backtrace::framed]
     async fn close(&mut self) -> Result<()> {
+        self.inner.close().await
+    }
+}
+
+impl<C: oio::Copy> oio::Copy for AsyncBacktraceWrapper<C> {
+    #[async_backtrace::framed]
+    async fn next(&mut self) -> Result<Option<usize>> {
+        self.inner.next().await
+    }
+
+    #[async_backtrace::framed]
+    async fn close(&mut self) -> Result<Metadata> {
+        self.inner.close().await
+    }
+
+    #[async_backtrace::framed]
+    async fn abort(&mut self) -> Result<()> {
+        self.inner.abort().await
+    }
+}
+
+impl<C: oio::Compose> oio::Compose for AsyncBacktraceWrapper<C> {
+    #[async_backtrace::framed]
+    async fn compose(&mut self, path: &str, args: OpRead) -> Result<()> {
+        self.inner.compose(path, args).await
+    }
+
+    #[async_backtrace::framed]
+    async fn close(&mut self) -> Result<Metadata> {
         self.inner.close().await
     }
 }

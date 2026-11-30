@@ -107,9 +107,19 @@ impl UpyunCore {
             self.signer
                 .authorization(&date, req.method().as_str(), req.uri().path());
 
-        req.headers_mut()
-            .insert("Authorization", authorization.parse().unwrap());
-        req.headers_mut().insert("Date", date.parse().unwrap());
+        let auth_header = build_header_value(&authorization)?;
+        auth_header.to_str().map_err(|err| {
+            Error::new(
+                ErrorKind::ConfigInvalid,
+                "authorization header contains non-ASCII characters",
+            )
+            .with_operation("UpyunCore::sign")
+            .set_source(err)
+        })?;
+        let date_header = build_header_value(&date)?;
+
+        req.headers_mut().insert(header::AUTHORIZATION, auth_header);
+        req.headers_mut().insert(header::DATE, date_header);
 
         Ok(())
     }
@@ -649,33 +659,45 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
 
 #[cfg(test)]
 mod tests {
+
     use http::StatusCode;
 
     use super::*;
 
-    #[tokio::test]
-    async fn test_parse_error() {
-        let err_res = vec![
-            (
-                r#"{"code": 40100016, "msg": "invalid date value in header", "id": "f5b30c720ddcecc70abd2f5c1c64bde8"}"#,
-                ErrorKind::Unexpected,
-                StatusCode::UNAUTHORIZED,
-            ),
-            (
-                r#"{"code": 40300010, "msg": "file type error", "id": "f5b30c720ddcecc70abd2f5c1c64bde7"}"#,
-                ErrorKind::PermissionDenied,
-                StatusCode::FORBIDDEN,
-            ),
-        ];
+    #[test]
+    fn test_parse_error() {
+        let body = Buffer::from("<Error><Code>40300010</Code><Msg>file type error</Msg></Error>");
+        let resp = Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(body)
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("Test")), resp);
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("file type error"));
+    }
 
-        for res in err_res {
-            let bs = bytes::Bytes::from(res.0);
-            let body = Buffer::from(bs);
-            let resp = Response::builder().status(res.2).body(body).unwrap();
+    #[test]
+    fn sign_rejects_invalid_operator_without_panicking() {
+        for invalid_operator in ["op\r\n", "操作员"] {
+            let core = UpyunCore {
+                info: ServiceInfo::new(crate::UPYUN_SCHEME, "/", ""),
+                capability: Capability::default(),
+                root: "/".to_string(),
+                operator: invalid_operator.to_string(),
+                bucket: "bucket".to_string(),
+                signer: UpyunSigner {
+                    operator: invalid_operator.to_string(),
+                    password: "secret".to_string(),
+                },
+            };
 
-            let err = parse_error(ErrorContext::new(ServiceOperation("Test")), resp);
-
-            assert_eq!(err.kind(), res.1);
+            let mut req = Request::get("https://v0.api.upyun.com/bucket/a.txt")
+                .body(Buffer::new())
+                .unwrap();
+            let err = core
+                .sign(&mut req)
+                .expect_err("invalid operator must return an error instead of panicking");
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         }
     }
 

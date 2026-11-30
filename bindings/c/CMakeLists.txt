@@ -92,11 +92,20 @@ target_link_libraries(getting_started opendal_c_shared)
 # test targets
 set(GTEST_SRCS
     tests/bdd.cpp
+    tests/cancel.cpp
+    tests/capability.cpp
+    tests/copy_options.cpp
+    tests/delete.cpp
     tests/error_msg.cpp
     tests/list.cpp
     tests/logging.cpp
+    tests/metadata.cpp
     tests/opinfo.cpp
+    tests/read.cpp
     tests/reader.cpp
+    tests/reader_options.cpp
+    tests/stat.cpp
+    tests/write_options.cpp
 )
 add_executable(tests ${GTEST_SRCS})
 target_link_libraries(tests PRIVATE opendal_c_shared gtest_main)

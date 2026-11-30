@@ -40,8 +40,14 @@ fn export_bridge(out_dir: &Path, bridge_dir: &Path) -> io::Result<()> {
     let generated = out_dir.join("cxxbridge");
     let mut files = vec![
         ("include", "rust/cxx.h"),
+        ("include", "opendal-cpp/src/capability.rs.h"),
+        ("sources", "opendal-cpp/src/capability.rs.cc"),
         ("include", "opendal-cpp/src/lib.rs.h"),
         ("sources", "opendal-cpp/src/lib.rs.cc"),
+        ("include", "opendal-cpp/src/metadata.rs.h"),
+        ("sources", "opendal-cpp/src/metadata.rs.cc"),
+        ("include", "opendal-cpp/src/options.rs.h"),
+        ("sources", "opendal-cpp/src/options.rs.cc"),
     ];
     if cfg!(feature = "async") {
         files.extend([
@@ -61,9 +67,20 @@ fn export_bridge(out_dir: &Path, bridge_dir: &Path) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     let sources = if cfg!(feature = "async") {
-        &["src/lib.rs", "src/async.rs"][..]
+        &[
+            "src/capability.rs",
+            "src/lib.rs",
+            "src/metadata.rs",
+            "src/options.rs",
+            "src/async.rs",
+        ][..]
     } else {
-        &["src/lib.rs"][..]
+        &[
+            "src/capability.rs",
+            "src/lib.rs",
+            "src/metadata.rs",
+            "src/options.rs",
+        ][..]
     };
     let _ = cxx_build::bridges(sources);
 

@@ -44,7 +44,7 @@ mod linux {
     use opendal_core::options::WriteOptions;
     use opendal_core::raw::oio::{Read, ReadStreamDyn};
     use opendal_core::raw::{OpRead, OpWrite, Service};
-    use opendal_core::{Buffer, Builder, BytesRange, Executor, OperationContext};
+    use opendal_core::{Buffer, Builder, BytesRange, Capability, Executor, OperationContext};
     use opendal_executor_tokio::TokioExecutor;
     use rustix::fs::fstatfs;
 
@@ -143,7 +143,14 @@ mod linux {
             append: true,
             ..Default::default()
         };
-        let (args, _) = OpWrite::from_options(&service.capability(), options).unwrap();
+        let err = OpWrite::from_options(&service.capability(), options.clone()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        let capability = Capability {
+            write_can_append: true,
+            ..service.capability()
+        };
+        let (args, _) = OpWrite::from_options(&capability, options).unwrap();
         let result = service.write(&OperationContext::new(), "data", args);
         assert_eq!(result.err().unwrap().kind(), ErrorKind::Unsupported);
         assert_eq!(fs::read(&path).unwrap(), b"original");
@@ -152,6 +159,27 @@ mod linux {
         assert!(op.info().capability().write_can_append);
         op.write_with("data", " append").append(true).await.unwrap();
         assert_eq!(fs::read(path).unwrap(), b"original append");
+    }
+
+    #[tokio::test]
+    async fn tmpfs_failed_direct_io_create_leaves_no_file() {
+        let shm = Path::new("/dev/shm");
+        let Ok(dir) = File::open(shm) else { return };
+        if fstatfs(dir).unwrap().f_type as u32 != 0x0102_1994 {
+            return;
+        }
+        let dir = tempfile::tempdir_in(shm).unwrap();
+        let full_path = dir.path().join("data");
+        let op = Operator::new(
+            Fs::default()
+                .root(dir.path().to_str().unwrap())
+                .direct_io(true),
+        )
+        .unwrap();
+
+        let err = op.write("data", "content").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert!(!full_path.exists(), "failed write left a file behind");
     }
 
     #[tokio::test]
@@ -214,5 +242,23 @@ mod linux {
         );
         assert_eq!(fs::read(path).unwrap(), b"original");
         assert_eq!(fs::read_dir(staging).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn direct_io_read_rejects_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("dir")).unwrap();
+
+        let op = Operator::new(
+            Fs::default()
+                .root(dir.path().to_str().unwrap())
+                .direct_io(true),
+        )
+        .unwrap();
+
+        assert!(op.read("dir").await.is_err());
+        assert!(op.read_with("dir").range(0..1).await.is_err());
+        let reader = op.reader("dir").await.unwrap();
+        assert!(reader.read(..).await.is_err());
     }
 }

@@ -26,7 +26,6 @@ pub fn register_baidu_netdisk_service(registry: &opendal_core::OperatorRegistry)
     registry.register::<BaiduNetdisk>(BAIDU_NETDISK_SCHEME);
 }
 
-mod auth;
 mod backend;
 mod config;
 mod core;

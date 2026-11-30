@@ -19,6 +19,7 @@ package opendal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -57,6 +58,10 @@ const (
 	//
 	// This error code does not indicate whether retrying the same operation is safe.
 	CodeConflict
+	// The operation was cancelled via a context.
+	CodeCancelled
+	// CodeChecksumMismatch indicates that a checksum did not match the expected value.
+	CodeChecksumMismatch
 )
 
 func parseError(ctx context.Context, err *opendalError) error {
@@ -73,6 +78,7 @@ func parseError(ctx context.Context, err *opendalError) error {
 type Error struct {
 	code    ErrorCode
 	message string
+	cause   error
 }
 
 func (e *Error) Error() string {
@@ -85,6 +91,43 @@ func (e *Error) Code() ErrorCode {
 
 func (e *Error) Message() string {
 	return e.message
+}
+
+// Unwrap returns the underlying cause of the error, if any.
+//
+// For cancelled operations (CodeCancelled), Unwrap returns context.Canceled or
+// context.DeadlineExceeded so callers can match them with errors.Is.
+func (e *Error) Unwrap() error {
+	return e.cause
+}
+
+func newCanceledError(ctxErr error) error {
+	return &Error{
+		code:    CodeCancelled,
+		message: ctxErr.Error(),
+		cause:   ctxErr,
+	}
+}
+
+func wrapCanceledError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	var opErr *Error
+	if !errors.As(err, &opErr) || opErr.code != CodeCancelled {
+		return err
+	}
+	cause := context.Canceled
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			cause = ctxErr
+		}
+	}
+	return &Error{
+		code:    CodeCancelled,
+		message: opErr.message,
+		cause:   cause,
+	}
 }
 
 var ffiErrorFree = newDirectFFI[func(e *opendalError)]("opendal_error_free")

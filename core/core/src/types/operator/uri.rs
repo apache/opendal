@@ -16,6 +16,7 @@
 // under the License.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use http::Uri;
 use percent_encoding::percent_decode_str;
@@ -24,7 +25,7 @@ use url::Url;
 use crate::{Error, ErrorKind, Result};
 
 /// Parsed representation of an operator URI with normalized components.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct OperatorUri {
     scheme: String,
     authority: Option<String>,
@@ -33,6 +34,20 @@ pub struct OperatorUri {
     password: Option<String>,
     root: Option<String>,
     options: HashMap<String, String>,
+}
+
+impl fmt::Debug for OperatorUri {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut option_keys: Vec<_> = self.options.keys().collect();
+        option_keys.sort_unstable();
+        f.debug_struct("OperatorUri")
+            .field("scheme", &self.scheme)
+            .field("authority", &self.authority)
+            .field("name", &self.name)
+            .field("root", &self.root)
+            .field("option_keys", &option_keys)
+            .finish_non_exhaustive()
+    }
 }
 
 impl OperatorUri {
@@ -78,13 +93,21 @@ impl OperatorUri {
             options.insert(key, value);
         }
 
+        // `Url` reports userinfo in percent-encoded form, so decode it the same
+        // way as `root` and query options.
         let username = if url.username().is_empty() {
             None
         } else {
-            Some(url.username().to_string())
+            Some(
+                percent_decode_str(url.username())
+                    .decode_utf8_lossy()
+                    .into_owned(),
+            )
         };
 
-        let password = url.password().map(|pwd| pwd.to_string());
+        let password = url
+            .password()
+            .map(|encoded| percent_decode_str(encoded).decode_utf8_lossy().into_owned());
 
         let authority = url.host_str().filter(|host| !host.is_empty()).map(|host| {
             if let Some(port) = url.port() {
@@ -148,9 +171,17 @@ impl OperatorUri {
         self.root.as_deref()
     }
 
-    /// Normalized option map merged from query string and extra options (excluding reserved keys).
+    /// Normalized options merged from the query string and extra options.
     pub fn options(&self) -> &HashMap<String, String> {
         &self.options
+    }
+
+    /// Remove matching options while preserving the URI components.
+    pub(crate) fn extract_options(
+        &mut self,
+        mut matches: impl FnMut(&str) -> bool,
+    ) -> impl Iterator<Item = (String, String)> {
+        self.options.extract_if(move |key, _| matches(key))
     }
 
     /// Retrieve a specific option by key (case-insensitive).
@@ -273,6 +304,31 @@ mod tests {
     use crate::types::IntoOperatorUri;
 
     #[test]
+    fn debug_omits_userinfo_and_all_option_values() -> Result<()> {
+        let uri = (
+            "demo://dummy-user:dummy%2Dpass@example.com:8080/sample",
+            [
+                ("master_key", "dummy-master-key"),
+                (
+                    "context.http.proxy",
+                    "http://dummy-proxy-user:dummy-proxy-pass@proxy.test",
+                ),
+                ("custom_option", "dummy-custom-value"),
+            ],
+        )
+            .into_operator_uri()?;
+
+        for output in [format!("{uri:?}"), format!("{uri:#?}")] {
+            assert!(output.contains("example.com:8080"));
+            for key in ["master_key", "context.http.proxy", "custom_option"] {
+                assert!(output.contains(key));
+            }
+            assert!(!output.contains("dummy-"), "{output}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn parse_uri_with_name_and_root() {
         let uri = OperatorUri::new(
             "s3://example-bucket/photos/2024",
@@ -336,5 +392,59 @@ mod tests {
         assert_eq!(uri.username(), Some("alice"));
         assert_eq!(uri.password(), Some("secret"));
         assert_eq!(uri.root(), Some("path"));
+    }
+
+    #[test]
+    fn parse_uri_decodes_percent_encoded_userinfo() {
+        let uri = OperatorUri::new(
+            "https://alice%40corp.com:p%40ss%2Fw%3Ard%251@example.com:8443/path%20dir",
+            Vec::<(String, String)>::new(),
+        )
+        .unwrap();
+
+        assert_eq!(uri.authority(), Some("example.com:8443"));
+        assert_eq!(uri.username(), Some("alice@corp.com"));
+        assert_eq!(uri.password(), Some("p@ss/w:rd%1"));
+        assert_eq!(uri.root(), Some("path dir"));
+    }
+
+    #[test]
+    fn parse_uri_with_password_only_keeps_username_none() {
+        let uri = OperatorUri::new(
+            "https://:only%23pass@example.com/",
+            Vec::<(String, String)>::new(),
+        )
+        .unwrap();
+
+        assert_eq!(uri.username(), None);
+        assert_eq!(uri.password(), Some("only#pass"));
+        assert_eq!(uri.root(), None);
+    }
+
+    #[test]
+    fn parse_uri_with_empty_password_keeps_username() {
+        // `Url` normalizes `alice:@example.com` to `alice@example.com`, so an
+        // empty password is reported as `None` instead of `Some("")`.
+        let uri = OperatorUri::new(
+            "https://alice:@example.com/",
+            Vec::<(String, String)>::new(),
+        )
+        .unwrap();
+
+        assert_eq!(uri.username(), Some("alice"));
+        assert_eq!(uri.password(), None);
+    }
+
+    #[test]
+    fn parse_uri_keeps_plain_userinfo_unchanged() {
+        let uri = OperatorUri::new(
+            "https://alice:pl+ain-pass@example.com/share",
+            Vec::<(String, String)>::new(),
+        )
+        .unwrap();
+
+        assert_eq!(uri.username(), Some("alice"));
+        assert_eq!(uri.password(), Some("pl+ain-pass"));
+        assert_eq!(uri.root(), Some("share"));
     }
 }

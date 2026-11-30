@@ -18,13 +18,16 @@
 use std::time::Duration;
 
 use crate::Result;
-use crate::convert::jstring_to_string;
+use crate::convert::{jstring_to_string, read_int64_field};
 use crate::error::ThrowException;
 use jni::Env;
 use jni::EnvUnowned;
+use jni::jni_sig;
 use jni::jni_str;
 use jni::objects::IntoAuto;
 use jni::objects::JClass;
+use jni::objects::JLongArray;
+use jni::objects::JObject;
 use jni::objects::JObjectArray;
 use jni::objects::JString;
 use jni::sys::jboolean;
@@ -33,23 +36,29 @@ use jni::sys::jfloat;
 use jni::sys::jint;
 use jni::sys::jlong;
 use opendal::Operator;
+use opendal::blocking;
+use opendal::layers::CacheLayer;
 use opendal::layers::CapabilityCheckLayer;
 use opendal::layers::CapabilityOverrideLayer;
 use opendal::layers::ChaosLayer;
 use opendal::layers::ConcurrentLimitLayer;
 use opendal::layers::HedgeLayer;
 use opendal::layers::ImmutableIndexLayer;
+use opendal::layers::LoggingLayer;
 use opendal::layers::MimeGuessLayer;
 use opendal::layers::RetryLayer;
+use opendal::layers::RouteLayer;
+use opendal::layers::RouteLayerBuilder;
 use opendal::layers::SanityCheckLayer;
 use opendal::layers::TailCutLayer;
 use opendal::layers::ThrottleLayer;
 use opendal::layers::TimeoutLayer;
+use opendal::raw::Operation;
 use opendal::{Error, ErrorKind};
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_apache_opendal_layer_RetryLayer_doLayer<'local>(
-    _: EnvUnowned<'local>,
+    mut env: EnvUnowned<'local>,
     _: JClass<'local>,
     op: *mut Operator,
     jitter: jboolean,
@@ -58,28 +67,100 @@ pub extern "system" fn Java_org_apache_opendal_layer_RetryLayer_doLayer<'local>(
     max_delay: jlong,
     max_times: jlong,
 ) -> jlong {
-    let op = unsafe { &*op };
-    let mut retry = RetryLayer::new();
-    retry = retry.with_factor(factor);
-    retry = retry.with_min_delay(Duration::from_nanos(min_delay as u64));
-    retry = retry.with_max_delay(Duration::from_nanos(max_delay as u64));
-    if jitter {
-        retry = retry.with_jitter()
-    }
-    if max_times >= 0 {
-        retry = retry.with_max_times(max_times as usize);
-    }
-    Box::into_raw(Box::new(op.clone().layer(retry))) as jlong
+    env.with_env(|_| -> Result<jlong> {
+        let op = unsafe { &*op };
+        let mut retry = RetryLayer::new();
+        retry = retry.with_factor(factor);
+        retry = retry.with_min_delay(Duration::from_nanos(min_delay as u64));
+        retry = retry.with_max_delay(Duration::from_nanos(max_delay as u64));
+        if jitter {
+            retry = retry.with_jitter()
+        }
+        if max_times >= 0 {
+            retry = retry.with_max_times(max_times as usize);
+        }
+        Ok(Box::into_raw(Box::new(op.clone().layer(retry))) as jlong)
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_CacheLayer_createLayer<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    cache: JObject<'local>,
+    is_blocking: jboolean,
+    chunk_size: jlong,
+    ttl_seconds: jlong,
+    ttl_nanos: jint,
+) -> jlong {
+    env.with_env(|env| -> Result<jlong> {
+        let chunk_size = usize::try_from(chunk_size).map_err(|_| {
+            Error::new(
+                ErrorKind::ConfigInvalid,
+                "chunkSize exceeds the native size range",
+            )
+        })?;
+        let handle = read_int64_field(env, &cache, "nativeHandle")?;
+        // Java holds the cache operator's monitor and checks that it is open.
+        let cache = if is_blocking {
+            unsafe { &*(handle as *const blocking::Operator) }
+                .clone()
+                .into()
+        } else {
+            unsafe { &*(handle as *const Operator) }.clone()
+        };
+        let mut layer = CacheLayer::new(cache)?;
+        if chunk_size != 0 {
+            layer = layer.with_chunk_size(chunk_size);
+        }
+        if let Ok(seconds) = u64::try_from(ttl_seconds) {
+            layer = layer.with_ttl(Duration::new(seconds, ttl_nanos as u32));
+        }
+        Ok(Box::into_raw(Box::new(layer)) as jlong)
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_CacheLayer_doLayer<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const Operator,
+    layer: *const CacheLayer,
+) -> jlong {
+    env.with_env(|_| -> Result<jlong> {
+        let op = unsafe { &*op };
+        let layer = unsafe { &*layer };
+        Ok(Box::into_raw(Box::new(op.clone().layer(layer.clone()))) as jlong)
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_CacheLayer_disposeLayer<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    layer: *mut CacheLayer,
+) {
+    env.with_env(|_| -> Result<()> {
+        drop(unsafe { Box::from_raw(layer) });
+        Ok(())
+    })
+    .resolve::<ThrowException>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_apache_opendal_layer_CapabilityCheckLayer_doLayer<'local>(
-    _: EnvUnowned<'local>,
+    mut env: EnvUnowned<'local>,
     _: JClass<'local>,
     op: *mut Operator,
 ) -> jlong {
-    let op = unsafe { &*op };
-    Box::into_raw(Box::new(op.clone().layer(CapabilityCheckLayer::new()))) as jlong
+    env.with_env(|_| -> Result<jlong> {
+        let op = unsafe { &*op };
+        Ok(Box::into_raw(Box::new(op.clone().layer(CapabilityCheckLayer::new()))) as jlong)
+    })
+    .resolve::<ThrowException>()
 }
 
 #[unsafe(no_mangle)]
@@ -246,13 +327,117 @@ pub extern "system" fn Java_org_apache_opendal_layer_ImmutableIndexLayer_doLayer
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_apache_opendal_layer_MimeGuessLayer_doLayer<'local>(
-    _: EnvUnowned<'local>,
+pub extern "system" fn Java_org_apache_opendal_layer_LoggingLayer_doLayer<'local>(
+    mut env: EnvUnowned<'local>,
     _: JClass<'local>,
     op: *mut Operator,
 ) -> jlong {
-    let op = unsafe { &*op };
-    Box::into_raw(Box::new(op.clone().layer(MimeGuessLayer::new()))) as jlong
+    env.with_env(|_| -> Result<jlong> {
+        let op = unsafe { &*op };
+        Ok(Box::into_raw(Box::new(op.clone().layer(LoggingLayer::default()))) as jlong)
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_MimeGuessLayer_doLayer<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *mut Operator,
+) -> jlong {
+    env.with_env(|_| -> Result<_> {
+        let op = unsafe { &*op };
+        Ok(Box::into_raw(Box::new(op.clone().layer(MimeGuessLayer::new()))) as jlong)
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_createBuilder<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+) -> jlong {
+    env.with_env(|_| -> Result<jlong> {
+        Ok(Box::into_raw(Box::new(RouteLayer::builder())) as jlong)
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_addRoute<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    builder: *mut RouteLayerBuilder,
+    pattern: JString<'local>,
+    target: JObject<'local>,
+) {
+    env.with_env(|env| -> Result<()> {
+        let pattern = jstring_to_string(env, &pattern)?;
+        let handle = env
+            .get_field(&target, jni_str!("nativeHandle"), jni_sig!("J"))?
+            .j()? as *const Operator;
+        // Java holds the target's monitor and checks that it is open before calling JNI.
+        let target = unsafe { &*handle }.clone();
+        let builder = unsafe { &mut *builder };
+        *builder = std::mem::take(builder).route(pattern, target);
+        Ok(())
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_buildLayer<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    builder: *mut RouteLayerBuilder,
+) -> jlong {
+    env.with_env(|_| -> Result<jlong> {
+        let builder = unsafe { &mut *builder };
+        let layer = std::mem::take(builder).build()?;
+        Ok(Box::into_raw(Box::new(layer)) as jlong)
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_disposeBuilder<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    builder: *mut RouteLayerBuilder,
+) {
+    env.with_env(|_| -> Result<()> {
+        drop(unsafe { Box::from_raw(builder) });
+        Ok(())
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_doLayer<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    op: *const Operator,
+    layer: *const RouteLayer,
+) -> jlong {
+    env.with_env(|_| -> Result<jlong> {
+        let op = unsafe { &*op };
+        let layer = unsafe { &*layer };
+        Ok(Box::into_raw(Box::new(op.clone().layer(layer.clone()))) as jlong)
+    })
+    .resolve::<ThrowException>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_disposeLayer<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    layer: *mut RouteLayer,
+) {
+    env.with_env(|_| -> Result<()> {
+        drop(unsafe { Box::from_raw(layer) });
+        Ok(())
+    })
+    .resolve::<ThrowException>()
 }
 
 #[unsafe(no_mangle)]
@@ -352,23 +537,69 @@ pub extern "system" fn Java_org_apache_opendal_layer_ThrottleLayer_doLayer<'loca
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_apache_opendal_layer_TimeoutLayer_doLayer<'local>(
+pub extern "system" fn Java_org_apache_opendal_layer_TimeoutLayer_doLayerWithTimeouts<'local>(
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,
     op: *mut Operator,
     timeout_nanos: jlong,
     io_timeout_nanos: jlong,
+    operations: JObjectArray<'local, JString<'local>>,
+    operation_timeout_nanos: JLongArray<'local>,
 ) -> jlong {
-    env.with_env(|_| -> Result<jlong> {
+    env.with_env(|env| -> Result<jlong> {
         let timeout_nanos = u64::try_from(timeout_nanos)
             .map_err(|_| Error::new(ErrorKind::ConfigInvalid, "timeout must be non-negative"))?;
         let io_timeout_nanos = u64::try_from(io_timeout_nanos)
             .map_err(|_| Error::new(ErrorKind::ConfigInvalid, "ioTimeout must be non-negative"))?;
-        let op = unsafe { &*op };
-        let timeout = TimeoutLayer::new()
+        let mut layer = TimeoutLayer::new()
             .with_timeout(Duration::from_nanos(timeout_nanos))
             .with_io_timeout(Duration::from_nanos(io_timeout_nanos));
-        Ok(Box::into_raw(Box::new(op.clone().layer(timeout))) as jlong)
+
+        let operation_count = operations.len(env)?;
+        if operation_count != operation_timeout_nanos.len(env)? {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "operations and operation timeouts must have the same length",
+            )
+            .into());
+        }
+        let mut timeouts = vec![0; operation_count];
+        operation_timeout_nanos.get_region(env, 0, &mut timeouts)?;
+        for (index, timeout) in timeouts.into_iter().enumerate() {
+            let name = operations.get_element(env, index)?.auto();
+            let name = jstring_to_string(env, &name)?;
+            let operation = match name.as_str() {
+                "create_dir" => Operation::CreateDir,
+                "read" => Operation::Read,
+                "write" => Operation::Write,
+                "copy" => Operation::Copy,
+                "compose" => Operation::Compose,
+                "rename" => Operation::Rename,
+                "restore" => Operation::Restore,
+                "stat" => Operation::Stat,
+                "delete" => Operation::Delete,
+                "list" => Operation::List,
+                "presign" => Operation::Presign,
+                _ => {
+                    return Err(
+                        Error::new(ErrorKind::ConfigInvalid, "unknown timeout operation")
+                            .with_context("operation", name)
+                            .into(),
+                    );
+                }
+            };
+            let timeout = u64::try_from(timeout).map_err(|_| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "operation timeout must be non-negative",
+                )
+                .with_context("operation", operation.into_static())
+            })?;
+            layer = layer.with_operation_timeout(operation, Duration::from_nanos(timeout));
+        }
+
+        let op = unsafe { &*op };
+        Ok(Box::into_raw(Box::new(op.clone().layer(layer))) as jlong)
     })
     .resolve::<ThrowException>()
 }

@@ -47,7 +47,17 @@ pub use rps::*;
 mod ops;
 pub use ops::*;
 
-pub(crate) mod glob_matcher;
+mod glob_matcher;
+pub use glob_matcher::GlobPattern;
+
+#[cfg(feature = "reqsign")]
+mod reqsign_context;
+#[cfg(feature = "reqsign")]
+pub use reqsign_context::reqsign_context;
+
+mod http_transport_cache;
+pub use http_transport_cache::HttpTransportCache;
+pub use http_transport_cache::WeakHttpTransporter;
 
 mod http_util;
 pub use http_util::*;

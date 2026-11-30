@@ -25,7 +25,6 @@ use crate::datetime_to_timestamp;
 use crate::utils::*;
 use async_trait::async_trait;
 use asyncband::mutex::Mutex;
-use asyncband::oneshot;
 use bytes::Bytes;
 use futures::FutureExt;
 use futures::StreamExt;
@@ -64,6 +63,7 @@ use opendal::raw::normalize_path;
 use opendal::raw::percent_decode_path;
 use opendal::{Operator, OperatorInfo};
 use std::collections::HashMap;
+use std::collections::VecDeque;
 
 const DEFAULT_CONCURRENT: usize = 8;
 const DEFAULT_GET_RANGES_GAP: usize = object_store::OBJECT_STORE_COALESCE_DEFAULT as usize;
@@ -105,41 +105,22 @@ fn format_reader_options(options: &GetOptions, content_length_hint: Option<u64>)
     }
 }
 
-fn format_stat_options(options: &GetOptions) -> StatOptions {
-    StatOptions {
-        version: options.version.clone(),
-        if_match: options.if_match.clone(),
-        if_none_match: options.if_none_match.clone(),
-        if_modified_since: options.if_modified_since.and_then(datetime_to_timestamp),
-        if_unmodified_since: options.if_unmodified_since.and_then(datetime_to_timestamp),
-        ..Default::default()
-    }
-}
-
-fn format_read_range(range: Option<&GetRange>, size: u64) -> Range<u64> {
+fn format_read_range(range: Option<&GetRange>, size: u64) -> opendal::Result<Range<u64>> {
     match range {
-        Some(GetRange::Bounded(r)) => {
-            if r.start >= r.end || r.start >= size {
-                0..0
-            } else {
-                r.start..r.end.min(size)
-            }
-        }
-        Some(GetRange::Offset(offset)) => {
-            if *offset < size {
-                *offset..size
-            } else {
-                0..0
-            }
-        }
-        Some(GetRange::Suffix(suffix)) if *suffix < size => (size - *suffix)..size,
-        _ => 0..size,
+        Some(range) => range
+            .as_range(size)
+            .map_err(|err| opendal::Error::new(ErrorKind::RangeNotSatisfied, err.to_string())),
+        None => Ok(0..size),
     }
 }
 
 /// OpendalStore implements ObjectStore trait by using opendal.
 ///
 /// This allows users to use opendal as an object store without extra cost.
+///
+/// Paths are resolved against the operator's configured root; see
+/// [`OpendalStore::new`] for the path resolution convention and a runnable
+/// example.
 ///
 /// Visit [`opendal::services`] for more information about supported services.
 ///
@@ -195,6 +176,80 @@ pub struct OpendalStore {
 
 impl OpendalStore {
     /// Create OpendalStore by given Operator.
+    ///
+    /// # Path resolution
+    ///
+    /// `OpendalStore` forwards every incoming [`object_store::path::Path`] to
+    /// the operator, which resolves it against its configured `root`: a store
+    /// path `data/test.txt` reaches the service as `<root>/data/test.txt`.
+    /// `OpendalStore` never strips a leading prefix, because any prefix can be
+    /// a legitimate object key inside the root.
+    ///
+    /// This matters when the store is registered with a URL-based registry
+    /// such as DataFusion's `ObjectStoreRegistry`. The registry key contains
+    /// only the registered URL's scheme and authority, so the store receives
+    /// the full path of each queried URL. If the same prefix is configured in
+    /// both the operator `root` and the queried URLs, lookups fail with a
+    /// doubled prefix, as reported in [apache/opendal#7786]. Choose the
+    /// single place that owns the prefix:
+    ///
+    /// - Leave the operator `root` unset so queried URLs carry the full path
+    ///   to each object, as `s3://bucket/key` does.
+    /// - Set `root` to the shared prefix and register the store under a URL
+    ///   whose queried paths are relative to it. For services such as `hf://`
+    ///   whose authority does not encode the bucket or repository, configure
+    ///   the repository on the builder and register a dedicated authority
+    ///   (for example `hf://myrepo`) so that `hf://myrepo/file` hands the
+    ///   store a repository-relative `file`.
+    ///
+    /// The following example uses the memory service but applies to any
+    /// service. The memory scheme has no meaningful authority, so the
+    /// `memory://my-store` registration below only fixes the URL prefix used
+    /// for lookups; the operator `root` owns the `base/dir` prefix.
+    ///
+    /// [apache/opendal#7786]: https://github.com/apache/opendal/issues/7786
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use bytes::Bytes;
+    /// use object_store::path::Path;
+    /// use object_store::{ObjectStore, ObjectStoreExt};
+    /// use object_store_opendal::OpendalStore;
+    /// use opendal::services::Memory;
+    /// use opendal::Operator;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     // The operator owns the `base/dir` prefix through its root.
+    ///     let op = Operator::new(Memory::default().root("/base/dir")).unwrap();
+    ///     let store = OpendalStore::new(op.clone());
+    ///
+    ///     // Paths passed to the store are store-relative keys: the service
+    ///     // sees them resolved against `/base/dir`.
+    ///     let path = Path::from("data/test.txt");
+    ///     store
+    ///         .put(&path, Bytes::from_static(b"hello").into())
+    ///         .await
+    ///         .unwrap();
+    ///     assert_eq!(op.read("data/test.txt").await.unwrap().len(), 5);
+    ///
+    ///     // A URL-based registry hands the store the path that follows the
+    ///     // authority. Registering `memory://my-store` makes
+    ///     // `memory://my-store/data/test.txt` reach this store as the same
+    ///     // store-relative `data/test.txt`.
+    ///     let content = store.get(&path).await.unwrap().bytes().await.unwrap();
+    ///     assert_eq!(content, Bytes::from_static(b"hello"));
+    ///
+    ///     // Repeating the root in the queried URL path looks up
+    ///     // `/base/dir/base/dir/data/test.txt`: prefixes are never stripped.
+    ///     let doubled = Path::from("base/dir/data/test.txt");
+    ///     assert!(matches!(
+    ///         store.head(&doubled).await,
+    ///         Err(object_store::Error::NotFound { .. })
+    ///     ));
+    /// }
+    /// ```
     pub fn new(op: Operator) -> Self {
         Self {
             info: op.info().into(),
@@ -276,6 +331,12 @@ impl OpendalStore {
         options: &GetOptions,
         err: opendal::Error,
     ) -> object_store::Error {
+        if err.kind() == ErrorKind::IsADirectory {
+            return object_store::Error::NotFound {
+                path: location.to_string(),
+                source: Box::new(err),
+            };
+        }
         if err.kind() == ErrorKind::ConditionNotMatch
             && (options.if_none_match.is_some() || options.if_modified_since.is_some())
         {
@@ -296,7 +357,7 @@ impl OpendalStore {
                         .into_send()
                         .await
                         .is_ok_and(|metadata| {
-                            let meta = format_object_meta(location.as_ref(), &metadata);
+                            let meta = format_object_meta(location.clone(), &metadata);
                             matches!(
                                 options.check_preconditions(&meta),
                                 Err(object_store::Error::NotModified { .. })
@@ -374,9 +435,15 @@ impl OpendalStore {
         }?;
 
         let metadata = stream.metadata().into_send().await?;
+        if metadata.is_dir() {
+            return Err(opendal::Error::new(
+                ErrorKind::NotFound,
+                "path is a directory",
+            ));
+        }
         let attributes = format_object_attributes(&metadata);
-        let meta = format_object_meta(location.as_ref(), &metadata);
-        let read_range = format_read_range(options.range.as_ref(), meta.size);
+        let meta = format_object_meta(location.clone(), &metadata);
+        let read_range = format_read_range(options.range.as_ref(), meta.size)?;
 
         if read_range.start >= read_range.end {
             return Ok(GetResult {
@@ -422,32 +489,47 @@ impl OpendalStore {
         options: &GetOptions,
     ) -> object_store::Result<GetResult> {
         let capability = self.info.capability();
-        // Some services can enforce date conditions on read but do not return
-        // metadata with that read or accept these conditions on stat.
-        let check_locally = !options.head
-            && ((options.if_modified_since.is_some() && !capability.stat_with_if_modified_since)
-                || (options.if_unmodified_since.is_some()
-                    && !capability.stat_with_if_unmodified_since))
-            && (options.if_modified_since.is_none() || capability.read_with_if_modified_since)
-            && (options.if_unmodified_since.is_none() || capability.read_with_if_unmodified_since)
-            && (options.if_match.is_none() || capability.read_with_if_match)
-            && (options.if_none_match.is_none() || capability.read_with_if_none_match);
-        let stat_options = if check_locally {
-            StatOptions {
-                version: options.version.clone(),
-                ..Default::default()
-            }
-        } else {
-            format_stat_options(options)
+        // Forward only preconditions supported natively by stat; evaluate any
+        // remaining preconditions locally against the fetched metadata.
+        let stat_options = StatOptions {
+            version: options.version.clone(),
+            if_match: capability
+                .stat_with_if_match
+                .then(|| options.if_match.clone())
+                .flatten(),
+            if_none_match: capability
+                .stat_with_if_none_match
+                .then(|| options.if_none_match.clone())
+                .flatten(),
+            if_modified_since: capability
+                .stat_with_if_modified_since
+                .then(|| options.if_modified_since.and_then(datetime_to_timestamp))
+                .flatten(),
+            if_unmodified_since: capability
+                .stat_with_if_unmodified_since
+                .then(|| options.if_unmodified_since.and_then(datetime_to_timestamp))
+                .flatten(),
+            ..Default::default()
         };
+        let check_locally = (options.if_match.is_some() && stat_options.if_match.is_none())
+            || (options.if_none_match.is_some() && stat_options.if_none_match.is_none())
+            || (options.if_modified_since.is_some() && stat_options.if_modified_since.is_none())
+            || (options.if_unmodified_since.is_some()
+                && stat_options.if_unmodified_since.is_none());
         let metadata = self
             .inner
             .stat_options(raw_location, stat_options)
             .into_send()
             .or_else(|err| async { Err(self.format_get_error(location, options, err).await) })
             .await?;
+        if metadata.is_dir() {
+            return Err(format_object_store_error(
+                opendal::Error::new(ErrorKind::NotFound, "path is a directory"),
+                location.as_ref(),
+            ));
+        }
         let attributes = format_object_attributes(&metadata);
-        let meta = format_object_meta(location.as_ref(), &metadata);
+        let meta = format_object_meta(location.clone(), &metadata);
         if check_locally {
             options.check_preconditions(&meta)?;
         }
@@ -462,7 +544,8 @@ impl OpendalStore {
             });
         }
 
-        let read_range = format_read_range(options.range.as_ref(), meta.size);
+        let read_range = format_read_range(options.range.as_ref(), meta.size)
+            .map_err(|err| format_object_store_error(err, location.as_ref()))?;
         if read_range.start >= read_range.end {
             return Ok(GetResult {
                 payload: GetResultPayload::Stream(Box::pin(futures::stream::empty())),
@@ -473,12 +556,30 @@ impl OpendalStore {
             });
         }
 
+        let reader_options = ReaderOptions {
+            version: options.version.clone(),
+            if_match: capability
+                .read_with_if_match
+                .then(|| options.if_match.clone())
+                .flatten(),
+            if_none_match: capability
+                .read_with_if_none_match
+                .then(|| options.if_none_match.clone())
+                .flatten(),
+            if_modified_since: capability
+                .read_with_if_modified_since
+                .then(|| options.if_modified_since.and_then(datetime_to_timestamp))
+                .flatten(),
+            if_unmodified_since: capability
+                .read_with_if_unmodified_since
+                .then(|| options.if_unmodified_since.and_then(datetime_to_timestamp))
+                .flatten(),
+            content_length_hint: Some(meta.size),
+            ..Default::default()
+        };
         let reader = self
             .inner
-            .reader_options(
-                raw_location,
-                format_reader_options(options, Some(meta.size)),
-            )
+            .reader_options(raw_location, reader_options)
             .into_send()
             .or_else(|err| async { Err(self.format_get_error(location, options, err).await) })
             .await?;
@@ -497,6 +598,26 @@ impl OpendalStore {
         })
     }
 
+    /// A same-path overwrite is a no-op when the source file exists.
+    async fn check_same_path(&self, path: &Path, if_not_exists: bool) -> object_store::Result<()> {
+        let error =
+            || opendal::Error::new(ErrorKind::IsSameFile, "source and destination are the same");
+        if if_not_exists {
+            return Err(format_object_store_error(error(), path.as_ref()));
+        }
+        let metadata = self
+            .inner
+            .stat(&opendal_path(path)?)
+            .into_send()
+            .await
+            .map_err(|err| format_object_store_error(err, path.as_ref()))?;
+        if metadata.is_file() {
+            Ok(())
+        } else {
+            Err(format_object_store_error(error(), path.as_ref()))
+        }
+    }
+
     /// Copy a file from one location to another
     async fn copy_request(
         &self,
@@ -504,6 +625,10 @@ impl OpendalStore {
         to: &Path,
         if_not_exists: bool,
     ) -> object_store::Result<()> {
+        if from == to {
+            return self.check_same_path(from, if_not_exists).await;
+        }
+
         let mut copy_options = CopyOptions::default();
         if if_not_exists {
             copy_options.if_not_exists = true;
@@ -511,11 +636,7 @@ impl OpendalStore {
 
         // Perform the copy operation
         self.inner
-            .copy_options(
-                &percent_decode_path(from.as_ref()),
-                &percent_decode_path(to.as_ref()),
-                copy_options,
-            )
+            .copy_options(&opendal_path(from)?, &opendal_path(to)?, copy_options)
             .into_send()
             .await
             .map_err(|err| {
@@ -569,6 +690,35 @@ impl From<Operator> for OpendalStore {
     }
 }
 
+/// Map an object_store path to the OpenDAL path it refers to.
+///
+/// object_store percent-encodes a `/` inside a path part as `%2F`. OpenDAL
+/// uses `/` as its only separator, so decoding it would turn that part into
+/// nested directories and make `a/b%2Fc` refer to the same object as `a/b/c`.
+/// Reject such paths instead of reading, writing or deleting another object.
+fn opendal_path(path: &Path) -> object_store::Result<String> {
+    let raw = path.as_ref();
+    if raw.contains("%2F") || raw.contains("%2f") {
+        return Err(format_object_store_error(
+            opendal::Error::new(
+                ErrorKind::Unsupported,
+                "path parts containing `/` cannot be mapped to an OpenDAL path",
+            ),
+            raw,
+        ));
+    }
+    Ok(percent_decode_path(raw))
+}
+
+/// Map an optional list prefix to an OpenDAL directory path.
+fn opendal_prefix(prefix: Option<&Path>) -> object_store::Result<String> {
+    Ok(match prefix {
+        // object_store `Path` always removes the trailing slash, add it back.
+        Some(prefix) => format!("{}/", opendal_path(prefix)?),
+        None => String::new(),
+    })
+}
+
 #[async_trait]
 impl ObjectStore for OpendalStore {
     async fn put_opts(
@@ -577,7 +727,7 @@ impl ObjectStore for OpendalStore {
         bytes: PutPayload,
         opts: PutOptions,
     ) -> object_store::Result<PutResult> {
-        let decoded_location = percent_decode_path(location.as_ref());
+        let decoded_location = opendal_path(location)?;
         let mut future_write = self
             .inner
             .write_with(&decoded_location, Buffer::from_iter(bytes));
@@ -588,17 +738,36 @@ impl ObjectStore for OpendalStore {
                 future_write = future_write.if_not_exists(true);
             }
             PutMode::Update(update_version) => {
-                let Some(etag) = update_version.e_tag else {
-                    Err(object_store::Error::NotSupported {
+                if update_version.e_tag.is_none() && update_version.version.is_none() {
+                    return Err(object_store::Error::NotSupported {
                         source: Box::new(opendal::Error::new(
                             opendal::ErrorKind::Unsupported,
-                            "etag is required for conditional put",
+                            "etag or version is required for conditional put",
                         )),
-                    })?
-                };
-                future_write = future_write.if_match(etag.as_str());
+                    });
+                }
+                let capability = self.info.capability();
+                let mut etag = update_version.e_tag;
+                let mut version = update_version.version;
+                if etag.is_some() && version.is_some() {
+                    match (
+                        capability.write_with_if_match,
+                        capability.write_with_if_version_match,
+                    ) {
+                        (true, false) => version = None,
+                        (false, true) => etag = None,
+                        _ => {}
+                    }
+                }
+                if let Some(etag) = etag {
+                    future_write = future_write.if_match(etag.as_str());
+                }
+                if let Some(version) = version {
+                    future_write = future_write.if_version_match(version.as_str());
+                }
             }
         }
+        let mut user_metadata = Vec::new();
         for (attribute, value) in opts.attributes.iter() {
             future_write = match attribute {
                 Attribute::CacheControl => future_write.cache_control(value.as_ref()),
@@ -606,8 +775,15 @@ impl ObjectStore for OpendalStore {
                 Attribute::ContentEncoding => future_write.content_encoding(value.as_ref()),
                 Attribute::ContentLanguage => future_write.content_language(value.as_ref()),
                 Attribute::ContentType => future_write.content_type(value.as_ref()),
+                Attribute::Metadata(key) => {
+                    user_metadata.push((key.to_string(), value.to_string()));
+                    future_write
+                }
                 _ => future_write,
             };
+        }
+        if !user_metadata.is_empty() {
+            future_write = future_write.user_metadata(user_metadata);
         }
         let rp = future_write.into_send().await.map_err(|err| {
             match format_object_store_error(err, location.as_ref()) {
@@ -674,7 +850,7 @@ impl ObjectStore for OpendalStore {
             options.user_metadata = Some(user_metadata);
         }
 
-        let decoded_location = percent_decode_path(location.as_ref());
+        let decoded_location = opendal_path(location)?;
         let writer = self
             .inner
             .writer_options(&decoded_location, options)
@@ -691,7 +867,7 @@ impl ObjectStore for OpendalStore {
         location: &Path,
         mut options: GetOptions,
     ) -> object_store::Result<GetResult> {
-        let raw_location = percent_decode_path(location.as_ref());
+        let raw_location = opendal_path(location)?;
         // Match GetOptions::check_preconditions when forwarding combined conditions.
         if options.if_match.is_some() {
             options.if_unmodified_since = None;
@@ -730,7 +906,16 @@ impl ObjectStore for OpendalStore {
         location: &Path,
         ranges: &[Range<u64>],
     ) -> object_store::Result<Vec<Bytes>> {
-        let raw_location = percent_decode_path(location.as_ref());
+        for range in ranges {
+            GetRange::Bounded(range.clone()).is_valid().map_err(|err| {
+                format_object_store_error(
+                    opendal::Error::new(ErrorKind::RangeNotSatisfied, err.to_string()),
+                    location.as_ref(),
+                )
+            })?;
+        }
+
+        let raw_location = opendal_path(location)?;
         let reader = self
             .inner
             .reader_with(&raw_location)
@@ -740,11 +925,47 @@ impl ObjectStore for OpendalStore {
             .await
             .map_err(|err| format_object_store_error(err, location.as_ref()))?;
 
-        let buffers = reader
-            .fetch(ranges.to_vec())
-            .into_send()
-            .await
-            .map_err(|err| format_object_store_error(err, location.as_ref()))?;
+        // Avoid a stat for normal ranges. An over-EOF fetch can fail either
+        // range validation or OpenDAL's short-read check, so normalize and
+        // retry only when the object size changes the requested ranges.
+        let buffers = match reader.fetch(ranges.to_vec()).into_send().await {
+            Ok(buffers) => buffers,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::RangeNotSatisfied | ErrorKind::Unexpected
+                ) =>
+            {
+                let metadata = self
+                    .inner
+                    .stat(&raw_location)
+                    .into_send()
+                    .await
+                    .map_err(|err| format_object_store_error(err, location.as_ref()))?;
+                if metadata.is_dir() {
+                    return Err(format_object_store_error(err, location.as_ref()));
+                }
+                let normalized_ranges = ranges
+                    .iter()
+                    .map(|range| {
+                        format_read_range(
+                            Some(&GetRange::Bounded(range.clone())),
+                            metadata.content_length(),
+                        )
+                    })
+                    .collect::<opendal::Result<Vec<_>>>()
+                    .map_err(|err| format_object_store_error(err, location.as_ref()))?;
+                if normalized_ranges.as_slice() == ranges {
+                    return Err(format_object_store_error(err, location.as_ref()));
+                }
+                reader
+                    .fetch(normalized_ranges)
+                    .into_send()
+                    .await
+                    .map_err(|err| format_object_store_error(err, location.as_ref()))?
+            }
+            Err(err) => return Err(format_object_store_error(err, location.as_ref())),
+        };
 
         Ok(buffers.into_iter().map(|buf| buf.to_bytes()).collect())
     }
@@ -758,7 +979,7 @@ impl ObjectStore for OpendalStore {
             .and_then(move |location| {
                 let this = this.clone();
                 async move {
-                    let decoded = percent_decode_path(location.as_ref());
+                    let decoded = opendal_path(&location)?;
                     this.inner
                         .delete(&decoded)
                         .into_send()
@@ -772,30 +993,23 @@ impl ObjectStore for OpendalStore {
     }
 
     fn list(&self, prefix: Option<&Path>) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
-        // object_store `Path` always removes trailing slash
-        // need to add it back
-        let path = prefix.map_or("".into(), |x| {
-            format!("{}/", percent_decode_path(x.as_ref()))
-        });
+        let path = match opendal_prefix(prefix) {
+            Ok(path) => path,
+            Err(err) => return futures::stream::once(async { Err(err) }).boxed(),
+        };
 
         let this = self.clone();
         let fut = async move {
+            // object_store lists objects only, while OpenDAL also returns directories.
             let stream = this
                 .inner
                 .lister_with(&path)
                 .recursive(true)
                 .await
-                .map_err(|err| format_object_store_error(err, &path))?;
-
-            // object_store lists objects only, while OpenDAL also returns directories.
-            let stream = stream
+                .map_err(|err| format_object_store_error(err, &path))?
+                .map_err(|err| format_object_store_error(err, ""))
                 .try_filter(|entry| futures::future::ready(!entry.metadata().is_dir()))
-                .then(|res| async {
-                    let entry = res.map_err(|err| format_object_store_error(err, ""))?;
-                    let meta = entry.metadata();
-
-                    Ok(format_object_meta(entry.path(), meta))
-                });
+                .map_ok(|entry| format_object_meta(Path::from(entry.path()), entry.metadata()));
             Ok::<_, object_store::Error>(stream)
         };
 
@@ -807,77 +1021,54 @@ impl ObjectStore for OpendalStore {
         prefix: Option<&Path>,
         offset: &Path,
     ) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
-        let path = prefix.map_or("".into(), |x| {
-            format!("{}/", percent_decode_path(x.as_ref()))
-        });
+        let path = match opendal_prefix(prefix) {
+            Ok(path) => path,
+            Err(err) => return futures::stream::once(async { Err(err) }).boxed(),
+        };
         let offset = offset.clone();
 
-        // clone self for 'static lifetime
-        // clone self is cheap
         let this = self.clone();
 
         let fut = async move {
-            let info = this.inner.info();
-            // object_store::path::Path compares percent-encoded strings, so
-            // a%7Eb sorts before a-b. FS compares filenames as stored, where
-            // a~b sorts after a-b. Keep FS offsets in object_store path order.
-            let use_native_offset =
-                info.capability().list_with_start_after && info.scheme() != "fs";
-            let mut fut = this.inner.lister_with(&path).recursive(true);
-
-            if use_native_offset {
-                fut = fut.start_after(offset.as_ref());
-            }
-
-            let lister = fut
+            // A native cursor can skip keys whose encoded object_store path
+            // sorts after the offset. For example, a#b < a$b < a%23b.
+            let stream = this
+                .inner
+                .lister_with(&path)
+                .recursive(true)
                 .await
                 .map_err(|err| format_object_store_error(err, &path))?
-                // object_store lists objects only, while OpenDAL also returns directories.
-                .try_filter(|entry| futures::future::ready(!entry.metadata().is_dir()))
-                .then(move |entry| {
-                    let path = path.clone();
+                .map_err(move |err| format_object_store_error(err, &path))
+                .map_ok(|entry| {
+                    let (path, metadata) = entry.into_parts();
+                    (Path::from(path.as_str()), path, metadata)
+                })
+                .try_filter(move |(location, _, metadata)| {
+                    futures::future::ready(!metadata.is_dir() && *location > offset)
+                })
+                .and_then(move |(location, path, metadata)| {
                     let this = this.clone();
                     async move {
-                        let entry = entry.map_err(|err| format_object_store_error(err, &path))?;
-                        let (path, metadata) = entry.into_parts();
-
-                        // If last_modified is present, we can use it directly.
-                        if metadata.last_modified().is_some() {
-                            let object_meta = format_object_meta(&path, &metadata);
-                            return Ok(object_meta);
-                        }
-
-                        let metadata = this
-                            .inner
-                            .stat(&path)
-                            .await
-                            .map_err(|err| format_object_store_error(err, &path))?;
-                        let object_meta = format_object_meta(&path, &metadata);
-                        Ok::<_, object_store::Error>(object_meta)
+                        let metadata = if metadata.last_modified().is_some() {
+                            metadata
+                        } else {
+                            this.inner
+                                .stat(&path)
+                                .await
+                                .map_err(|err| format_object_store_error(err, &path))?
+                        };
+                        Ok(format_object_meta(location, &metadata))
                     }
-                })
-                .into_send()
-                .boxed();
-
-            let stream = if use_native_offset {
-                lister
-            } else {
-                lister
-                    .try_filter(move |entry| futures::future::ready(entry.location > offset))
-                    .into_send()
-                    .boxed()
-            };
+                });
 
             Ok::<_, object_store::Error>(stream)
         };
 
-        fut.into_stream().into_send().try_flatten().boxed()
+        fut.into_stream().try_flatten().into_send().boxed()
     }
 
     async fn list_with_delimiter(&self, prefix: Option<&Path>) -> object_store::Result<ListResult> {
-        let path = prefix.map_or("".into(), |x| {
-            format!("{}/", percent_decode_path(x.as_ref()))
-        });
+        let path = opendal_prefix(prefix)?;
         let mut stream = self
             .inner
             .lister_with(&path)
@@ -939,6 +1130,12 @@ impl ObjectStore for OpendalStore {
         to: &Path,
         options: RenameOptions,
     ) -> object_store::Result<()> {
+        if from == to {
+            return self
+                .check_same_path(from, options.target_mode == RenameTargetMode::Create)
+                .await;
+        }
+
         let capability = self.info().capability();
         let (supports_rename, copy_mode) = match options.target_mode {
             RenameTargetMode::Overwrite => (capability.rename, ObjectStoreCopyMode::Overwrite),
@@ -962,10 +1159,7 @@ impl ObjectStore for OpendalStore {
 
         let if_not_exists = options.target_mode == RenameTargetMode::Create;
         self.inner
-            .rename_with(
-                &percent_decode_path(from.as_ref()),
-                &percent_decode_path(to.as_ref()),
-            )
+            .rename_with(&opendal_path(from)?, &opendal_path(to)?)
             .if_not_exists(if_not_exists)
             .into_send()
             .await
@@ -992,24 +1186,134 @@ impl ObjectStore for OpendalStore {
 /// # Notes
 ///
 /// OpenDAL writer can handle concurrent internally we don't generate real `UploadPart` like existing
-/// implementation do. Instead, we just write the part and notify the next task to be written.
+/// implementation do. Instead, we write the parts through one `Writer`.
 ///
-/// The lock here doesn't really involve the write process, it's just for the notify mechanism.
+/// `put_part` queues its data in call order. Whichever part future holds the
+/// writer lock writes the queued parts in that order up to and including its
+/// own part, so the lock both serializes and orders the writes, and the
+/// futures can be awaited in any order. Each future returns only its own
+/// part's outcome: a part whose write failed keeps its original error, and
+/// the payloads still queued are released when the upload is poisoned. A part
+/// that fails or is dropped before it succeeds poisons the upload.
 struct OpendalMultipartUpload {
     writer: Arc<Mutex<Writer>>,
     location: Path,
-    next_notify: oneshot::Receiver<()>,
+    state: Arc<std::sync::Mutex<MultipartUploadState>>,
+}
+
+struct MultipartUploadState {
+    /// A part failed or was cancelled, or the upload was aborted.
+    failed: bool,
+    /// ID for the next registered part, in `put_part` call order.
+    next_id: usize,
+    /// Part payloads in `put_part` call order that have not been written yet.
+    queued: VecDeque<(usize, PutPayload)>,
+    /// Outcomes of written parts that their futures have not returned yet.
+    ///
+    /// Outcomes live under the same lock as `failed`, so a future that sees
+    /// the upload failed has already seen its own outcome if it has one.
+    outcomes: HashMap<usize, object_store::Result<()>>,
+    /// Location of the object being uploaded, for poison errors.
+    location: Path,
+}
+
+impl MultipartUploadState {
+    /// Mark the upload failed and release every payload still queued.
+    fn poison(&mut self) {
+        self.failed = true;
+        self.queued.clear();
+    }
+
+    /// Take the recorded outcome of part `id`, or the poison error when the
+    /// upload failed before this part was written. Returns `None` while the
+    /// part is still waiting to be written.
+    fn take_outcome(&mut self, id: usize) -> Option<object_store::Result<()>> {
+        if let Some(outcome) = self.outcomes.remove(&id) {
+            return Some(outcome);
+        }
+        self.failed.then(|| {
+            Err(format_multipart_error(
+                &self.location,
+                "previous multipart part failed or was cancelled",
+            ))
+        })
+    }
+}
+
+/// Poisons the upload unless the part
+/// succeeds. The guard is moved into the part future, so dropping the future
+/// before its first poll still fails the parts after it.
+struct PutPartGuard {
+    state: Arc<std::sync::Mutex<MultipartUploadState>>,
+    id: usize,
+    succeeded: bool,
+}
+
+impl PutPartGuard {
+    /// Queue the part data in call order and assign the part its ID. Rejects
+    /// the part when the upload has already failed, so no new payload can be
+    /// queued for a writer that is still draining after the failure.
+    fn register(
+        state: Arc<std::sync::Mutex<MultipartUploadState>>,
+        data: PutPayload,
+    ) -> object_store::Result<Self> {
+        let id = {
+            let mut state = state.lock().unwrap();
+            if state.failed {
+                return Err(format_multipart_error(
+                    &state.location,
+                    "multipart upload has failed",
+                ));
+            }
+            let id = state.next_id;
+            state.next_id += 1;
+            state.queued.push_back((id, data));
+            id
+        };
+        Ok(Self {
+            state,
+            id,
+            succeeded: false,
+        })
+    }
+
+    /// Return this part's outcome once it is known, recording success.
+    fn take_outcome(&mut self) -> Option<object_store::Result<()>> {
+        let outcome = self.state.lock().unwrap().take_outcome(self.id)?;
+        if outcome.is_ok() {
+            self.succeeded = true;
+        }
+        Some(outcome)
+    }
+}
+
+impl Drop for PutPartGuard {
+    fn drop(&mut self) {
+        if !self.succeeded {
+            self.state.lock().unwrap().poison();
+        }
+    }
+}
+
+fn format_multipart_error(location: &Path, message: &str) -> object_store::Error {
+    format_object_store_error(
+        opendal::Error::new(opendal::ErrorKind::Unexpected, message),
+        location.as_ref(),
+    )
 }
 
 impl OpendalMultipartUpload {
     fn new(writer: Writer, location: Path) -> Self {
-        // an immediately dropped sender for the first part to write without waiting
-        let (_, rx) = oneshot::channel();
-
         Self {
             writer: Arc::new(Mutex::new(writer)),
-            location,
-            next_notify: rx,
+            location: location.clone(),
+            state: Arc::new(std::sync::Mutex::new(MultipartUploadState {
+                failed: false,
+                next_id: 0,
+                queued: VecDeque::new(),
+                outcomes: HashMap::new(),
+                location,
+            })),
         }
     }
 }
@@ -1019,26 +1323,58 @@ impl MultipartUpload for OpendalMultipartUpload {
     fn put_part(&mut self, data: PutPayload) -> UploadPart {
         let writer = self.writer.clone();
         let location = self.location.clone();
-
-        // Generate next notify which will be notified after the current part is written.
-        let (tx, rx) = oneshot::channel();
-        // Fetch the notify for current part to wait for it to be written.
-        let last_rx = std::mem::replace(&mut self.next_notify, rx);
+        let state = self.state.clone();
+        let mut guard = match PutPartGuard::register(self.state.clone(), data) {
+            Ok(guard) => guard,
+            // The upload already failed: there is no part to drive, so the
+            // returned future reports the rejection at once.
+            Err(err) => return async move { Err::<(), _>(err) }.into_send().boxed(),
+        };
 
         async move {
-            // Wait for the previous part to be written
-            let _ = last_rx.await;
+            // Another future may already have written this part, or the
+            // upload may have failed. A recorded outcome is returned before
+            // the poison error, so a failed part keeps its original error.
+            if let Some(outcome) = guard.take_outcome() {
+                return outcome;
+            }
 
             let mut writer = writer.lock().await;
-            let result = writer
-                .write(Buffer::from_iter(data))
-                .await
-                .map_err(|err| format_object_store_error(err, location.as_ref()));
+            if let Some(outcome) = guard.take_outcome() {
+                return outcome;
+            }
 
-            // Notify the next part to be written
-            drop(tx);
+            // Write the queued parts in call order, up to and including
+            // this one. Whichever part future runs first also writes the
+            // parts queued before it, so the futures can be awaited in any
+            // order. Stop after the requested part: awaiting this part must
+            // not wait for a later part's slow write.
+            loop {
+                let Some((id, data)) = state.lock().unwrap().queued.pop_front() else {
+                    break;
+                };
+                let result = writer
+                    .write(Buffer::from_iter(data))
+                    .await
+                    .map_err(|err| format_object_store_error(err, location.as_ref()));
 
-            result
+                // Record the outcome and poison under one lock acquisition,
+                // so no future can see the upload failed without also seeing
+                // the outcome of the part that failed it.
+                let mut state = state.lock().unwrap();
+                let failed = result.is_err();
+                state.outcomes.insert(id, result);
+                if failed {
+                    state.poison();
+                }
+                if failed || id == guard.id {
+                    break;
+                }
+            }
+
+            guard
+                .take_outcome()
+                .expect("own part outcome is recorded by the drain or the upload is poisoned")
         }
         .into_send()
         .boxed()
@@ -1046,6 +1382,12 @@ impl MultipartUpload for OpendalMultipartUpload {
 
     async fn complete(&mut self) -> object_store::Result<PutResult> {
         let mut writer = self.writer.lock().await;
+        if self.state.lock().unwrap().failed {
+            return Err(format_multipart_error(
+                &self.location,
+                "multipart upload has failed",
+            ));
+        }
         let metadata = writer
             .close()
             .into_send()
@@ -1063,6 +1405,7 @@ impl MultipartUpload for OpendalMultipartUpload {
     }
 
     async fn abort(&mut self) -> object_store::Result<()> {
+        self.state.lock().unwrap().poison();
         let mut writer = self.writer.lock().await;
         writer
             .abort()
@@ -1108,6 +1451,379 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_path_part_with_slash_is_rejected_not_aliased() {
+        let op = Operator::new(services::Memory::default()).unwrap();
+        let store = OpendalStore::new(op);
+        let nested = Path::from("a/b/c");
+        store
+            .put(&nested, Bytes::from_static(b"nested").into())
+            .await
+            .unwrap();
+
+        // `a/b%2Fc` is a different object_store path than `a/b/c`.
+        let slash_in_part = Path::from_iter(["a", "b/c"]);
+        assert_eq!(slash_in_part.as_ref(), "a/b%2Fc");
+
+        let not_supported = |res: object_store::Result<()>| {
+            matches!(res, Err(object_store::Error::NotSupported { .. }))
+        };
+        assert!(not_supported(
+            store
+                .put(&slash_in_part, Bytes::from_static(b"other").into())
+                .await
+                .map(|_| ())
+        ));
+        assert!(not_supported(store.get(&slash_in_part).await.map(|_| ())));
+        assert!(not_supported(store.head(&slash_in_part).await.map(|_| ())));
+        assert!(not_supported(store.delete(&slash_in_part).await));
+        assert!(not_supported(store.copy(&nested, &slash_in_part).await));
+        assert!(not_supported(
+            store
+                .list(Some(&slash_in_part))
+                .try_collect::<Vec<_>>()
+                .await
+                .map(|_| ())
+        ));
+        assert!(not_supported(
+            store
+                .list_with_delimiter(Some(&slash_in_part))
+                .await
+                .map(|_| ())
+        ));
+
+        // The other object is untouched.
+        let bytes = store.get(&nested).await.unwrap().bytes().await.unwrap();
+        assert_eq!(bytes.as_ref(), b"nested");
+    }
+
+    fn poll_once<F: std::future::Future + ?Sized>(
+        future: std::pin::Pin<&mut F>,
+    ) -> std::task::Poll<F::Output> {
+        let waker = futures::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        std::future::Future::poll(future, &mut cx)
+    }
+
+    /// A layer that fails the configured `write` call and forwards everything else.
+    mod fail_write {
+        use super::*;
+        use opendal::Metadata;
+        use opendal::raw::oio;
+        use opendal::raw::*;
+
+        #[derive(Debug, Clone)]
+        pub struct FailWriteLayer {
+            fail_on: usize,
+        }
+
+        impl FailWriteLayer {
+            pub fn new(fail_on: usize) -> Self {
+                Self { fail_on }
+            }
+        }
+
+        impl Layer for FailWriteLayer {
+            fn apply_service(&self, srv: Servicer) -> Servicer {
+                Arc::new(FailWriteService {
+                    srv,
+                    fail_on: self.fail_on,
+                })
+            }
+        }
+
+        #[derive(Debug)]
+        struct FailWriteService {
+            srv: Servicer,
+            fail_on: usize,
+        }
+
+        impl Service for FailWriteService {
+            type Reader = oio::Reader;
+            type Writer = FailWrite;
+            type Lister = oio::Lister;
+            type Deleter = oio::Deleter;
+            type Copier = oio::Copier;
+            type Composer = oio::Composer;
+
+            fn info(&self) -> ServiceInfo {
+                self.srv.info()
+            }
+
+            fn capability(&self) -> opendal::Capability {
+                self.srv.capability()
+            }
+
+            async fn create_dir(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpCreateDir,
+            ) -> opendal::Result<RpCreateDir> {
+                self.srv.create_dir(ctx, path, args).await
+            }
+
+            async fn stat(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpStat,
+            ) -> opendal::Result<RpStat> {
+                self.srv.stat(ctx, path, args).await
+            }
+
+            fn read(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpRead,
+            ) -> opendal::Result<Self::Reader> {
+                self.srv.read(ctx, path, args)
+            }
+
+            fn write(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpWrite,
+            ) -> opendal::Result<Self::Writer> {
+                Ok(FailWrite {
+                    inner: self.srv.write(ctx, path, args)?,
+                    fail_on: self.fail_on,
+                    attempts: 0,
+                })
+            }
+
+            fn delete(&self, ctx: &opendal::OperationContext) -> opendal::Result<Self::Deleter> {
+                self.srv.delete(ctx)
+            }
+
+            fn list(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpList,
+            ) -> opendal::Result<Self::Lister> {
+                self.srv.list(ctx, path, args)
+            }
+
+            fn copy(
+                &self,
+                ctx: &opendal::OperationContext,
+                from: &str,
+                to: &str,
+                args: OpCopy,
+            ) -> opendal::Result<Self::Copier> {
+                self.srv.copy(ctx, from, to, args)
+            }
+
+            async fn rename(
+                &self,
+                ctx: &opendal::OperationContext,
+                from: &str,
+                to: &str,
+                args: OpRename,
+            ) -> opendal::Result<RpRename> {
+                self.srv.rename(ctx, from, to, args).await
+            }
+
+            async fn presign(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpPresign,
+            ) -> opendal::Result<RpPresign> {
+                self.srv.presign(ctx, path, args).await
+            }
+        }
+
+        struct FailWrite {
+            inner: oio::Writer,
+            fail_on: usize,
+            attempts: usize,
+        }
+
+        impl oio::Write for FailWrite {
+            async fn write(&mut self, bs: Buffer) -> opendal::Result<()> {
+                self.attempts += 1;
+                if self.attempts == self.fail_on {
+                    return Err(opendal::Error::new(
+                        opendal::ErrorKind::Unexpected,
+                        "injected multipart part failure",
+                    ));
+                }
+                self.inner.write(bs).await
+            }
+
+            async fn close(&mut self) -> opendal::Result<Metadata> {
+                self.inner.close().await
+            }
+
+            async fn abort(&mut self) -> opendal::Result<()> {
+                self.inner.abort().await
+            }
+        }
+    }
+
+    /// A layer that delays the configured `write` call and forwards
+    /// everything else.
+    mod delay_write {
+        use super::*;
+        use opendal::Metadata;
+        use opendal::raw::oio;
+        use opendal::raw::*;
+        use std::time::Duration;
+
+        #[derive(Debug, Clone)]
+        pub struct DelayWriteLayer {
+            delay_on: usize,
+        }
+
+        impl DelayWriteLayer {
+            pub fn new(delay_on: usize) -> Self {
+                Self { delay_on }
+            }
+        }
+
+        impl Layer for DelayWriteLayer {
+            fn apply_service(&self, srv: Servicer) -> Servicer {
+                Arc::new(DelayWriteService {
+                    srv,
+                    delay_on: self.delay_on,
+                })
+            }
+        }
+
+        #[derive(Debug)]
+        struct DelayWriteService {
+            srv: Servicer,
+            delay_on: usize,
+        }
+
+        impl Service for DelayWriteService {
+            type Reader = oio::Reader;
+            type Writer = DelayWrite;
+            type Lister = oio::Lister;
+            type Deleter = oio::Deleter;
+            type Copier = oio::Copier;
+            type Composer = oio::Composer;
+
+            fn info(&self) -> ServiceInfo {
+                self.srv.info()
+            }
+
+            fn capability(&self) -> opendal::Capability {
+                self.srv.capability()
+            }
+
+            async fn create_dir(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpCreateDir,
+            ) -> opendal::Result<RpCreateDir> {
+                self.srv.create_dir(ctx, path, args).await
+            }
+
+            async fn stat(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpStat,
+            ) -> opendal::Result<RpStat> {
+                self.srv.stat(ctx, path, args).await
+            }
+
+            fn read(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpRead,
+            ) -> opendal::Result<Self::Reader> {
+                self.srv.read(ctx, path, args)
+            }
+
+            fn write(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpWrite,
+            ) -> opendal::Result<Self::Writer> {
+                Ok(DelayWrite {
+                    inner: self.srv.write(ctx, path, args)?,
+                    delay_on: self.delay_on,
+                    attempts: 0,
+                })
+            }
+
+            fn delete(&self, ctx: &opendal::OperationContext) -> opendal::Result<Self::Deleter> {
+                self.srv.delete(ctx)
+            }
+
+            fn list(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpList,
+            ) -> opendal::Result<Self::Lister> {
+                self.srv.list(ctx, path, args)
+            }
+
+            fn copy(
+                &self,
+                ctx: &opendal::OperationContext,
+                from: &str,
+                to: &str,
+                args: OpCopy,
+            ) -> opendal::Result<Self::Copier> {
+                self.srv.copy(ctx, from, to, args)
+            }
+
+            async fn rename(
+                &self,
+                ctx: &opendal::OperationContext,
+                from: &str,
+                to: &str,
+                args: OpRename,
+            ) -> opendal::Result<RpRename> {
+                self.srv.rename(ctx, from, to, args).await
+            }
+
+            async fn presign(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpPresign,
+            ) -> opendal::Result<RpPresign> {
+                self.srv.presign(ctx, path, args).await
+            }
+        }
+
+        struct DelayWrite {
+            inner: oio::Writer,
+            delay_on: usize,
+            attempts: usize,
+        }
+
+        impl oio::Write for DelayWrite {
+            async fn write(&mut self, bs: Buffer) -> opendal::Result<()> {
+                self.attempts += 1;
+                if self.attempts == self.delay_on {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                self.inner.write(bs).await
+            }
+
+            async fn close(&mut self) -> opendal::Result<Metadata> {
+                self.inner.close().await
+            }
+
+            async fn abort(&mut self) -> opendal::Result<()> {
+                self.inner.abort().await
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn test_basic() {
         let op = Operator::new(services::Memory::default()).unwrap();
         let object_store: Arc<dyn ObjectStore> = Arc::new(OpendalStore::new(op));
@@ -1132,6 +1848,211 @@ mod tests {
                 .unwrap(),
             bytes
         );
+    }
+
+    async fn assert_get_opts_range_contract(
+        store: &OpendalStore,
+        reference: &object_store::memory::InMemory,
+        location: &Path,
+        range: Option<GetRange>,
+        expected: Option<(Range<u64>, &'static [u8])>,
+    ) {
+        async fn get_opts_range_and_bytes(
+            store: &dyn ObjectStore,
+            location: &Path,
+            range: Option<GetRange>,
+        ) -> object_store::Result<(Range<u64>, Bytes)> {
+            let result = store
+                .get_opts(
+                    location,
+                    GetOptions {
+                        range,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let range = result.range.clone();
+            let bytes = result.bytes().await?;
+            Ok((range, bytes))
+        }
+
+        let actual = get_opts_range_and_bytes(store, location, range.clone()).await;
+        let actual_from_reference =
+            get_opts_range_and_bytes(reference, location, range.clone()).await;
+        match expected {
+            Some((expected_range, expected_bytes)) => {
+                let actual = actual.unwrap();
+                assert_eq!(actual.0, expected_range, "range {range:?}");
+                assert_eq!(actual.1, expected_bytes, "range {range:?}");
+                assert_eq!(actual, actual_from_reference.unwrap(), "range {range:?}");
+            }
+            None => {
+                assert!(actual.is_err(), "range {range:?} must be rejected");
+                assert!(
+                    actual_from_reference.is_err(),
+                    "InMemory must reject range {range:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_get_range_and_get_ranges_contract() {
+        let store = OpendalStore::new(Operator::new(services::Memory::default()).unwrap());
+        let location = Path::from("range-contract");
+        store
+            .put(&location, Bytes::from_static(b"abc").into())
+            .await
+            .unwrap();
+
+        for range in [0..0, 1..1, 3..4, 4..5, Range { start: 2, end: 1 }] {
+            assert!(
+                store.get_range(&location, range.clone()).await.is_err(),
+                "range {range:?} must be rejected"
+            );
+        }
+        assert_eq!(
+            store.get_range(&location, 0..9).await.unwrap(),
+            Bytes::from_static(b"abc")
+        );
+        assert_eq!(
+            store.get_ranges(&location, &[0..9, 1..9]).await.unwrap(),
+            vec![Bytes::from_static(b"abc"), Bytes::from_static(b"bc")]
+        );
+        for range in [1..1, 5..6] {
+            let ranges = std::slice::from_ref(&range);
+            assert!(
+                store.get_ranges(&location, ranges).await.is_err(),
+                "range {range:?} must be rejected"
+            );
+        }
+
+        let empty_location = Path::from("empty-range-contract");
+        store
+            .put(&empty_location, Bytes::new().into())
+            .await
+            .unwrap();
+        for range in [0..0, 0..1] {
+            assert!(
+                store
+                    .get_range(&empty_location, range.clone())
+                    .await
+                    .is_err(),
+                "empty object range {range:?} must be rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_get_ranges_encoded_slash_is_rejected() -> anyhow::Result<()> {
+        let store = OpendalStore::new(Operator::new(services::Memory::default())?);
+        // `Path::parse` keeps the encoded segment. Decoding it would resolve
+        // to the directory path `dir/`, so `OpendalStore` rejects it instead.
+        let location = Path::parse("dir%2F")?;
+
+        assert!(matches!(
+            store.get(&location).await.unwrap_err(),
+            object_store::Error::NotSupported { .. }
+        ));
+        let range = 0..1;
+        let err = store
+            .get_ranges(&location, std::slice::from_ref(&range))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, object_store::Error::NotSupported { .. }),
+            "unexpected error: {err:?}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_get_ranges_rejects_directory() -> anyhow::Result<()> {
+        let tempdir = tempfile::tempdir()?;
+        let op = Operator::new(services::Fs::default().root(tempdir.path().to_str().unwrap()))?;
+        let store = OpendalStore::new(op);
+        store
+            .put(
+                &Path::from("dir/child"),
+                Bytes::from_static(b"hello").into(),
+            )
+            .await?;
+
+        let location = Path::from("dir");
+        assert!(matches!(
+            store.head(&location).await.unwrap_err(),
+            object_store::Error::NotFound { path, .. } if path == location.as_ref()
+        ));
+        assert!(matches!(
+            store.get(&location).await.unwrap_err(),
+            object_store::Error::NotFound { path, .. } if path == location.as_ref()
+        ));
+
+        let range = 0..1;
+        assert!(
+            store
+                .get_ranges(&location, std::slice::from_ref(&range))
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_get_opts_range_contract_matches_in_memory() {
+        let store = OpendalStore::new(Operator::new(services::Memory::default()).unwrap());
+        let reference = object_store::memory::InMemory::new();
+        let location = Path::from("range-contract");
+        store
+            .put(&location, Bytes::from_static(b"abc").into())
+            .await
+            .unwrap();
+        reference
+            .put(&location, Bytes::from_static(b"abc").into())
+            .await
+            .unwrap();
+
+        let cases = [
+            (
+                Some(GetRange::Bounded(0..9)),
+                Some((0..3, b"abc".as_slice())),
+            ),
+            (Some(GetRange::Offset(2)), Some((2..3, b"c".as_slice()))),
+            (Some(GetRange::Offset(3)), None),
+            (Some(GetRange::Offset(4)), None),
+            (Some(GetRange::Suffix(0)), Some((3..3, b"".as_slice()))),
+            (Some(GetRange::Suffix(4)), Some((0..3, b"abc".as_slice()))),
+            (Some(GetRange::Bounded(1..1)), None),
+            (Some(GetRange::Bounded(Range { start: 2, end: 1 })), None),
+            (Some(GetRange::Bounded(3..4)), None),
+            (Some(GetRange::Bounded(4..5)), None),
+        ];
+        for (range, expected) in cases {
+            assert_get_opts_range_contract(&store, &reference, &location, range, expected).await;
+        }
+
+        let empty_location = Path::from("empty-range-contract");
+        store
+            .put(&empty_location, Bytes::new().into())
+            .await
+            .unwrap();
+        reference
+            .put(&empty_location, Bytes::new().into())
+            .await
+            .unwrap();
+        let empty_cases = [
+            (None, Some((0..0, b"".as_slice()))),
+            (Some(GetRange::Bounded(0..0)), None),
+            (Some(GetRange::Bounded(0..1)), None),
+            (Some(GetRange::Offset(0)), None),
+            (Some(GetRange::Offset(1)), None),
+            (Some(GetRange::Suffix(0)), Some((0..0, b"".as_slice()))),
+            (Some(GetRange::Suffix(1)), Some((0..0, b"".as_slice()))),
+        ];
+        for (range, expected) in empty_cases {
+            assert_get_opts_range_contract(&store, &reference, &empty_location, range, expected)
+                .await;
+        }
     }
 
     #[tokio::test]
@@ -1232,6 +2153,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_copy_same_path_preserves_file() -> anyhow::Result<()> {
+        let store = OpendalStore::new(Operator::new(services::Memory::default())?);
+        let location = Path::from("same-path-copy");
+
+        assert!(store.copy(&location, &location).await.is_err());
+        assert!(
+            store
+                .copy_if_not_exists(&location, &location)
+                .await
+                .is_err()
+        );
+
+        let content = Bytes::from_static(b"content");
+        store.put(&location, content.clone().into()).await?;
+
+        store.copy(&location, &location).await?;
+        assert_eq!(store.get(&location).await?.bytes().await?, content);
+        assert!(
+            store
+                .copy_if_not_exists(&location, &location)
+                .await
+                .is_err()
+        );
+        assert_eq!(store.get(&location).await?.bytes().await?, content);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_rename_same_path_preserves_file() -> anyhow::Result<()> {
+        let store = OpendalStore::new(Operator::new(services::Memory::default())?);
+        let location = Path::from("same-path-rename");
+
+        assert!(store.rename(&location, &location).await.is_err());
+        assert!(
+            store
+                .rename_if_not_exists(&location, &location)
+                .await
+                .is_err()
+        );
+
+        let content = Bytes::from_static(b"content");
+        store.put(&location, content.clone().into()).await?;
+
+        store.rename(&location, &location).await?;
+        assert_eq!(store.get(&location).await?.bytes().await?, content);
+        assert!(
+            store
+                .rename_if_not_exists(&location, &location)
+                .await
+                .is_err()
+        );
+        assert_eq!(store.get(&location).await?.bytes().await?, content);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_rename_overwrite_fs() -> anyhow::Result<()> {
         let root =
             std::env::temp_dir().join(format!("opendal-object-store-{}", uuid::Uuid::new_v4()));
@@ -1324,6 +2301,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_local_object_store_rejects_explicit_write_attributes() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let local = object_store::local::LocalFileSystem::new_with_prefix(root.path())?;
+        let op = Operator::new(crate::ObjectStoreBuilder::new(Arc::new(local)))?;
+        let store = OpendalStore::new(op);
+
+        for multipart in [false, true] {
+            let path = Path::from(if multipart { "multipart" } else { "put" });
+            let mut attributes = object_store::Attributes::new();
+            attributes.insert(Attribute::ContentType, "text/plain".into());
+            let (error, operation) = if multipart {
+                let mut upload = store
+                    .put_multipart_opts(
+                        &path,
+                        PutMultipartOptions {
+                            attributes,
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
+                upload.put_part("data".into()).await?;
+                let error = match upload.put_part("part two".into()).await {
+                    Ok(()) => upload.complete().await.unwrap_err(),
+                    Err(error) => error,
+                };
+                (error, "put_multipart_opts")
+            } else {
+                let options = PutOptions {
+                    attributes,
+                    ..Default::default()
+                };
+                (
+                    store
+                        .put_opts(&path, "data".into(), options)
+                        .await
+                        .unwrap_err(),
+                    "put_opts",
+                )
+            };
+            let mut cause: &dyn std::error::Error = &error;
+            loop {
+                if let Some(object_store::Error::NotImplemented {
+                    operation: rejected,
+                    implementer,
+                }) = cause.downcast_ref::<object_store::Error>()
+                {
+                    assert!(implementer.starts_with("LocalFileSystem("));
+                    assert_eq!(
+                        rejected.as_ref(),
+                        format!("`{operation}` with `opts.attributes` specified")
+                    );
+                    break;
+                }
+                cause = cause
+                    .source()
+                    .unwrap_or_else(|| panic!("missing LocalFileSystem cause: {error:?}"));
+            }
+            assert!(matches!(
+                store.head(&path).await,
+                Err(object_store::Error::NotFound { .. })
+            ));
+
+            let expected = if multipart {
+                let mut upload = store.put_multipart(&path).await?;
+                upload.put_part("data".into()).await?;
+                upload.put_part("part two".into()).await?;
+                upload.complete().await?;
+                Bytes::from_static(b"datapart two")
+            } else {
+                store.put(&path, "data".into()).await?;
+                Bytes::from_static(b"data")
+            };
+            assert_eq!(store.get(&path).await?.bytes().await?, expected);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_put_multipart() {
         let op = Operator::new(services::Memory::default()).unwrap();
         let object_store: Arc<dyn ObjectStore> = Arc::new(OpendalStore::new(op));
@@ -1374,6 +2429,276 @@ mod tests {
         let err = res.unwrap_err();
 
         assert!(matches!(err, object_store::Error::NotFound { .. }))
+    }
+
+    #[tokio::test]
+    async fn test_multipart_dropped_unpolled_part_poisons_upload() {
+        let op = Operator::new(services::Memory::default()).unwrap();
+        let object_store = OpendalStore::new(op);
+        let path: Path = "data/dropped-unpolled.txt".into();
+        let mut upload = object_store.put_multipart(&path).await.unwrap();
+
+        let part1 = upload.put_part(vec![1; 4].into());
+        drop(part1);
+
+        let part2 = upload.put_part(vec![2; 4].into()).await;
+        let completed = upload.complete().await;
+
+        assert!(part2.is_err());
+        assert!(completed.is_err());
+        assert!(matches!(
+            object_store.head(&path).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+        upload.abort().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_multipart_dropped_mid_poll_part_poisons_upload() {
+        let op = Operator::new(services::Memory::default()).unwrap();
+        let object_store = OpendalStore::new(op.clone());
+        let path: Path = "data/dropped-mid-poll.txt".into();
+        let decoded = percent_decode_path(path.as_ref());
+        let writer = op.writer(&decoded).await.unwrap();
+        let mut upload = OpendalMultipartUpload::new(writer, path.clone());
+
+        // Keep the writer locked so part 1 stays pending after its first poll.
+        let writer_lock = upload.writer.clone();
+        let writer_guard = writer_lock.lock().await;
+        let mut part1 = Box::pin(upload.put_part(vec![1; 4].into()));
+        assert!(matches!(
+            poll_once(part1.as_mut()),
+            std::task::Poll::Pending
+        ));
+        drop(part1);
+        drop(writer_guard);
+
+        let part2 = upload.put_part(vec![2; 4].into()).await;
+        let completed = upload.complete().await;
+
+        assert!(part2.is_err());
+        assert!(completed.is_err());
+        assert!(matches!(
+            object_store.head(&path).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+        upload.abort().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_multipart_failed_part_poisons_upload() {
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .layer(fail_write::FailWriteLayer::new(1));
+        let object_store = OpendalStore::new(op);
+        let path: Path = "data/failed-part.txt".into();
+        let mut upload = object_store.put_multipart(&path).await.unwrap();
+
+        assert!(upload.put_part(vec![1; 4].into()).await.is_err());
+
+        let part2 = upload.put_part(vec![2; 4].into()).await;
+        let completed = upload.complete().await;
+
+        assert!(part2.is_err());
+        assert!(completed.is_err());
+        assert!(matches!(
+            object_store.head(&path).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+        upload.abort().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_multipart_second_part_failure_keeps_first_part_outcome() {
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .layer(fail_write::FailWriteLayer::new(2));
+        let object_store = OpendalStore::new(op);
+        let path: Path = "data/second-part-failed.txt".into();
+        let mut upload = object_store.put_multipart(&path).await.unwrap();
+
+        // Register both parts before awaiting either, so the first polled
+        // future drains the queue and writes both payloads.
+        let part1 = upload.put_part(vec![1; 4].into());
+        let part2 = upload.put_part(vec![2; 4].into());
+
+        assert!(part1.await.is_ok());
+        let error = part2.await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("injected multipart part failure"),
+            "second part must return its own write error, got: {error}"
+        );
+
+        let completed = upload.complete().await;
+        assert!(completed.is_err());
+        assert!(matches!(
+            object_store.head(&path).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+        upload.abort().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_multipart_first_part_finishes_before_delayed_second_part() {
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .layer(delay_write::DelayWriteLayer::new(2));
+        let object_store = OpendalStore::new(op);
+        let path: Path = "data/delayed-second-part.txt".into();
+        let mut upload = object_store.put_multipart(&path).await.unwrap();
+
+        let part1 = upload.put_part(Bytes::from_static(b"A").into());
+        let part2 = upload.put_part(Bytes::from_static(b"B").into());
+
+        // Awaiting the first part must not wait for the second part's slow
+        // write: a single poll finishes part 1 while part 2 is still queued.
+        let mut part1 = Box::pin(part1);
+        assert!(matches!(
+            poll_once(part1.as_mut()),
+            std::task::Poll::Ready(Ok(()))
+        ));
+
+        // The delayed second part still completes once driven.
+        part2.await.unwrap();
+        upload.complete().await.unwrap();
+
+        assert_eq!(
+            object_store
+                .get(&path)
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap(),
+            Bytes::from_static(b"AB")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_multipart_poison_keeps_recorded_outcomes() {
+        // Poisoning the upload must not drop outcomes that were already
+        // recorded. The race between a part's outcome and `failed` has no
+        // `.await` in its window; it is closed by keeping both under the
+        // state lock, not by this test.
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .layer(fail_write::FailWriteLayer::new(2));
+        let object_store = OpendalStore::new(op);
+        let path: Path = "data/poison-keeps-outcomes.txt".into();
+        let mut upload = object_store.put_multipart(&path).await.unwrap();
+
+        let part1 = upload.put_part(Bytes::from_static(b"A").into());
+        let part2 = upload.put_part(Bytes::from_static(b"B").into());
+
+        // Part 2 writes part 1, then fails its own write and poisons the
+        // upload before part 1 is ever polled.
+        let error = part2.await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("injected multipart part failure"),
+            "second part must return its own write error, got: {error}"
+        );
+
+        // The poisoned upload must not hide part 1's recorded success.
+        part1.await.unwrap();
+        assert!(upload.complete().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_multipart_concurrent_failed_part_keeps_injected_error() {
+        // The delay layer is applied last, so it runs before the failing
+        // layer: the second write blocks first, then fails.
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .layer(fail_write::FailWriteLayer::new(2))
+            .layer(delay_write::DelayWriteLayer::new(2));
+        let object_store = OpendalStore::new(op);
+        let path: Path = "data/concurrent-failed-part.txt".into();
+        let mut upload = object_store.put_multipart(&path).await.unwrap();
+
+        let part1 = upload.put_part(Bytes::from_static(b"A").into());
+        let part2 = upload.put_part(Bytes::from_static(b"B").into());
+        let part3 = upload.put_part(Bytes::from_static(b"C").into());
+
+        // Drive part 3 until it blocks on the delayed write of part 2
+        // while holding the writer lock.
+        let mut part3 = Box::pin(part3);
+        assert!(matches!(
+            poll_once(part3.as_mut()),
+            std::task::Poll::Pending
+        ));
+
+        // Part 2 waits for the writer lock while part 3 writes it.
+        let mut part2 = Box::pin(part2);
+        assert!(matches!(
+            poll_once(part2.as_mut()),
+            std::task::Poll::Pending
+        ));
+
+        // The delayed write fails, so part 3 reports the poison error for
+        // its own part, ...
+        let error = part3.await.unwrap_err();
+        assert!(
+            error.to_string().contains("previous multipart part failed"),
+            "third part must report the poison error, got: {error}"
+        );
+
+        // ... while part 2 still reports its own injected write error.
+        let error = part2.await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("injected multipart part failure"),
+            "second part must return its own write error, got: {error}"
+        );
+
+        // Part 1 was written by part 3's drain before the failure.
+        part1.await.unwrap();
+
+        let completed = upload.complete().await;
+        assert!(completed.is_err());
+        assert!(matches!(
+            object_store.head(&path).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+        upload.abort().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_multipart_out_of_order_polling_preserves_part_order() {
+        let op = Operator::new(services::Memory::default()).unwrap();
+        let object_store = OpendalStore::new(op);
+        let path: Path = "data/out-of-order.txt".into();
+        let mut upload = object_store.put_multipart(&path).await.unwrap();
+
+        let part1 = upload.put_part(Bytes::from_static(b"A").into());
+        let part2 = upload.put_part(Bytes::from_static(b"B").into());
+        let part3 = upload.put_part(Bytes::from_static(b"C").into());
+
+        // Await the parts one at a time in a different order than they were
+        // created, as object_store's `multipart_out_of_order` test does.
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            part2.await.unwrap();
+            part3.await.unwrap();
+            part1.await.unwrap();
+        })
+        .await
+        .expect("awaiting parts out of order must not hang");
+        upload.complete().await.unwrap();
+
+        assert_eq!(
+            object_store
+                .get(&path)
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap(),
+            Bytes::from_static(b"ABC")
+        );
     }
 
     #[tokio::test]
@@ -1527,6 +2852,31 @@ mod tests {
         let mut locations = result.unwrap();
         locations.sort();
         assert_eq!(locations, vec![Path::from("a-b"), Path::from("z")]);
+    }
+
+    #[tokio::test]
+    async fn test_list_with_offset_memory_uses_encoded_path_order() {
+        let store = OpendalStore::new(Operator::new(services::Memory::default()).unwrap());
+        for path in ["a#b", "a$b", "a-b", "a~b"] {
+            store
+                .put(&Path::from(path), Bytes::from_static(b"data").into())
+                .await
+                .unwrap();
+        }
+
+        for (offset, expected) in [("a$b", vec!["a#b", "a~b", "a-b"]), ("a~b", vec!["a-b"])] {
+            let mut locations: Vec<_> = store
+                .list_with_offset(None, &Path::from(offset))
+                .map_ok(|meta| meta.location)
+                .try_collect()
+                .await
+                .unwrap();
+            locations.sort_unstable();
+            assert_eq!(
+                locations,
+                expected.into_iter().map(Path::from).collect::<Vec<_>>()
+            );
+        }
     }
 
     /// Custom layer that counts stat operations and optionally records read ranges.
@@ -1701,6 +3051,11 @@ mod tests {
         }
     }
 
+    /// A layer that controls list metadata and counts stat calls.
+    ///
+    /// `Missing` lists files without `last_modified`, `etag`, or a known
+    /// size, like an incomplete list entry. `Complete` provides the full
+    /// metadata in list, so the store must not issue a stat for those entries.
     #[tokio::test]
     async fn test_get_ranges_gap_configuration() {
         use std::sync::Mutex as StdMutex;
@@ -1874,5 +3229,653 @@ mod tests {
 
         // Cleanup
         store.delete(&location).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_special_character_locations_not_double_encoded() {
+        let store = OpendalStore::new(Operator::new(services::Memory::default()).unwrap());
+        let payload = Bytes::from_static(b"hello world");
+        let paths = [
+            Path::from("a#b.txt"),
+            Path::from("dir/100%?.txt"),
+            Path::from("dir/café#1%?.txt"),
+        ];
+
+        for path in &paths {
+            store.put(path, payload.clone().into()).await.unwrap();
+
+            // `head` exercises `get_opts_with_stat`.
+            let head_meta = store.head(path).await.unwrap();
+            assert_eq!(head_meta.location, *path);
+            assert_eq!(head_meta.size, payload.len() as u64);
+
+            // `get` exercises `get_opts_without_stat`.
+            let get_result = store.get(path).await.unwrap();
+            let get_location = get_result.meta.location.clone();
+            assert_eq!(get_location, *path);
+            assert_eq!(get_result.bytes().await.unwrap(), payload);
+
+            // `get_opts` with bounded range exercises `get_opts_without_stat`.
+            let range_result = store
+                .get_opts(
+                    path,
+                    object_store::GetOptions {
+                        range: Some(object_store::GetRange::Bounded(0..5)),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(range_result.meta.location, *path);
+            assert_eq!(
+                range_result.bytes().await.unwrap(),
+                Bytes::from_static(b"hello")
+            );
+
+            // `get_opts` with `head: true` exercises `get_opts_with_stat`.
+            let head_opts_result = store
+                .get_opts(
+                    path,
+                    object_store::GetOptions {
+                        head: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(head_opts_result.meta.location, *path);
+
+            // Round-trip returned `ObjectMeta.location` into `head` and `get`.
+            let roundtrip_head = store.head(&head_meta.location).await.unwrap();
+            assert_eq!(roundtrip_head.location, *path);
+            let roundtrip_get = store.get(&get_location).await.unwrap();
+            assert_eq!(roundtrip_get.meta.location, *path);
+            assert_eq!(roundtrip_get.bytes().await.unwrap(), payload);
+        }
+
+        // Verify `list`, `list_with_offset`, and `list_with_delimiter` return the exact same locations.
+        let mut listed: Vec<Path> = store
+            .list(None)
+            .map_ok(|meta| meta.location)
+            .try_collect()
+            .await
+            .unwrap();
+        listed.sort();
+        let mut expected = paths.to_vec();
+        expected.sort();
+        assert_eq!(listed, expected);
+
+        let offset = Path::from("a");
+        let mut listed_with_offset: Vec<Path> = store
+            .list_with_offset(None, &offset)
+            .map_ok(|meta| meta.location)
+            .try_collect()
+            .await
+            .unwrap();
+        listed_with_offset.sort();
+        assert_eq!(listed_with_offset, expected);
+
+        let root_delim = store.list_with_delimiter(None).await.unwrap();
+        assert_eq!(root_delim.common_prefixes, vec![Path::from("dir")]);
+        assert_eq!(root_delim.objects.len(), 1);
+        assert_eq!(root_delim.objects[0].location, Path::from("a#b.txt"));
+
+        let dir_delim = store
+            .list_with_delimiter(Some(&Path::from("dir")))
+            .await
+            .unwrap();
+        let mut dir_locations: Vec<Path> = dir_delim
+            .objects
+            .into_iter()
+            .map(|meta| meta.location)
+            .collect();
+        dir_locations.sort();
+        let mut expected_dir = vec![Path::from("dir/100%?.txt"), Path::from("dir/café#1%?.txt")];
+        expected_dir.sort();
+        assert_eq!(dir_locations, expected_dir);
+
+        // Round-trip `ObjectMeta.location` into `delete`.
+        for location in listed {
+            let meta = store.head(&location).await.unwrap();
+            store.delete(&meta.location).await.unwrap();
+            assert!(matches!(
+                store.head(&location).await,
+                Err(object_store::Error::NotFound { .. })
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_directories_return_not_found_on_head_and_get() -> anyhow::Result<()> {
+        let tempdir = tempfile::tempdir()?;
+        let fs_op = Operator::new(services::Fs::default().root(tempdir.path().to_str().unwrap()))?;
+        let fs_store = OpendalStore::new(fs_op.clone());
+        let local_reference =
+            object_store::local::LocalFileSystem::new_with_prefix(tempdir.path())?;
+
+        fs_op.create_dir("empty_dir/").await?;
+        fs_store
+            .put(&Path::from("d/x"), Bytes::from_static(b"hello").into())
+            .await?;
+
+        for dir in [Path::from("d"), Path::from("empty_dir")] {
+            assert!(matches!(
+                local_reference.head(&dir).await,
+                Err(object_store::Error::NotFound { .. })
+            ));
+            assert!(matches!(
+                local_reference.get(&dir).await,
+                Err(object_store::Error::NotFound { .. })
+            ));
+
+            assert!(matches!(
+                fs_store.head(&dir).await,
+                Err(object_store::Error::NotFound { path, .. }) if path == dir.as_ref()
+            ));
+            assert!(matches!(
+                fs_store.get(&dir).await,
+                Err(object_store::Error::NotFound { path, .. }) if path == dir.as_ref()
+            ));
+            assert!(matches!(
+                fs_store
+                    .get_opts(
+                        &dir,
+                        GetOptions {
+                            head: true,
+                            ..Default::default()
+                        },
+                    )
+                    .await,
+                Err(object_store::Error::NotFound { path, .. }) if path == dir.as_ref()
+            ));
+            // Directory check must run before precondition evaluation.
+            assert!(matches!(
+                fs_store
+                    .get_opts(
+                        &dir,
+                        GetOptions {
+                            if_none_match: Some("*".to_string()),
+                            ..Default::default()
+                        },
+                    )
+                    .await,
+                Err(object_store::Error::NotFound { path, .. }) if path == dir.as_ref()
+            ));
+        }
+
+        let mem_op = Operator::new(services::Memory::default())?;
+        let mem_store = OpendalStore::new(mem_op.clone());
+        mem_op.create_dir("d/").await?;
+        mem_store
+            .put(&Path::from("d/x"), Bytes::from_static(b"hello").into())
+            .await?;
+
+        for dir in [Path::from("d"), Path::default()] {
+            assert!(matches!(
+                mem_store.head(&dir).await,
+                Err(object_store::Error::NotFound { .. })
+            ));
+            assert!(matches!(
+                mem_store.get(&dir).await,
+                Err(object_store::Error::NotFound { .. })
+            ));
+            assert!(matches!(
+                mem_store
+                    .get_opts(
+                        &dir,
+                        GetOptions {
+                            head: true,
+                            ..Default::default()
+                        },
+                    )
+                    .await,
+                Err(object_store::Error::NotFound { .. })
+            ));
+        }
+
+        Ok(())
+    }
+
+    mod conditional_write_probe {
+        use super::*;
+        use opendal::raw::oio;
+        use opendal::raw::*;
+
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub struct ObservedWriteCondition {
+            pub if_match: Option<String>,
+            pub if_version_match: Option<String>,
+        }
+
+        pub type ObservedWriteConditions = Arc<std::sync::Mutex<Vec<ObservedWriteCondition>>>;
+
+        #[derive(Debug, Clone)]
+        pub struct ConditionalWriteLayer {
+            pub write_with_if_match: bool,
+            pub write_with_if_version_match: bool,
+            pub observed: ObservedWriteConditions,
+        }
+
+        impl Layer for ConditionalWriteLayer {
+            fn apply_service(&self, srv: Servicer) -> Servicer {
+                Arc::new(ConditionalWriteService {
+                    srv,
+                    write_with_if_match: self.write_with_if_match,
+                    write_with_if_version_match: self.write_with_if_version_match,
+                    observed: self.observed.clone(),
+                })
+            }
+        }
+
+        #[derive(Debug)]
+        struct ConditionalWriteService {
+            srv: Servicer,
+            write_with_if_match: bool,
+            write_with_if_version_match: bool,
+            observed: ObservedWriteConditions,
+        }
+
+        impl Service for ConditionalWriteService {
+            type Reader = oio::Reader;
+            type Writer = oio::Writer;
+            type Lister = oio::Lister;
+            type Deleter = oio::Deleter;
+            type Copier = oio::Copier;
+            type Composer = oio::Composer;
+
+            fn info(&self) -> ServiceInfo {
+                self.srv.info()
+            }
+
+            fn capability(&self) -> opendal::Capability {
+                let mut cap = self.srv.capability();
+                cap.write_with_if_match = self.write_with_if_match;
+                cap.write_with_if_version_match = self.write_with_if_version_match;
+                cap
+            }
+
+            async fn create_dir(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpCreateDir,
+            ) -> opendal::Result<RpCreateDir> {
+                self.srv.create_dir(ctx, path, args).await
+            }
+
+            async fn stat(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpStat,
+            ) -> opendal::Result<RpStat> {
+                self.srv.stat(ctx, path, args).await
+            }
+
+            fn read(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpRead,
+            ) -> opendal::Result<Self::Reader> {
+                self.srv.read(ctx, path, args)
+            }
+
+            fn write(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpWrite,
+            ) -> opendal::Result<Self::Writer> {
+                self.observed.lock().unwrap().push(ObservedWriteCondition {
+                    if_match: args.if_match().map(str::to_string),
+                    if_version_match: args.if_version_match().map(str::to_string),
+                });
+                self.srv.write(ctx, path, OpWrite::new())
+            }
+
+            fn delete(&self, ctx: &opendal::OperationContext) -> opendal::Result<Self::Deleter> {
+                self.srv.delete(ctx)
+            }
+
+            fn list(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpList,
+            ) -> opendal::Result<Self::Lister> {
+                self.srv.list(ctx, path, args)
+            }
+
+            fn copy(
+                &self,
+                ctx: &opendal::OperationContext,
+                from: &str,
+                to: &str,
+                args: OpCopy,
+            ) -> opendal::Result<Self::Copier> {
+                self.srv.copy(ctx, from, to, args)
+            }
+
+            async fn rename(
+                &self,
+                ctx: &opendal::OperationContext,
+                from: &str,
+                to: &str,
+                args: OpRename,
+            ) -> opendal::Result<RpRename> {
+                self.srv.rename(ctx, from, to, args).await
+            }
+
+            async fn presign(
+                &self,
+                ctx: &opendal::OperationContext,
+                path: &str,
+                args: OpPresign,
+            ) -> opendal::Result<RpPresign> {
+                self.srv.presign(ctx, path, args).await
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_put_mode_update_uses_supported_conditions() -> anyhow::Result<()> {
+        let location = Path::from("obj");
+
+        // Prefer the supported ETag condition when both tokens are supplied.
+        let etag_observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let etag_op = Operator::new(services::Memory::default())?.layer(
+            conditional_write_probe::ConditionalWriteLayer {
+                write_with_if_match: true,
+                write_with_if_version_match: false,
+                observed: etag_observed.clone(),
+            },
+        );
+        let etag_store = OpendalStore::new(etag_op);
+        etag_store
+            .put(&location, Bytes::from_static(b"initial").into())
+            .await?;
+        etag_observed.lock().unwrap().clear();
+
+        let err = etag_store
+            .put_opts(
+                &location,
+                Bytes::from_static(b"empty-update").into(),
+                PutOptions {
+                    mode: PutMode::Update(object_store::UpdateVersion {
+                        e_tag: None,
+                        version: None,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, object_store::Error::NotSupported { .. }));
+
+        etag_store
+            .put_opts(
+                &location,
+                Bytes::from_static(b"updated-by-etag").into(),
+                PutOptions {
+                    mode: PutMode::Update(object_store::UpdateVersion {
+                        e_tag: Some("\"e1\"".to_string()),
+                        version: Some("v1".to_string()),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(
+            *etag_observed.lock().unwrap(),
+            vec![conditional_write_probe::ObservedWriteCondition {
+                if_match: Some("\"e1\"".to_string()),
+                if_version_match: None,
+            }]
+        );
+
+        // Prefer the supported version condition and accept version-only updates.
+        let version_observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let version_op = Operator::new(services::Memory::default())?.layer(
+            conditional_write_probe::ConditionalWriteLayer {
+                write_with_if_match: false,
+                write_with_if_version_match: true,
+                observed: version_observed.clone(),
+            },
+        );
+        let version_store = OpendalStore::new(version_op);
+        version_store
+            .put(&location, Bytes::from_static(b"initial").into())
+            .await?;
+        for etag in [Some("\"e1\"".to_string()), None] {
+            version_observed.lock().unwrap().clear();
+            version_store
+                .put_opts(
+                    &location,
+                    Bytes::from_static(b"updated-by-version").into(),
+                    PutOptions {
+                        mode: PutMode::Update(object_store::UpdateVersion {
+                            e_tag: etag,
+                            version: Some("v1".to_string()),
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            assert_eq!(
+                *version_observed.lock().unwrap(),
+                vec![conditional_write_probe::ObservedWriteCondition {
+                    if_match: None,
+                    if_version_match: Some("v1".to_string()),
+                }]
+            );
+        }
+
+        Ok(())
+    }
+
+    async fn assert_conditional_get_opts_behavior(
+        store: &OpendalStore,
+        reference: &dyn ObjectStore,
+        location: &Path,
+        payload: &[u8],
+    ) -> anyhow::Result<()> {
+        let meta = store.head(location).await?;
+        let ref_meta = reference.head(location).await?;
+
+        // if_none_match: non-matching concrete ETag succeeds.
+        let opts = GetOptions {
+            if_none_match: Some("\"nope\"".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            store
+                .get_opts(location, opts.clone())
+                .await?
+                .bytes()
+                .await?,
+            payload
+        );
+        assert_eq!(
+            reference.get_opts(location, opts).await?.bytes().await?,
+            payload
+        );
+
+        // if_none_match: wildcard "*" returns NotModified.
+        let opts = GetOptions {
+            if_none_match: Some("*".to_string()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            store.get_opts(location, opts.clone()).await,
+            Err(object_store::Error::NotModified { .. })
+        ));
+        assert!(matches!(
+            reference.get_opts(location, opts).await,
+            Err(object_store::Error::NotModified { .. })
+        ));
+
+        // if_match: non-matching concrete ETag returns Precondition.
+        let opts = GetOptions {
+            if_match: Some("\"nope\"".to_string()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            store.get_opts(location, opts.clone()).await,
+            Err(object_store::Error::Precondition { .. })
+        ));
+        assert!(matches!(
+            reference.get_opts(location, opts).await,
+            Err(object_store::Error::Precondition { .. })
+        ));
+
+        // if_match: wildcard "*" succeeds.
+        let opts = GetOptions {
+            if_match: Some("*".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            store
+                .get_opts(location, opts.clone())
+                .await?
+                .bytes()
+                .await?,
+            payload
+        );
+        assert_eq!(
+            reference.get_opts(location, opts).await?.bytes().await?,
+            payload
+        );
+
+        // Preconditions run before range validation.
+        let opts = GetOptions {
+            if_none_match: Some("*".to_string()),
+            range: Some(GetRange::Bounded(100..200)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            store.get_opts(location, opts.clone()).await,
+            Err(object_store::Error::NotModified { .. })
+        ));
+        assert!(matches!(
+            reference.get_opts(location, opts).await,
+            Err(object_store::Error::NotModified { .. })
+        ));
+
+        let opts = GetOptions {
+            if_match: Some("\"nope\"".to_string()),
+            range: Some(GetRange::Bounded(100..200)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            store.get_opts(location, opts.clone()).await,
+            Err(object_store::Error::Precondition { .. })
+        ));
+        assert!(matches!(
+            reference.get_opts(location, opts).await,
+            Err(object_store::Error::Precondition { .. })
+        ));
+
+        // head: true + if_unmodified_since evaluates locally instead of returning NotSupported.
+        let past_store = meta.last_modified - std::time::Duration::from_secs(1);
+        let past_ref = ref_meta.last_modified - std::time::Duration::from_secs(1);
+        assert!(matches!(
+            store
+                .get_opts(
+                    location,
+                    GetOptions {
+                        head: true,
+                        if_unmodified_since: Some(past_store),
+                        ..Default::default()
+                    },
+                )
+                .await,
+            Err(object_store::Error::Precondition { .. })
+        ));
+        assert!(matches!(
+            reference
+                .get_opts(
+                    location,
+                    GetOptions {
+                        head: true,
+                        if_unmodified_since: Some(past_ref),
+                        ..Default::default()
+                    },
+                )
+                .await,
+            Err(object_store::Error::Precondition { .. })
+        ));
+
+        let head_ok = store
+            .get_opts(
+                location,
+                GetOptions {
+                    head: true,
+                    if_unmodified_since: Some(meta.last_modified),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(head_ok.meta.size, payload.len() as u64);
+
+        assert!(matches!(
+            store
+                .get_opts(
+                    location,
+                    GetOptions {
+                        head: true,
+                        if_modified_since: Some(meta.last_modified),
+                        ..Default::default()
+                    },
+                )
+                .await,
+            Err(object_store::Error::NotModified { .. })
+        ));
+
+        // Unsupported version selector must still fail with NotSupported.
+        assert!(matches!(
+            store
+                .get_opts(
+                    location,
+                    GetOptions {
+                        version: Some("v1".to_string()),
+                        ..Default::default()
+                    },
+                )
+                .await,
+            Err(object_store::Error::NotSupported { .. })
+        ));
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_conditional_get_opts_fallback_fs_and_memory() -> anyhow::Result<()> {
+        let payload = b"hello conditional world";
+        let location = Path::from("cond.txt");
+
+        let tempdir = tempfile::tempdir()?;
+        let fs_op = Operator::new(services::Fs::default().root(tempdir.path().to_str().unwrap()))?;
+        let fs_store = OpendalStore::new(fs_op);
+        let local_reference =
+            object_store::local::LocalFileSystem::new_with_prefix(tempdir.path())?;
+        fs_store
+            .put(&location, Bytes::from_static(payload).into())
+            .await?;
+        assert_conditional_get_opts_behavior(&fs_store, &local_reference, &location, payload)
+            .await?;
+
+        let mem_store = OpendalStore::new(Operator::new(services::Memory::default())?);
+        let mem_reference = object_store::memory::InMemory::new();
+        mem_store
+            .put(&location, Bytes::from_static(payload).into())
+            .await?;
+        mem_reference
+            .put(&location, Bytes::from_static(payload).into())
+            .await?;
+        assert_conditional_get_opts_behavior(&mem_store, &mem_reference, &location, payload)
+            .await?;
+
+        Ok(())
     }
 }

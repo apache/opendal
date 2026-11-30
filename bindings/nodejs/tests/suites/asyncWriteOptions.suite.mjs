@@ -18,6 +18,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { setTimeout } from 'node:timers/promises'
 import { test, describe, expect, assert } from 'vitest'
 
 import { EntryMode, Metadata } from '../../index.mjs'
@@ -144,6 +145,17 @@ export function run(op) {
       await op.delete(filename)
     })
 
+    test.runIf(capability.writeWithExpires)('write with expires', async () => {
+      const filename = `random_file_${randomUUID()}`
+
+      // `expires` is in seconds, so the file outlives 500 ms and expires
+      // within a few seconds.
+      await op.write(filename, generateBytes(), { expires: 3 })
+      await setTimeout(500)
+      expect(await op.exists(filename)).toBe(true)
+      await expect.poll(() => op.exists(filename), { timeout: 5000, interval: 100 }).toBe(false)
+    })
+
     test.runIf(capability.writeWithIfMatch)('write with if match', async () => {
       const filenameA = `random_file_${randomUUID()}`
       const filenameB = `random_file_${randomUUID()}`
@@ -211,5 +223,52 @@ export function run(op) {
 
       await op.delete(filename)
     })
+
+    test.runIf(capability.writeWithIfVersionMatch && capability.writeWithIfVersionNotMatch)(
+      'write with version conditions',
+      async () => {
+        const filename = `random_file_${randomUUID()}`
+        await op.write(filename, generateBytes())
+        const stale = (await op.stat(filename)).version
+        expect(stale).toBeTypeOf('string')
+        await op.write(filename, generateBytes())
+        const current = (await op.stat(filename)).version
+        expect(current).toBeTypeOf('string')
+
+        await expect(op.write(filename, generateBytes(), { ifVersionMatch: stale })).rejects.toThrowError(
+          'ConditionNotMatch',
+        )
+        await expect(op.write(filename, generateBytes(), { ifVersionNotMatch: current })).rejects.toThrowError(
+          'ConditionNotMatch',
+        )
+        await op.write(filename, generateBytes(), { ifVersionNotMatch: stale })
+        const latest = (await op.stat(filename)).version
+        const content = generateBytes()
+        await op.write(filename, content, { ifVersionMatch: latest })
+        assert.equal(Buffer.compare(await op.read(filename), content), 0)
+
+        await op.delete(filename)
+      },
+    )
+
+    test.runIf(capability.writeWithIfMatch || capability.writeWithIfVersionMatch)(
+      'write with if not changed',
+      async () => {
+        const filename = `random_file_${randomUUID()}`
+        await op.write(filename, generateBytes())
+        const stale = await op.stat(filename)
+        await op.write(filename, generateBytes())
+        const current = await op.stat(filename)
+
+        await expect(op.write(filename, generateBytes(), { ifNotChanged: stale })).rejects.toThrowError(
+          'ConditionNotMatch',
+        )
+        const content = generateBytes()
+        await op.write(filename, content, { ifNotChanged: current })
+        assert.equal(Buffer.compare(await op.read(filename), content), 0)
+
+        await op.delete(filename)
+      },
+    )
   })
 }

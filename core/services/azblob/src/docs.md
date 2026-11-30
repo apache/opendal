@@ -15,6 +15,40 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+Presigning requires `skip_signature` to be disabled. A pre-generated
+`sas_token` or SharedKey credentials (`account_name` and `account_key`)
+with a host-style endpoint support `presign_stat`, `presign_read`, and
+`presign_write`. Path-style endpoints such as Azurite
+(`http://127.0.0.1:10000/<account>`) require a supplied `sas_token`.
+
+With explicit `tenant_id`, `client_id`, and `client_secret`, `presign_read` can
+use a read-only user delegation SAS for the requested blob. Use a host-style
+HTTPS Blob endpoint whose first DNS label matches the storage account. The
+service principal needs permission to obtain a user delegation key on the
+account and read the blob. Set a positive expiration of at most seven days.
+Response content-disposition overrides return `Unsupported` with user
+delegation SAS. Supplied SAS and SharedKey credentials take precedence.
+
+### Write checksums
+
+On standard Azure Blob endpoints (`https://<account>.blob.core.windows.net`),
+`WriteChecksum::Any` and `WriteChecksum::Fast` enable transactional CRC64
+verification for each data request, including block uploads and appends.
+Write metadata leaves `Metadata::checksum()` empty because Azure verifies
+individual requests. `WriteChecksum::Algo` and `WriteChecksum::Expected`
+return `Unsupported` when opening a writer. Presigned writes do not support
+checksum intents.
+
+### Conditional delete
+
+Use a concrete ETag for `if_none_match` on deletes. OpenDAL forwards the
+supplied value in the `If-None-Match` header. In a 2026-08-27 test of Azure Blob
+Storage's Delete Blob API with `x-ms-version: 2022-11-02`, a request with
+`If-None-Match: *` returned HTTP 202 and deleted an existing blob. A control
+request with the target blob's exact current ETag in `If-None-Match` returned
+HTTP 412 (`ConditionNotMet`) and preserved the blob.
+[OpenDAL #8176](https://github.com/apache/opendal/issues/8176)
+
 ## Configuration
 
 Use [`crate::AzblobConfig`] for serializable configuration and this builder's

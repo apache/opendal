@@ -18,12 +18,13 @@
 use ::opendal as core;
 use opendal::Buffer;
 
-use crate::types::opendal_bytes;
+use crate::buffer::opendal_bytes;
 
 /// \brief The error code for all opendal APIs in C binding.
 /// \todo The error handling is not complete, the error with error message will be
 /// added in the future.
 #[repr(C)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum opendal_code {
     /// returning it back. For example, s3 returns an internal service error.
     OPENDAL_UNEXPECTED,
@@ -51,6 +52,10 @@ pub enum opendal_code {
     OPENDAL_RANGE_NOT_SATISFIED,
     /// The operation conflicts with the current or transitional state of the resource.
     OPENDAL_CONFLICT,
+    /// The operation was cancelled via an `opendal_cancel_token`.
+    OPENDAL_CANCELLED,
+    /// A checksum did not match the expected value.
+    OPENDAL_CHECKSUM_MISMATCH,
 }
 
 impl From<core::ErrorKind> for opendal_code {
@@ -69,6 +74,7 @@ impl From<core::ErrorKind> for opendal_code {
             core::ErrorKind::ConditionNotMatch => opendal_code::OPENDAL_CONDITION_NOT_MATCH,
             core::ErrorKind::RangeNotSatisfied => opendal_code::OPENDAL_RANGE_NOT_SATISFIED,
             core::ErrorKind::Conflict => opendal_code::OPENDAL_CONFLICT,
+            core::ErrorKind::ChecksumMismatch => opendal_code::OPENDAL_CHECKSUM_MISMATCH,
             // if this is triggered, check the [`core`] crate and add a
             // new error code accordingly
             _ => unimplemented!(
@@ -113,6 +119,31 @@ impl opendal_error {
         Box::into_raw(Box::new(opendal_error { code, message }))
     }
 
+    /// Create a new opendal error for a cancelled operation.
+    pub(crate) fn cancelled() -> *mut opendal_error {
+        let message = opendal_bytes::new(Buffer::from("operation cancelled"));
+
+        Box::into_raw(Box::new(opendal_error {
+            code: opendal_code::OPENDAL_CANCELLED,
+            message,
+        }))
+    }
+
+    /// Create a new opendal error from a [`CancellableError<core::Error>`].
+    pub(crate) fn from_cancellable(
+        err: crate::cancel::CancellableError<core::Error>,
+    ) -> *mut opendal_error {
+        match err {
+            crate::cancel::CancellableError::Cancelled => Self::cancelled(),
+            crate::cancel::CancellableError::Inner(e) => Self::new(e),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn code(&self) -> opendal_code {
+        self.code
+    }
+
     /// \brief Frees the opendal_error, ok to call on NULL
     #[no_mangle]
     pub unsafe extern "C" fn opendal_error_free(ptr: *mut opendal_error) {
@@ -122,5 +153,30 @@ impl opendal_error {
                 opendal_bytes::opendal_bytes_free(&mut err.message);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checksum_mismatch_error_preserves_code_and_message() {
+        let error = core::Error::new(core::ErrorKind::ChecksumMismatch, "checksum mismatch");
+        let expected_message = error.to_string();
+        let raw_error = opendal_error::new(error);
+        assert!(!raw_error.is_null());
+
+        let (code, message) = unsafe {
+            let error = &*raw_error;
+            let code = error.code();
+            let message = error.message.to_buffer();
+            opendal_error::opendal_error_free(raw_error);
+            (code, message)
+        };
+
+        assert_eq!(code, opendal_code::OPENDAL_CHECKSUM_MISMATCH);
+        assert_eq!(code as i32, 14);
+        assert_eq!(message.unwrap().to_vec(), expected_message.as_bytes());
     }
 }

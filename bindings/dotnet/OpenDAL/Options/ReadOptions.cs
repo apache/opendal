@@ -105,27 +105,33 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
     /// <summary>
     /// Set <see cref="Chunk"/> for the operation.
     /// </summary>
+    /// <seealso cref="Capability.StatWithIfModifiedSince"/>
     public long? Chunk { get; init; }
 
     /// <summary>
-    /// Controls the optimization strategy for range reads in <c>Reader::fetch</c>.
+    /// If specified, the value must be positive. It has no effect on single-range reads through the <see cref="Operator.Read(string, ReadOptions)"/> and <see cref="Operator.ReadAsync(string, ReadOptions, CancellationToken)"/> overloads or on sequential reads from <see cref="Operator.OpenReadStream"/>.
     /// </summary>
     public long? Gap { get; init; }
 
     /// <summary>
-    /// Specify the content-type header that should be sent back by the operation.
+    /// Request a <c>content-type</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
     public string? OverrideContentType { get; init; }
 
     /// <summary>
-    /// Specify the <c>cache-control</c> header that should be sent back by the operation.
+    /// Request a <c>cache-control</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
     public string? OverrideCacheControl { get; init; }
 
     /// <summary>
-    /// Specify the <c>content-disposition</c> header that should be sent back by the operation.
+    /// Request a <c>content-disposition</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
     public string? OverrideContentDisposition { get; init; }
+
+    /// <summary>
+    /// Request full-file checksum metadata when the service can provide it.
+    /// </summary>
+    public bool Checksum { get; init; }
 
     void IOptions<OpenDALReadOptions>.Validate()
     {
@@ -193,6 +199,7 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
         native.OverrideContentType = writer.String(OverrideContentType);
         native.OverrideCacheControl = writer.String(OverrideCacheControl);
         native.OverrideContentDisposition = writer.String(OverrideContentDisposition);
+        native.Checksum = Checksum ? (byte)1 : (byte)0;
         return native;
     }
 }
@@ -232,4 +239,5 @@ internal struct OpenDALReadOptions
     public IntPtr OverrideContentType;
     public IntPtr OverrideCacheControl;
     public IntPtr OverrideContentDisposition;
+    public byte Checksum;
 }

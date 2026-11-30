@@ -31,6 +31,38 @@ use governor::state::NotKeyed;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+/// Register the `throttle` layer with an operator registry.
+///
+/// Requires positive `u32` values for `bandwidth` in bytes per second and
+/// `burst` in bytes. Operators loaded separately have independent quotas.
+pub fn register_throttle_layer(registry: &OperatorRegistry) {
+    registry.register_layer("throttle", |options| {
+        let parse_limit = |option: &'static str| -> Result<u32> {
+            let value = options.get(option).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "required throttle option is missing",
+                )
+                .with_context("option", option)
+            })?;
+            value
+                .parse::<NonZeroU32>()
+                .map(NonZeroU32::get)
+                .map_err(|_| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "expected a positive 32-bit integer",
+                    )
+                    .with_context("option", option)
+                })
+        };
+
+        let bandwidth = parse_limit("bandwidth")?;
+        let burst = parse_limit("burst")?;
+        Ok(ThrottleLayer::new(bandwidth, burst))
+    });
+}
+
 /// `ThrottleLayer` limits bandwidth for storage services.
 ///
 /// # Throttle
@@ -90,16 +122,10 @@ impl ThrottleLayer {
 
 impl Layer for ThrottleLayer {
     fn apply_service(&self, inner: Servicer) -> Servicer {
-        Arc::new(self.layer(inner))
-    }
-}
-
-impl ThrottleLayer {
-    fn layer(&self, inner: Servicer) -> ThrottleAccessor {
-        ThrottleAccessor {
+        Arc::new(ThrottleService {
             inner,
             rate_limiter: self.rate_limiter.clone(),
-        }
+        })
     }
 }
 
@@ -127,14 +153,13 @@ async fn wait_for_quota(limiter: &SharedRateLimiter, len: u64) -> Result<()> {
     })
 }
 
-#[doc(hidden)]
 #[derive(Debug)]
-pub struct ThrottleAccessor {
+struct ThrottleService {
     inner: Servicer,
     rate_limiter: SharedRateLimiter,
 }
 
-impl Service for ThrottleAccessor {
+impl Service for ThrottleService {
     type Reader = ThrottleWrapper<oio::Reader>;
     type Writer = ThrottleWrapper<oio::Writer>;
     type Lister = oio::Lister;
@@ -230,8 +255,7 @@ impl Service for ThrottleAccessor {
     }
 }
 
-#[doc(hidden)]
-pub struct ThrottleWrapper<R> {
+struct ThrottleWrapper<R> {
     inner: R,
     limiter: SharedRateLimiter,
 }

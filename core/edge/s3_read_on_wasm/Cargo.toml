@@ -25,11 +25,12 @@ rust-version.workspace = true
 version.workspace = true
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 opendal = { path = "../..", default-features = false, features = [
   "http-transport-reqwest",
+  "reqsign-rustcrypto",
   "services-s3",
 ] }
 wasm-bindgen = "0.2.89"

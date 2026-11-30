@@ -28,6 +28,8 @@ import java.util.Objects;
 /**
  * Operator represents an underneath OpenDAL operator that accesses data
  * synchronously.
+ *
+ * <p>A Rust panic caught at a native method boundary is thrown as an {@link OpenDALPanicException}.</p>
  */
 public class Operator extends NativeObject {
     public final OperatorInfo info;
@@ -70,7 +72,7 @@ public class Operator extends NativeObject {
      * @see AsyncOperator#duplicate()
      */
     public Operator duplicate() {
-        final long nativeHandle = duplicate(this.nativeHandle);
+        final long nativeHandle = withHandle(Operator::duplicate);
         return new Operator(nativeHandle, this.info);
     }
 
@@ -79,7 +81,7 @@ public class Operator extends NativeObject {
     }
 
     public void write(String path, byte[] content) {
-        write(nativeHandle, path, content, WriteOptions.builder().build());
+        write(path, content, WriteOptions.builder().build());
     }
 
     public void write(String path, String content, WriteOptions options) {
@@ -87,7 +89,7 @@ public class Operator extends NativeObject {
     }
 
     public void write(String path, byte[] content, WriteOptions options) {
-        write(nativeHandle, path, content, options);
+        useHandle(handle -> write(handle, path, content, options));
     }
 
     public OperatorOutputStream createOutputStream(String path) {
@@ -112,7 +114,7 @@ public class Operator extends NativeObject {
     }
 
     public byte[] read(String path, ReadOptions options) {
-        return read(nativeHandle, path, options);
+        return withHandle(handle -> read(handle, path, options));
     }
 
     /**
@@ -143,12 +145,12 @@ public class Operator extends NativeObject {
      * @throws IllegalStateException if this operator is closed
      */
     public OperatorReader createReader(String path, ReaderOptions options) {
-        if (isDisposed()) {
-            throw new IllegalStateException("Operator is closed");
-        }
-        Objects.requireNonNull(path, "path");
-        Objects.requireNonNull(options, "options");
-        return new OperatorReader(createReader(nativeHandle, path, options));
+        final long reader = withHandle(handle -> {
+            Objects.requireNonNull(path, "path");
+            Objects.requireNonNull(options, "options");
+            return createReader(handle, path, options);
+        });
+        return new OperatorReader(reader);
     }
 
     private static native long createReader(long operator, String path, ReaderOptions options);
@@ -157,6 +159,14 @@ public class Operator extends NativeObject {
         return createInputStream(path, ReadOptions.builder().build());
     }
 
+    /**
+     * Opens a stream using the supplied read options.
+     *
+     * @param path the path to read
+     * @param options the read options
+     * @return the input stream
+     * @throws OpenDALException if a read limit is set or the read options are invalid or unsupported
+     */
     public OperatorInputStream createInputStream(String path, ReadOptions options) {
         return new OperatorInputStream(this, path, options);
     }
@@ -175,31 +185,31 @@ public class Operator extends NativeObject {
      * @throws OpenDALException if an option is unsupported, a condition fails, or deletion fails
      */
     public void delete(String path, DeleteOptions options) {
-        delete(nativeHandle, path, options);
+        useHandle(handle -> delete(handle, path, options));
     }
 
     public Metadata stat(String path) {
-        return stat(nativeHandle, path, StatOptions.builder().build());
+        return stat(path, StatOptions.builder().build());
     }
 
     public Metadata stat(String path, StatOptions options) {
-        return stat(nativeHandle, path, options);
+        return withHandle(handle -> stat(handle, path, options));
     }
 
     public void createDir(String path) {
-        createDir(nativeHandle, path);
+        useHandle(handle -> createDir(handle, path));
     }
 
     public void copy(String sourcePath, String targetPath) {
-        copy(nativeHandle, sourcePath, targetPath);
+        useHandle(handle -> copy(handle, sourcePath, targetPath));
     }
 
     public void rename(String sourcePath, String targetPath) {
-        rename(nativeHandle, sourcePath, targetPath);
+        useHandle(handle -> rename(handle, sourcePath, targetPath));
     }
 
     public void removeAll(String path) {
-        removeAll(nativeHandle, path);
+        useHandle(handle -> removeAll(handle, path));
     }
 
     public List<Entry> list(String path) {
@@ -207,7 +217,8 @@ public class Operator extends NativeObject {
     }
 
     public List<Entry> list(String path, ListOptions options) {
-        return Arrays.asList(list(nativeHandle, path, options));
+        final Entry[] entries = withHandle(handle -> list(handle, path, options));
+        return Arrays.asList(entries);
     }
 
     @Override

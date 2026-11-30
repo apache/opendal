@@ -16,19 +16,21 @@
 # under the License.
 
 import collections.abc
-from datetime import datetime
+from datetime import datetime, timedelta
 from os import PathLike
-from typing import Any, final
+from typing import Any, SupportsIndex, final
 
 from typing_extensions import Unpack
 
 from .capability import Capability
-from .config import ServiceConfig
+from .config import ContextConfig, LayerConfig, ServiceConfig
 from .file import AsyncFile, File
 from .layers import Layer
-from .options import OpenKwargs
+from .options import ChecksumAlgorithm, DeleteEntry, OpenKwargs
 from .services import Scheme
 from .types import Entry, Metadata, PresignedRequest
+
+__all__ = ["AsyncOperator", "Operator"]
 
 @final
 class AsyncOperator:
@@ -91,6 +93,18 @@ class AsyncOperator:
         target: str | PathLike[str],
         *,
         if_not_exists: bool | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_changed: Metadata | None = None,
+        source_version: str | None = None,
+        user_metadata: dict[str, str] | None = None,
+        content_type: str | None = None,
+        content_language: str | None = None,
+        source_content_length_hint: SupportsIndex | None = None,
+        concurrent: SupportsIndex | None = None,
+        chunk: SupportsIndex | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
         Copy a file from one path to another.
@@ -105,6 +119,33 @@ class AsyncOperator:
             If True, require `copy_with_if_not_exists` and raise `Unsupported`
             if the service lacks it. Raise `ConditionNotMatch` if the target
             already exists. Defaults to False, which allows overwriting.
+        if_match : str, optional
+            Copy only when the target has this ETag.
+        if_none_match : str, optional
+            Copy only when the target does not have this ETag.
+        if_version_match : str, optional
+            Copy only when the target has this version.
+        if_version_not_match : str, optional
+            Copy only when the target does not have this version.
+        if_not_changed : Metadata, optional
+            Copy only when the target still has the version or ETag that this
+            `Metadata` from `stat()` or `list()` recorded.
+        source_version : str, optional
+            The version of the source file to copy.
+        user_metadata : dict, optional
+            The user metadata of the target. Setting it, `content_type`, or
+            `content_language` replaces all metadata of the target.
+        content_type : str, optional
+            The content type of the target. See `user_metadata`.
+        content_language : str, optional
+            The content language of the target. See `user_metadata`.
+        source_content_length_hint : int, optional
+            The known size of the source file. Set it only when the source
+            cannot change, for example with `source_version`.
+        concurrent : int, optional
+            The number of copy steps to run concurrently, where supported.
+        chunk : int, optional
+            The size of each copy step, where the service copies in steps.
 
         Returns
         -------
@@ -140,23 +181,23 @@ class AsyncOperator:
         version: str | None = None,
         recursive: bool | None = None,
         if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_changed: Metadata | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
         Delete a file at the given path.
 
         Notes
         -----
-        This operation will not return an error if the path does not exist.
+        Deleting a path that does not exist succeeds only when the supplied
+        options are valid and supported and all supplied conditions hold.
 
         Parameters
         ----------
         path : str
             The path to the file.
-
-        Returns
-        -------
-        coroutine
-            An awaitable that completes when the file is deleted.
         version : str, optional
             The version of the file to delete. Only supported on version-aware backends.
         recursive : bool, optional
@@ -164,12 +205,31 @@ class AsyncOperator:
             Only supported on backends that support recursive delete.
         if_match : str, optional
             If set, only delete when the existing object's ETag matches.
+        if_none_match : str, optional
+            If set, only delete when the existing object's ETag does not match.
+        if_version_match : str, optional
+            If set, only delete when the existing object has this version.
+        if_version_not_match : str, optional
+            If set, only delete when the existing object does not have this
+            version.
+        if_not_changed : Metadata, optional
+            If set, only delete when the object still has the version or ETag
+            that this `Metadata` from `stat()` or `list()` recorded.
+
+        Returns
+        -------
+        coroutine
+            An awaitable that completes when the file is deleted.
         """
     def delete_many(
-        self, /, paths: collections.abc.Iterable[str | PathLike[str]]
+        self,
+        /,
+        paths: collections.abc.Iterable[DeleteEntry],
+        *,
+        concurrent: SupportsIndex | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
-        Delete an explicit collection of paths with default delete options.
+        Delete a collection of paths, each with its own or default options.
 
         Notes
         -----
@@ -182,8 +242,15 @@ class AsyncOperator:
 
         Parameters
         ----------
-        paths : Iterable[str | PathLike[str]]
-            The paths to delete. A single path is not accepted.
+        paths : Iterable[DeleteEntry]
+            The paths to delete. A `(path, options)` pair deletes `path` with
+            the `delete()` keyword arguments in `options`, such as
+            `{"if_not_changed": metadata}`, and raises `TypeError` for an
+            unknown key. A single path is not accepted.
+        concurrent : int, optional
+            The maximum number of backend delete tasks in flight. Each task
+            deletes one path, or one batch where the service deletes in
+            batches. Defaults to one task at a time.
 
         Returns
         -------
@@ -205,20 +272,37 @@ class AsyncOperator:
             An awaitable that returns True if the path exists, False otherwise.
         """
     @classmethod
-    def from_config(cls, /, config: ServiceConfig) -> AsyncOperator:
+    def from_config(
+        cls,
+        /,
+        config: ServiceConfig,
+        *,
+        context: ContextConfig | None = None,
+        layers: collections.abc.Sequence[LayerConfig] | None = None,
+    ) -> AsyncOperator:
         """
-        Create a new `AsyncOperator` from a typed service config.
+        Create a new `AsyncOperator` from typed configuration.
 
-        The config is an ``opendal.config.ServiceConfig`` (e.g. ``S3Config``); its
-        ``scheme`` key selects the service, so a static type checker rejects a
-        wrong scheme, a missing required key, an unknown key, and a wrong value
-        type. Non-string values (``bool``, ``int``, ``datetime.timedelta``,
-        ``os.PathLike``, ``list``) are converted to the string form core consumes.
+        A static type checker validates the service scheme and the options for
+        the service, context, and layers. The binding converts non-string values
+        such as booleans, integers, finite floats, durations, paths, and flat
+        lists or tuples to the strings the registry consumes. For a service
+        option that takes a map, such as ``S3Config.assume_role_session_tags``,
+        a ``dict`` with ``str`` keys and values becomes a JSON object string.
+        A ``dict`` for any other option, and values such as bytes, other
+        mappings, and nested sequences, raise ``Unsupported``.
+
+        Construction options are stored when pickling the operator and may
+        include credentials. Reapply layers added via ``.layer()`` after unpickling.
 
         Parameters
         ----------
         config : ServiceConfig
             A service configuration such as ``opendal.config.S3Config``.
+        context : ContextConfig | None
+            Optional per-operator runtime settings, such as an HTTP proxy.
+        layers : Sequence[LayerConfig] | None
+            Optional declarative layers, applied in sequence order.
 
         Returns
         -------
@@ -227,14 +311,14 @@ class AsyncOperator:
 
         Examples
         --------
-        ```python
-        import opendal
-        from opendal.config import S3Config
+        .. code-block:: python
 
-        op = opendal.AsyncOperator.from_config(
-            S3Config(scheme="s3", bucket="my-bucket")
-        )
-        ```
+            import opendal
+            from opendal.config import S3Config
+
+            op = opendal.AsyncOperator.from_config(
+                S3Config(scheme="s3", bucket="my-bucket")
+            )
         """
     @classmethod
     def from_uri(cls, /, uri: str, **kwargs: str) -> AsyncOperator:
@@ -261,16 +345,16 @@ class AsyncOperator:
 
         Examples
         --------
-        ```python
-        from urllib.parse import urlencode
-        import opendal
+        .. code-block:: python
 
-        op = opendal.AsyncOperator.from_uri("memory://")
-        query = urlencode({"region": "us-east-1"})
-        op = opendal.AsyncOperator.from_uri(
-            f"s3://bucket/path?{query}"
-        )
-        ```
+            from urllib.parse import urlencode
+            import opendal
+
+            op = opendal.AsyncOperator.from_uri("memory://")
+            query = urlencode({"region": "us-east-1"})
+            op = opendal.AsyncOperator.from_uri(
+                f"s3://bucket/path?{query}"
+            )
         """
     def layer(self, /, layer: Layer) -> AsyncOperator:
         """
@@ -291,11 +375,12 @@ class AsyncOperator:
         /,
         path: str | PathLike[str],
         *,
-        limit: int | None = None,
+        limit: SupportsIndex | None = None,
         start_after: str | None = None,
         recursive: bool | None = None,
         versions: bool | None = None,
         deleted: bool | None = None,
+        glob: str | None = None,
     ) -> collections.abc.Awaitable[collections.abc.AsyncIterable[Entry]]:
         """
         List entries in the given directory.
@@ -305,7 +390,10 @@ class AsyncOperator:
         path : str
             The path to the directory.
         limit : int, optional
-            The maximum number of entries to return.
+            The maximum number of entries the service returns per request, as
+            a hint. It does not cap the total: iteration continues across
+            pages until every entry is returned. Some services, such as fs
+            and memory, ignore it.
         start_after : str, optional
             The entry to start after.
         recursive : bool, optional
@@ -314,6 +402,9 @@ class AsyncOperator:
             Whether to list versions.
         deleted : bool, optional
             Whether to list deleted entries.
+        glob : str, optional
+            Filter entries with a case-sensitive Unix shell style glob pattern.
+            `opendal.options.ListKwargs` describes the pattern syntax.
 
         Returns
         -------
@@ -326,17 +417,56 @@ class AsyncOperator:
         """
         Open an async file-like object for the given path.
 
-        The returning async file-like object is a context manager.
-        In `"rb"` mode, use `read()` to supply response header overrides.
+        The returned file is an async context manager and reads or writes bytes.
+        Use `read()` to supply response header overrides when reading.
 
         Parameters
         ----------
         path : str
             The path to the file.
         mode : str
-            The mode to open the file in. Only "rb" and "wb" are supported.
+            `"r"` to read, `"w"` to write (overwrite by default), `"a"` to append,
+            or `"x"` to create a new file. An optional `"b"` can appear before or
+            after the letter. All supported modes are binary; text modes such as
+            `"rt"` raise `ValueError`. `AsyncFile` writes bytes, so encode text
+            with `str.encode()` and decode reads with `bytes.decode()`.
         **kwargs : dict
-            Additional options for the underlying reader or writer.
+            Additional options for the underlying reader or writer. In write and
+            create modes, `checksum` selects the `ChecksumAlgorithm` the service
+            uses to verify the full object before committing. Omit `checksum` or
+            pass `None` to use the service default.
+
+        Raises
+        ------
+        TypeError
+            If `**kwargs` contains an unknown keyword argument, an option with a
+            non-`None` value that does not apply to `mode` or, like `limit`, to
+            `open()`, or a value that the option cannot take, such as a negative
+            `chunk` or `expires`.
+        ValueError
+            If the mode is invalid or unsupported, including text (`"t"`) and
+            update (`"+"`) modes, or if the mode conflicts with `append` or
+            `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
+        ConditionNotMatch
+            If create mode (`"x"`) targets an existing file, or another write
+            condition fails. The failure can surface from `write()` or `close()`.
+        Unsupported
+            If the service does not support the requested read or write options,
+            including the selected checksum algorithm. Append writes cannot request
+            a checksum.
+        ChecksumMismatch
+            If the checksum fails verification. The failure can surface from
+            `write()` or `close()`.
+        OSError
+            In read mode, if reading fails, for example because the file is
+            missing or a condition fails. The failure surfaces from the file's
+            read methods, or from `seek()` when seeking from the end needs the
+            file size. With a positive `chunk`, no `size`, and no
+            `content_length_hint`, `open()` stats the file first and raises such
+            errors as `opendal.exceptions` classes itself.
+            In write, append, or create mode, if writing fails other than by a
+            failed condition. The failure surfaces from the file's `write()`,
+            while `close()` raises such errors as `opendal.exceptions` classes.
 
         Returns
         -------
@@ -347,7 +477,7 @@ class AsyncOperator:
         self,
         /,
         path: str | PathLike[str],
-        expire_second: int,
+        expire_second: SupportsIndex,
         *,
         version: str | None = None,
     ) -> collections.abc.Awaitable[PresignedRequest]:
@@ -372,7 +502,7 @@ class AsyncOperator:
         self,
         /,
         path: str | PathLike[str],
-        expire_second: int,
+        expire_second: SupportsIndex,
         *,
         version: str | None = None,
         if_match: str | None = None,
@@ -418,7 +548,7 @@ class AsyncOperator:
         self,
         /,
         path: str | PathLike[str],
-        expire_second: int,
+        expire_second: SupportsIndex,
         *,
         version: str | None = None,
         if_match: str | None = None,
@@ -464,7 +594,7 @@ class AsyncOperator:
         self,
         /,
         path: str | PathLike[str],
-        expire_second: int,
+        expire_second: SupportsIndex,
         *,
         content_type: str | None = None,
         content_disposition: str | None = None,
@@ -512,16 +642,20 @@ class AsyncOperator:
         path: str | PathLike[str],
         *,
         version: str | None = None,
-        concurrent: int | None = None,
-        chunk: int | None = None,
-        gap: int | None = None,
-        offset: int | None = None,
-        prefetch: int | None = None,
-        size: int | None = None,
+        concurrent: SupportsIndex | None = None,
+        chunk: SupportsIndex | None = None,
+        gap: SupportsIndex | None = None,
+        offset: SupportsIndex | None = None,
+        prefetch: SupportsIndex | None = None,
+        size: SupportsIndex | None = None,
+        limit: SupportsIndex | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
         if_modified_since: datetime | None = None,
         if_unmodified_since: datetime | None = None,
+        content_length_hint: SupportsIndex | None = None,
         content_type: str | None = None,
         cache_control: str | None = None,
         content_disposition: str | None = None,
@@ -529,8 +663,9 @@ class AsyncOperator:
         """
         Read all or a selected range of bytes from a file.
 
-        A positive `prefetch` cannot be combined with `content_type`,
-        `cache_control`, or `content_disposition`. Combining them raises `ValueError`.
+        A positive `prefetch` cannot be combined with `limit`, `content_type`,
+        `cache_control`, or `content_disposition`. Combining them raises
+        `ValueError`.
 
         Parameters
         ----------
@@ -539,25 +674,42 @@ class AsyncOperator:
         version : str, optional
             The version of the file.
         concurrent : int, optional
-            The number of concurrent readers.
+            The number of chunks to read concurrently. Has no effect without
+            `chunk`.
         chunk : int, optional
             The size of each chunk.
         gap : int, optional
-            The gap between each chunk.
+            Has no effect, because `read()` reads a single byte range.
         offset : int, optional
-            The offset of the file.
+            The byte offset to start reading from. Defaults to the start of
+            the file.
         prefetch : int, optional
-            The number of completed chunks to buffer during concurrent reads.
+            The number of completed chunks that stop counting against
+            `concurrent` while they wait to be consumed, in a read with `chunk`
+            and a `concurrent` above one.
         size : int, optional
-            The size of the file.
+            The number of bytes to read from `offset`. Defaults to the rest of
+            the file.
+        limit : int, optional
+            The maximum number of bytes to return from `offset`. The read accepts
+            the end of the file before `limit` bytes. Raises `ConfigInvalid` with
+            a positive `chunk` or a `concurrent` above one.
         if_match : str, optional
             The ETag of the file.
         if_none_match : str, optional
             The ETag of the file.
+        if_version_match : str, optional
+            Read only when the file has this exact version.
+        if_version_not_match : str, optional
+            Read only when the file does not have this version.
         if_modified_since : datetime, optional
             The last modified time of the file.
         if_unmodified_since : datetime, optional
             The last modified time of the file.
+        content_length_hint : int, optional
+            The known size of the file. A read with `chunk` and no `size` uses it
+            instead of first stating the file, so a hint below the real size
+            returns fewer bytes.
         content_type : str, optional
             The Content-Type response header override, where supported.
         cache_control : str, optional
@@ -614,12 +766,54 @@ class AsyncOperator:
         coroutine
             An awaitable that completes when the rename is finished.
         """
+    def restore(
+        self,
+        /,
+        path: str | PathLike[str],
+        *,
+        version: str | None = None,
+        if_not_exists: bool | None = None,
+    ) -> collections.abc.Awaitable[None]:
+        """
+        Restore a file from its latest deleted state, or restore a version.
+
+        Restoring a path that is already live succeeds. Without a live file or
+        a recoverable deleted state, `restore()` raises `NotFound`.
+
+        Parameters
+        ----------
+        path : str
+            The path to the file.
+        version : str, optional
+            The version to restore as the current version. Requires
+            `restore_with_version`.
+        if_not_exists : bool, optional
+            If True, restore only when no file exists at `path`. Requires
+            `version` and `restore_with_if_not_exists`.
+
+        Raises
+        ------
+        ConfigInvalid
+            If `if_not_exists` is set without `version`.
+        ConditionNotMatch
+            If `if_not_exists` is True and a file exists at `path`.
+        NotFound
+            If neither a live file nor a recoverable deleted state exists.
+        Unsupported
+            If the service does not support restore, `version`, or
+            `if_not_exists`.
+
+        Returns
+        -------
+        coroutine
+            An awaitable that completes when the file is restored.
+        """
     def scan(
         self,
         /,
         path: str | PathLike[str],
         *,
-        limit: int | None = None,
+        limit: SupportsIndex | None = None,
         start_after: str | None = None,
         versions: bool | None = None,
         deleted: bool | None = None,
@@ -627,16 +821,19 @@ class AsyncOperator:
         """
         Recursively list entries in the given directory.
 
-        Deprecated
-        ----------
-            Use `list()` with `recursive=True` instead.
+        Notes
+        -----
+        This method is deprecated. Use `list()` with `recursive=True` instead.
 
         Parameters
         ----------
         path : str
             The path to the directory.
         limit : int, optional
-            The maximum number of entries to return.
+            The maximum number of entries the service returns per request, as
+            a hint. It does not cap the total: iteration continues across
+            pages until every entry is returned. Some services, such as fs
+            and memory, ignore it.
         start_after : str, optional
             The entry to start after.
         versions : bool, optional
@@ -657,11 +854,14 @@ class AsyncOperator:
         version: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
         if_modified_since: datetime | None = None,
         if_unmodified_since: datetime | None = None,
         content_type: str | None = None,
         cache_control: str | None = None,
         content_disposition: str | None = None,
+        checksum: bool = False,
     ) -> collections.abc.Awaitable[Metadata]:
         """
         Get the metadata of a file at the given path.
@@ -676,6 +876,10 @@ class AsyncOperator:
             The ETag of the file.
         if_none_match : str, optional
             The ETag of the file.
+        if_version_match : str, optional
+            Stat only when the file has this exact version.
+        if_version_not_match : str, optional
+            Stat only when the file does not have this version.
         if_modified_since : datetime, optional
             The last modified time of the file.
         if_unmodified_since : datetime, optional
@@ -686,6 +890,9 @@ class AsyncOperator:
             The cache control of the file.
         content_disposition : str, optional
             The content disposition of the file.
+        checksum : bool, optional
+            Request the service's full-object checksum when available.
+            Defaults to False. See `Metadata.checksum` for the returned value.
 
         Returns
         -------
@@ -708,16 +915,22 @@ class AsyncOperator:
         bs: bytes,
         *,
         append: bool | None = None,
-        chunk: int | None = None,
-        concurrent: int | None = None,
+        chunk: SupportsIndex | None = None,
+        concurrent: SupportsIndex | None = None,
         cache_control: str | None = None,
         content_type: str | None = None,
         content_disposition: str | None = None,
         content_encoding: str | None = None,
+        content_language: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
         if_not_exists: bool | None = None,
+        if_not_changed: Metadata | None = None,
         user_metadata: dict[str, str] | None = None,
+        expires: timedelta | None = None,
+        checksum: ChecksumAlgorithm | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
         Write bytes to a file at the given path.
@@ -736,7 +949,9 @@ class AsyncOperator:
         chunk : int, optional
             The chunk size to use when writing the file.
         concurrent : int, optional
-            The number of concurrent requests to make when writing the file.
+            The number of writes to run concurrently. Without `chunk`, `write()`
+            passes its bytes to the service writer as one write, which only a
+            service that splits it internally can write concurrently.
         cache_control : str, optional
             The cache control header to set on the file.
         content_type : str, optional
@@ -745,14 +960,46 @@ class AsyncOperator:
             The content disposition header to set on the file.
         content_encoding : str, optional
             The content encoding header to set on the file.
+        content_language : str, optional
+            The content language to set on the file, such as `fr-CA, en`.
         if_match : str, optional
             The ETag to match when writing the file.
         if_none_match : str, optional
             The ETag to not match when writing the file.
+        if_version_match : str, optional
+            The version to match when writing the file.
+        if_version_not_match : str, optional
+            The version to not match when writing the file.
         if_not_exists : bool, optional
             Whether to fail if the file already exists.
+        if_not_changed : Metadata, optional
+            Write only when the file still has the version or ETag that this
+            `Metadata` from `stat()` or `list()` recorded.
         user_metadata : dict, optional
             The user metadata to set on the file.
+        expires : datetime.timedelta, optional
+            How long the file lives after the write commits. It overrides the
+            service's default TTL.
+        checksum : ChecksumAlgorithm | None, optional
+            The algorithm the service uses to verify the full object before
+            committing. Omit it or pass `None` to use the service default.
+
+        Raises
+        ------
+        ValueError
+            If the checksum name is unrecognized, or if `expires` is negative.
+        ConfigInvalid
+            If `expires` is zero or too large for the service, or if
+            `if_not_changed` holds neither a version nor a non-weak ETag.
+        ConditionNotMatch
+            If `if_match`, `if_none_match`, `if_version_match`,
+            `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
+        Unsupported
+            If the service does not support `append`, `expires`, a requested
+            condition, or the selected checksum algorithm. Append writes cannot
+            request a checksum.
+        ChecksumMismatch
+            If the checksum fails verification.
 
         Returns
         -------
@@ -816,6 +1063,18 @@ class Operator:
         target: str | PathLike[str],
         *,
         if_not_exists: bool | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_changed: Metadata | None = None,
+        source_version: str | None = None,
+        user_metadata: dict[str, str] | None = None,
+        content_type: str | None = None,
+        content_language: str | None = None,
+        source_content_length_hint: SupportsIndex | None = None,
+        concurrent: SupportsIndex | None = None,
+        chunk: SupportsIndex | None = None,
     ) -> None:
         """
         Copy a file from one path to another.
@@ -830,6 +1089,33 @@ class Operator:
             If True, require `copy_with_if_not_exists` and raise `Unsupported`
             if the service lacks it. Raise `ConditionNotMatch` if the target
             already exists. Defaults to False, which allows overwriting.
+        if_match : str, optional
+            Copy only when the target has this ETag.
+        if_none_match : str, optional
+            Copy only when the target does not have this ETag.
+        if_version_match : str, optional
+            Copy only when the target has this version.
+        if_version_not_match : str, optional
+            Copy only when the target does not have this version.
+        if_not_changed : Metadata, optional
+            Copy only when the target still has the version or ETag that this
+            `Metadata` from `stat()` or `list()` recorded.
+        source_version : str, optional
+            The version of the source file to copy.
+        user_metadata : dict, optional
+            The user metadata of the target. Setting it, `content_type`, or
+            `content_language` replaces all metadata of the target.
+        content_type : str, optional
+            The content type of the target. See `user_metadata`.
+        content_language : str, optional
+            The content language of the target. See `user_metadata`.
+        source_content_length_hint : int, optional
+            The known size of the source file. Set it only when the source
+            cannot change, for example with `source_version`.
+        concurrent : int, optional
+            The number of copy steps to run concurrently, where supported.
+        chunk : int, optional
+            The size of each copy step, where the service copies in steps.
         """
     def create_dir(self, /, path: str | PathLike[str]) -> None:
         """
@@ -853,13 +1139,18 @@ class Operator:
         version: str | None = None,
         recursive: bool | None = None,
         if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_changed: Metadata | None = None,
     ) -> None:
         """
         Delete a file at the given path.
 
         Notes
         -----
-        This operation will not return an error if the path does not exist.
+        Deleting a path that does not exist succeeds only when the supplied
+        options are valid and supported and all supplied conditions hold.
 
         Parameters
         ----------
@@ -872,12 +1163,26 @@ class Operator:
             Only supported on backends that support recursive delete.
         if_match : str, optional
             If set, only delete when the existing object's ETag matches.
+        if_none_match : str, optional
+            If set, only delete when the existing object's ETag does not match.
+        if_version_match : str, optional
+            If set, only delete when the existing object has this version.
+        if_version_not_match : str, optional
+            If set, only delete when the existing object does not have this
+            version.
+        if_not_changed : Metadata, optional
+            If set, only delete when the object still has the version or ETag
+            that this `Metadata` from `stat()` or `list()` recorded.
         """
     def delete_many(
-        self, /, paths: collections.abc.Iterable[str | PathLike[str]]
+        self,
+        /,
+        paths: collections.abc.Iterable[DeleteEntry],
+        *,
+        concurrent: SupportsIndex | None = None,
     ) -> None:
         """
-        Delete an explicit collection of paths with default delete options.
+        Delete a collection of paths, each with its own or default options.
 
         Notes
         -----
@@ -890,8 +1195,15 @@ class Operator:
 
         Parameters
         ----------
-        paths : Iterable[str | PathLike[str]]
-            The paths to delete. A single path is not accepted.
+        paths : Iterable[DeleteEntry]
+            The paths to delete. A `(path, options)` pair deletes `path` with
+            the `delete()` keyword arguments in `options`, such as
+            `{"if_not_changed": metadata}`, and raises `TypeError` for an
+            unknown key. A single path is not accepted.
+        concurrent : int, optional
+            The maximum number of backend delete tasks in flight. Each task
+            deletes one path, or one batch where the service deletes in
+            batches. Defaults to one task at a time.
         """
     def exists(self, /, path: str | PathLike[str]) -> bool:
         """
@@ -908,20 +1220,37 @@ class Operator:
             True if the path exists, False otherwise.
         """
     @classmethod
-    def from_config(cls, /, config: ServiceConfig) -> Operator:
+    def from_config(
+        cls,
+        /,
+        config: ServiceConfig,
+        *,
+        context: ContextConfig | None = None,
+        layers: collections.abc.Sequence[LayerConfig] | None = None,
+    ) -> Operator:
         """
-        Create a new blocking `Operator` from a typed service config.
+        Create a new blocking `Operator` from typed configuration.
 
-        The config is an ``opendal.config.ServiceConfig`` (e.g. ``S3Config``); its
-        ``scheme`` key selects the service, so a static type checker rejects a
-        wrong scheme, a missing required key, an unknown key, and a wrong value
-        type. Non-string values (``bool``, ``int``, ``datetime.timedelta``,
-        ``os.PathLike``, ``list``) are converted to the string form core consumes.
+        A static type checker validates the service scheme and the options for
+        the service, context, and layers. The binding converts non-string values
+        such as booleans, integers, finite floats, durations, paths, and flat
+        lists or tuples to the strings the registry consumes. For a service
+        option that takes a map, such as ``S3Config.assume_role_session_tags``,
+        a ``dict`` with ``str`` keys and values becomes a JSON object string.
+        A ``dict`` for any other option, and values such as bytes, other
+        mappings, and nested sequences, raise ``Unsupported``.
+
+        Construction options are stored when pickling the operator and may
+        include credentials. Reapply layers added via ``.layer()`` after unpickling.
 
         Parameters
         ----------
         config : ServiceConfig
             A service configuration such as ``opendal.config.S3Config``.
+        context : ContextConfig | None
+            Optional per-operator runtime settings, such as an HTTP proxy.
+        layers : Sequence[LayerConfig] | None
+            Optional declarative layers, applied in sequence order.
 
         Returns
         -------
@@ -930,14 +1259,14 @@ class Operator:
 
         Examples
         --------
-        ```python
-        import opendal
-        from opendal.config import S3Config
+        .. code-block:: python
 
-        op = opendal.Operator.from_config(
-            S3Config(scheme="s3", bucket="my-bucket")
-        )
-        ```
+            import opendal
+            from opendal.config import S3Config
+
+            op = opendal.Operator.from_config(
+                S3Config(scheme="s3", bucket="my-bucket")
+            )
         """
     @classmethod
     def from_uri(cls, /, uri: str, **kwargs: str) -> Operator:
@@ -964,14 +1293,14 @@ class Operator:
 
         Examples
         --------
-        ```python
-        from urllib.parse import urlencode
-        import opendal
+        .. code-block:: python
 
-        op = opendal.Operator.from_uri("memory://")
-        query = urlencode({"region": "us-east-1"})
-        op = opendal.Operator.from_uri(f"s3://bucket/path?{query}")
-        ```
+            from urllib.parse import urlencode
+            import opendal
+
+            op = opendal.Operator.from_uri("memory://")
+            query = urlencode({"region": "us-east-1"})
+            op = opendal.Operator.from_uri(f"s3://bucket/path?{query}")
         """
     def layer(self, /, layer: Layer) -> Operator:
         """
@@ -992,11 +1321,12 @@ class Operator:
         /,
         path: str | PathLike[str],
         *,
-        limit: int | None = None,
+        limit: SupportsIndex | None = None,
         start_after: str | None = None,
         recursive: bool | None = None,
         versions: bool | None = None,
         deleted: bool | None = None,
+        glob: str | None = None,
     ) -> collections.abc.Iterable[Entry]:
         """
         List entries in the given directory.
@@ -1006,7 +1336,10 @@ class Operator:
         path : str
             The path to the directory.
         limit : int, optional
-            The maximum number of entries to return.
+            The maximum number of entries the service returns per request, as
+            a hint. It does not cap the total: iteration continues across
+            pages until every entry is returned. Some services, such as fs
+            and memory, ignore it.
         start_after : str, optional
             The entry to start after.
         recursive : bool, optional
@@ -1015,6 +1348,9 @@ class Operator:
             Whether to list versions.
         deleted : bool, optional
             Whether to list deleted entries.
+        glob : str, optional
+            Filter entries with a case-sensitive Unix shell style glob pattern.
+            `opendal.options.ListKwargs` describes the pattern syntax.
 
         Returns
         -------
@@ -1027,17 +1363,58 @@ class Operator:
         """
         Open a file-like object for the given path.
 
-        The returning file-like object is a context manager.
-        In `"rb"` mode, use `read()` to supply response header overrides.
+        The returned file is a context manager and reads or writes bytes.
+        Use `read()` to supply response header overrides when reading.
 
         Parameters
         ----------
         path : str
             The path to the file.
         mode : str
-            The mode to open the file in. Only "rb" and "wb" are supported.
+            `"r"` to read, `"w"` to write (overwrite by default), `"a"` to append,
+            or `"x"` to create a new file. An optional `"b"` can appear before or
+            after the letter. All supported modes are binary; text modes such as
+            `"rt"` raise `ValueError`. Wrap the returned file with
+            `io.TextIOWrapper` to read or write text.
         **kwargs
-            Additional options for the underlying reader or writer.
+            Additional options for the underlying reader or writer. In write and
+            create modes, `checksum` selects the `ChecksumAlgorithm` the service
+            uses to verify the full object before committing. Omit `checksum` or
+            pass `None` to use the service default.
+
+        Raises
+        ------
+        TypeError
+            If `**kwargs` contains an unknown keyword argument, an option with a
+            non-`None` value that does not apply to `mode` or, like `limit`, to
+            `open()`, or a value that the option cannot take, such as a negative
+            `chunk` or `expires`.
+        ValueError
+            If the mode is invalid or unsupported, including text (`"t"`) and
+            update (`"+"`) modes, or if the mode conflicts with `append` or
+            `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
+        ConditionNotMatch
+            If create mode (`"x"`) targets an existing file, or another write
+            condition fails. The failure can surface from `write()`, `flush()`,
+            or `close()`.
+        Unsupported
+            If the service does not support the requested read or write options,
+            including the selected checksum algorithm. Append writes cannot request
+            a checksum.
+        ChecksumMismatch
+            If the checksum fails verification. The failure can surface from
+            `write()`, `flush()`, or `close()`.
+        OSError
+            In read mode, if reading fails, for example because the file is
+            missing or a condition fails. The failure surfaces from the file's
+            read methods, or from `seek()` when seeking from the end needs the
+            file size. With a positive `chunk`, no `size`, and no
+            `content_length_hint`, `open()` stats the file first and raises such
+            errors as `opendal.exceptions` classes itself.
+            In write, append, or create mode, if writing fails other than by a
+            failed condition. The failure surfaces from the file's `write()` or
+            `flush()`, while `close()` raises such errors as `opendal.exceptions`
+            classes.
 
         Returns
         -------
@@ -1050,16 +1427,20 @@ class Operator:
         path: str | PathLike[str],
         *,
         version: str | None = None,
-        concurrent: int | None = None,
-        chunk: int | None = None,
-        gap: int | None = None,
-        offset: int | None = None,
-        prefetch: int | None = None,
-        size: int | None = None,
+        concurrent: SupportsIndex | None = None,
+        chunk: SupportsIndex | None = None,
+        gap: SupportsIndex | None = None,
+        offset: SupportsIndex | None = None,
+        prefetch: SupportsIndex | None = None,
+        size: SupportsIndex | None = None,
+        limit: SupportsIndex | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
         if_modified_since: datetime | None = None,
         if_unmodified_since: datetime | None = None,
+        content_length_hint: SupportsIndex | None = None,
         content_type: str | None = None,
         cache_control: str | None = None,
         content_disposition: str | None = None,
@@ -1067,8 +1448,9 @@ class Operator:
         """
         Read all or a selected range of bytes from a file.
 
-        A positive `prefetch` cannot be combined with `content_type`,
-        `cache_control`, or `content_disposition`. Combining them raises `ValueError`.
+        A positive `prefetch` cannot be combined with `limit`, `content_type`,
+        `cache_control`, or `content_disposition`. Combining them raises
+        `ValueError`.
 
         Parameters
         ----------
@@ -1077,25 +1459,42 @@ class Operator:
         version : str, optional
             The version of the file.
         concurrent : int, optional
-            The number of concurrent readers.
+            The number of chunks to read concurrently. Has no effect without
+            `chunk`.
         chunk : int, optional
             The size of each chunk.
         gap : int, optional
-            The gap between each chunk.
+            Has no effect, because `read()` reads a single byte range.
         offset : int, optional
-            The offset of the file.
+            The byte offset to start reading from. Defaults to the start of
+            the file.
         prefetch : int, optional
-            The number of completed chunks to buffer during concurrent reads.
+            The number of completed chunks that stop counting against
+            `concurrent` while they wait to be consumed, in a read with `chunk`
+            and a `concurrent` above one.
         size : int, optional
-            The size of the file.
+            The number of bytes to read from `offset`. Defaults to the rest of
+            the file.
+        limit : int, optional
+            The maximum number of bytes to return from `offset`. The read accepts
+            the end of the file before `limit` bytes. Raises `ConfigInvalid` with
+            a positive `chunk` or a `concurrent` above one.
         if_match : str, optional
             The ETag of the file.
         if_none_match : str, optional
             The ETag of the file.
+        if_version_match : str, optional
+            Read only when the file has this exact version.
+        if_version_not_match : str, optional
+            Read only when the file does not have this version.
         if_modified_since : datetime, optional
             The last modified time of the file.
         if_unmodified_since : datetime, optional
             The last modified time of the file.
+        content_length_hint : int, optional
+            The known size of the file. A read with `chunk` and no `size` uses it
+            instead of first stating the file, so a hint below the real size
+            returns fewer bytes.
         content_type : str, optional
             The Content-Type response header override, where supported.
         cache_control : str, optional
@@ -1140,12 +1539,49 @@ class Operator:
             already exists, leaving both files unchanged. Defaults to False,
             which allows overwriting.
         """
+    def restore(
+        self,
+        /,
+        path: str | PathLike[str],
+        *,
+        version: str | None = None,
+        if_not_exists: bool | None = None,
+    ) -> None:
+        """
+        Restore a file from its latest deleted state, or restore a version.
+
+        Restoring a path that is already live succeeds. Without a live file or
+        a recoverable deleted state, `restore()` raises `NotFound`.
+
+        Parameters
+        ----------
+        path : str
+            The path to the file.
+        version : str, optional
+            The version to restore as the current version. Requires
+            `restore_with_version`.
+        if_not_exists : bool, optional
+            If True, restore only when no file exists at `path`. Requires
+            `version` and `restore_with_if_not_exists`.
+
+        Raises
+        ------
+        ConfigInvalid
+            If `if_not_exists` is set without `version`.
+        ConditionNotMatch
+            If `if_not_exists` is True and a file exists at `path`.
+        NotFound
+            If neither a live file nor a recoverable deleted state exists.
+        Unsupported
+            If the service does not support restore, `version`, or
+            `if_not_exists`.
+        """
     def scan(
         self,
         /,
         path: str | PathLike[str],
         *,
-        limit: int | None = None,
+        limit: SupportsIndex | None = None,
         start_after: str | None = None,
         versions: bool | None = None,
         deleted: bool | None = None,
@@ -1153,16 +1589,19 @@ class Operator:
         """
         Recursively list entries in the given directory.
 
-        Deprecated
-        ----------
-            Use `list()` with `recursive=True` instead.
+        Notes
+        -----
+        This method is deprecated. Use `list()` with `recursive=True` instead.
 
         Parameters
         ----------
         path : str
             The path to the directory.
         limit : int, optional
-            The maximum number of entries to return.
+            The maximum number of entries the service returns per request, as
+            a hint. It does not cap the total: iteration continues across
+            pages until every entry is returned. Some services, such as fs
+            and memory, ignore it.
         start_after : str, optional
             The entry to start after.
         versions : bool, optional
@@ -1183,11 +1622,14 @@ class Operator:
         version: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
         if_modified_since: datetime | None = None,
         if_unmodified_since: datetime | None = None,
         content_type: str | None = None,
         cache_control: str | None = None,
         content_disposition: str | None = None,
+        checksum: bool = False,
     ) -> Metadata:
         """
         Get the metadata of a file at the given path.
@@ -1202,6 +1644,10 @@ class Operator:
             The ETag of the file.
         if_none_match : str, optional
             The ETag of the file.
+        if_version_match : str, optional
+            Stat only when the file has this exact version.
+        if_version_not_match : str, optional
+            Stat only when the file does not have this version.
         if_modified_since : datetime, optional
             The last modified time of the file.
         if_unmodified_since : datetime, optional
@@ -1212,6 +1658,9 @@ class Operator:
             The cache control of the file.
         content_disposition : str, optional
             The content disposition of the file.
+        checksum : bool, optional
+            Request the service's full-object checksum when available.
+            Defaults to False. See `Metadata.checksum` for the returned value.
 
         Returns
         -------
@@ -1234,16 +1683,22 @@ class Operator:
         bs: bytes,
         *,
         append: bool | None = None,
-        chunk: int | None = None,
-        concurrent: int | None = None,
+        chunk: SupportsIndex | None = None,
+        concurrent: SupportsIndex | None = None,
         cache_control: str | None = None,
         content_type: str | None = None,
         content_disposition: str | None = None,
         content_encoding: str | None = None,
+        content_language: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
         if_not_exists: bool | None = None,
+        if_not_changed: Metadata | None = None,
         user_metadata: dict[str, str] | None = None,
+        expires: timedelta | None = None,
+        checksum: ChecksumAlgorithm | None = None,
     ) -> None:
         """
         Write bytes to a file at the given path.
@@ -1262,7 +1717,9 @@ class Operator:
         chunk : int, optional
             The chunk size to use when writing the file.
         concurrent : int, optional
-            The number of concurrent requests to make when writing the file.
+            The number of writes to run concurrently. Without `chunk`, `write()`
+            passes its bytes to the service writer as one write, which only a
+            service that splits it internally can write concurrently.
         cache_control : str, optional
             The cache control header to set on the file.
         content_type : str, optional
@@ -1271,12 +1728,44 @@ class Operator:
             The content disposition header to set on the file.
         content_encoding : str, optional
             The content encoding header to set on the file.
+        content_language : str, optional
+            The content language to set on the file, such as `fr-CA, en`.
         if_match : str, optional
             The ETag to match when writing the file.
         if_none_match : str, optional
             The ETag to not match when writing the file.
+        if_version_match : str, optional
+            The version to match when writing the file.
+        if_version_not_match : str, optional
+            The version to not match when writing the file.
         if_not_exists : bool, optional
             Whether to fail if the file already exists.
+        if_not_changed : Metadata, optional
+            Write only when the file still has the version or ETag that this
+            `Metadata` from `stat()` or `list()` recorded.
         user_metadata : dict, optional
             The user metadata to set on the file.
+        expires : datetime.timedelta, optional
+            How long the file lives after the write commits. It overrides the
+            service's default TTL.
+        checksum : ChecksumAlgorithm | None, optional
+            The algorithm the service uses to verify the full object before
+            committing. Omit it or pass `None` to use the service default.
+
+        Raises
+        ------
+        ValueError
+            If the checksum name is unrecognized, or if `expires` is negative.
+        ConfigInvalid
+            If `expires` is zero or too large for the service, or if
+            `if_not_changed` holds neither a version nor a non-weak ETag.
+        ConditionNotMatch
+            If `if_match`, `if_none_match`, `if_version_match`,
+            `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
+        Unsupported
+            If the service does not support `append`, `expires`, a requested
+            condition, or the selected checksum algorithm. Append writes cannot
+            request a checksum.
+        ChecksumMismatch
+            If the checksum fails verification.
         """

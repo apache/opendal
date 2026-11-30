@@ -76,6 +76,7 @@ impl MemoryBackend {
             write_with_content_encoding: true,
             write_with_content_language: true,
             write_with_if_not_exists: true,
+            write_with_user_metadata: true,
             delete: true,
             delete_with_recursive: true,
             stat: true,
@@ -165,21 +166,19 @@ impl Service for MemoryBackend {
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+        let root_key = &self.root[1..];
         let p = build_absolute_path(&self.root, path);
-        let start_after = args
-            .start_after()
-            .map(|v| build_absolute_path(&self.root, v));
-        let mut keys = self.core.scan(&p, start_after.as_deref())?;
+        let mut keys = self.core.scan(root_key, &p, args.start_after())?;
 
         // Non-recursive lists fold `d/x` and `d/y` into `d/`. If the marker is `d/` or `d/x`,
         // `d/y` would still yield `d/`, which sorts at or before the marker, so drop all of `d/`.
         if !args.recursive()
-            && let Some(marker) = start_after.as_deref()
-            && let Some(rest) = marker.strip_prefix(p.as_str())
+            && let Some(marker) = args.start_after()
+            && let Some(rest) = marker.strip_prefix(&p[root_key.len()..])
             && let Some(idx) = rest.find('/')
         {
-            let dir = &marker[..p.len() + idx + 1];
-            keys.retain(|key| !key.starts_with(dir));
+            let dir = format!("{p}{}", &rest[..=idx]);
+            keys.retain(|key| !key.starts_with(&dir));
         }
 
         let lister = MemoryLister::new(&self.root, keys);
@@ -275,6 +274,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_writer_close_and_overwrite_user_metadata() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let path = "test.txt";
+        let mut writer = op
+            .writer_with(path)
+            .user_metadata([("owner".to_string(), "opendal".to_string())])
+            .await?;
+        writer.write("hello").await?;
+        let written = writer.close().await?;
+        assert_eq!(
+            written
+                .user_metadata()
+                .and_then(|metadata| metadata.get("owner")),
+            Some("opendal")
+        );
+
+        op.write_with(path, "bonjour").user_metadata([]).await?;
+        assert!(op.stat(path).await?.user_metadata().unwrap().is_empty());
+
+        op.write(path, "hello again").await?;
+        assert!(op.stat(path).await?.user_metadata().is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_list_with_start_after() {
         // (name, path, recursive, start_after, expected)
         let cases: &[(&str, &str, bool, &str, &[&str])] = &[
@@ -311,5 +335,251 @@ mod tests {
                 assert_eq!(actual, expected, "{name} (root {root})");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn test_create_dir_root_and_list() -> Result<()> {
+        for root in ["/", "/sub/"] {
+            let builder = if root == "/" {
+                services::Memory::default()
+            } else {
+                services::Memory::default().root(root)
+            };
+            let op = Operator::new(builder)?;
+            #[cfg(not(feature = "auto-simulate"))]
+            let op = op.layer(crate::layers::SimulateLayer::default());
+
+            assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
+            assert!(op.list("/").await?.is_empty());
+
+            op.create_dir("/").await?;
+            assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
+
+            for entries in [
+                op.list("/").await?,
+                op.list("").await?,
+                op.list_with("/").recursive(true).await?,
+                op.list_with("").recursive(true).await?,
+            ] {
+                let actual: Vec<_> = entries
+                    .iter()
+                    .map(|e| (e.path(), e.metadata().mode()))
+                    .collect();
+                assert_eq!(actual, vec![("/", EntryMode::DIR)], "root {root}");
+            }
+
+            op.create_dir("a/").await?;
+            op.write("a/b.txt", "hello").await?;
+
+            let flat: Vec<_> = op
+                .list("/")
+                .await?
+                .into_iter()
+                .map(|e| (e.path().to_string(), e.metadata().mode()))
+                .collect();
+            assert_eq!(
+                flat,
+                vec![
+                    ("/".to_string(), EntryMode::DIR),
+                    ("a/".to_string(), EntryMode::DIR),
+                ],
+                "root {root}"
+            );
+
+            let recursive: Vec<_> = op
+                .list_with("/")
+                .recursive(true)
+                .await?
+                .into_iter()
+                .map(|e| (e.path().to_string(), e.metadata().mode()))
+                .collect();
+            assert_eq!(
+                recursive,
+                vec![
+                    ("/".to_string(), EntryMode::DIR),
+                    ("a/".to_string(), EntryMode::DIR),
+                    ("a/b.txt".to_string(), EntryMode::FILE),
+                ],
+                "root {root}"
+            );
+
+            let sub: Vec<_> = op
+                .list("a/")
+                .await?
+                .into_iter()
+                .map(|e| (e.path().to_string(), e.metadata().mode()))
+                .collect();
+            assert_eq!(
+                sub,
+                vec![
+                    ("a/".to_string(), EntryMode::DIR),
+                    ("a/b.txt".to_string(), EntryMode::FILE),
+                ],
+                "root {root}"
+            );
+
+            let after_root: Vec<_> = op
+                .list_with("/")
+                .start_after("/")
+                .await?
+                .into_iter()
+                .map(|e| e.path().to_string())
+                .collect();
+            assert_eq!(after_root, vec!["a/".to_string()], "root {root}");
+
+            op.delete_with("a/").recursive(true).await?;
+            op.delete("/").await?;
+            assert!(op.list("/").await?.is_empty(), "root {root}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_list_with_start_after_root_and_pre_slash_keys() -> Result<()> {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let cases: &[(&str, bool, Option<&str>, &[&str])] = &[
+                (
+                    "no marker non-recursive",
+                    false,
+                    None,
+                    &["-dir/", "-first.txt", ".env", "/", "0.txt", "a.txt", "a/"],
+                ),
+                (
+                    "no marker recursive",
+                    true,
+                    None,
+                    &[
+                        "-dir/x",
+                        "-dir/y",
+                        "-first.txt",
+                        ".env",
+                        "/",
+                        "0.txt",
+                        "a.txt",
+                        "a/1",
+                    ],
+                ),
+                (
+                    "empty marker non-recursive",
+                    false,
+                    Some(""),
+                    &["-dir/", "-first.txt", ".env", "/", "0.txt", "a.txt", "a/"],
+                ),
+                (
+                    "empty marker recursive",
+                    true,
+                    Some(""),
+                    &[
+                        "-dir/x",
+                        "-dir/y",
+                        "-first.txt",
+                        ".env",
+                        "/",
+                        "0.txt",
+                        "a.txt",
+                        "a/1",
+                    ],
+                ),
+                (
+                    "pre-slash folder marker non-recursive",
+                    false,
+                    Some("-dir/x"),
+                    &["-first.txt", ".env", "/", "0.txt", "a.txt", "a/"],
+                ),
+                (
+                    "pre-slash folder marker recursive",
+                    true,
+                    Some("-dir/x"),
+                    &["-dir/y", "-first.txt", ".env", "/", "0.txt", "a.txt", "a/1"],
+                ),
+                (
+                    "pre-slash file marker non-recursive",
+                    false,
+                    Some("-first.txt"),
+                    &[".env", "/", "0.txt", "a.txt", "a/"],
+                ),
+                (
+                    "pre-slash file marker recursive",
+                    true,
+                    Some("-first.txt"),
+                    &[".env", "/", "0.txt", "a.txt", "a/1"],
+                ),
+                (
+                    "root marker non-recursive",
+                    false,
+                    Some("/"),
+                    &["0.txt", "a.txt", "a/"],
+                ),
+                (
+                    "root marker recursive",
+                    true,
+                    Some("/"),
+                    &["0.txt", "a.txt", "a/1"],
+                ),
+                (
+                    "leading-slash marker non-recursive",
+                    false,
+                    Some("/a"),
+                    &["0.txt", "a.txt", "a/"],
+                ),
+                (
+                    "leading-slash marker recursive",
+                    true,
+                    Some("/a"),
+                    &["0.txt", "a.txt", "a/1"],
+                ),
+            ];
+
+            for root in ["/", "/root/"] {
+                let op = Operator::new(services::Memory::default().root(root))?;
+                #[cfg(not(feature = "auto-simulate"))]
+                let op = op.layer(crate::layers::SimulateLayer::default());
+
+                op.create_dir("/").await?;
+                for path in [
+                    "-dir/x",
+                    "-dir/y",
+                    "-first.txt",
+                    ".env",
+                    "0.txt",
+                    "a.txt",
+                    "a/1",
+                ] {
+                    op.write(path, "x").await?;
+                }
+
+                for &(name, recursive, start_after, expected) in cases {
+                    let mut list = op.list_with("/").recursive(recursive);
+                    if let Some(marker) = start_after {
+                        list = list.start_after(marker);
+                    }
+                    let actual: Vec<String> = list
+                        .await?
+                        .into_iter()
+                        .map(|e| e.path().to_string())
+                        .collect();
+                    assert_eq!(actual, expected, "{name} (root {root})");
+                    if let Some(marker) = start_after {
+                        assert!(
+                            actual.iter().all(|p| p.as_str() > marker),
+                            "{name} (root {root}) violated entry.path() > start_after"
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })
+        .await
+        .expect("memory list start_after test timed out")
+    }
+
+    #[tokio::test]
+    async fn test_dir_marker_stored_as_dir_metadata() -> Result<()> {
+        let srv: crate::raw::Servicer = std::sync::Arc::new(services::Memory::default().build()?);
+        let op = Operator::from_parts(OperationContext::default(), srv)
+            .layer(crate::layers::SimulateLayer::default().with_stat_dir(false));
+        op.create_dir("a/").await?;
+        assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR);
+        Ok(())
     }
 }

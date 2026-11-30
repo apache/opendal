@@ -26,8 +26,11 @@ use std::fmt;
 #[non_exhaustive]
 pub struct BaiduNetdiskConfig {
     /// Required absolute root inside `/apps/<application name>/`.
+    /// <!-- @required true -->
+    /// <!-- @example /apps/MyApp/data/ -->
     pub root: Option<String>,
     /// Required access token for the Baidu Netdisk Open Platform.
+    /// <!-- @required true -->
     pub access_token: Option<String>,
 }
 

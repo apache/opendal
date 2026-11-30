@@ -203,19 +203,10 @@ pub fn extract_all(workspace_dir: &Path, services: &Services) -> Result<Capabili
         .collect();
 
     let mut service_docs = Vec::with_capacity(services.len());
-    for name in services.keys() {
-        let core_dir = workspace_dir.join("core/core/src/services").join(name);
-        let dir = if core_dir.is_dir() {
-            core_dir
-        } else {
-            let srv_dir = workspace_dir.join("core/services").join(name);
-            if !srv_dir.is_dir() {
-                bail!("service directory not found for `{name}`");
-            }
-            srv_dir
-        };
-        let doc = extract_service_capability(workspace_dir, name, &dir, &field_types)
-            .with_context(|| format!("failed to extract capability for service `{name}`"))?;
+    for (name, service) in services {
+        let doc =
+            extract_service_capability(workspace_dir, name, &service.source_dir, &field_types)
+                .with_context(|| format!("failed to extract capability for service `{name}`"))?;
         service_docs.push(doc);
     }
     service_docs.sort_by(|a, b| a.scheme.cmp(&b.scheme));
@@ -285,19 +276,12 @@ fn sanitize_website_doc(doc: &str) -> String {
 fn extract_service_capability(
     workspace_dir: &Path,
     name: &str,
-    service_dir: &Path,
+    src_dir: &Path,
     field_types: &HashMap<&str, bool>,
 ) -> Result<ServiceCapabilityDoc> {
-    let src_dir = if service_dir.join("src").is_dir() {
-        service_dir.join("src")
-    } else {
-        service_dir.to_path_buf()
-    };
-
     let mut consts = Vec::new();
-    collect_consts_in_dir(workspace_dir, &src_dir, &mut consts)?;
-    let (cap_rel_path, expr_struct) =
-        find_service_capability_struct(workspace_dir, &src_dir, name)?;
+    collect_consts_in_dir(workspace_dir, src_dir, &mut consts)?;
+    let (cap_rel_path, expr_struct) = find_service_capability_struct(workspace_dir, src_dir, name)?;
 
     parse_capability_literal(name, &cap_rel_path, &expr_struct, field_types, &consts)
 }
@@ -358,6 +342,24 @@ fn parse_capability_literal(
                     "{}: pointer-width cfg on boolean capability `{field_name}` is unsupported",
                     loc(rel_path, fv.span())
                 );
+            }
+            // S3 presets share the S3 capability literal but have separate checksum support.
+            if rel_path == "core/services/s3/src/backend.rs"
+                && name != "s3"
+                && matches!(
+                    field_name.as_str(),
+                    "read_with_checksum" | "write_with_checksum"
+                )
+            {
+                if field_name == "write_with_checksum"
+                    && matches!(
+                        name,
+                        "ceph-rgw" | "garage" | "minio" | "rustfs" | "seaweedfs" | "swift-s3api"
+                    )
+                {
+                    native.insert(field_name, NativeBoolDoc::Supported(true));
+                }
+                continue;
             }
             if let Some(doc) = eval_bool_field(&fv.expr, platform_cond, rel_path)? {
                 native.insert(field_name, doc);
@@ -626,6 +628,20 @@ fn eval_bool_field(
 fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
     let expr = strip_parens(expr);
     match expr {
+        Expr::Binary(ExprBinary {
+            left,
+            op: BinOp::Or(_),
+            right,
+            ..
+        }) => {
+            let left = describe_bool_condition(left, rel_path)?;
+            let right = describe_bool_condition(right, rel_path)?;
+            if let Some(platform) = right.strip_suffix(" only") {
+                Ok(format!("{left} or on {platform}"))
+            } else {
+                Ok(format!("{left} or {right}"))
+            }
+        }
         Expr::Macro(ExprMacro { mac, .. }) if mac.path.is_ident("cfg") => {
             let (ptr_cfg, plat_cond) =
                 parse_cfg_tokens(&mac.tokens.to_string(), rel_path, mac.span())?;
@@ -677,10 +693,67 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
             }
         }
         Expr::Path(ExprPath { path, .. }) => {
-            if let Some(ident) = path.get_ident().map(ToString::to_string)
-                && let Some(rest) = ident.strip_prefix("has_")
-            {
-                return Ok(format!("Requires `{rest}`"));
+            if let Some(ident) = path.get_ident().map(ToString::to_string) {
+                if ident == "oss_can_checksum" {
+                    return Ok(
+                        "Standard OSS regional HTTPS endpoints for signed, non-append Any and Fast writes"
+                            .to_string(),
+                    );
+                }
+                if ident == "azblob_can_checksum" {
+                    return Ok(
+                        "Standard Azure Blob endpoints (`https://<account>.blob.core.windows.net`)"
+                            .to_string(),
+                    );
+                }
+                if ident == "azblob_can_presign_read" {
+                    return Ok(
+                        "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled"
+                            .to_string(),
+                    );
+                }
+                if ident == "azblob_can_presign" {
+                    return Ok(
+                        "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled"
+                            .to_string(),
+                    );
+                }
+                if ident == "gcs_can_restore" || ident == "gcs_can_checksum" {
+                    return Ok(
+                        "Requires the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled"
+                            .to_string(),
+                    );
+                }
+                if ident == "gcs_grpc_can_checksum" {
+                    return Ok(
+                        "Requires authenticated writes to the default gRPC endpoint (`https://storage.googleapis.com`)"
+                            .to_string(),
+                    );
+                }
+                if ident == "gcs_can_list_deleted" {
+                    return Ok(
+                        "Requires a bucket with a soft-delete policy at the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled. Entries requiring a hierarchical namespace restore token are unsupported"
+                            .to_string(),
+                    );
+                }
+                if ident == "s3_write_can_multi" {
+                    return Ok("When `checksum_algorithm` is not `md5`".to_string());
+                }
+                if ident == "read_checksum_mode" {
+                    return Ok(
+                        "Signed requests to standard AWS S3 endpoints for general-purpose buckets"
+                            .to_string(),
+                    );
+                }
+                if ident == "s3_can_checksum" {
+                    return Ok(
+                        "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
+                            .to_string(),
+                    );
+                }
+                if let Some(rest) = ident.strip_prefix("has_") {
+                    return Ok(format!("Requires `{rest}`"));
+                }
             }
             bail!(
                 "{}: unsupported capability boolean expression; add an explicit mapping in dev/src/generate/capabilities_docs.rs",
@@ -1096,6 +1169,10 @@ mod tests {
 
         let s3 = out.services.iter().find(|s| s.scheme == "s3").unwrap();
         assert_eq!(s3.native.get("read"), Some(&NativeBoolDoc::Supported(true)));
+        assert!(matches!(
+            s3.native.get("read_with_checksum"),
+            Some(NativeBoolDoc::Conditional(_))
+        ));
         assert_eq!(
             s3.native.get("stat_with_version"),
             Some(&NativeBoolDoc::Conditional(
@@ -1108,6 +1185,32 @@ mod tests {
                 "When `checksum_algorithm` is not set".to_string()
             ))
         );
+        assert_eq!(
+            s3.native.get("write_with_checksum"),
+            Some(&NativeBoolDoc::Conditional(
+                "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
+                    .to_string()
+            ))
+        );
+        for scheme in [
+            "ceph-rgw",
+            "garage",
+            "minio",
+            "rustfs",
+            "seaweedfs",
+            "swift-s3api",
+        ] {
+            let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
+            assert!(
+                !preset.native.contains_key("read_with_checksum"),
+                "{scheme}"
+            );
+            assert_eq!(
+                preset.native.get("write_with_checksum"),
+                Some(&NativeBoolDoc::Supported(true)),
+                "{scheme}"
+            );
+        }
         assert!(!s3.native.contains_key("create_dir"));
         assert_eq!(
             s3.limits.get("write_multi_min_size"),
@@ -1143,6 +1246,10 @@ mod tests {
             ))
         );
         assert_eq!(
+            fs_srv.native.get("write_with_if_not_exists"),
+            Some(&NativeBoolDoc::Supported(true))
+        );
+        assert_eq!(
             fs_srv.native.get("write_with_user_metadata"),
             Some(&NativeBoolDoc::Conditional("Unix only".to_string()))
         );
@@ -1152,6 +1259,24 @@ mod tests {
         );
 
         let gcs = out.services.iter().find(|s| s.scheme == "gcs").unwrap();
+        let gcs_restore = NativeBoolDoc::Conditional(
+            "Requires the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled"
+                .to_string(),
+        );
+        for flag in [
+            "restore",
+            "restore_with_version",
+            "restore_with_if_not_exists",
+        ] {
+            assert_eq!(gcs.native.get(flag), Some(&gcs_restore), "{flag}");
+        }
+        assert_eq!(
+            gcs.native.get("list_with_deleted"),
+            Some(&NativeBoolDoc::Conditional(
+                "Requires a bucket with a soft-delete policy at the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled. Entries requiring a hierarchical namespace restore token are unsupported"
+                    .to_string(),
+            ))
+        );
         assert_eq!(
             gcs.limits.get("copy_multi_max_size"),
             Some(&LimitValueDoc {
@@ -1180,6 +1305,22 @@ mod tests {
                 .map(|l| l.display.as_str()),
             Some("1 MB")
         );
+
+        let azblob = out.services.iter().find(|s| s.scheme == "azblob").unwrap();
+        let delegation = azblob.native.get("presign_read").unwrap();
+        assert_eq!(azblob.native.get("presign"), Some(delegation));
+        assert!(
+            matches!(delegation, NativeBoolDoc::Conditional(value) if value.contains("service principal"))
+        );
+        for operation in ["presign_stat", "presign_write"] {
+            assert_eq!(
+                azblob.native.get(operation),
+                Some(&NativeBoolDoc::Conditional(
+                    "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled"
+                        .to_string()
+                ))
+            );
+        }
     }
 
     #[test]

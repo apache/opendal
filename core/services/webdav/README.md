@@ -6,14 +6,30 @@ with Apache OpenDAL™.
 > **Warning:** Verify conditional writes and deletes against your endpoint before
 > relying on them. In the tested configurations, nginx’s `ngx_http_dav_module`
 > ignored PUT preconditions and `If-Match` on DELETE. Apache `mod_dav_fs` allowed
-> concurrent `If-None-Match: *` creates to succeed and allowed an overwrite with
-> a matching weak `If-None-Match`. Nextcloud and ownCloud could reuse an ETag
-> after a same-second overwrite, allowing a stale `If-Match` to overwrite or
-> delete newer content.
+> concurrent `If-None-Match: *` creates to succeed and ignores tagged WebDAV `If`
+> preconditions for weak ETags if a reverse proxy rewrites the request path.
+> Nextcloud and ownCloud (SabreDAV) could reuse an ETag after a same-second
+> overwrite, allowing a stale `If-Match` to overwrite or delete newer content;
+> they emit strong ETags by default, and return HTTP 404 (`ErrorKind::NotFound`)
+> when a caller passes a weak ETag precondition (`if_match` or `if_none_match`)
+> on PUT for a missing target path (use `if_not_exists` for create-only writes).
 >
 > Use `CapabilityOverrideLayer` to disable the affected capabilities. OpenDAL
 > returns `ErrorKind::Unsupported` before sending a conditional write or delete
 > to the server if the operation uses a disabled capability.
+
+## Recursive listing
+
+WebDAV uses `Depth: infinity` for recursive listings by default. Nextcloud and
+`dav-server` with infinity depth enabled return nested entries. The tested
+nginx and ownCloud configurations reject infinity depth with HTTP 403 and 412,
+respectively. Jianguoyun has been reported to return only one level.
+
+Set `disable_depth_infinity = true` for those endpoints. The default
+`auto-simulate` feature installs `SimulateLayer`, which walks the directory
+tree with `Depth: 1` `PROPFIND` requests for recursive listing. If you disable
+`auto-simulate` in Rust, apply `SimulateLayer::default()` to the operator to
+enable the walk. Collection deletion still uses one native `DELETE` request.
 
 ## Use through `opendal`
 

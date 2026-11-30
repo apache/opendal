@@ -30,13 +30,14 @@ use crate::core::*;
 use crate::deleter::TosDeleter;
 use crate::lister::{TosLister, TosListers, TosObjectVersionsLister};
 use crate::writer::TosWriter;
+use bytes::Buf;
 use http::StatusCode;
 use opendal_core::OperationContext;
 use opendal_core::raw::*;
 use opendal_core::{Buffer, Builder, Capability, Error, ErrorKind, Result};
-use reqsign_core::{Context, OsEnv, ProvideCredentialChain, Signer};
+use reqsign_core::OsEnv;
 use reqsign_file_read_tokio::TokioFileRead;
-use reqsign_volcengine_tos::{EnvCredentialProvider, RequestSigner, StaticCredentialProvider};
+use reqsign_volcengine_tos::{DefaultCredentialProvider, RequestSigner, StaticCredentialProvider};
 
 const TOS_SCHEME: &str = "tos";
 
@@ -126,6 +127,17 @@ impl TosBuilder {
         self
     }
 
+    /// Disable config load so that opendal will not load config from
+    /// environment.
+    ///
+    /// For examples:
+    ///
+    /// - envs like `VOLCENGINE_ACCESS_KEY_ID`
+    pub fn disable_config_load(mut self) -> Self {
+        self.config.disable_config_load = true;
+        self
+    }
+
     /// Skip signature will skip loading credentials and signing requests.
     pub fn skip_signature(mut self) -> Self {
         self.config.skip_signature = true;
@@ -151,9 +163,15 @@ impl Builder for TosBuilder {
         let bucket = config.bucket.clone();
         let root = normalize_root(&config.root.clone().unwrap_or_default());
 
-        let ctx = Context::new().with_file_read(TokioFileRead).with_env(OsEnv);
+        let ctx = opendal_core::raw::reqsign_context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
 
-        let mut provider = ProvideCredentialChain::new().push(EnvCredentialProvider::new());
+        let mut provider = DefaultCredentialProvider::builder();
+        if config.disable_config_load {
+            provider = provider.no_env();
+        }
+        let mut provider = provider.build();
 
         if let (Some(ak), Some(sk)) = (&config.access_key_id, &config.secret_access_key) {
             let static_provider = if let Some(token) = config.security_token.as_deref() {
@@ -164,8 +182,8 @@ impl Builder for TosBuilder {
             provider = provider.push_front(static_provider);
         }
 
-        let request_signer = RequestSigner::new(&region);
-        let signer = Signer::new(ctx, provider, request_signer);
+        let credential_provider = Arc::new(provider);
+        let request_signer = Arc::new(RequestSigner::new(&region));
 
         let info = ServiceInfo::new(TOS_SCHEME, &root, &bucket);
         let capability = Capability {
@@ -183,6 +201,7 @@ impl Builder for TosBuilder {
             write_can_empty: true,
             write_can_multi: true,
             write_with_cache_control: true,
+            write_with_checksum: !config.skip_signature,
             write_with_content_type: true,
             write_with_content_encoding: true,
             write_with_if_match: true,
@@ -207,6 +226,9 @@ impl Builder for TosBuilder {
             } else {
                 Some(usize::MAX)
             },
+
+            restore: true,
+            restore_with_version: true,
 
             list: true,
             list_with_limit: true,
@@ -250,7 +272,10 @@ impl Builder for TosBuilder {
             root,
             default_storage_class: None,
             skip_signature: config.skip_signature,
-            signer,
+            sign_ctx: ctx,
+            credential_provider,
+            request_signer,
+            signers: HttpTransportCache::new(),
         };
 
         Ok(TosBackend {
@@ -346,15 +371,13 @@ impl Service for TosBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: oio::MultipartWriter<TosWriter> = {
-            let writer = TosWriter::new(self.core.clone(), ctx.clone(), path, args.clone());
-
-            let w = oio::MultipartWriter::new(ctx.executor().clone(), writer, args.concurrent());
-
-            Ok(w)
-        }?;
-
-        Ok(output)
+        let concurrent = args.concurrent();
+        let writer = TosWriter::new(self.core.clone(), ctx.clone(), path, args)?;
+        Ok(oio::MultipartWriter::new(
+            ctx.executor().clone(),
+            writer,
+            concurrent,
+        ))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -420,6 +443,134 @@ impl Service for TosBackend {
         ))
     }
 
+    async fn restore(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: OpRestore,
+    ) -> Result<RpRestore> {
+        args.check(&self.capability())?;
+
+        if let Some(version) = args.version() {
+            if version.is_empty() {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "empty restore version ID",
+                ));
+            }
+            let req = self
+                .core
+                .tos_copy_object_request(path, path, Some(version), false)?;
+            let req = self.core.sign(ctx, req).await?;
+            // Replaying after a lost response can create another version.
+            let resp = ctx
+                .http_transport()
+                .send(req)
+                .await
+                .map_err(Error::set_permanent)?;
+            if resp.status() != StatusCode::OK {
+                return Err(
+                    parse_error(ErrorContext::new(ServiceOperation("CopyObject")), resp)
+                        .set_permanent(),
+                );
+            }
+            let output: CopyObjectOutput = serde_json::from_reader(resp.into_body().reader())
+                .map_err(new_json_deserialize_error)
+                .map_err(Error::set_permanent)?;
+            if output.etag.is_empty() {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "ETag not present in restore copy response",
+                )
+                .set_permanent());
+            }
+            return Ok(RpRestore::new());
+        }
+
+        let key = build_absolute_path(&self.core.root, path);
+        let mut key_marker = "";
+        let mut version_id_marker = String::new();
+        let mut current_marker = None;
+        let marker = loop {
+            let resp = self
+                .core
+                .tos_list_object_versions(ctx, path, "", Some(2), key_marker, &version_id_marker)
+                .await?;
+            if resp.status() != StatusCode::OK {
+                return Err(parse_error(
+                    ErrorContext::new(ServiceOperation("ListObjectVersions")),
+                    resp,
+                ));
+            }
+            let output: ListObjectVersionsOutput =
+                serde_json::from_reader(resp.into_body().reader())
+                    .map_err(new_json_deserialize_error)
+                    .map_err(Error::set_temporary)?;
+
+            if output
+                .versions
+                .iter()
+                .any(|version| version.key == key && version.is_latest)
+            {
+                return Ok(RpRestore::new());
+            }
+            if current_marker.is_none() {
+                current_marker = output
+                    .delete_markers
+                    .into_iter()
+                    .find(|marker| marker.key == key && marker.is_latest)
+                    .map(|marker| marker.version_id);
+            }
+            if current_marker.is_none() {
+                break None;
+            }
+            // A delete marker can outlive all data versions of its key.
+            if output.versions.iter().any(|version| version.key == key) {
+                break current_marker;
+            }
+            if output.is_truncated != Some(true) || output.next_key_marker.as_deref() != Some(&key)
+            {
+                break None;
+            }
+            key_marker = &key;
+            version_id_marker = output
+                .next_version_id_marker
+                .filter(|next| !next.is_empty() && *next != version_id_marker)
+                .ok_or_else(|| {
+                    Error::new(ErrorKind::Unexpected, "version listing did not advance")
+                })?;
+        };
+        let Some(marker) = marker else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "no live or recoverable version exists",
+            ));
+        };
+        if marker.is_empty() || marker == "null" {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "restore requires a persistent delete marker version ID",
+            ));
+        }
+
+        let args = OpDelete::new().into_version(&marker);
+        let req = self.core.tos_delete_object_request(path, &args)?;
+        let req = self.core.sign(ctx, req).await?;
+        // Replaying discovery after a lost response can remove the next marker.
+        let resp = ctx
+            .http_transport()
+            .send(req)
+            .await
+            .map_err(Error::set_permanent)?;
+        match resp.status() {
+            StatusCode::NO_CONTENT => Ok(RpRestore::new()),
+            _ => Err(
+                parse_error(ErrorContext::new(ServiceOperation("DeleteObject")), resp)
+                    .set_permanent(),
+            ),
+        }
+    }
+
     async fn presign(
         &self,
         ctx: &OperationContext,
@@ -431,6 +582,12 @@ impl Service for TosBackend {
             PresignOperation::Stat(v) => self.core.tos_head_object_request(path, v),
             PresignOperation::Read(range, v) => self.core.tos_get_object_request(path, range, &v),
             PresignOperation::Write(v) => {
+                if v.checksum().is_some() {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "TOS cannot verify a presigned write checksum",
+                    ));
+                }
                 self.core
                     .tos_put_object_request(path, None, &v, Buffer::new())
             }
@@ -448,5 +605,109 @@ impl Service for TosBackend {
             parts.uri,
             parts.headers,
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::future::Future;
+    use std::task::Context as TaskContext;
+    use std::task::Poll;
+    use std::task::Waker;
+
+    use reqsign_core::StaticEnv;
+
+    use super::*;
+
+    /// Poll a future once; these futures resolve without an external runtime.
+    fn poll_once<F: Future>(future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        let mut cx = TaskContext::from_waker(Waker::noop());
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(output) => output,
+            Poll::Pending => panic!("future requires an external async runtime"),
+        }
+    }
+
+    fn build_core(builder: TosBuilder) -> Arc<TosCore> {
+        let backend = builder.build().expect("build must succeed");
+        let backend = (&backend as &dyn std::any::Any)
+            .downcast_ref::<TosBackend>()
+            .expect("build must return TosBackend");
+        backend.core.clone()
+    }
+
+    /// Sign a request with a static environment so tests never read the process env.
+    fn sign_with_env(
+        core: &TosCore,
+        envs: HashMap<String, String>,
+    ) -> reqsign_core::Result<http::request::Parts> {
+        let signer =
+            core.signer_with_context(opendal_core::raw::reqsign_context().with_env(StaticEnv {
+                home_dir: None,
+                envs,
+            }));
+
+        let req = core
+            .tos_put_object_request("test", None, &OpWrite::default(), Buffer::new())
+            .expect("request must be valid");
+        let (mut parts, _) = req.into_parts();
+        poll_once(signer.sign(&mut parts, None))?;
+        Ok(parts)
+    }
+
+    fn env_credentials() -> HashMap<String, String> {
+        HashMap::from([
+            ("VOLCENGINE_ACCESS_KEY_ID".to_string(), "env-ak".to_string()),
+            (
+                "VOLCENGINE_SECRET_ACCESS_KEY".to_string(),
+                "env-sk".to_string(),
+            ),
+        ])
+    }
+
+    fn authorization(parts: &http::request::Parts) -> &str {
+        parts.headers[http::header::AUTHORIZATION]
+            .to_str()
+            .expect("authorization must be valid header value")
+    }
+
+    #[test]
+    fn test_disable_config_load_controls_env_credentials() {
+        let core = build_core(
+            TosBuilder::default()
+                .bucket("test-bucket")
+                .disable_config_load(),
+        );
+        assert!(
+            sign_with_env(&core, env_credentials()).is_err(),
+            "environment credentials must be ignored when config load is disabled"
+        );
+
+        let core = build_core(TosBuilder::default().bucket("test-bucket"));
+        let parts = sign_with_env(&core, env_credentials())
+            .expect("environment credentials must be loaded by default");
+        assert!(authorization(&parts).contains("Credential=env-ak/"));
+    }
+
+    #[test]
+    fn test_disable_config_load_keeps_static_credentials() {
+        let core = build_core(
+            TosBuilder::default()
+                .bucket("test-bucket")
+                .access_key_id("static-ak")
+                .secret_access_key("static-sk")
+                .security_token("static-token")
+                .disable_config_load(),
+        );
+
+        let parts = sign_with_env(&core, env_credentials())
+            .expect("explicit static credentials must still be used");
+        assert!(authorization(&parts).contains("Credential=static-ak/"));
+        assert_eq!(
+            parts.headers["x-tos-security-token"], "static-token",
+            "security token must be applied"
+        );
     }
 }

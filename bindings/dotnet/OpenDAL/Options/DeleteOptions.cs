@@ -38,6 +38,7 @@ public sealed class DeleteOptions : IOptions<OpenDALDeleteOptions>
     /// <summary>
     /// Whether to delete the target recursively.
     /// </summary>
+    /// <seealso cref="Capability.DeleteWithRecursive"/>
     public bool Recursive { get; init; }
 
     /// <summary>

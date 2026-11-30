@@ -40,7 +40,7 @@ mod tests;
 /// [fastrace](https://docs.rs/fastrace/).
 ///
 /// It creates spans for service calls and deferred operation bodies such as
-/// readers, writers, listers, deleters, and copiers. It also traces outbound
+/// readers, writers, listers, deleters, copiers, and composers. It also traces outbound
 /// HTTP requests through response body consumption and propagates trace context
 /// to tasks spawned through the operation's executor.
 ///
@@ -129,7 +129,7 @@ impl FastraceLayer {
 
 impl Layer for FastraceLayer {
     fn apply_service(&self, inner: Servicer) -> Servicer {
-        Arc::new(FastraceAccessor { inner })
+        Arc::new(FastraceService { inner })
     }
 
     fn apply_context(&self, _service: Servicer, inner: OperationContext) -> OperationContext {
@@ -213,13 +213,12 @@ impl Execute for FastraceExecutor {
     }
 }
 
-#[doc(hidden)]
 #[derive(Debug)]
-pub struct FastraceAccessor {
+struct FastraceService {
     inner: Servicer,
 }
 
-impl Service for FastraceAccessor {
+impl Service for FastraceService {
     // Operations with returned bodies continue after the service call returns,
     // so wrap those bodies to trace deferred IO as well.
     type Reader = FastraceWrapper<oio::Reader>;
@@ -227,7 +226,7 @@ impl Service for FastraceAccessor {
     type Lister = FastraceWrapper<oio::Lister>;
     type Deleter = FastraceWrapper<oio::Deleter>;
     type Copier = FastraceWrapper<oio::Copier>;
-    type Composer = oio::Composer;
+    type Composer = FastraceWrapper<oio::Composer>;
 
     fn info(&self) -> ServiceInfo {
         self.inner.info()
@@ -238,7 +237,11 @@ impl Service for FastraceAccessor {
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
-        self.inner.compose(ctx, to, args)
+        let span = Span::enter_with_local_parent(Operation::Compose.into_static());
+        let _guard = span.set_local_parent();
+        self.inner
+            .compose(ctx, to, args)
+            .map(|composer| FastraceWrapper::new(span, composer))
     }
 
     async fn create_dir(
@@ -344,10 +347,9 @@ impl Service for FastraceAccessor {
     }
 }
 
-#[doc(hidden)]
 // Keep the operation span with the returned body so later body methods can
 // attach child spans without relying on local span state.
-pub struct FastraceWrapper<R> {
+struct FastraceWrapper<R> {
     span: Arc<Span>,
     inner: R,
 }
@@ -475,5 +477,23 @@ impl<C: oio::Copy> oio::Copy for FastraceWrapper<C> {
         let span = Span::enter_with_parent(Operation::Copy.into_static(), &self.span);
         let _guard = span.set_local_parent();
         self.inner.abort().in_span(span)
+    }
+}
+
+impl<C: oio::Compose> oio::Compose for FastraceWrapper<C> {
+    fn compose<'a>(
+        &'a mut self,
+        path: &'a str,
+        args: OpRead,
+    ) -> impl Future<Output = Result<()>> + MaybeSend + 'a {
+        let span = Span::enter_with_parent(Operation::Compose.into_static(), &self.span);
+        let _guard = span.set_local_parent();
+        self.inner.compose(path, args).in_span(span)
+    }
+
+    fn close(&mut self) -> impl Future<Output = Result<Metadata>> + MaybeSend {
+        let span = Span::enter_with_parent(Operation::Compose.into_static(), &self.span);
+        let _guard = span.set_local_parent();
+        self.inner.close().in_span(span)
     }
 }

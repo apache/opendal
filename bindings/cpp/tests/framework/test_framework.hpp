@@ -72,7 +72,9 @@ public:
         }
         
         // Read configuration from environment variables
+        std::replace(service_name_.begin(), service_name_.end(), '_', '-');
         std::string prefix = "opendal_" + service_name_ + "_";
+        std::replace(prefix.begin(), prefix.end(), '-', '_');
         std::transform(prefix.begin(), prefix.end(), prefix.begin(), ::tolower);
         
 #ifdef _WIN32
@@ -233,7 +235,7 @@ protected:
             ASSERT_TRUE(op_.Available()) << "Operator not available for service: " << config.service_name();
             capability_ = op_.Info();
         } catch (const std::exception& e) {
-            GTEST_SKIP() << "Failed to create operator: " << e.what();
+            FAIL() << "Failed to create operator: " << e.what();
         }
     }
     
@@ -289,7 +291,7 @@ protected:
         try {
             op_ = opendal::async::Operator(config.service_name(), config.config());
         } catch (const std::exception& e) {
-            GTEST_SKIP() << "Failed to create async operator: " << e.what();
+            FAIL() << "Failed to create async operator: " << e.what();
         }
     }
     

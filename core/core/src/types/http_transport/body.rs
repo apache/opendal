@@ -156,20 +156,97 @@ impl HttpBody {
 
 impl oio::ReadStream for HttpBody {
     async fn read(&mut self) -> Result<Buffer> {
-        let next = self.stream.next();
-        let chunk = match &self.wrap_stream_next {
-            Some(wrap) => wrap(Box::pin(next)).await,
-            None => next.await,
-        };
-        match chunk.transpose()? {
-            Some(buf) => {
-                self.consumed += buf.len() as u64;
-                Ok(buf)
-            }
-            None => {
-                self.check()?;
-                Ok(Buffer::new())
+        loop {
+            let next = self.stream.next();
+            let chunk = match &self.wrap_stream_next {
+                Some(wrap) => wrap(Box::pin(next)).await,
+                None => next.await,
+            };
+            match chunk.transpose()? {
+                Some(buf) if buf.is_empty() => continue,
+                Some(buf) => {
+                    self.consumed += buf.len() as u64;
+                    return Ok(buf);
+                }
+                None => {
+                    self.check()?;
+                    return Ok(Buffer::new());
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering as AtomicOrdering;
+
+    use futures::stream;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn test_http_body_skips_empty_chunks() {
+        let mut body = HttpBody::new(
+            stream::iter([
+                Ok(Buffer::new()),
+                Ok(Buffer::from("ab")),
+                Ok(Buffer::new()),
+                Ok(Buffer::from("cd")),
+            ]),
+            Some(4),
+        );
+
+        let buf = body.to_buffer().await.unwrap();
+        assert_eq!(buf.to_bytes().as_ref(), b"abcd");
+    }
+
+    #[tokio::test]
+    async fn test_http_body_only_empty_chunks_fails_when_size_expected() {
+        let mut body = HttpBody::new(stream::iter([Ok(Buffer::new())]), Some(5));
+
+        let err = body.to_buffer().await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_temporary());
+        assert_eq!(
+            err.message(),
+            "http response got too little data, expect: 5, actual: 0"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_http_body_empty_with_zero_size() {
+        let mut empty_stream = HttpBody::new(stream::iter(std::iter::empty()), Some(0));
+        let buf = empty_stream.to_buffer().await.unwrap();
+        assert!(buf.is_empty());
+
+        let mut empty_chunk = HttpBody::new(stream::iter([Ok(Buffer::new())]), Some(0));
+        let buf = empty_chunk.to_buffer().await.unwrap();
+        assert!(buf.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_http_body_wrap_stream_next_across_empty_chunks() {
+        let polls = Arc::new(AtomicUsize::new(0));
+        let polls_clone = polls.clone();
+
+        let mut body = HttpBody::new(
+            stream::iter([Ok(Buffer::new()), Ok(Buffer::from("hi"))]),
+            Some(2),
+        )
+        .wrap_stream_next(move |next| {
+            polls_clone.fetch_add(1, AtomicOrdering::SeqCst);
+            next
+        });
+
+        let chunk = body.read().await.unwrap();
+        assert_eq!(chunk.to_bytes().as_ref(), b"hi");
+        assert_eq!(polls.load(AtomicOrdering::SeqCst), 2);
+
+        let eof = body.read().await.unwrap();
+        assert!(eof.is_empty());
+        assert_eq!(polls.load(AtomicOrdering::SeqCst), 3);
     }
 }

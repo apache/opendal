@@ -23,8 +23,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +38,7 @@ import org.apache.opendal.Entry;
 import org.apache.opendal.Layer;
 import org.apache.opendal.ListOptions;
 import org.apache.opendal.OpenDALException;
+import org.apache.opendal.Operator;
 import org.apache.opendal.ServiceConfig;
 import org.apache.opendal.WriteOptions;
 import org.apache.opendal.layer.CapabilityCheckLayer;
@@ -44,12 +47,15 @@ import org.apache.opendal.layer.ChaosLayer;
 import org.apache.opendal.layer.ConcurrentLimitLayer;
 import org.apache.opendal.layer.HedgeLayer;
 import org.apache.opendal.layer.ImmutableIndexLayer;
+import org.apache.opendal.layer.LoggingLayer;
 import org.apache.opendal.layer.MimeGuessLayer;
 import org.apache.opendal.layer.RetryLayer;
+import org.apache.opendal.layer.RouteLayer;
 import org.apache.opendal.layer.SanityCheckLayer;
 import org.apache.opendal.layer.TailCutLayer;
 import org.apache.opendal.layer.ThrottleLayer;
 import org.apache.opendal.layer.TimeoutLayer;
+import org.apache.opendal.layer.TimeoutLayer.Operation;
 import org.apache.opendal.test.condition.OpenDALExceptionCondition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -68,6 +74,36 @@ public class LayerTest {
         @Cleanup final AsyncOperator op = AsyncOperator.of(memory);
         @Cleanup final AsyncOperator layeredOp = op.layer(retryLayer);
         assertThat(layeredOp.info).isNotNull();
+    }
+
+    @Test
+    void testAsyncOperatorWithLoggingLayer() {
+        final byte[] content = "logging layer".getBytes(StandardCharsets.UTF_8);
+        try (AsyncOperator op = AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                AsyncOperator layeredOp = op.layer(new LoggingLayer())) {
+            layeredOp.write("file.txt", content).join();
+            assertThat(layeredOp.read("file.txt").join()).containsExactly(content);
+            assertThat(layeredOp.stat("file.txt").join().contentLength).isEqualTo(content.length);
+            layeredOp.delete("file.txt").join();
+            assertThatThrownBy(() -> layeredOp.stat("file.txt").join())
+                    .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.NotFound));
+        }
+    }
+
+    @Test
+    void testBlockingOperatorWithLoggingLayer() {
+        final byte[] content = "logging layer".getBytes(StandardCharsets.UTF_8);
+        try (AsyncOperator asyncOp =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                AsyncOperator layeredOp = asyncOp.layer(new LoggingLayer());
+                Operator op = layeredOp.blocking()) {
+            op.write("file.txt", content);
+            assertThat(op.read("file.txt")).containsExactly(content);
+            assertThat(op.stat("file.txt").contentLength).isEqualTo(content.length);
+            op.delete("file.txt");
+            assertThatThrownBy(() -> op.stat("file.txt"))
+                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.NotFound));
+        }
     }
 
     @Test
@@ -164,6 +200,91 @@ public class LayerTest {
         assertThatThrownBy(() -> new ChaosLayer(invalid))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageStartingWith("errorRatio ");
+    }
+
+    @Test
+    void testRouteLayerUsesFirstMatchAndFallsBackToInnerOperator() {
+        final ServiceConfig.Memory memory = ServiceConfig.Memory.builder().build();
+        try (final AsyncOperator inner = AsyncOperator.of(memory);
+                final AsyncOperator target = AsyncOperator.of(memory);
+                final RouteLayer layer = RouteLayer.builder()
+                        .route("archive/**", inner)
+                        .route("**/special.txt", target)
+                        .build();
+                final AsyncOperator routed = inner.layer(layer)) {
+            final byte[] firstMatch = {1};
+            final byte[] laterMatch = {2};
+            final byte[] fallback = {3};
+            routed.write("archive/special.txt", firstMatch).join();
+            routed.write("other/special.txt", laterMatch).join();
+            routed.write("fallback.txt", fallback).join();
+
+            assertThat(inner.read("archive/special.txt").join()).containsExactly(firstMatch);
+            assertThat(target.read("other/special.txt").join()).containsExactly(laterMatch);
+            assertThat(inner.read("fallback.txt").join()).containsExactly(fallback);
+            assertThat(routed.read("archive/special.txt").join()).containsExactly(firstMatch);
+            assertThat(routed.read("other/special.txt").join()).containsExactly(laterMatch);
+            assertThat(routed.read("fallback.txt").join()).containsExactly(fallback);
+
+            target.write("archive/special.txt", laterMatch).join();
+            try (final RouteLayer reversed = RouteLayer.builder()
+                            .route("**/special.txt", target)
+                            .route("archive/**", inner)
+                            .build();
+                    final AsyncOperator reversedOp = inner.layer(reversed)) {
+                assertThat(reversedOp.read("archive/special.txt").join()).containsExactly(laterMatch);
+            }
+        }
+    }
+
+    @Test
+    void testRouteLayerRetainsTargetAfterItsHandleCloses() {
+        final ServiceConfig.Memory memory = ServiceConfig.Memory.builder().build();
+        try (final AsyncOperator inner = AsyncOperator.of(memory);
+                final RouteLayer.RouteLayerBuilder builder = RouteLayer.builder()) {
+            final byte[] before = {1};
+            try (final AsyncOperator target = AsyncOperator.of(memory)) {
+                target.write("archive/before.txt", before).join();
+                builder.route("archive/**", target);
+            }
+
+            try (final RouteLayer layer = builder.build();
+                    final AsyncOperator routed = inner.layer(layer)) {
+                layer.close();
+                assertThat(routed.read("archive/before.txt").join()).containsExactly(before);
+
+                final byte[] after = {2};
+                routed.write("archive/after.txt", after).join();
+                assertThat(routed.read("archive/after.txt").join()).containsExactly(after);
+                assertThatThrownBy(() -> inner.stat("archive/after.txt").join())
+                        .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.NotFound));
+            }
+        }
+    }
+
+    @Test
+    void testRouteLayerRejectsInvalidGlob() {
+        try (final AsyncOperator target =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                final RouteLayer.RouteLayerBuilder builder = RouteLayer.builder()) {
+            builder.route("archive/[", target);
+            assertThatThrownBy(builder::build)
+                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConfigInvalid))
+                    .hasMessageContaining("invalid route glob pattern")
+                    .hasMessageContaining("archive/[");
+        }
+    }
+
+    @Test
+    void testRouteLayerRejectsClosedTarget() {
+        try (final AsyncOperator target =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                final RouteLayer.RouteLayerBuilder builder = RouteLayer.builder()) {
+            target.close();
+            assertThatThrownBy(() -> builder.route("archive/**", target))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("target is closed");
+        }
     }
 
     @Test
@@ -393,8 +514,9 @@ public class LayerTest {
         assertThat(op.stat(layeredPath).join().contentType).isEqualTo(contentType);
     }
 
-    @Test
-    void testTimeoutLayer() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testTimeoutLayer(boolean useOperationTimeout) throws Exception {
         final CountDownLatch releaseResponse = new CountDownLatch(1);
         final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/file", exchange -> {
@@ -411,14 +533,73 @@ public class LayerTest {
             final ServiceConfig.Http config = ServiceConfig.Http.builder()
                     .endpoint("http://127.0.0.1:" + server.getAddress().getPort())
                     .build();
+            final Duration timeout = Duration.ofMillis(100);
+            final TimeoutLayer layer = useOperationTimeout
+                    ? new TimeoutLayer().withOperationTimeout(Operation.STAT, timeout)
+                    : new TimeoutLayer().withTimeout(timeout);
             @Cleanup final AsyncOperator op = AsyncOperator.of(config);
-            @Cleanup final AsyncOperator layeredOp = op.layer(new TimeoutLayer().withTimeout(Duration.ofMillis(100)));
+            @Cleanup final AsyncOperator layeredOp = op.layer(layer);
             assertThatThrownBy(() -> layeredOp.stat("file").get(5, TimeUnit.SECONDS))
                     .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.Unexpected))
                     .hasMessageContaining("operation timeout reached");
         } finally {
             releaseResponse.countDown();
             server.stop(0);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {100, 0})
+    void testTimeoutLayerOverridesOnlyTheSpecifiedOperation(long timeoutMillis) throws Exception {
+        final byte[] content = {1, 2, 3};
+        final CountDownLatch readStarted = new CountDownLatch(1);
+        final CountDownLatch releaseRead = new CountDownLatch(1);
+        final CountDownLatch releaseStat = new CountDownLatch(1);
+        final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final ExecutorService handlers = Executors.newFixedThreadPool(2);
+        try {
+            server.setExecutor(handlers);
+            server.createContext("/file", exchange -> {
+                try {
+                    if ("HEAD".equals(exchange.getRequestMethod())) {
+                        releaseStat.await();
+                        return;
+                    }
+                    readStarted.countDown();
+                    releaseRead.await();
+                    exchange.sendResponseHeaders(200, content.length);
+                    exchange.getResponseBody().write(content);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    exchange.close();
+                }
+            });
+            server.start();
+
+            final ServiceConfig.Http config = ServiceConfig.Http.builder()
+                    .endpoint("http://127.0.0.1:" + server.getAddress().getPort())
+                    .build();
+            final TimeoutLayer.TimeoutLayerBuilder builder = TimeoutLayer.builder()
+                    .operationTimeout(Operation.STAT, Duration.ofSeconds(30))
+                    .operationTimeout(Operation.STAT, Duration.ofMillis(timeoutMillis));
+            final TimeoutLayer layer = builder.build().withTimeout(Duration.ofSeconds(30));
+            builder.operationTimeout(Operation.STAT, Duration.ofSeconds(30));
+            @Cleanup final AsyncOperator op = AsyncOperator.of(config);
+            @Cleanup final AsyncOperator layeredOp = op.layer(layer);
+
+            final CompletableFuture<byte[]> read = layeredOp.read("file");
+            assertThat(readStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> layeredOp.stat("file").get(5, TimeUnit.SECONDS))
+                    .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.Unexpected))
+                    .hasMessageContaining("operation timeout reached");
+            releaseRead.countDown();
+            assertThat(read.get(5, TimeUnit.SECONDS)).containsExactly(content);
+        } finally {
+            releaseRead.countDown();
+            releaseStat.countDown();
+            server.stop(0);
+            handlers.shutdownNow();
         }
     }
 
@@ -432,7 +613,27 @@ public class LayerTest {
             assertThatThrownBy(() -> new TimeoutLayer().withIoTimeout(invalid))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageStartingWith("ioTimeout ");
+            assertThatThrownBy(() -> TimeoutLayer.builder().operationTimeout(Operation.STAT, invalid))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith("timeout ");
         }
+        assertThatThrownBy(() -> TimeoutLayer.builder().operationTimeout(null, Duration.ZERO))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("operation");
+        assertThatThrownBy(() -> TimeoutLayer.builder().operationTimeout(Operation.STAT, null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("timeout");
+    }
+
+    @Test
+    void testRetryLayerRejectsNegativeDelays() {
+        final Duration negative = Duration.ofNanos(-1);
+        assertThatThrownBy(() -> RetryLayer.builder().minDelay(negative).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("minDelay ");
+        assertThatThrownBy(() -> RetryLayer.builder().maxDelay(negative).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("maxDelay ");
     }
 
     @Test

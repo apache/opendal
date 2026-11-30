@@ -55,10 +55,15 @@ clean:
 stub-gen: setup
     @echo "{{ BOLD }}--- Generating Python type stubs ---{{ NORMAL }}"
     @cargo run --quiet --manifest-path=../../dev/Cargo.toml -- generate -l python
-    @uv run maturin develop --generate-stubs
+    ## `--features abi3` pins pyo3-introspection to the minimum supported
+    ## Python (3.11 via `abi3-py311`), so generated stubs do not depend
+    ## on the interpreter version that runs the build.
+    @uv run maturin develop --generate-stubs --features abi3
     ## This is temporary till the functionalities land in pyo3-introspection. ref: https://github.com/PyO3/pyo3/issues/5137
     @echo "{{ BOLD }}--- Post processing generated stubs ---{{ NORMAL }}"
     @uv run python scripts/postprocess_stubs.py
+    ## Remove forward-reference quotes before formatting the generated file stub.
+    @uv run ruff check --select PYI020,UP037 --unsafe-fixes --fix-only --silent python/opendal/file.pyi
     @just fmt
 
 # Compile and produce a release wheel with optimizations
@@ -107,6 +112,12 @@ test *args: install-dev
     @echo "{{ BOLD }}--- Running tests ---{{ NORMAL }}"
     @uv run pytest -v {{ args }}
 
+# Check typed config calls with mypy and pyright against the source package
+[group('dev')]
+test-typing:
+    @MYPYPATH=python uv run --no-sync --with mypy mypy --strict tests/typing/from_config.py
+    @PYTHONPATH=python uv run --no-sync --with pyright pyright tests/typing/from_config.py
+
 # Execute the cookbook notebooks against the installed binding
 [group('dev')]
 test-notebooks:
@@ -116,23 +127,31 @@ test-notebooks:
 # Documentation
 # ==============================================================================
 
-# Convert the example notebooks to Markdown so Zensical can render them
+# Install the documentation dependencies and a minimal native extension for autodoc
 [group('docs')]
-docs-notebooks: setup
+docs-setup:
+    @echo "{{ BOLD }}--- Installing documentation dependencies ---{{ NORMAL }}"
+    @uv sync --locked --managed-python --group docs
+    @echo "{{ BOLD }}--- Building the extension for API documentation ---{{ NORMAL }}"
+    @uv run maturin develop --no-default-features --features services-memory
+
+# Convert the example notebooks to Markdown so MyST can render them
+[group('docs')]
+docs-notebooks: docs-setup
     @echo "{{ BOLD }}--- Converting example notebooks to Markdown ---{{ NORMAL }}"
     @uv run jupyter nbconvert --to markdown docs/examples/*.ipynb
 
-# Build the documentation site into site/
+# Build the documentation site into docs/_build/html/
 [group('docs')]
 docs-build *args: docs-notebooks
     @echo "{{ BOLD }}--- Building docs ---{{ NORMAL }}"
-    @uv run zensical build {{ args }}
+    @uv run sphinx-build -W --keep-going -n -b dirhtml docs docs/_build/html {{ args }}
 
 # Serve the documentation site locally with live reload
 [group('docs')]
 docs-serve *args: docs-notebooks
     @echo "{{ BOLD }}--- Serving docs ---{{ NORMAL }}"
-    @uv run zensical serve {{ args }}
+    @uv run sphinx-autobuild -W -n -b dirhtml docs docs/_build/html {{ args }}
 
 # ==============================================================================
 # Code Quality & Formatting

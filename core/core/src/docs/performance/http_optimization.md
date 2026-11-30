@@ -10,9 +10,9 @@ before `main`. Applications that need a different process-wide default must
 disable `auto-register-services`, initialize the service registry when needed,
 and install their transport before another default is installed.
 
-A simpler option is to replace the transport for one operator. Add
-`opendal-http-transport-reqwest` and `reqwest` as direct dependencies, build one
-client, and reuse the resulting operator:
+To replace the transport for one operator, add `opendal`,
+`opendal-http-transport-reqwest`, and `reqwest` 0.13 as direct dependencies.
+Build one client and reuse the resulting operator.
 
 ```rust,ignore
 use opendal::{HttpTransporter, Operator};
@@ -27,6 +27,26 @@ fn with_reqwest_client(op: Operator, client: reqwest::Client) -> Operator {
 
 Creating a client or operator per request discards DNS and connection-pool
 state and repeatedly pays connection setup costs.
+
+## Set default request headers
+
+Use `ClientBuilder::default_headers` on the reqwest client you install with
+`with_reqwest_client` to set a default header for one operator.
+
+```rust,ignore
+use reqwest::header::{HeaderMap, HeaderValue};
+
+let mut headers = HeaderMap::new();
+headers.insert("x-client-label", HeaderValue::from_static("example"));
+let client = reqwest::Client::builder().default_headers(headers).build()?;
+let op = with_reqwest_client(op, client);
+```
+
+Reqwest fills in missing headers. Explicit request headers take precedence.
+Use harmless values because defaults can reach other endpoints contacted by
+the same client. Services that sign requests do so before handing them to the
+transport. A header that must participate in the signature needs to be present
+at signing time.
 
 ## Prefer HTTP/1.1 for large transfers
 

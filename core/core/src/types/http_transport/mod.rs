@@ -47,6 +47,11 @@ static DEFAULT_HTTP_TRANSPORTER: OnceLock<HttpTransporter> = OnceLock::new();
 /// Implement this trait to provide a custom HTTP backend. A transport must
 /// support 3xx redirection.
 /// It can support [`HttpRedirect`] to let services reuse redirect destinations.
+///
+/// See [Set default request headers] for an example that configures a reqwest
+/// client for one operator.
+///
+/// [Set default request headers]: crate::docs::performance::http_optimization#set-default-request-headers
 pub trait HttpTransport: Send + Sync + Unpin + 'static {
     /// Fetch a request and return a streamable [`HttpBody`].
     #[cfg(not(target_arch = "wasm32"))]

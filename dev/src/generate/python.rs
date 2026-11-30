@@ -712,16 +712,15 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         ],
         unmirrored: &[],
         docs: &[],
-        // Python drops the core sentence that names `SimulateLayer`. Python
-        // cannot turn off recursive list simulation, so the
-        // `list_with_recursive` requirement never applies to it.
+        // Python cannot turn off recursive list simulation, so the
+        // `list_with_recursive` requirement never applies to it. Its place
+        // keeps what the dropped `SimulateLayer` sentence says.
         rewrites: &[(
-            "`op.capability().list_with_glob`. Combining a multi-directory pattern \
-             with `start_after`, `versions`, or `deleted` during client-side \
-             simulation also requires `op.capability().list_with_recursive`. Empty",
-            "`op.capability().list_with_glob`. Services with native glob support \
-             handle patterns directly; otherwise OpenDAL evaluates patterns \
-             client-side. Empty",
+            "Combining a multi-directory pattern with `start_after`, `versions`, \
+             or `deleted` during client-side simulation also requires \
+             `op.capability().list_with_recursive`.",
+            "Services with native glob support handle patterns directly; \
+             otherwise OpenDAL evaluates patterns client-side.",
         )],
     },
     PyOptions {
@@ -2071,11 +2070,11 @@ mod tests {
     /// sentence that names `SimulateLayer`, and the `list_with_recursive`
     /// requirement, which Python callers cannot fail.
     const LIST_REWRITES: [(&str, &str); 1] = [(
-        "`op.capability().list_with_glob`. Combining a multi-directory pattern with \
-         `start_after`, `versions`, or `deleted` during client-side simulation also \
-         requires `op.capability().list_with_recursive`. Empty",
-        "`op.capability().list_with_glob`. Services with native glob support handle \
-         patterns directly; otherwise OpenDAL evaluates patterns client-side. Empty",
+        "Combining a multi-directory pattern with `start_after`, `versions`, or \
+         `deleted` during client-side simulation also requires \
+         `op.capability().list_with_recursive`.",
+        "Services with native glob support handle patterns directly; otherwise \
+         OpenDAL evaluates patterns client-side.",
     )];
 
     /// `py_doc` of a core `ListOptions` doc, with the Python wording.
@@ -2820,12 +2819,26 @@ print(json.dumps(docs))
         let glob = glob.doc.join(" ");
         for text in [
             "The pattern determines which depths can match, independently of `recursive`.",
-            "Requires `op.capability().list_with_glob`. Services with native glob support \
-             handle patterns directly; otherwise OpenDAL evaluates patterns client-side. \
-             Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.",
+            "Services with native glob support handle patterns directly; otherwise \
+             OpenDAL evaluates patterns client-side.",
         ] {
             assert!(glob.contains(text), "{glob}");
         }
+        // The error sentence is core's, with the Python exception.
+        let core_glob = core.fields.iter().find(|f| f.name == "glob").unwrap();
+        let error = core_glob
+            .doc
+            .iter()
+            .find(|line| line.contains("ConfigInvalid"))
+            .unwrap();
+        let error = py_doc(std::slice::from_ref(error), "glob", &py_names(), &[])
+            .unwrap()
+            .join(" ");
+        assert!(
+            error.contains("`opendal.exceptions.ConfigInvalid`"),
+            "{error}"
+        );
+        assert!(glob.contains(&error), "{glob}");
 
         // An explicit `limit`, including `0`, passes through, an omitted
         // flag is `false`, and an omitted `glob` is `None`.
@@ -5290,7 +5303,7 @@ print(json.dumps(docs))
             "Needs [`Capability::list_with_glob`](crate::Capability::list_with_glob). Uses",
             "[`crate::layers::SimulateLayer`] otherwise. Combining a multi-directory pattern",
             "with `start_after`, `versions`, or `deleted` during client-side simulation also",
-            "requires `Capability::list_with_recursive`. Empty patterns fail with",
+            "requires `Capability::list_with_recursive`. Malformed or empty patterns fail with",
             "[`crate::ErrorKind::ConfigInvalid`].",
         ]
         .map(String::from)
@@ -5313,7 +5326,7 @@ print(json.dumps(docs))
                 "",
                 "Needs `op.capability().list_with_glob`. Services with native glob support \
                  handle patterns directly; otherwise OpenDAL evaluates patterns client-side. \
-                 Empty patterns fail with `opendal.exceptions.ConfigInvalid`.",
+                 Malformed or empty patterns fail with `opendal.exceptions.ConfigInvalid`.",
             ]
         );
 

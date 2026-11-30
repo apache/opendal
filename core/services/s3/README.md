@@ -24,11 +24,17 @@ feature. See the links below for provider configuration and examples.
 
 ## Use with `opendal-core`
 
-Add the split crates directly:
+For OpenDAL versions using Reqsign 0.21, enable `reqsign-rustcrypto` on
+`opendal-core` to sign S3 requests with RustCrypto.
 
 ```shell
-cargo add opendal-core opendal-service-s3
+cargo add opendal-core --features reqsign-rustcrypto
+cargo add opendal-service-s3
 ```
+
+To choose your own crypto provider, omit `reqsign-rustcrypto` and call
+`opendal_core::reqsign_core::crypto::install_default(provider)` once before
+building operators.
 
 Pass a configured service builder to `Operator::new`:
 

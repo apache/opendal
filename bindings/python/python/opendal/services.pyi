@@ -28,6 +28,7 @@ class Scheme:
     Azfile: Final[Scheme]
     B2: Final[Scheme]
     B2s3: Final[Scheme]
+    BaiduNetdisk: Final[Scheme]
     Cacache: Final[Scheme]
     CephRgw: Final[Scheme]
     Cos: Final[Scheme]

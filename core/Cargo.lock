@@ -7057,6 +7057,7 @@ dependencies = [
  "opendal-service-azdls",
  "opendal-service-azfile",
  "opendal-service-b2",
+ "opendal-service-baidu-netdisk",
  "opendal-service-cacache",
  "opendal-service-cloudflare-kv",
  "opendal-service-compfs",
@@ -7731,6 +7732,21 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "tokio",
+]
+
+[[package]]
+name = "opendal-service-baidu-netdisk"
+version = "0.59.5"
+dependencies = [
+ "bytes",
+ "form_urlencoded",
+ "hex",
+ "http 1.5.0",
+ "md-5",
+ "opendal-core",
+ "reqsign-baidu-netdisk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -10103,6 +10119,17 @@ dependencies = [
  "reqsign-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "reqsign-baidu-netdisk"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ec06d236458fef3a11f5c1a7a6900a5ef003caf88156fd937d6dbedc812ce80"
+dependencies = [
+ "form_urlencoded",
+ "http 1.5.0",
+ "reqsign-core",
 ]
 
 [[package]]

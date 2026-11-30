@@ -1287,8 +1287,9 @@ impl PyNames {
 /// - Code spans that name a core capability, metadata accessor, error kind
 ///   (with or without `ErrorKind::`), or renamed field use the Python check,
 ///   property, exception, or keyword argument instead (see
-///   [`py_code_span`]); other code spans stay as written. A `Self::` code span that keeps no Python name fails
-///   generation, because that name means nothing to Python callers.
+///   [`py_code_span`]); other code spans stay as written. A `Self::` code
+///   span that keeps no Python name fails generation, because that name
+///   means nothing to Python callers.
 /// - Core returns an error kind where Python raises the exception, so a
 ///   `returns` right before an exception reads `raises`.
 /// - A sentence that names a Rust layer (a `crate::layers::` code span) is

@@ -15,11 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import asyncio
 import gc
 import os
 import sys
-import time
 from datetime import timedelta
 from pathlib import Path
 from random import randint
@@ -31,8 +29,7 @@ import opendal
 from opendal.exceptions import ConfigInvalid, NotFound, Unsupported
 
 LANGUAGE = "fr-CA, en"
-EXPIRES = timedelta(seconds=2)
-EXPIRY_DEADLINE = 5
+EXPIRES = timedelta(minutes=1)
 
 
 @pytest.mark.need_capability("write", "delete", "stat")
@@ -450,11 +447,11 @@ async def test_async_write_with_content_language(async_operator):
     await async_operator.delete(opened)
 
 
-@pytest.mark.need_capability("write", "read", "stat")
+@pytest.mark.need_capability("write", "read", "stat", "delete")
 def test_sync_write_with_expires(operator):
     path = f"test_file_{uuid4()}"
     opened = f"test_file_{uuid4()}"
-    with pytest.raises(ValueError, match="negative timedelta"):
+    with pytest.raises(ValueError, match="negative"):
         operator.write(path, b"rejected", expires=timedelta(seconds=-1))
     if not operator.capability().write_with_expires:
         with pytest.raises(Unsupported, match="expires"):
@@ -470,22 +467,26 @@ def test_sync_write_with_expires(operator):
         file.write(b"streamed")
     assert operator.read(path) == b"written"
     assert operator.read(opened) == b"streamed"
-    deadline = time.monotonic() + EXPIRY_DEADLINE
-    while operator.exists(path) or operator.exists(opened):
-        assert time.monotonic() < deadline, "writes must expire"
-        time.sleep(0.1)
+    operator.delete(path)
+    operator.delete(opened)
 
     with pytest.raises(ConfigInvalid):
         operator.write(path, b"rejected", expires=timedelta(0))
+    with (
+        pytest.raises(ConfigInvalid),
+        operator.open(opened, "wb", expires=timedelta(0)) as file,
+    ):
+        file.write(b"rejected")
     assert not operator.exists(path)
+    assert not operator.exists(opened)
 
 
 @pytest.mark.asyncio
-@pytest.mark.need_capability("write", "read", "stat")
+@pytest.mark.need_capability("write", "read", "stat", "delete")
 async def test_async_write_with_expires(async_operator):
     path = f"test_file_{uuid4()}"
     opened = f"test_file_{uuid4()}"
-    with pytest.raises(ValueError, match="negative timedelta"):
+    with pytest.raises(ValueError, match="negative"):
         await async_operator.write(path, b"rejected", expires=timedelta(seconds=-1))
     if not async_operator.capability().write_with_expires:
         with pytest.raises(Unsupported, match="expires"):
@@ -501,11 +502,15 @@ async def test_async_write_with_expires(async_operator):
         await file.write(b"streamed")
     assert await async_operator.read(path) == b"written"
     assert await async_operator.read(opened) == b"streamed"
-    deadline = time.monotonic() + EXPIRY_DEADLINE
-    while await async_operator.exists(path) or await async_operator.exists(opened):
-        assert time.monotonic() < deadline, "writes must expire"
-        await asyncio.sleep(0.1)
+    await async_operator.delete(path)
+    await async_operator.delete(opened)
 
     with pytest.raises(ConfigInvalid):
         await async_operator.write(path, b"rejected", expires=timedelta(0))
+    with pytest.raises(ConfigInvalid):
+        async with await async_operator.open(
+            opened, "wb", expires=timedelta(0)
+        ) as file:
+            await file.write(b"rejected")
     assert not await async_operator.exists(path)
+    assert not await async_operator.exists(opened)

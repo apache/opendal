@@ -578,8 +578,8 @@ impl Operator {
     /// ------
     /// TypeError
     ///     If `**kwargs` contains an unknown keyword argument, an option with a
-    ///     non-`None` value that does not apply to `mode`, or a value with an
-    ///     incompatible type.
+    ///     non-`None` value that does not apply to `mode`, or a value that the
+    ///     option cannot take, such as a negative `chunk` or `expires`.
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
@@ -1553,8 +1553,8 @@ impl AsyncOperator {
     /// ------
     /// TypeError
     ///     If `**kwargs` contains an unknown keyword argument, an option with a
-    ///     non-`None` value that does not apply to `mode`, or a value with an
-    ///     incompatible type.
+    ///     non-`None` value that does not apply to `mode`, or a value that the
+    ///     option cannot take, such as a negative `chunk` or `expires`.
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or

@@ -30,11 +30,11 @@ use opendal::{Error, ErrorKind};
 #[repr(C)]
 pub struct opendal_write_user_metadata_pair {
     /// The metadata key. A non-null key must point to a nul-terminated UTF-8
-    /// string that stays valid until the operation that uses the options
+    /// string that stays valid until the function that takes the options
     /// returns.
     pub key: *const c_char,
     /// The metadata value. A non-null value must point to a nul-terminated
-    /// UTF-8 string that stays valid until the operation that uses the options
+    /// UTF-8 string that stays valid until the function that takes the options
     /// returns.
     pub value: *const c_char,
 }

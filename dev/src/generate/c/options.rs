@@ -861,13 +861,13 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 Some(format!(
                     "NULL or a `{name}_len` of `0` means unset. `{setter}` stores this pointer \
                      without copying the pairs or their strings, and `{c_name}_free()` does \
-                     not free them, so they must stay valid until the operation that uses \
+                     not free them, so they must stay valid until the function that takes \
                      these options returns. {pairs_rule}"
                 )),
                 Some(format!(
                     "The setter stores `pairs` without copying the pairs or their strings, so \
-                     they must stay valid until the operation that uses `opts` returns. \
-                     {pairs_rule}"
+                     they must stay valid until a function that takes `opts`, such as \
+                     `opendal_operator_{base}_with()`, returns. {pairs_rule}"
                 )),
                 "",
             ),
@@ -2866,7 +2866,7 @@ mod tests {
                 "NULL or a `user_metadata_len` of `0` means unset. \
                  `opendal_write_options_set_user_metadata()` stores this pointer without \
                  copying the pairs or their strings, and `opendal_write_options_free()` does \
-                 not free them, so they must stay valid until the operation that uses these \
+                 not free them, so they must stay valid until the function that takes these \
                  options returns. {rules}"
             )),
             "{member}"
@@ -2883,7 +2883,8 @@ mod tests {
         assert!(
             setter.ends_with(&format!(
                 "The setter stores `pairs` without copying the pairs or their strings, so \
-                 they must stay valid until the operation that uses `opts` returns. {rules} \
+                 they must stay valid until a function that takes `opts`, such as \
+                 `opendal_operator_write_with()`, returns. {rules} \
                  @param opts The opendal_write_options to modify. \
                  @param pairs The pairs to borrow; NULL unsets it. \
                  @param len The number of pairs at `pairs`; `0` unsets it."

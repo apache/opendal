@@ -356,6 +356,16 @@ pub unsafe extern "C" fn opendal_operator_write(
 }
 
 /// \brief Blocking write raw bytes to `path` with options.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A non-NULL
+///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+///   key and value in them to a readable, nul-terminated C string, until this function
+///   returns. A string that is not valid UTF-8 makes this function panic. The
+///   `opendal_write_options` string and user metadata setters store the caller's
+///   pointers, not copies.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_write_with(
     op: &opendal_operator,
@@ -398,6 +408,13 @@ pub unsafe extern "C" fn opendal_operator_write_with(
 /// * The `bytes` provided has valid byte in the `data` field and the `len` field is set
 ///   correctly.
 /// * `meta` must be a valid, aligned, writable pointer.
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A non-NULL
+///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+///   key and value in them to a readable, nul-terminated C string, until this function
+///   returns. A string that is not valid UTF-8 makes this function panic. The
+///   `opendal_write_options` string and user metadata setters store the caller's
+///   pointers, not copies.
 ///
 /// # Panic
 ///
@@ -428,6 +445,16 @@ pub unsafe extern "C" fn opendal_operator_write_with_metadata(
 /// @param cancel Optional cancel token, or NULL
 /// @param meta Optional output pointer receiving the allocated `opendal_metadata *`, or NULL
 /// @return NULL if the operation succeeds, or an `opendal_error *` on cancellation or failure.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A non-NULL
+///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+///   key and value in them to a readable, nul-terminated C string, until this function
+///   returns. A string that is not valid UTF-8 makes this function panic. The
+///   `opendal_write_options` string and user metadata setters store the caller's
+///   pointers, not copies.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_write_with_cancel(
     op: &opendal_operator,
@@ -792,6 +819,18 @@ pub unsafe extern "C" fn opendal_operator_writer(
 }
 
 /// \brief Blocking create a writer for the specified path with options.
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A non-NULL
+///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+///   key and value in them to a readable, nul-terminated C string, until this function
+///   returns. A string that is not valid UTF-8 makes this function panic. The
+///   `opendal_write_options` string and user metadata setters store the caller's
+///   pointers, not copies.
+///   The returned writer does not read `*opts`, so the caller can free the options,
+///   their strings, and the pairs when this function returns.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_writer_with(
     op: &opendal_operator,
@@ -807,6 +846,18 @@ pub unsafe extern "C" fn opendal_operator_writer_with(
 /// Pass NULL for `opts` to use defaults, and NULL for `cancel` to run without cancellation.
 /// On cancellation or failure, writes NULL to `*writer` and returns an `opendal_error *`
 /// (`OPENDAL_CANCELLED` on cancellation).
+///
+/// # Safety
+///
+/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
+///   readable, nul-terminated C string until this function returns. A non-NULL
+///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
+///   key and value in them to a readable, nul-terminated C string, until this function
+///   returns. A string that is not valid UTF-8 makes this function panic. The
+///   `opendal_write_options` string and user metadata setters store the caller's
+///   pointers, not copies.
+///   The returned writer does not read `*opts`, so the caller can free the options,
+///   their strings, and the pairs when this function returns.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_writer_with_cancel(
     op: &opendal_operator,

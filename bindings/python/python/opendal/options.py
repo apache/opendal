@@ -88,6 +88,7 @@ class ReadKwargs(TypedDict, total=False):
 
     By setting `concurrent`, opendal will fetch chunks concurrently with
     the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+    `0` has the same behavior as `1`.
     """
     chunk: int
     """Set `chunk` for the operation.
@@ -284,7 +285,8 @@ class WriteKwargs(TypedDict, total=False):
     ## Behavior
 
     - By default, OpenDAL writes files sequentially
-    - When concurrent is set:
+    - `0` has the same behavior as `1`
+    - When concurrent is greater than `1`:
       - Multiple write operations can execute in parallel
       - Write operations return immediately without waiting if tasks space are available
       - Close operation ensures all writes complete in order

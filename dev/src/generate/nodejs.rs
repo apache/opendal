@@ -1438,7 +1438,7 @@ mod tests {
             "Reader::metadata",
             "A later stat",
             "crate::Operator",
-            "`0` has",
+            "`0` has the same behavior as omitting it",
             "WriteOptions::",
             "if_not_exists",
         ] {
@@ -1448,7 +1448,7 @@ mod tests {
 
     #[test]
     fn test_write_options_docs_keep_nested_lists() {
-        // Core nests list items under `When concurrent is set:` and others;
+        // Core nests list items under the `concurrent` bullet and others;
         // napi-rs keeps the indentation in `generated.d.ts`.
         let rendered = render(core_options("WriteOptions"), &WRITE_OPTIONS).unwrap();
         for expected in [
@@ -1459,7 +1459,7 @@ mod tests {
                 "    /// - If not supported, will return an error\n",
             ),
             concat!(
-                "    /// - When concurrent is set:\n",
+                "    /// - When concurrent is greater than `1`:\n",
                 "    ///   - Multiple write operations can execute in parallel\n",
             ),
             concat!(

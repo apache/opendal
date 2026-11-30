@@ -1365,6 +1365,7 @@ export interface ReaderOptions {
    *
    * By setting `concurrent`, opendal will fetch chunks concurrently with
    * the given chunk size. Without `chunk`, `reader()` and `readerSync()` do not read concurrently.
+   * `0` has the same behavior as `1`.
    *
    * The value must be an integer between 0 and 4294967295.
    */
@@ -1504,6 +1505,7 @@ export interface ReadOptions {
    *
    * By setting `concurrent`, opendal will fetch chunks concurrently with
    * the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
+   * `0` has the same behavior as `1`.
    *
    * The value must be an integer between 0 and 4294967295.
    */
@@ -1962,7 +1964,8 @@ export interface WriteOptions {
    * ## Behavior
    *
    * - By default, OpenDAL writes files sequentially
-   * - When concurrent is set:
+   * - `0` has the same behavior as `1`
+   * - When concurrent is greater than `1`:
    *   - Multiple write operations can execute in parallel
    *   - Write operations return immediately without waiting if tasks space are available
    *   - Close operation ensures all writes complete in order

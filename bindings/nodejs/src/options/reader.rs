@@ -56,6 +56,7 @@ pub struct ReaderOptions {
     ///
     /// By setting `concurrent`, opendal will fetch chunks concurrently with
     /// the given chunk size. Without `chunk`, `reader()` and `readerSync()` do not read concurrently.
+    /// `0` has the same behavior as `1`.
     ///
     /// The value must be an integer between 0 and 4294967295.
     pub concurrent: Option<f64>,

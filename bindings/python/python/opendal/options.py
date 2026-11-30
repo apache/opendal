@@ -509,7 +509,7 @@ class ListKwargs(TypedDict, total=False):
     - A backslash escapes the next character within a component.
     - A trailing slash restricts matches to directories.
 
-    Requires `op.capability().list_with_glob`. Services with native glob support handle patterns directly; otherwise OpenDAL evaluates patterns client-side. Combining a multi-directory pattern with `start_after`, `versions`, or `deleted` during client-side simulation also requires `op.capability().list_with_recursive`. Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.
+    Requires `op.capability().list_with_glob`. Services with native glob support handle patterns directly; otherwise OpenDAL evaluates patterns client-side. Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.
     """
 
 

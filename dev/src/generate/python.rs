@@ -712,13 +712,16 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         ],
         unmirrored: &[],
         docs: &[],
-        // Python drops the core sentence that names `SimulateLayer`, which
-        // the next sentence relies on.
+        // Python drops the core sentence that names `SimulateLayer`. Python
+        // cannot turn off recursive list simulation, so the
+        // `list_with_recursive` requirement never applies to it.
         rewrites: &[(
-            "`op.capability().list_with_glob`. Combining",
+            "`op.capability().list_with_glob`. Combining a multi-directory pattern \
+             with `start_after`, `versions`, or `deleted` during client-side \
+             simulation also requires `op.capability().list_with_recursive`. Empty",
             "`op.capability().list_with_glob`. Services with native glob support \
              handle patterns directly; otherwise OpenDAL evaluates patterns \
-             client-side. Combining",
+             client-side. Empty",
         )],
     },
     PyOptions {
@@ -1261,9 +1264,8 @@ impl PyNames {
 /// - Code spans that name a core capability, error kind (with or without
 ///   `ErrorKind::`), or renamed field use the Python check, exception, or
 ///   keyword argument instead (see [`py_code_span`]); other code spans stay
-///   as written. A `Self::` code span that names a field Python does not
-///   expose fails generation, because that name means nothing to Python
-///   callers.
+///   as written. A `Self::` code span that keeps no Python name fails
+///   generation, because that name means nothing to Python callers.
 /// - Core returns an error kind where Python raises the exception, so a
 ///   `returns` right before an exception reads `raises`.
 /// - A sentence that names a Rust layer (a `crate::layers::` code span) is
@@ -1291,10 +1293,6 @@ fn py_doc(
         .iter()
         .map(|line| rewrite_code_spans(line, |code| py_code_span(code, names, renames)))
         .collect();
-    if let Some(reference) = lines.iter().find_map(|line| line.split("`Self::").nth(1)) {
-        let field = reference.split('`').next().unwrap_or_default();
-        bail!("core {item} docs name `Self::{field}`, which Python does not expose");
-    }
 
     let mut out = Vec::with_capacity(lines.len());
     for paragraph in lines.split(|line| line.is_empty()) {
@@ -1326,6 +1324,10 @@ fn py_doc(
     }
     if out.is_empty() {
         bail!("core {item} has no doc comment that applies to Python");
+    }
+    if let Some(reference) = out.iter().find_map(|line| line.split("`Self::").nth(1)) {
+        let name = reference.split('`').next().unwrap_or_default();
+        bail!("core {item} docs name `Self::{name}`, which has no Python name");
     }
     Ok(out)
 }
@@ -2066,11 +2068,14 @@ mod tests {
 
     /// The Python wording of the `ListOptions` docs for core text that does
     /// not hold for Python, as `(core, Python)`. Python drops the core
-    /// sentence that names `SimulateLayer`.
+    /// sentence that names `SimulateLayer`, and the `list_with_recursive`
+    /// requirement, which Python callers cannot fail.
     const LIST_REWRITES: [(&str, &str); 1] = [(
-        "`op.capability().list_with_glob`. Combining",
+        "`op.capability().list_with_glob`. Combining a multi-directory pattern with \
+         `start_after`, `versions`, or `deleted` during client-side simulation also \
+         requires `op.capability().list_with_recursive`. Empty",
         "`op.capability().list_with_glob`. Services with native glob support handle \
-         patterns directly; otherwise OpenDAL evaluates patterns client-side. Combining",
+         patterns directly; otherwise OpenDAL evaluates patterns client-side. Empty",
     )];
 
     /// `py_doc` of a core `ListOptions` doc, with the Python wording.
@@ -2225,7 +2230,7 @@ print(json.dumps(docs))
                 "recursive: list_with_recursive / ",
                 "versions: list_with_versions / ",
                 "deleted: list_with_deleted / ",
-                "glob: list_with_glob list_with_recursive / ConfigInvalid",
+                "glob: list_with_glob / ConfigInvalid",
             ]
         );
 
@@ -2817,7 +2822,7 @@ print(json.dumps(docs))
             "The pattern determines which depths can match, independently of `recursive`.",
             "Requires `op.capability().list_with_glob`. Services with native glob support \
              handle patterns directly; otherwise OpenDAL evaluates patterns client-side. \
-             Combining",
+             Empty or malformed patterns fail with `opendal.exceptions.ConfigInvalid`.",
         ] {
             assert!(glob.contains(text), "{glob}");
         }
@@ -4176,8 +4181,8 @@ print(json.dumps(docs))
         let parsed = core_options();
         let methods = operator_kwargs();
         // `scan` is the deprecated `list` with `recursive=True` and no
-        // `glob`, `presign_stat` cannot
-        // request a checksum, `presign_delete` takes only a version,
+        // `glob`, `presign_stat` cannot request a checksum,
+        // `presign_delete` takes only a version,
         // `presign_read` takes no range or read tuning, and `presign_write`
         // takes no write mode, tuning, or checksum.
         for (ty, method, class, omitted) in [
@@ -5137,14 +5142,18 @@ print(json.dumps(docs))
             ]
         );
 
-        // A `Self::` path to a field that Python does not expose fails.
+        // A `Self::` path without a Python name fails, unless Python drops
+        // its sentence.
         let lines = ["Independent of [`Self::recursive`].".to_string()];
         assert_eq!(
             py_doc(&lines, "Test", &py_names(), &[])
                 .unwrap_err()
                 .to_string(),
-            "core Test docs name `Self::recursive`, which Python does not expose"
+            "core Test docs name `Self::recursive`, which has no Python name"
         );
+        let lines =
+            ["Kept. Built by [`crate::layers::SimulateLayer`] from [`Self::new`].".to_string()];
+        assert_eq!(py_doc(&lines, "Test", &py_names(), &[]).unwrap(), ["Kept."]);
     }
 
     /// Core returns an error kind, while Python raises the exception.
@@ -5273,13 +5282,16 @@ print(json.dumps(docs))
             r#"Needs [`Capability::list_with_deleted`](crate::Capability::list_with_deleted) and \ "x""#
                 .to_string(),
         ];
-        // The Python rewrite replaces the dropped `SimulateLayer` sentence.
+        // The Python rewrite replaces the dropped `SimulateLayer` sentence
+        // and the `list_with_recursive` requirement.
         *field(list, "glob") = [
             "Reworded glob doc, independent of [`Self::recursive`].",
             "",
             "Needs [`Capability::list_with_glob`](crate::Capability::list_with_glob). Uses",
-            "[`crate::layers::SimulateLayer`] otherwise. Combining it needs `Capability::list_with_recursive`.",
-            "Bad patterns fail with [`crate::ErrorKind::ConfigInvalid`].",
+            "[`crate::layers::SimulateLayer`] otherwise. Combining a multi-directory pattern",
+            "with `start_after`, `versions`, or `deleted` during client-side simulation also",
+            "requires `Capability::list_with_recursive`. Empty patterns fail with",
+            "[`crate::ErrorKind::ConfigInvalid`].",
         ]
         .map(String::from)
         .to_vec();
@@ -5301,8 +5313,7 @@ print(json.dumps(docs))
                 "",
                 "Needs `op.capability().list_with_glob`. Services with native glob support \
                  handle patterns directly; otherwise OpenDAL evaluates patterns client-side. \
-                 Combining it needs `op.capability().list_with_recursive`. Bad patterns fail \
-                 with `opendal.exceptions.ConfigInvalid`.",
+                 Empty patterns fail with `opendal.exceptions.ConfigInvalid`.",
             ]
         );
 
@@ -6154,7 +6165,6 @@ print(json.dumps(docs))
                     "list_with_versions",
                     "list_with_deleted",
                     "list_with_glob",
-                    "list_with_recursive",
                 ][..],
                 &["ConfigInvalid", "Unsupported"][..],
             ),

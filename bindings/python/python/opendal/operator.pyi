@@ -461,9 +461,9 @@ class AsyncOperator:
             In read mode, if reading fails, for example because the file is
             missing or a condition fails. The failure surfaces from the file's
             read methods, or from `seek()` when seeking from the end needs the
-            file size. With a positive `chunk` and no `size`, `open()` stats the
-            file first and raises such errors as `opendal.exceptions` classes
-            itself.
+            file size. With a positive `chunk`, no `size`, and no
+            `content_length_hint`, `open()` stats the file first and raises such
+            errors as `opendal.exceptions` classes itself.
             In write, append, or create mode, if writing fails other than by a
             failed condition. The failure surfaces from the file's `write()`,
             while `close()` raises such errors as `opendal.exceptions` classes.
@@ -708,7 +708,8 @@ class AsyncOperator:
             The last modified time of the file.
         content_length_hint : int, optional
             The known size of the file. A read with `chunk` and no `size` uses it
-            instead of first stating the file.
+            instead of first stating the file, so a hint below the real size
+            returns fewer bytes.
         content_type : str, optional
             The Content-Type response header override, where supported.
         cache_control : str, optional
@@ -789,6 +790,18 @@ class AsyncOperator:
         if_not_exists : bool, optional
             If True, restore only when no file exists at `path`. Requires
             `version` and `restore_with_if_not_exists`.
+
+        Raises
+        ------
+        ConfigInvalid
+            If `if_not_exists` is set without `version`.
+        ConditionNotMatch
+            If `if_not_exists` is True and a file exists at `path`.
+        NotFound
+            If neither a live file nor a recoverable deleted state exists.
+        Unsupported
+            If the service does not support restore, `version`, or
+            `if_not_exists`.
 
         Returns
         -------
@@ -1395,9 +1408,9 @@ class Operator:
             In read mode, if reading fails, for example because the file is
             missing or a condition fails. The failure surfaces from the file's
             read methods, or from `seek()` when seeking from the end needs the
-            file size. With a positive `chunk` and no `size`, `open()` stats the
-            file first and raises such errors as `opendal.exceptions` classes
-            itself.
+            file size. With a positive `chunk`, no `size`, and no
+            `content_length_hint`, `open()` stats the file first and raises such
+            errors as `opendal.exceptions` classes itself.
             In write, append, or create mode, if writing fails other than by a
             failed condition. The failure surfaces from the file's `write()` or
             `flush()`, while `close()` raises such errors as `opendal.exceptions`
@@ -1480,7 +1493,8 @@ class Operator:
             The last modified time of the file.
         content_length_hint : int, optional
             The known size of the file. A read with `chunk` and no `size` uses it
-            instead of first stating the file.
+            instead of first stating the file, so a hint below the real size
+            returns fewer bytes.
         content_type : str, optional
             The Content-Type response header override, where supported.
         cache_control : str, optional
@@ -1549,6 +1563,18 @@ class Operator:
         if_not_exists : bool, optional
             If True, restore only when no file exists at `path`. Requires
             `version` and `restore_with_if_not_exists`.
+
+        Raises
+        ------
+        ConfigInvalid
+            If `if_not_exists` is set without `version`.
+        ConditionNotMatch
+            If `if_not_exists` is True and a file exists at `path`.
+        NotFound
+            If neither a live file nor a recoverable deleted state exists.
+        Unsupported
+            If the service does not support restore, `version`, or
+            `if_not_exists`.
         """
     def scan(
         self,

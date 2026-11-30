@@ -44,10 +44,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from os import PathLike
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypedDict
+from typing import Literal, TypeAlias, TypedDict
 
-if TYPE_CHECKING:
-    from opendal.types import Metadata
+from opendal.types import Metadata
 
 ChecksumAlgorithm: TypeAlias = Literal[
     "crc32c", "crc64nvme", "crc64ecma", "md5", "sha1", "sha256"

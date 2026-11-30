@@ -171,7 +171,7 @@ async def test_async_delete_many_with_options(async_operator):
         await async_operator.delete(names[0])
 
 
-@pytest.mark.need_capability("write", "delete", "list")
+@pytest.mark.need_capability("write", "delete", "stat")
 def test_sync_delete_many_with_concurrent(operator):
     prefix = f"delete_many_concurrent_{uuid4().hex}/"
     names = [f"{prefix}{i}" for i in range(20)]
@@ -185,7 +185,7 @@ def test_sync_delete_many_with_concurrent(operator):
 
 
 @pytest.mark.asyncio
-@pytest.mark.need_capability("write", "delete", "list")
+@pytest.mark.need_capability("write", "delete", "stat")
 async def test_async_delete_many_with_concurrent(async_operator):
     prefix = f"delete_many_concurrent_{uuid4().hex}/"
     names = [f"{prefix}{i}" for i in range(20)]

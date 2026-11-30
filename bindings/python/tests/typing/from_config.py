@@ -79,3 +79,32 @@ async def async_open_with_optional_write_options(
 ) -> None:
     await (await op.open("page", "wb", expires=ttl, content_language=lang)).close()
     await op.open("page", "wb", content_language=1)  # type: ignore
+
+
+def call_with_optional_new_options(
+    op: Operator, *, stale: bool, version: str | None, hint: int | None
+) -> None:
+    meta = op.stat("page") if stale else None
+    op.open("page", "rb", if_version_match=version, content_length_hint=hint).close()
+    op.open("page", "wb", if_not_changed=meta, if_version_not_match=version).close()
+    op.open("page", "wb", if_not_changed="etag")  # type: ignore
+    op.delete_many(["a", ("b", {"if_not_changed": meta}), ("c", {"version": "v1"})])
+    op.delete_many([("b", {"if_mach": "etag"})])  # type: ignore
+    op.restore("page", version=version, if_not_exists=None)
+
+
+async def async_call_with_optional_new_options(
+    op: AsyncOperator, *, stale: bool, version: str | None, hint: int | None
+) -> None:
+    meta = await op.stat("page") if stale else None
+    file = await op.open(
+        "page", "rb", if_version_match=version, content_length_hint=hint
+    )
+    await file.close()
+    file = await op.open(
+        "page", "wb", if_not_changed=meta, if_version_not_match=version
+    )
+    await file.close()
+    await op.open("page", "rb", limit="1")  # type: ignore
+    await op.delete_many([("b", {"if_none_match": version})], concurrent=None)
+    await op.restore("page", version=version, if_not_exists=None)

@@ -2235,7 +2235,7 @@ impl AsyncOperator {
                 this.read_options(&path, opts.into()).await
             }
             .map_err(format_pyerr)?;
-            Python::attach(|py| buffer_into_py_bytes(py, buffer).map(Bound::unbind))
+            Ok(PyBytesBuffer(buffer))
         })
     }
 
@@ -3074,9 +3074,7 @@ impl AsyncOperator {
                 .lister_options(&path, opts.into())
                 .await
                 .map_err(format_pyerr)?;
-            let pylister = Python::attach(|py| AsyncLister::new(lister).into_py_any(py))?;
-
-            Ok(pylister)
+            Ok(AsyncLister::new(lister))
         })
     }
 

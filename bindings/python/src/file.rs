@@ -652,6 +652,21 @@ impl BufferedReadDone {
     }
 }
 
+/// Bytes for `read_buffered`. A failed conversion unlocks the file and keeps the data unread.
+struct BufferedReadBytes(ocore::Buffer, Arc<StdMutex<BufferedReadDelivery>>);
+
+impl<'py> IntoPyObject<'py> for BufferedReadBytes {
+    type Target = PyBytes;
+    type Output = Bound<'py, PyBytes>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        buffer_into_py_bytes(py, self.0).inspect_err(|_| {
+            *self.1.lock().unwrap() = BufferedReadDelivery::Finished;
+        })
+    }
+}
+
 impl AsyncFile {
     pub fn new_reader(reader: ocore::FuturesAsyncReader) -> Self {
         Self(Arc::new(Mutex::new(AsyncFileState::Reader(Box::new(
@@ -701,7 +716,7 @@ impl AsyncFile {
                 .await
                 .map_err(|err| PyIOError::new_err(err.to_string()))?;
 
-            Python::attach(|py| buffer_into_py_bytes(py, buffer).map(Bound::unbind))
+            Ok(PyBytesBuffer(buffer))
         })
     }
 
@@ -744,24 +759,21 @@ impl AsyncFile {
                 if let Some(err) = &reader.deferred_error {
                     Err(PyIOError::new_err(err.to_string()))
                 } else {
-                    return Python::attach(|py| {
-                        buffer_into_py_bytes(py, ocore::Buffer::new()).map(Bound::unbind)
-                    });
+                    return Ok(BufferedReadBytes(ocore::Buffer::new(), delivery));
                 }
             } else {
                 let mut buffer = reader.unread.clone();
                 buffer.truncate(len);
-                Python::attach(|py| buffer_into_py_bytes(py, buffer).map(Bound::unbind))
+                Ok(BufferedReadBytes(buffer, delivery.clone()))
             };
 
-            // Keep the file locked until Python either accepts or cancels this
-            // result. If the cancellation callback ran first, leave the data
-            // available for the next operation and release the lock here.
-            if len == 0 || result.is_ok() {
-                let mut delivery = delivery.lock().unwrap();
-                if matches!(*delivery, BufferedReadDelivery::Waiting) {
-                    *delivery = BufferedReadDelivery::Ready(guard, len);
-                }
+            // Keep the file locked until Python accepts or cancels this result,
+            // or its conversion fails. If the cancellation callback ran first,
+            // leave the data available for the next operation and release the
+            // lock here.
+            let mut delivery = delivery.lock().unwrap();
+            if matches!(*delivery, BufferedReadDelivery::Waiting) {
+                *delivery = BufferedReadDelivery::Ready(guard, len);
             }
             result
         })?;

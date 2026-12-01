@@ -8603,6 +8603,8 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-core",
+ "reqsign-vercel",
  "serde",
  "serde_json",
  "tokio",

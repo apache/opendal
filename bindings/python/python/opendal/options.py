@@ -44,7 +44,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from os import PathLike
-from typing import Literal, TypeAlias, TypedDict
+from typing import Literal, Required, TypeAlias, TypedDict
 
 from opendal.types import Metadata
 
@@ -1126,6 +1126,88 @@ class RestoreKwargs(TypedDict, total=False):
     """
 
 
+class ComposeKwargs(TypedDict, total=False):
+    """Options for composing complete source objects into one destination object.
+
+    Metadata fields apply only to the destination. Conditions check the
+    destination object and follow the contracts of the matching `write()` keyword arguments.
+    """
+
+    cache_control: str | None
+    """Sets Cache-Control metadata on the destination object."""
+    content_type: str | None
+    """Sets Content-Type metadata on the destination object."""
+    content_disposition: str | None
+    """Sets Content-Disposition metadata on the destination object."""
+    content_encoding: str | None
+    """Sets Content-Encoding metadata on the destination object."""
+    user_metadata: dict[str, str] | None
+    """Sets user metadata on the destination object."""
+    if_match: str | None
+    """Compose only when the destination has this exact ETag."""
+    if_none_match: str | None
+    """Compose only when the destination does not have this ETag."""
+    if_version_match: str | None
+    """Compose only when the destination has this exact version."""
+    if_version_not_match: str | None
+    """Compose only when the destination does not have this version."""
+    if_not_exists: bool | None
+    """Compose only when no destination object exists."""
+    if_not_changed: Metadata | None
+    """Compose only when the destination still has this metadata identity.
+
+    OpenDAL derives a version match when the service supports version
+    conditions and the metadata contains a version. Otherwise it uses a
+    non-weak ETag if present. The operation raises
+    `opendal.exceptions.Unsupported` when the service does not support the
+    derived primitive condition, and `opendal.exceptions.ConfigInvalid`
+    when the metadata contains neither a version nor a non-weak ETag.
+    """
+    concurrent: int | None
+    """Maximum number of independent backend composition tasks.
+
+    The default value is `1`. Services that use one atomic request may
+    ignore values greater than `1`.
+    """
+
+
+class ComposeSource(TypedDict, total=False):
+    """Options for one complete source object in a composition.
+
+    These options select or constrain the source object. They do not apply to
+    the destination object.
+    """
+
+    path: Required[str | PathLike[str]]
+    """The path of the source object."""
+    version: str | None
+    """Compose this version of the source object.
+
+    This selects which stored version the composition reads; it is not a
+    condition on the destination object.
+
+    Check `op.capability().compose_with_source_version` before using
+    this option.
+    """
+    if_match: str | None
+    """Compose only when the selected source has this exact ETag.
+
+    The operation raises `opendal.exceptions.Unsupported` when the
+    service does not advertise
+    `op.capability().compose_with_source_if_match`.
+    """
+    if_not_changed: Metadata | None
+    """Compose only when the selected source retains this metadata identity.
+
+    OpenDAL selects the metadata version when the service supports source
+    versions. Otherwise it uses a non-weak ETag if present. The operation
+    raises `opendal.exceptions.Unsupported` when the service does not
+    support the derived source option, and
+    `opendal.exceptions.ConfigInvalid` when the metadata contains neither
+    a version nor a non-weak ETag.
+    """
+
+
 DeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]
 """A path to delete with default options, or a `(path, options)` pair."""
 
@@ -1206,6 +1288,8 @@ __all__ = [
     "DeleteKwargs",
     "DeleterKwargs",
     "RestoreKwargs",
+    "ComposeKwargs",
+    "ComposeSource",
     "DeleteEntry",
     "OpenKwargs",
 ]

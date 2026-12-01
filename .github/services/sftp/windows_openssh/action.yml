@@ -28,49 +28,17 @@ runs:
         mkdir -p "$HOME/sftp-ci" "$HOME/sftp-root"
         ssh-keygen -q -t ed25519 -N '' -f "$HOME/sftp-ci/client_key"
         cp "$HOME/sftp-ci/client_key.pub" "$HOME/sftp-ci/authorized_keys"
-
-    - name: Start OpenSSH server
+    - name: Setup Sftp
       shell: pwsh
+      run: ./.github/services/sftp/windows_openssh/setup.ps1
+    - name: Setup
+      shell: bash
       run: |
-        $ErrorActionPreference = 'Stop'
-        # Fail the step when a native command such as ssh-keygen fails.
-        $PSNativeCommandUseErrorActionPreference = $true
-        $SftpDir = (Join-Path $env:USERPROFILE 'sftp-ci').Replace('\', '/')
-        $SftpRoot = (Join-Path $env:USERPROFILE 'sftp-root').Replace('\', '/')
-
-        if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
-          Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
-        }
-        Stop-Service sshd -ErrorAction SilentlyContinue
-        # Create the host keys of the sshd service. Git also ships ssh-keygen.
-        & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -A
-
-        # The default sshd_config gives administrators, which include the
-        # runner user, a shared key file. Replace it to use AuthorizedKeysFile.
-        @"
-        Port 2222
-        ListenAddress 127.0.0.1
-        AuthorizedKeysFile $SftpDir/authorized_keys
-        PasswordAuthentication no
-        KbdInteractiveAuthentication no
-        StrictModes no
-        Subsystem sftp "C:/Windows/System32/OpenSSH/sftp-server.exe"
-        "@ | Set-Content -Path "$env:ProgramData\ssh\sshd_config" -Encoding ascii
-        icacls "$SftpDir/authorized_keys" /inheritance:r /grant:r "$($env:USERNAME):(F)" /grant:r "SYSTEM:(F)" /grant:r "Administrators:(F)"
-        Start-Service sshd
-
-        $Listening = $false
-        for ($i = 0; $i -lt 30 -and -not $Listening; $i++) {
-          $Listening = (Test-NetConnection 127.0.0.1 -Port 2222 -WarningAction SilentlyContinue).TcpTestSucceeded
-          if (-not $Listening) { Start-Sleep -Seconds 1 }
-        }
-        if (-not $Listening) { throw 'sshd is not listening on port 2222' }
-
         # OpenSSH for Windows names local paths like /C:/Users/runneradmin.
-        @(
-          'OPENDAL_SFTP_ENDPOINT=ssh://127.0.0.1:2222'
-          "OPENDAL_SFTP_ROOT=/$SftpRoot/"
-          "OPENDAL_SFTP_USER=$env:USERNAME"
-          "OPENDAL_SFTP_KEY=$SftpDir/client_key"
-          'OPENDAL_SFTP_KNOWN_HOSTS_STRATEGY=add'
-        ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        cat << EOF >> $GITHUB_ENV
+        OPENDAL_SFTP_ENDPOINT=ssh://127.0.0.1:2222
+        OPENDAL_SFTP_ROOT=/$(cygpath -m "$HOME/sftp-root")/
+        OPENDAL_SFTP_USER=$USERNAME
+        OPENDAL_SFTP_KEY=$(cygpath -m "$HOME/sftp-ci/client_key")
+        OPENDAL_SFTP_KNOWN_HOSTS_STRATEGY=add
+        EOF

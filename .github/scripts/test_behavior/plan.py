@@ -276,8 +276,6 @@ def generate_core_cases(
 def _filter_binding_cases(
     cases: list[dict[str, str]], language: str
 ) -> list[dict[str, str]]:
-    cases = [v for v in cases if (v["service"], v["setup"]) not in WINDOWS_SETUPS]
-
     # These suites use the operator's write and delete capabilities directly.
     # RSilo supports writes and the byte ranges exercised by these suites.
     if language in ("c", "cpp", "go"):
@@ -286,6 +284,10 @@ def _filter_binding_cases(
             for case in cases
             if (case["service"], case["setup"]) != ("remotestorage", "armadietto")
         ]
+
+    # Binding jobs run on Linux. Drop Windows setups before unique_cases picks
+    # one setup per service.
+    cases = [v for v in cases if (v["service"], v["setup"]) not in WINDOWS_SETUPS]
 
     cases = unique_cases(cases)
 

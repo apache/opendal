@@ -34,6 +34,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyIOError;
 use pyo3::exceptions::PyValueError;
 use pyo3::types::PyBytes;
+use pyo3::types::PyInt;
 
 use crate::runtime::{check_runtime_process, future_into_py, get_runtime, runtime_is_inherited};
 use crate::*;
@@ -667,6 +668,20 @@ impl<'py> IntoPyObject<'py> for BufferedReadBytes {
     }
 }
 
+// Checksum errors need Python attachment. Convert the result on the blocking pool.
+struct AsyncFileWriteResult(ocore::Result<usize>);
+
+impl<'py> IntoPyObject<'py> for AsyncFileWriteResult {
+    type Target = PyInt;
+    type Output = Bound<'py, PyInt>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        let written = self.0.map_err(format_pyerr_from_write_error)?;
+        written.into_pyobject(py).map_err(Into::into)
+    }
+}
+
 impl AsyncFile {
     pub fn new_reader(reader: ocore::FuturesAsyncReader) -> Self {
         Self(Arc::new(Mutex::new(AsyncFileState::Reader(Box::new(
@@ -820,14 +835,12 @@ impl AsyncFile {
             };
 
             let len = bs.len();
-            if len == 0 {
-                return Ok(0);
-            }
-            writer
-                .send(bs)
-                .await
-                .map(|_| len)
-                .map_err(format_pyerr_from_write_error)
+            let result = if len == 0 {
+                Ok(0)
+            } else {
+                writer.send(bs).await.map(|_| len)
+            };
+            Ok(AsyncFileWriteResult(result))
         })
     }
 

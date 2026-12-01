@@ -59,7 +59,6 @@ pub struct SftpConfig {
 impl Debug for SftpConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SftpConfig")
-            .field("endpoint", &self.endpoint)
             .field("root", &self.root)
             .finish_non_exhaustive()
     }
@@ -221,6 +220,32 @@ mod tests {
             .endpoint("host")
             .control_directory("/tmp/sftp-control");
         assert!(builder.build().is_ok());
+    }
+
+    #[test]
+    fn endpoint_is_omitted_from_debug() {
+        use opendal_core::Builder;
+
+        let marker = "endpoint-test-marker";
+        let endpoint = format!("ssh://user:{marker}@127.0.0.1:2222");
+        let builder = SftpBuilder::default().endpoint(&endpoint).root("/data");
+        let config_debug = format!("{:?}", builder.config);
+        let builder_debug = format!("{builder:?}");
+        // The build rejects a password in the endpoint.
+        let error = builder.build().err().unwrap();
+        assert!(!error.to_string().contains(marker), "{error}");
+        assert!(!format!("{error:?}").contains(marker), "{error:?}");
+        let service = SftpBuilder::default()
+            .endpoint(&format!("ssh://{marker}@127.0.0.1:2222"))
+            .root("/data")
+            .build()
+            .unwrap();
+        let service_debug = format!("{service:?}");
+
+        for debug in [config_debug, builder_debug, service_debug] {
+            assert!(!debug.contains(marker), "{debug}");
+            assert!(debug.contains("/data"), "{debug}");
+        }
     }
 
     #[test]

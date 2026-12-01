@@ -423,7 +423,7 @@ impl Manager {
             if authenticate_with_key(ssh, user, key, &mut rsa_hash).await? {
                 return Ok(());
             }
-            return Err(authentication_failed(user, &[]));
+            return Err(authentication_failed(&[]));
         }
 
         // Keys that could not be tried. They explain a failed authentication.
@@ -457,10 +457,10 @@ impl Manager {
         .await;
         match result {
             Ok(true) => Ok(()),
-            Ok(false) => Err(authentication_failed(user, &skipped)),
+            Ok(false) => Err(authentication_failed(&skipped)),
             // A server closes the connection after `MaxAuthTries` rejected keys.
             Err(err) if rejected && ssh.is_closed() => {
-                Err(authentication_failed(user, &skipped).set_source(err))
+                Err(authentication_failed(&skipped).set_source(err))
             }
             Err(err) => Err(err),
         }
@@ -474,12 +474,12 @@ impl Manager {
     }
 }
 
-fn authentication_failed(user: &str, skipped: &[String]) -> Error {
+/// The error omits the user, which can come from the endpoint.
+fn authentication_failed(skipped: &[String]) -> Error {
     let err = Error::new(
         ErrorKind::PermissionDenied,
         "SSH public key authentication failed",
-    )
-    .with_context("user", user);
+    );
     if skipped.is_empty() {
         err
     } else {

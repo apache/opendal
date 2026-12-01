@@ -56,8 +56,9 @@ function spring(omega, zeta) {
   };
 }
 
-export function mount(el, { card: c, env, hint }) {
-  const btn = el.querySelector(".card3d");
+export function mount(btn, { card: c, env, hint, pointerArea = btn }) {
+  const listeners = new AbortController();
+  const { signal } = listeners;
   const body = btn.querySelector(".card3d-body");
   const faces = [...btn.querySelectorAll(".card3d-face")].map((f) => ({
     el: f,
@@ -83,10 +84,11 @@ export function mount(el, { card: c, env, hint }) {
     btn.style.setProperty("--thick", `${(width * 0.008).toFixed(2)}px`);
     faces.forEach((f, side) => render(f.layers, c, side, env, width));
   }
-  el.hidden = false;
   draw();
   const resize = new ResizeObserver(() => { if (btn.clientWidth !== width) draw(); });
   resize.observe(btn);
+  const theme = new MutationObserver(() => { draw(); pose(); });
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
   // --------------------------------------------------------------- pose
   const tiltX = spring(18, 0.9), tiltY = spring(18, 0.9), turn = spring(9, 0.92);
@@ -113,8 +115,9 @@ export function mount(el, { card: c, env, hint }) {
     }
     // the rim that faces the viewer, lit by how squarely it meets the lamp
     const rim = n.x > 0 ? { x: -Math.cos(ry), y: 0, z: Math.sin(ry) } : { x: Math.cos(ry), y: 0, z: -Math.sin(ry) };
-    const v = Math.round(32 + Math.max(0, dot(rim, LAMP)) * 165);
-    for (const r of rims) r.style.background = `rgb(${v}, ${v + 4}, ${v + 9})`;
+    const dark = document.documentElement.dataset.theme === "dark";
+    const v = Math.round((dark ? 46 : 120) + Math.max(0, dot(rim, LAMP)) * (dark ? 145 : 120));
+    for (const r of rims) r.style.background = dark ? `rgb(${v + 8}, ${v + 4}, ${v})` : `rgb(${v}, ${v + 4}, ${v + 9})`;
     shadow.style.transform = `translateY(${(-tiltX.x * 0.6).toFixed(1)}px) scaleX(${Math.max(0.08, Math.abs(Math.cos((turn.x) * DEG))).toFixed(3)})`;
     shadow.style.opacity = (1 - Math.sin(progress * Math.PI) * 0.45).toFixed(3);
   }
@@ -145,8 +148,8 @@ export function mount(el, { card: c, env, hint }) {
 
   // ------------------------------------------------------------ pointer
   // the card is one thing: pressing it turns it over, nothing else
-  btn.addEventListener("click", () => turnTo(!flipped()));
-  el.addEventListener("pointermove", (e) => {
+  if (faces.length === 2) btn.addEventListener("click", () => turnTo(!flipped()), { signal });
+  pointerArea.addEventListener("pointermove", (e) => {
     if (reduced.matches || !finePointer.matches || e.pointerType !== "mouse") return;
     const r = btn.getBoundingClientRect();
     const px = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
@@ -160,14 +163,14 @@ export function mount(el, { card: c, env, hint }) {
     btn.style.setProperty("--my", `${((py + 1) * 50).toFixed(1)}%`);
     btn.classList.add("lit");
     wake();
-  });
-  el.addEventListener("pointerleave", () => {
+  }, { signal });
+  pointerArea.addEventListener("pointerleave", () => {
     tiltX.target = tiltY.target = 0;
     btn.style.setProperty("--px", 0);
     btn.style.setProperty("--py", 0);
     btn.classList.remove("lit");
     wake();
-  });
+  }, { signal });
 
   // ------------------------------------------------------------- saving
   // both faces, one above the other, on the page's own ground
@@ -188,11 +191,15 @@ export function mount(el, { card: c, env, hint }) {
       x.shadowBlur = 60;
       x.shadowOffsetY = 28;
       rrect(x, pad, y, W, H, R);
-      x.fillStyle = "#0a0d11";
+      x.fillStyle = dark ? "#0a0d11" : "#d4dbe3";
       x.fill();
       x.restore();
       x.drawImage(composite(c, side, env, k), pad, y, W, H);
     }
+    x.fillStyle = dark ? "#a1acb9" : "#475569";
+    x.font = "20px system-ui, sans-serif";
+    x.textAlign = "center";
+    x.fillText("opendal.apache.org/community/contributors/" + c.id, W / 2 + pad, H * 2 + gap + pad * 1.57, W);
     const blob = await new Promise((done) => out.toBlob(done, "image/png"));
     if (!blob) return;
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: filename });
@@ -203,6 +210,8 @@ export function mount(el, { card: c, env, hint }) {
   }
 
   function destroy() {
+    listeners.abort();
+    theme.disconnect();
     resize.disconnect();
     cancelAnimationFrame(raf);
   }

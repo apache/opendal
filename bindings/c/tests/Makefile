@@ -19,6 +19,9 @@
 CXX = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra -O2 -g
 INCLUDES = -I../include -I.
+ifeq ($(OPENDAL_TEST),b2)
+test_suites_presign.o: CXXFLAGS += -DOPENDAL_B2_BEHAVIOR
+endif
 LIBS = -lopendal_c -lcurl
 ifneq ($(shell uname), Darwin)
 LIBS += -luuid

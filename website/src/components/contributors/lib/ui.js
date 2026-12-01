@@ -24,7 +24,6 @@
 export const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
 export const month = (t) => new Date(t * 1000).toLocaleString("en", { month: "short", year: "numeric", timeZone: "UTC" });
 export const plural = (n, w) => `${n.toLocaleString("en")} ${w}${n === 1 ? "" : "s"}`;
-export const no4 = (n) => String(n).padStart(4, "0");
 export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // smooth scrolling, unless the reader asked for less motion or no one is looking
 export const behavior = () => (reduced() || document.hidden ? "auto" : "smooth");

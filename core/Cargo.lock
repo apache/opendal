@@ -4974,9 +4974,9 @@ dependencies = [
 
 [[package]]
 name = "hdrs"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c1ac22889be3d758d8168395e2ab70374afb4b1959caa9586ab42e6dd9f454d"
+checksum = "8e616f0226da1501efae52e79f32a8148c04384b2b905c86aad79c4e8023a5c2"
 dependencies = [
  "blocking",
  "errno",
@@ -7731,6 +7731,8 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-layer-retry",
+ "reqsign-b2",
+ "reqsign-core",
  "serde",
  "serde_json",
  "sha1 0.11.0",
@@ -7989,9 +7991,14 @@ version = "0.59.5"
 dependencies = [
  "asyncband 0.8.0",
  "bytes",
+ "futures",
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-command-execute-tokio",
+ "reqsign-core",
+ "reqsign-file-read-tokio",
+ "reqsign-google",
  "serde",
  "serde_json",
  "tokio",
@@ -8601,6 +8608,8 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-core",
+ "reqsign-vercel",
  "serde",
  "serde_json",
  "tokio",
@@ -10160,6 +10169,21 @@ dependencies = [
  "log",
  "pem",
  "percent-encoding",
+ "reqsign-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "reqsign-b2"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73fefd60df644d5375d0c18a047dcc8e18f64d26b866b14919a627723929eb2d"
+dependencies = [
+ "bytes",
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "log",
  "reqsign-core",
  "serde",
  "serde_json",

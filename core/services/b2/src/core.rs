@@ -18,7 +18,6 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::sync::Arc;
 
 use asyncband::rwlock::RwLock;
 use bytes::Buf;
@@ -26,6 +25,8 @@ use http::Request;
 use http::Response;
 use http::StatusCode;
 use http::header;
+use reqsign_b2::{Credential, RequestSigner};
+use reqsign_core::{Context, SignRequest};
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -48,11 +49,10 @@ pub(super) mod constants {
 }
 
 /// Core of [b2](https://www.backblaze.com/cloud-storage) services support.
-#[derive(Clone)]
 pub struct B2Core {
     pub info: ServiceInfo,
     pub capability: Capability,
-    pub signer: Arc<RwLock<B2Signer>>,
+    pub(super) authorization: AccountAuthorization,
 
     /// The root of this core.
     pub root: String,
@@ -82,65 +82,6 @@ impl B2Core {
         ctx.http_transport().send(req).await
     }
 
-    /// [b2_authorize_account](https://www.backblaze.com/apidocs/b2-authorize-account)
-    pub async fn get_auth_info(&self, ctx: &OperationContext) -> Result<AuthInfo> {
-        {
-            let signer = self.signer.read().await;
-
-            if !signer.auth_info.authorization_token.is_empty()
-                && signer.auth_info.expires_in > Timestamp::now()
-            {
-                let auth_info = signer.auth_info.clone();
-                return Ok(auth_info);
-            }
-        }
-
-        {
-            let mut signer = self.signer.write().await;
-            // Use API v4 so that Multi-Bucket Application Keys can authenticate.
-            // Such keys are rejected by the v1/v2/v3 endpoints with
-            // "This request is not currently supported on API version number N".
-            let req = Request::get("https://api.backblazeb2.com/b2api/v4/b2_authorize_account")
-                .header(
-                    header::AUTHORIZATION,
-                    format_authorization_by_basic(
-                        &signer.application_key_id,
-                        &signer.application_key,
-                    )?,
-                )
-                .body(Buffer::new())
-                .map_err(new_request_build_error)?;
-
-            let resp = ctx.http_transport().send(req).await?;
-            let status = resp.status();
-
-            match status {
-                StatusCode::OK => {
-                    let resp_body = resp.into_body();
-                    let token: AuthorizeAccountResponse =
-                        serde_json::from_reader(resp_body.reader())
-                            .map_err(new_json_deserialize_error)?;
-                    signer.auth_info = AuthInfo {
-                        authorization_token: token.authorization_token.clone(),
-                        api_url: token.api_info.storage_api.api_url.clone(),
-                        download_url: token.api_info.storage_api.download_url.clone(),
-                        // This authorization token is valid for at most 24 hours.
-                        expires_in: Timestamp::now() + Duration::from_secs(20 * 60 * 60),
-                    };
-                }
-                _ => {
-                    return Err(parse_error(
-                        ErrorContext::new(ServiceOperation("AuthorizeAccount")),
-                        resp,
-                    ));
-                }
-            }
-            Ok(signer.auth_info.clone())
-        }
-    }
-}
-
-impl B2Core {
     pub async fn download_file_by_name(
         &self,
         ctx: &OperationContext,
@@ -150,19 +91,17 @@ impl B2Core {
     ) -> Result<Response<HttpBody>> {
         let path = build_absolute_path(&self.root, path);
 
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
         // Construct headers to add to the request
         let url = format!(
             "{}/file/{}/{}",
-            auth_info.download_url,
+            credential.download_url(),
             self.bucket,
             percent_encode_path(&path)
         );
 
         let mut req = Request::get(&url);
-
-        req = req.header(header::AUTHORIZATION, auth_info.authorization_token);
 
         if !range.is_full() {
             req = req.header(header::RANGE, range.to_header());
@@ -174,6 +113,7 @@ impl B2Core {
 
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
+        let req = self.authorization.sign(req, &credential).await?;
         ctx.http_transport().fetch(req).await
     }
 
@@ -183,14 +123,13 @@ impl B2Core {
         file_id: &str,
         range: BytesRange,
     ) -> Result<Response<HttpBody>> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
         let url = format!(
             "{}/b2api/v4/b2_download_file_by_id?fileId={}",
-            auth_info.download_url,
+            credential.download_url(),
             percent_encode_path(file_id)
         );
         let mut request = Request::get(url)
-            .header(header::AUTHORIZATION, auth_info.authorization_token)
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadFileById"));
         if !range.is_full() {
@@ -199,6 +138,7 @@ impl B2Core {
         let request = request
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
+        let request = self.authorization.sign(request, &credential).await?;
         ctx.http_transport().fetch(request).await
     }
 
@@ -206,24 +146,22 @@ impl B2Core {
         &self,
         ctx: &OperationContext,
     ) -> Result<GetUploadUrlResponse> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
         let url = format!(
             "{}/b2api/v2/b2_get_upload_url?bucketId={}",
-            auth_info.api_url, self.bucket_id
+            credential.api_url(),
+            self.bucket_id
         );
 
-        let mut req = Request::get(&url);
-
-        req = req.header(header::AUTHORIZATION, auth_info.authorization_token);
-
-        let req = req
+        let req = Request::get(&url)
             .extension(Operation::Write)
             .extension(ServiceOperation("GetUploadUrl"));
 
         // Set body
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
+        let req = self.authorization.sign(req, &credential).await?;
         let resp = self.send(ctx, req).await?;
         let status = resp.status();
         match status {
@@ -249,7 +187,7 @@ impl B2Core {
         overrides: DownloadResponseOverrides<'_>,
     ) -> Result<RpPresign> {
         let path = build_absolute_path(&self.root, path);
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
         // B2 requires the same override values when issuing and using the download token.
         let response_overrides: BTreeMap<_, _> = [
@@ -269,11 +207,11 @@ impl B2Core {
         let body = serde_json::to_vec(&authorization).map_err(new_json_serialize_error)?;
         let request = Request::post(format!(
             "{}/b2api/v2/b2_get_download_authorization",
-            auth_info.api_url
+            credential.api_url()
         ))
-        .header(header::AUTHORIZATION, auth_info.authorization_token)
         .body(Buffer::from(body))
         .map_err(new_request_build_error)?;
+        let request = self.authorization.sign(request, &credential).await?;
         let response = self.send(ctx, request).await?;
         if response.status() != StatusCode::OK {
             return Err(parse_error(
@@ -287,7 +225,7 @@ impl B2Core {
 
         let mut url = format!(
             "{}/file/{}/{}?Authorization={}",
-            auth_info.download_url,
+            credential.download_url(),
             self.bucket,
             percent_encode_path(&path),
             authorization.authorization_token
@@ -373,13 +311,11 @@ impl B2Core {
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
 
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
-        let url = format!("{}/b2api/v2/b2_start_large_file", auth_info.api_url);
+        let url = format!("{}/b2api/v2/b2_start_large_file", credential.api_url());
 
-        let mut req = Request::post(&url);
-
-        req = req.header(header::AUTHORIZATION, auth_info.authorization_token);
+        let req = Request::post(&url);
 
         let mut start_large_file_request = StartLargeFileRequest {
             bucket_id: self.bucket_id.clone(),
@@ -414,6 +350,7 @@ impl B2Core {
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
 
+        let req = self.authorization.sign(req, &credential).await?;
         self.send(ctx, req).await
     }
 
@@ -422,24 +359,22 @@ impl B2Core {
         ctx: &OperationContext,
         file_id: &str,
     ) -> Result<GetUploadPartUrlResponse> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
         let url = format!(
             "{}/b2api/v2/b2_get_upload_part_url?fileId={}",
-            auth_info.api_url, file_id
+            credential.api_url(),
+            file_id
         );
 
-        let mut req = Request::get(&url);
-
-        req = req.header(header::AUTHORIZATION, auth_info.authorization_token);
-
-        let req = req
+        let req = Request::get(&url)
             .extension(Operation::Write)
             .extension(ServiceOperation("GetUploadPartUrl"));
 
         // Set body
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
+        let req = self.authorization.sign(req, &credential).await?;
         let resp = self.send(ctx, req).await?;
 
         let status = resp.status();
@@ -494,15 +429,11 @@ impl B2Core {
         file_id: &str,
         part_sha1_array: Vec<String>,
     ) -> Result<Response<Buffer>> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
-        let url = format!("{}/b2api/v2/b2_finish_large_file", auth_info.api_url);
+        let url = format!("{}/b2api/v2/b2_finish_large_file", credential.api_url());
 
-        let mut req = Request::post(&url);
-
-        req = req.header(header::AUTHORIZATION, auth_info.authorization_token);
-
-        let req = req
+        let req = Request::post(&url)
             .extension(Operation::Write)
             .extension(ServiceOperation("FinishLargeFile"));
 
@@ -518,6 +449,7 @@ impl B2Core {
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
 
+        let req = self.authorization.sign(req, &credential).await?;
         self.send(ctx, req).await
     }
 
@@ -526,15 +458,11 @@ impl B2Core {
         ctx: &OperationContext,
         file_id: &str,
     ) -> Result<Response<Buffer>> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
-        let url = format!("{}/b2api/v2/b2_cancel_large_file", auth_info.api_url);
+        let url = format!("{}/b2api/v2/b2_cancel_large_file", credential.api_url());
 
-        let mut req = Request::post(&url);
-
-        req = req.header(header::AUTHORIZATION, auth_info.authorization_token);
-
-        let req = req
+        let req = Request::post(&url)
             .extension(Operation::Write)
             .extension(ServiceOperation("CancelLargeFile"));
 
@@ -549,6 +477,7 @@ impl B2Core {
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
 
+        let req = self.authorization.sign(req, &credential).await?;
         self.send(ctx, req).await
     }
 
@@ -609,9 +538,9 @@ impl B2Core {
         start_after: Option<String>,
         operation: Operation,
     ) -> Result<Response<Buffer>> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
-        let url = format!("{}/b2api/v2/b2_list_file_names", auth_info.api_url);
+        let url = format!("{}/b2api/v2/b2_list_file_names", credential.api_url());
 
         let mut url = QueryPairsWriter::new(&url);
         url = url.push("bucketId", &self.bucket_id);
@@ -635,17 +564,14 @@ impl B2Core {
             url = url.push("delimiter", delimiter);
         }
 
-        let mut req = Request::get(url.finish());
-
-        req = req.header(header::AUTHORIZATION, auth_info.authorization_token);
-
-        req = req
+        let req = Request::get(url.finish())
             .extension(operation)
             .extension(ServiceOperation("ListFileNames"));
 
         // Set body
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
 
+        let req = self.authorization.sign(req, &credential).await?;
         self.send(ctx, req).await
     }
 
@@ -655,18 +581,18 @@ impl B2Core {
         request: ListFileVersionsRequest<'_>,
         operation: Operation,
     ) -> Result<ListFileVersionsResponse<T>> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
         let body = serde_json::to_vec(&request).map_err(new_json_serialize_error)?;
         let req = Request::post(format!(
             "{}/b2api/v2/b2_list_file_versions",
-            auth_info.api_url
+            credential.api_url()
         ))
-        .header(header::AUTHORIZATION, auth_info.authorization_token)
         .header(header::CONTENT_TYPE, "application/json")
         .extension(operation)
         .extension(ServiceOperation("ListFileVersions"))
         .body(Buffer::from(body))
         .map_err(new_request_build_error)?;
+        let req = self.authorization.sign(req, &credential).await?;
         let resp = self.send(ctx, req).await?;
         match resp.status() {
             StatusCode::OK => serde_json::from_reader(resp.into_body().reader())
@@ -686,16 +612,19 @@ impl B2Core {
         file_id: &str,
         operation: Operation,
     ) -> Result<Buffer> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
         let body = serde_json::json!({ "fileId": file_id });
         let body = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
-        let req = Request::post(format!("{}/b2api/v2/b2_get_file_info", auth_info.api_url))
-            .header(header::AUTHORIZATION, auth_info.authorization_token)
-            .header(header::CONTENT_TYPE, "application/json")
-            .extension(operation)
-            .extension(ServiceOperation("GetFileInfo"))
-            .body(Buffer::from(body))
-            .map_err(new_request_build_error)?;
+        let req = Request::post(format!(
+            "{}/b2api/v2/b2_get_file_info",
+            credential.api_url()
+        ))
+        .header(header::CONTENT_TYPE, "application/json")
+        .extension(operation)
+        .extension(ServiceOperation("GetFileInfo"))
+        .body(Buffer::from(body))
+        .map_err(new_request_build_error)?;
+        let req = self.authorization.sign(req, &credential).await?;
         let resp = self.send(ctx, req).await?;
         if resp.status() != StatusCode::OK {
             return Err(parse_error(
@@ -734,19 +663,19 @@ impl B2Core {
         key: &str,
         file_id: &str,
     ) -> Result<Request<Buffer>> {
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
         let body = serde_json::json!({ "fileName": key, "fileId": file_id });
         let body = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
-        Request::post(format!(
+        let req = Request::post(format!(
             "{}/b2api/v2/b2_delete_file_version",
-            auth_info.api_url
+            credential.api_url()
         ))
-        .header(header::AUTHORIZATION, auth_info.authorization_token)
         .header(header::CONTENT_TYPE, "application/json")
         .extension(Operation::Restore)
         .extension(ServiceOperation("DeleteFileVersion"))
         .body(Buffer::from(body))
-        .map_err(new_request_build_error)
+        .map_err(new_request_build_error)?;
+        self.authorization.sign(req, &credential).await
     }
 
     pub async fn copy_file_request(
@@ -757,32 +686,28 @@ impl B2Core {
         operation: Operation,
     ) -> Result<Request<Buffer>> {
         let to = build_absolute_path(&self.root, to);
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
         let body = CopyFileRequest {
             source_file_id,
             file_name: to,
         };
         let body = serde_json::to_vec(&body).map_err(new_json_serialize_error)?;
-        Request::post(format!("{}/b2api/v2/b2_copy_file", auth_info.api_url))
-            .header(header::AUTHORIZATION, auth_info.authorization_token)
+        let req = Request::post(format!("{}/b2api/v2/b2_copy_file", credential.api_url()))
             .extension(operation)
             .extension(ServiceOperation("CopyFile"))
             .body(Buffer::from(body))
-            .map_err(new_request_build_error)
+            .map_err(new_request_build_error)?;
+        self.authorization.sign(req, &credential).await
     }
 
     pub async fn hide_file(&self, ctx: &OperationContext, path: &str) -> Result<Response<Buffer>> {
         let path = build_absolute_path(&self.root, path);
 
-        let auth_info = self.get_auth_info(ctx).await?;
+        let credential = self.authorization.credential(ctx).await?;
 
-        let url = format!("{}/b2api/v2/b2_hide_file", auth_info.api_url);
+        let url = format!("{}/b2api/v2/b2_hide_file", credential.api_url());
 
-        let mut req = Request::post(url);
-
-        req = req.header(header::AUTHORIZATION, auth_info.authorization_token);
-
-        let req = req
+        let req = Request::post(url)
             .extension(Operation::Delete)
             .extension(ServiceOperation("HideFile"));
 
@@ -799,44 +724,83 @@ impl B2Core {
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
 
+        let req = self.authorization.sign(req, &credential).await?;
         self.send(ctx, req).await
     }
 }
 
-#[derive(Clone)]
-pub struct B2Signer {
-    /// The application_key_id of this core.
-    pub application_key_id: String,
-    /// The application_key of this core.
-    pub application_key: String,
-
-    pub auth_info: AuthInfo,
+pub(super) struct AccountAuthorization {
+    application_key_id: String,
+    application_key: String,
+    cached: RwLock<Option<CachedAccountCredential>>,
+    sign_context: Context,
 }
 
-#[derive(Clone)]
-pub struct AuthInfo {
-    pub authorization_token: String,
-    /// The base URL to use for all API calls except for uploading and downloading files.
-    pub api_url: String,
-    /// The base URL to use for downloading files.
-    pub download_url: String,
-    /// The time when the authorization token expires.
-    pub expires_in: Timestamp,
+struct CachedAccountCredential {
+    credential: Credential,
+    refresh_at: Timestamp,
 }
 
-impl Default for B2Signer {
-    fn default() -> Self {
-        B2Signer {
-            application_key: String::new(),
-            application_key_id: String::new(),
-
-            auth_info: AuthInfo {
-                authorization_token: String::new(),
-                api_url: String::new(),
-                download_url: String::new(),
-                expires_in: Timestamp::MIN,
-            },
+impl AccountAuthorization {
+    pub(super) fn new(application_key_id: String, application_key: String) -> Self {
+        Self {
+            application_key_id,
+            application_key,
+            cached: RwLock::new(None),
+            sign_context: Context::new(),
         }
+    }
+
+    async fn credential(&self, ctx: &OperationContext) -> Result<Credential> {
+        if let Some(cached) = self.cached.read().await.as_ref()
+            && !cached.credential.authorization_token().is_empty()
+            && cached.refresh_at > Timestamp::now()
+        {
+            return Ok(cached.credential.clone());
+        }
+
+        let mut cached = self.cached.write().await;
+        // Multi-Bucket Application Keys require v4.
+        let req = Request::get("https://api.backblazeb2.com/b2api/v4/b2_authorize_account")
+            .header(
+                header::AUTHORIZATION,
+                format_authorization_by_basic(&self.application_key_id, &self.application_key)?,
+            )
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let resp = ctx.http_transport().send(req).await?;
+        if resp.status() != StatusCode::OK {
+            return Err(parse_error(
+                ErrorContext::new(ServiceOperation("AuthorizeAccount")),
+                resp,
+            ));
+        }
+
+        let authorization: AuthorizeAccountResponse =
+            serde_json::from_reader(resp.into_body().reader())
+                .map_err(new_json_deserialize_error)?;
+        let storage_api = authorization.api_info.storage_api;
+        let credential = Credential::new(
+            authorization.authorization_token,
+            storage_api.api_url,
+            storage_api.download_url,
+        );
+        // A refresh replaces the cached credential while in-flight requests
+        // keep the credential they already resolved.
+        *cached = Some(CachedAccountCredential {
+            credential: credential.clone(),
+            refresh_at: Timestamp::now() + Duration::from_secs(20 * 60 * 60),
+        });
+        Ok(credential)
+    }
+
+    async fn sign(&self, req: Request<Buffer>, credential: &Credential) -> Result<Request<Buffer>> {
+        let (mut parts, body) = req.into_parts();
+        RequestSigner
+            .sign_request(&self.sign_context, &mut parts, Some(credential), None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
     }
 }
 
@@ -1210,6 +1174,8 @@ fn is_finish_sha1_mismatch(message: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::Arc;
+
     use http::StatusCode;
 
     use super::*;
@@ -1353,28 +1319,29 @@ pub(crate) mod tests {
         Arc::new(B2Core {
             info: ServiceInfo::new(crate::B2_SCHEME, &root, &bucket),
             capability: Capability::default(),
-            signer: Arc::new(RwLock::new(B2Signer {
-                application_key_id: "key-id".to_string(),
-                application_key: "key-secret".to_string(),
-                auth_info: AuthInfo {
-                    authorization_token: "test-token".to_string(),
-                    api_url: "https://api001.backblazeb2.com".to_string(),
-                    download_url: "https://f001.backblazeb2.com".to_string(),
-                    expires_in: Timestamp::now() + Duration::from_secs(3600),
-                },
-            })),
+            authorization: AccountAuthorization {
+                cached: RwLock::new(Some(CachedAccountCredential {
+                    credential: Credential::new(
+                        "test-token",
+                        "https://api001.backblazeb2.com",
+                        "https://f001.backblazeb2.com",
+                    ),
+                    refresh_at: Timestamp::now() + Duration::from_secs(3600),
+                })),
+                ..AccountAuthorization::new("key-id".to_string(), "key-secret".to_string())
+            },
             root,
             bucket,
             bucket_id: "bucket-id-1".to_string(),
         })
     }
 
-    struct ListResponseTransport {
+    struct RecordingTransport {
         body: String,
         requests: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
-    impl HttpTransport for ListResponseTransport {
+    impl HttpTransport for RecordingTransport {
         async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
             self.requests.lock().unwrap().push(req.uri().to_string());
             let buf = Buffer::from(self.body.clone());
@@ -1387,9 +1354,54 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn account_signing_keeps_the_resolved_credential_after_refresh() -> Result<()> {
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let transport = RecordingTransport {
+            body: r#"{
+                "authorizationToken":"new-token",
+                "apiInfo":{"storageApi":{
+                    "apiUrl":"https://api-new.example",
+                    "downloadUrl":"https://download-new.example"
+                }}
+            }"#
+            .to_string(),
+            requests: requests.clone(),
+        };
+        let core = test_core("/");
+        let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
+        let authorization = &core.authorization;
+        let previous = authorization.credential(&ctx).await?;
+        authorization
+            .cached
+            .write()
+            .await
+            .as_mut()
+            .unwrap()
+            .refresh_at = Timestamp::MIN;
+        let current = authorization.credential(&ctx).await?;
+
+        for (credential, host, token) in [
+            (&previous, "f001.backblazeb2.com", "test-token"),
+            (&current, "download-new.example", "new-token"),
+        ] {
+            let request = Request::get(format!("{}/file/bucket/file", credential.download_url()))
+                .body(Buffer::new())
+                .map_err(new_request_build_error)?;
+            let request = authorization.sign(request, credential).await?;
+            assert_eq!(request.uri().host(), Some(host));
+            assert_eq!(request.headers()[header::AUTHORIZATION], token);
+        }
+        assert_eq!(
+            requests.lock().unwrap().as_slice(),
+            ["https://api.backblazeb2.com/b2api/v4/b2_authorize_account"],
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_get_file_info_exact_match_and_max_file_count() {
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let transport = ListResponseTransport {
+        let transport = RecordingTransport {
             body: r#"{
                 "files": [{
                     "fileId": "4_z123",
@@ -1421,7 +1433,7 @@ pub(crate) mod tests {
     async fn test_get_file_info_rejects_prefix_mismatch_for_file() {
         for returned_name in ["foobar", "foo/bar.txt"] {
             let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let transport = ListResponseTransport {
+            let transport = RecordingTransport {
                 body: format!(
                     r#"{{"files":[{{"fileId":"4_z999","fileName":"{returned_name}","contentLength":10}}],"nextFileName":null}}"#
                 ),

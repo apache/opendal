@@ -37,10 +37,31 @@ export function summary(c) {
   return `${list[0].toUpperCase()}${list.slice(1)}; ${tail}`;
 }
 
-// The card is drawn on a canvas; this is what it shows, in words.
-export function cardText(c) {
-  const places = c.places.map((p) => p[0]);
-  const latest = c.lines[0];
-  return `Front: ${c.name}, contributor No. ${no4(c.no)}, ${c.role}. ${summary(c)}.`
-    + (places.length && latest ? ` Back: shaped ${places.join(", ")}; latest change: ${latest.s ? `${latest.s}: ` : ""}${latest.t}.` : "");
+// Use the same dated record for the physical card and its link in the archive.
+export function firstContribution(card) {
+  const entry = [...card.lines, ...card.acts].reduce((first, item) => !first || item.d < first.d ? item : first, null);
+  if (!entry) return null;
+  const kinds = { review: ["Review", "pull"], issue: ["Issue", "issues"], discussion: ["Discussion", "discussions"], answer: ["Answer", "discussions"] };
+  let kind, path, title = entry.t;
+  if (entry.h) {
+    kind = entry.pr ? "PR" : "Commit";
+    path = entry.pr ? "pull/" + entry.pr : "commit/" + entry.h;
+    if (entry.ty) {
+      const scope = entry.s ? "(" + entry.s + ")" : "";
+      title = entry.ty + scope + (entry.b ? "!" : "") + ": " + entry.t;
+    }
+  } else {
+    const [label, route] = kinds[entry.k];
+    kind = label;
+    path = route + "/" + entry.n;
+  }
+  const number = entry.pr || entry.n;
+  return { title, path, reference: kind + " " + (number ? "#" + number : entry.h), date: entry.d, version: entry.v === "next" ? "" : entry.v };
+}
+
+export function cardText(c, first) {
+  const front = c.name + ", contributor No. " + no4(c.no) + ", " + c.role + ". Joined " + month(c.since.t) + ".";
+  const mark = first ? " First mark, " + first.reference + ". " + first.title + "." : "";
+  const places = c.places.map(([name]) => name).join(", ");
+  return front + mark + (places ? " Shaped " + places + "." : "") + " One Layer, All Storage.";
 }

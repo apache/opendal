@@ -42,6 +42,13 @@ pub struct GdriveConfig {
     /// When set, gdrive resolves `root` inside this shared drive instead of
     /// the user's My Drive.
     pub drive_id: Option<String>,
+    /// OAuth 2.0 scope to request when obtaining Drive access tokens. Defaults to
+    /// `https://www.googleapis.com/auth/drive`.
+    pub scope: Option<String>,
+    /// Base64-encoded Google credentials JSON for OAuth 2.0 authentication.
+    pub credential: Option<String>,
+    /// Local path to the Google credentials JSON file for OAuth 2.0 authentication.
+    pub credential_path: Option<String>,
 }
 
 impl Debug for GdriveConfig {
@@ -69,7 +76,10 @@ impl opendal_core::Configurator for GdriveConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        GdriveBuilder { config: self }
+        GdriveBuilder {
+            config: self,
+            ..Default::default()
+        }
     }
 }
 

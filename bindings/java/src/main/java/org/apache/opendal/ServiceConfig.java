@@ -1925,6 +1925,7 @@ public interface ServiceConfig {
     /**
      * Configuration for service gdrive.
      */
+    @ToString(exclude = {"accessToken", "clientSecret", "credential", "refreshToken"})
     @Builder
     @Data
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
@@ -1942,6 +1943,14 @@ public interface ServiceConfig {
          */
         public final String clientSecret;
         /**
+         * <p>Base64-encoded Google credentials JSON for OAuth 2.0 authentication.</p>
+         */
+        public final String credential;
+        /**
+         * <p>Local path to the Google credentials JSON file for OAuth 2.0 authentication.</p>
+         */
+        public final String credentialPath;
+        /**
          * <p>Shared drive (formerly Team Drive) id for gdrive.</p>
          * <p>When set, gdrive resolves <code>root</code> inside this shared drive instead of
          * the user's My Drive.</p>
@@ -1955,6 +1964,11 @@ public interface ServiceConfig {
          * <p>The root for gdrive</p>
          */
         public final String root;
+        /**
+         * <p>OAuth 2.0 scope to request when obtaining Drive access tokens. Defaults to
+         * <code>https://www.googleapis.com/auth/drive</code>.</p>
+         */
+        public final String scope;
 
         @Override
         public String scheme() {
@@ -1973,6 +1987,12 @@ public interface ServiceConfig {
             if (clientSecret != null) {
                 map.put("client_secret", clientSecret);
             }
+            if (credential != null) {
+                map.put("credential", credential);
+            }
+            if (credentialPath != null) {
+                map.put("credential_path", credentialPath);
+            }
             if (driveId != null) {
                 map.put("drive_id", driveId);
             }
@@ -1982,7 +2002,17 @@ public interface ServiceConfig {
             if (root != null) {
                 map.put("root", root);
             }
+            if (scope != null) {
+                map.put("scope", scope);
+            }
             return map;
+        }
+
+        public static class GdriveBuilder {
+            @Override
+            public String toString() {
+                return "GdriveBuilder";
+            }
         }
     }
 

@@ -18,6 +18,8 @@
 use std::sync::Arc;
 
 use http::StatusCode;
+use reqsign_core::{Context, Signer};
+use reqsign_vercel::{ArtifactsRequestSigner, ArtifactsStaticCredentialProvider};
 
 use super::core::parse_error;
 use super::core::{ErrorContext, VercelArtifactsCore};
@@ -48,9 +50,11 @@ impl Debug for VercelArtifactsBuilder {
 }
 
 impl VercelArtifactsBuilder {
-    /// set the bearer access token for Vercel
+    /// Set the bearer access token for Vercel.
     ///
-    /// default: no access token, which leads to failure
+    /// OpenDAL validates the token when signing an artifact request. A token
+    /// must be nonempty and contain only visible ASCII characters. Building an
+    /// operator without an access token returns [`ErrorKind::ConfigInvalid`].
     pub fn access_token(mut self, access_token: &str) -> Self {
         self.config.access_token = Some(access_token.to_string());
         self
@@ -128,7 +132,11 @@ impl Builder for VercelArtifactsBuilder {
             core: Arc::new(VercelArtifactsCore {
                 info,
                 capability,
-                access_token,
+                signer: Signer::new(
+                    Context::new(),
+                    ArtifactsStaticCredentialProvider::new(access_token),
+                    ArtifactsRequestSigner,
+                ),
                 endpoint,
                 query_string,
             }),

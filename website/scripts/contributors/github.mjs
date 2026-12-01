@@ -117,6 +117,7 @@ export async function fetchHistory({ token, file, config }) {
   const full = !cache || cache.version !== VERSION || due(cache.fullAt);
   const kept = full ? [] : cache.commits;
   const known = new Set(kept.map((c) => c.oid));
+  const previous = new Map(full ? (cache?.commits || []).map((c) => [c.oid, c.authors]) : []);
   const repo = { owner: config.owner, name: config.repo };
   const fresh = [];
   let cursor = null, done = false;
@@ -127,6 +128,7 @@ export async function fetchHistory({ token, file, config }) {
       if (known.has(c.oid)) { done = true; break; }
       const authors = await all(c.authors, async (after) =>
         (await graphql(token, AUTHORS, { ...repo, oid: c.oid, cursor: after })).repository.object.authors);
+      const oldAuthors = previous.get(c.oid) || [];
       fresh.push({
         oid: c.oid,
         date: c.committedDate,
@@ -136,6 +138,11 @@ export async function fetchHistory({ token, file, config }) {
           login: a.user?.login || null,
           uname: a.user?.name || null,
           avatar: a.user?.avatarUrl || null,
+          // Keep opt-out evidence in the history cache when GitHub links the
+          // same Git author. An opted-out author has no published card to read.
+          ...(a.user?.login && a.email && oldAuthors.some((old) =>
+            old.name === a.name && old.email === a.email && (!old.login || old.wasUnlinked))
+            ? { wasUnlinked: true } : {}),
         })),
       });
     }

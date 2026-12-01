@@ -124,7 +124,7 @@ services-all = [
 services-platform-linux = ['services-all', 'services-foyer', 'services-sftp']
 services-platform-linux-armv7 = ['services-all']
 services-platform-macos = ['services-all', 'services-foyer', 'services-sftp']
-services-platform-windows = ['services-all', 'services-foyer']
+services-platform-windows = ['services-all', 'services-foyer', 'services-sftp']
 
 # List of feature-flags for all services provided by opendal.
 services-akamai = ["opendal/services-akamai"]

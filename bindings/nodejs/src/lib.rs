@@ -1636,6 +1636,9 @@ impl BlockingWriter {
     ///
     /// Close this writer.
     ///
+    /// A failed close can leave an unfinished upload, such as an S3 multipart
+    /// upload. Call `abort()` to release it.
+    ///
     /// ### Example
     ///
     /// ```javascript
@@ -1646,6 +1649,28 @@ impl BlockingWriter {
     #[napi]
     pub unsafe fn close(&mut self) -> Result<()> {
         self.0.close().map(|_| ()).map_err(format_napi_error)
+    }
+
+    /// Abort an unfinished write and release resources held by the service.
+    ///
+    /// A successful abort ends the writer. Services that write directly to the
+    /// destination may leave partial data.
+    ///
+    /// ### Example
+    ///
+    /// ```javascript
+    /// const writer = op.writerSync("path/to/file");
+    /// try {
+    ///   writer.write(Buffer.from("hello world"));
+    ///   writer.close();
+    /// } catch (error) {
+    ///   writer.abort();
+    ///   throw error;
+    /// }
+    /// ```
+    #[napi]
+    pub fn abort(&mut self) -> Result<()> {
+        self.0.abort().map_err(format_napi_error)
     }
 }
 
@@ -1689,6 +1714,9 @@ impl Writer {
     }
 
     /// Close this writer.
+    ///
+    /// A failed close can leave an unfinished upload, such as an S3 multipart
+    /// upload. Call `abort()` to release it.
     ///
     /// ### Example
     /// ```javascript

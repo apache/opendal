@@ -75,6 +75,28 @@ When upgrading from `opendal@0.49.13` to 0.50, wrappers that implement the full
 A test double can instead share a narrower type with the code under test, such
 as `Pick<Operator, 'read' | 'write'>` when that code only calls those methods.
 
+### Structural `BlockingWriter` implementations
+
+`BlockingWriter` gains `abort()`, as `Writer` has. Call it after a failed
+`close()` to release an unfinished upload, such as an S3 multipart upload.
+Destroying an uncommitted `createWriteStream()` stream calls it for you.
+
+Classes and test doubles that implement `BlockingWriter` structurally fail to
+compile (`TS2720`) until they declare `abort(): void`. A wrapper can forward it
+to the writer it wraps:
+
+```diff
+ import type { BlockingWriter } from 'opendal'
+
+ class CountingWriter implements BlockingWriter {
+   constructor(private readonly inner: BlockingWriter) {}
+   // ... existing members ...
++  abort(): void {
++    this.inner.abort()
++  }
+ }
+```
+
 # Upgrade to v0.48
 
 ## Breaking change

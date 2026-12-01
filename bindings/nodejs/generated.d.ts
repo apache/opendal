@@ -69,6 +69,9 @@ export declare class BlockingWriter {
    *
    * Close this writer.
    *
+   * A failed close can leave an unfinished upload, such as an S3 multipart
+   * upload. Call `abort()` to release it.
+   *
    * ### Example
    *
    * ```javascript
@@ -78,6 +81,26 @@ export declare class BlockingWriter {
    * ```
    */
   close(): void
+  /**
+   * Abort an unfinished write and release resources held by the service.
+   *
+   * A successful abort ends the writer. Services that write directly to the
+   * destination may leave partial data.
+   *
+   * ### Example
+   *
+   * ```javascript
+   * const writer = op.writerSync("path/to/file");
+   * try {
+   *   writer.write(Buffer.from("hello world"));
+   *   writer.close();
+   * } catch (error) {
+   *   writer.abort();
+   *   throw error;
+   * }
+   * ```
+   */
+  abort(): void
 }
 
 /**
@@ -1354,6 +1377,9 @@ export declare class Writer {
   write(content: Buffer | string): Promise<void>
   /**
    * Close this writer.
+   *
+   * A failed close can leave an unfinished upload, such as an S3 multipart
+   * upload. Call `abort()` to release it.
    *
    * ### Example
    * ```javascript

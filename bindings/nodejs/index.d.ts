@@ -30,7 +30,11 @@ declare module './generated' {
   }
 
   interface BlockingWriter {
-    /** Create a writable stream from the underlying writer. */
+    /**
+     * Create a writable stream that commits the write on successful completion.
+     * Destroying an unfinished stream, including after a failed commit, attempts to abort the writer.
+     * Cleanup depends on the service. If the stream already has an error, it reports that error.
+     */
     createWriteStream(options?: WritableOptions): Writable
   }
 

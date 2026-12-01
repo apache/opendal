@@ -31,6 +31,7 @@ use super::core::OpenHandle;
 use super::core::SftpCore;
 use super::core::SshEndpoint;
 use super::core::create_dir_all;
+use super::core::expand_home;
 use super::core::parse_sftp_error;
 use super::core::to_metadata;
 use super::deleter::SftpDeleter;
@@ -116,6 +117,8 @@ impl SftpBuilder {
     }
 
     /// set key path for sftp backend.
+    ///
+    /// A leading `~/` refers to the home directory.
     pub fn key(mut self, key: &str) -> Self {
         self.config.key = if key.is_empty() {
             None
@@ -252,7 +255,7 @@ impl Builder for SftpBuilder {
                 endpoint,
                 root,
                 user,
-                key: self.config.key.clone(),
+                key: self.config.key.as_deref().map(expand_home),
                 host_keys: HostKeyVerifier::new(known_hosts_strategy),
                 connect_timeout,
                 handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),

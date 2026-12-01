@@ -22,6 +22,7 @@ use std::io;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use asyncband::pool::{ManageObject, ObjectStatus, unbounded};
 use asyncband::semaphore::{OwnedSemaphorePermit, Semaphore};
@@ -36,7 +37,8 @@ use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpClientError;
 use russh_sftp::client::rawsession::Limits;
 use russh_sftp::extensions;
-use russh_sftp::protocol::{FileAttributes, Handle, OpenFlags, SftpHandle, SftpString, StatusCode};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, SftpHandle, SftpString, StatusCode};
+use tokio::net::TcpStream;
 use url::Url;
 
 use super::known_hosts::HostKeyVerifier;
@@ -57,6 +59,13 @@ const REQUEST_HEADER_LEN: u64 = 1024;
 
 const COPY_DATA: &str = "copy-data";
 
+/// The only SFTP protocol version that the client implements.
+const SFTP_VERSION: u32 = 3;
+
+/// How long a dropped handle keeps its connection while it waits for the
+/// server to close the handle. After that the connection is retired.
+pub(crate) const CLOSE_ON_DROP_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// SSH server address and login user parsed from the `endpoint` option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshEndpoint {
@@ -70,12 +79,12 @@ impl SshEndpoint {
     ///
     /// The port defaults to 22. An IPv6 address must be in brackets.
     pub fn parse(endpoint: &str) -> Result<Self> {
+        // The endpoint can contain a password, so errors do not include it.
         let invalid = |reason: &str| {
             Error::new(
                 ErrorKind::ConfigInvalid,
                 format!("sftp endpoint is invalid: {reason}"),
             )
-            .with_context("endpoint", endpoint)
         };
 
         let url = if endpoint.contains("://") {
@@ -227,7 +236,52 @@ pub struct SftpClient {
     pub copy_data: bool,
     /// The runtime of the SSH connection tasks.
     pub runtime: tokio::runtime::Handle,
+    /// Set when a request or handle on this connection is left in an unknown
+    /// state. The pool then discards the connection instead of reusing it.
+    retired: AtomicBool,
     _ssh: client::Handle<SshHandler>,
+}
+
+impl SftpClient {
+    /// Closes the SFTP session, which releases its handles on the server, and
+    /// keeps the pool from reusing the connection.
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::Relaxed);
+        if let Err(err) = self.sftp.close_session() {
+            debug!("failed to close retired SFTP session: {err}");
+        }
+    }
+
+    pub fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::Relaxed)
+    }
+}
+
+/// Retires the connection if a request is dropped before its reply arrives.
+struct RetireOnCancel<'a> {
+    client: &'a SftpClient,
+    armed: bool,
+}
+
+impl<'a> RetireOnCancel<'a> {
+    fn new(client: &'a SftpClient) -> Self {
+        Self {
+            client,
+            armed: true,
+        }
+    }
+
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RetireOnCancel<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.client.retire();
+        }
+    }
 }
 
 /// An open file or directory handle on a pooled connection.
@@ -246,10 +300,11 @@ impl OpenHandle {
         path: SftpString,
         flags: OpenFlags,
     ) -> Result<Self, SftpClientError> {
-        Self::spawn_open(conn, move |conn| async move {
-            conn.sftp.open(path, flags, FileAttributes::empty()).await
-        })
-        .await
+        // A cancelled open can leave a handle on the server that nothing closes.
+        let pending = RetireOnCancel::new(&conn);
+        let result = conn.sftp.open(path, flags, FileAttributes::empty()).await;
+        pending.disarm();
+        Ok(Self::new(conn, result?.handle))
     }
 
     /// Opens a directory to list.
@@ -257,36 +312,17 @@ impl OpenHandle {
         conn: Arc<SftpConnection>,
         path: SftpString,
     ) -> Result<Self, SftpClientError> {
-        Self::spawn_open(
-            conn,
-            move |conn| async move { conn.sftp.opendir(path).await },
-        )
-        .await
+        let pending = RetireOnCancel::new(&conn);
+        let result = conn.sftp.opendir(path).await;
+        pending.disarm();
+        Ok(Self::new(conn, result?.handle))
     }
 
-    /// Sends the open request in a task that owns the result. If the caller
-    /// stops waiting, the task drops the new handle, which closes it.
-    async fn spawn_open<F, Fut>(conn: Arc<SftpConnection>, open: F) -> Result<Self, SftpClientError>
-    where
-        F: FnOnce(Arc<SftpConnection>) -> Fut,
-        Fut: Future<Output = Result<Handle, SftpClientError>> + Send + 'static,
-    {
-        let runtime = conn.runtime.clone();
-        let request = open(conn.clone());
-        runtime
-            .spawn(async move {
-                let handle = request.await?.handle;
-                Ok(Self {
-                    conn,
-                    handle: Some(handle),
-                })
-            })
-            .await
-            .unwrap_or_else(|err| {
-                Err(SftpClientError::UnexpectedBehavior(format!(
-                    "sftp open task failed: {err}"
-                )))
-            })
+    fn new(conn: Arc<SftpConnection>, handle: SftpHandle) -> Self {
+        Self {
+            conn,
+            handle: Some(handle),
+        }
     }
 
     pub fn client(&self) -> &SftpClient {
@@ -321,8 +357,17 @@ impl Drop for OpenHandle {
         };
         let conn = self.conn.clone();
         self.conn.runtime.spawn(async move {
-            if let Err(err) = conn.sftp.close(handle).await {
-                debug!("failed to close SFTP handle: {err}");
+            match tokio::time::timeout(CLOSE_ON_DROP_TIMEOUT, conn.sftp.close(handle)).await {
+                Ok(Ok(_)) => {}
+                // The handle can still be open on the server.
+                Ok(Err(err)) => {
+                    debug!("failed to close dropped SFTP handle: {err}");
+                    conn.retire();
+                }
+                Err(_) => {
+                    debug!("timed out closing dropped SFTP handle");
+                    conn.retire();
+                }
             }
         });
     }
@@ -332,7 +377,7 @@ pub struct Manager {
     pub(super) endpoint: SshEndpoint,
     pub(super) root: String,
     pub(super) user: String,
-    pub(super) key: Option<String>,
+    pub(super) key: Option<PathBuf>,
     pub(super) host_keys: HostKeyVerifier,
     pub(super) connect_timeout: Option<Duration>,
     pub(super) handshakes: Semaphore,
@@ -351,34 +396,31 @@ impl Manager {
             host,
             host_keys: self.host_keys.clone(),
         };
-        let mut ssh = client::connect(
-            Arc::new(config),
-            (self.endpoint.host.as_str(), self.endpoint.port),
-            handler,
-        )
-        .await
-        .map_err(SshClientError::into_error)?;
+        let stream = TcpStream::connect((self.endpoint.host.as_str(), self.endpoint.port))
+            .await
+            .map_err(|err| parse_ssh_error(russh::Error::IO(err)))?;
+        let (stream, socket) = shutdown_on_drop(stream)?;
+        let mut ssh = client::connect_stream(Arc::new(config), stream, handler)
+            .await
+            .map_err(SshClientError::into_error)?;
 
         self.authenticate(&mut ssh, &self.user).await?;
+        socket.disarm();
         Ok(ssh)
     }
 
     /// Authenticates with `key`, or with the SSH agent and the default
     /// identity files when `key` is not set.
     async fn authenticate(&self, ssh: &mut client::Handle<SshHandler>, user: &str) -> Result<()> {
-        let rsa_hash = ssh
-            .best_supported_rsa_hash()
-            .await
-            .map_err(parse_ssh_error)?
-            .flatten();
+        let mut rsa_hash = RsaHash::default();
 
         if let Some(path) = &self.key {
             let key = russh::keys::load_secret_key(path, None).map_err(|err| {
                 Error::new(ErrorKind::ConfigInvalid, "failed to load SSH private key")
-                    .with_context("key", path)
+                    .with_context("key", path.display())
                     .set_source(err)
             })?;
-            if authenticate_with_key(ssh, user, key, rsa_hash).await? {
+            if authenticate_with_key(ssh, user, key, &mut rsa_hash).await? {
                 return Ok(());
             }
             return Err(authentication_failed(user, &[]));
@@ -388,7 +430,9 @@ impl Manager {
         let mut skipped = Vec::new();
         let mut rejected = false;
         let result = async {
-            if authenticate_with_agent(ssh, user, rsa_hash, &mut rejected, &mut skipped).await? {
+            if authenticate_with_agent(ssh, user, &mut rsa_hash, &mut rejected, &mut skipped)
+                .await?
+            {
                 return Ok(true);
             }
             for path in default_identity_files() {
@@ -403,7 +447,7 @@ impl Manager {
                         continue;
                     }
                 };
-                if authenticate_with_key(ssh, user, key, rsa_hash).await? {
+                if authenticate_with_key(ssh, user, key, &mut rsa_hash).await? {
                     return Ok(true);
                 }
                 rejected = true;
@@ -443,13 +487,40 @@ fn authentication_failed(user: &str, skipped: &[String]) -> Error {
     }
 }
 
+/// The signature hash for RSA keys. The client asks the server once, and only
+/// for an RSA key, because the server can take a second to answer.
+#[derive(Default)]
+struct RsaHash(Option<Option<HashAlg>>);
+
+impl RsaHash {
+    async fn for_key(
+        &mut self,
+        ssh: &client::Handle<SshHandler>,
+        key: &Algorithm,
+    ) -> Result<Option<HashAlg>> {
+        if !matches!(key, Algorithm::Rsa { .. }) {
+            return Ok(None);
+        }
+        if self.0.is_none() {
+            let hash = ssh
+                .best_supported_rsa_hash()
+                .await
+                .map_err(parse_ssh_error)?
+                .flatten();
+            self.0 = Some(hash);
+        }
+        Ok(self.0.flatten())
+    }
+}
+
 async fn authenticate_with_key(
     ssh: &mut client::Handle<SshHandler>,
     user: &str,
     key: russh::keys::PrivateKey,
-    rsa_hash: Option<HashAlg>,
+    rsa_hash: &mut RsaHash,
 ) -> Result<bool> {
-    let key = PrivateKeyWithHashAlg::new(Arc::new(key), rsa_hash);
+    let hash = rsa_hash.for_key(ssh, &key.algorithm()).await?;
+    let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
     let result = ssh
         .authenticate_publickey(user, key)
         .await
@@ -461,7 +532,7 @@ async fn authenticate_with_key(
 async fn authenticate_with_agent(
     ssh: &mut client::Handle<SshHandler>,
     user: &str,
-    rsa_hash: Option<HashAlg>,
+    rsa_hash: &mut RsaHash,
     rejected: &mut bool,
     skipped: &mut Vec<String>,
 ) -> Result<bool> {
@@ -492,8 +563,9 @@ async fn authenticate_with_agent(
             continue;
         };
         let fingerprint = key.fingerprint(HashAlg::Sha256);
+        let hash = rsa_hash.for_key(ssh, &key.algorithm()).await?;
         match ssh
-            .authenticate_publickey_with(user, key, rsa_hash, &mut agent)
+            .authenticate_publickey_with(user, key, hash, &mut agent)
             .await
         {
             Ok(result) if result.success() => return Ok(true),
@@ -512,7 +584,7 @@ async fn authenticate_with_agent(
 async fn authenticate_with_agent(
     _: &mut client::Handle<SshHandler>,
     _: &str,
-    _: Option<HashAlg>,
+    _: &mut RsaHash,
     _: &mut bool,
     _: &mut Vec<String>,
 ) -> Result<bool> {
@@ -535,6 +607,48 @@ fn prefer_recorded_algorithms(supported: &[Algorithm], recorded: &[Algorithm]) -
     let (mut preferred, others): (Vec<_>, Vec<_>) = supported.iter().partition(is_recorded);
     preferred.extend(others);
     preferred.into_iter().cloned().collect()
+}
+
+/// Shuts the socket down unless the SSH setup finishes. russh runs the session
+/// in its own task, which keeps the socket after a timeout drops the setup.
+struct ShutdownOnDrop(Option<std::net::TcpStream>);
+
+impl ShutdownOnDrop {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for ShutdownOnDrop {
+    fn drop(&mut self) {
+        if let Some(socket) = self.0.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+fn shutdown_on_drop(stream: TcpStream) -> Result<(TcpStream, ShutdownOnDrop)> {
+    let io = |err: io::Error| parse_ssh_error(russh::Error::IO(err));
+    let stream = stream.into_std().map_err(io)?;
+    let socket = stream.try_clone().map_err(io)?;
+    let stream = TcpStream::from_std(stream).map_err(io)?;
+    Ok((stream, ShutdownOnDrop(Some(socket))))
+}
+
+/// Expands a leading `~` to the home directory, as the OpenSSH client does.
+pub(crate) fn expand_home(path: &str) -> PathBuf {
+    let rest = match path.strip_prefix('~') {
+        Some("") => "",
+        Some(rest) if rest.starts_with('/') || rest.starts_with(std::path::MAIN_SEPARATOR) => {
+            &rest[1..]
+        }
+        _ => return PathBuf::from(path),
+    };
+    match std::env::home_dir() {
+        Some(home) if rest.is_empty() => home,
+        Some(home) => home.join(rest),
+        None => PathBuf::from(path),
+    }
 }
 
 fn default_identity_files() -> Vec<PathBuf> {
@@ -563,6 +677,13 @@ async fn open_sftp(ssh: client::Handle<SshHandler>) -> Result<SftpClient> {
     let max_packet_len = u64::from(config.max_packet_len);
     let mut sftp = RawSftpSession::new_with_config(channel.into_stream(), config);
     let version = sftp.init().await.map_err(parse_sftp_error)?;
+    if version.version != SFTP_VERSION {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "sftp server does not use protocol version 3",
+        )
+        .with_context("version", version.version));
+    }
     let has_extension = |name: &str| version.extensions.get(name).is_some_and(|v| v == "1");
 
     let mut read_len = DEFAULT_PAYLOAD_LEN;
@@ -588,6 +709,7 @@ async fn open_sftp(ssh: client::Handle<SshHandler>) -> Result<SftpClient> {
         copy_data: has_extension(COPY_DATA),
         sftp,
         runtime: tokio::runtime::Handle::current(),
+        retired: AtomicBool::new(false),
         _ssh: ssh,
     })
 }
@@ -679,6 +801,13 @@ impl ManageObject for Manager {
         o: &mut Self::Object,
         _: &ObjectStatus,
     ) -> Result<(), Self::Error> {
+        if o.is_retired() {
+            debug!("discarding retired SFTP connection");
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "sftp connection is retired",
+            ));
+        }
         let result = connection_stage(
             self.connect_timeout,
             "SFTP connection health check",
@@ -884,6 +1013,7 @@ mod tests {
 
     use super::*;
     use crate::known_hosts::KnownHostsStrategy;
+    use crate::test_server::{Faults, TestServer};
 
     fn manager(endpoint: &str) -> Manager {
         Manager {
@@ -947,6 +1077,70 @@ mod tests {
                 "{endpoint}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn server_with_another_protocol_version_is_unsupported() {
+        let server = TestServer::start(Faults {
+            version: Some(4),
+            ..Default::default()
+        })
+        .await;
+
+        let err = server.core(None).connect().await.err().unwrap();
+        assert_eq!(err.kind(), ErrorKind::Unsupported, "{err:?}");
+        assert!(err.to_string().contains("SFTP subsystem initialization"));
+    }
+
+    #[tokio::test]
+    async fn cancelled_open_retires_the_connection() {
+        let server = TestServer::start(Faults {
+            stall_open: true,
+            ..Default::default()
+        })
+        .await;
+        let conn = Arc::new(server.core(None).connect().await.unwrap());
+
+        let open = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ);
+        let result = tokio::time::timeout(Duration::from_millis(100), open).await;
+        assert!(result.is_err(), "the open must still be waiting");
+        assert!(conn.is_retired());
+    }
+
+    #[tokio::test]
+    async fn dropped_handle_retires_the_connection_when_close_does_not_finish() {
+        let server = TestServer::start(Faults {
+            stall_close: true,
+            ..Default::default()
+        })
+        .await;
+        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let file = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ)
+            .await
+            .unwrap();
+
+        tokio::time::pause();
+        drop(file);
+        tokio::time::sleep(CLOSE_ON_DROP_TIMEOUT / 2).await;
+        assert!(!conn.is_retired());
+        tokio::time::sleep(CLOSE_ON_DROP_TIMEOUT).await;
+        assert!(conn.is_retired());
+    }
+
+    #[test]
+    fn home_relative_key_paths_are_expanded() {
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(expand_home("~/.ssh/id"), home.join(".ssh/id"));
+        assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("/keys/id"), PathBuf::from("/keys/id"));
+        assert_eq!(expand_home("~alice/id"), PathBuf::from("~alice/id"));
+    }
+
+    #[test]
+    fn endpoint_errors_omit_credentials() {
+        let err = SshEndpoint::parse("ssh://alice:secret-marker@host").unwrap_err();
+        assert!(!err.to_string().contains("secret-marker"), "{err}");
+        assert!(!format!("{err:?}").contains("secret-marker"), "{err:?}");
     }
 
     #[test]

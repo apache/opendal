@@ -95,6 +95,21 @@ impl SftpLister {
     }
 }
 
+impl Drop for SftpLister {
+    fn drop(&mut self) {
+        // The reply would advance the server's position in the directory.
+        // Nothing reads it now, so the connection state is unknown.
+        if let Some(pending) = self.pending.take()
+            && !pending.is_finished()
+        {
+            pending.abort();
+            if let Some(dir) = &self.dir {
+                dir.client().retire();
+            }
+        }
+    }
+}
+
 impl oio::List for SftpLister {
     async fn next(&mut self) -> Result<Option<Entry>> {
         loop {
@@ -152,10 +167,14 @@ fn map_entry(prefix: &str, file: File) -> Result<Entry> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use opendal_core::EntryMode;
     use russh_sftp::protocol::FileAttributes;
 
     use super::*;
+    use crate::test_server::{Faults, TestServer};
 
     fn file(name: &[u8], attrs: FileAttributes) -> File {
         File {
@@ -163,6 +182,27 @@ mod tests {
             longname: String::new(),
             attrs,
         }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_lister_with_a_pending_readdir_retires_the_connection() {
+        let server = TestServer::start(Faults {
+            stall_readdir: true,
+            ..Default::default()
+        })
+        .await;
+        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let dir = OpenHandle::open_dir(conn.clone(), ".".into())
+            .await
+            .unwrap();
+        let mut lister = SftpLister::new(dir, "dir/");
+
+        tokio::time::timeout(Duration::from_millis(100), oio::List::next(&mut lister))
+            .await
+            .unwrap_err();
+        assert!(!conn.is_retired());
+        drop(lister);
+        assert!(conn.is_retired());
     }
 
     #[test]

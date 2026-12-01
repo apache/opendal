@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use opendal_core::{Configurator, ErrorKind, Operator};
 use opendal_service_sftp::{Sftp, SftpConfig};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::time::error::Elapsed;
@@ -42,11 +43,17 @@ async fn stalled_ssh_connection_respects_subsecond_timeout() {
         SftpConfig::from_iter(pairs.map(|(key, value)| (key.into(), value.into()))).unwrap();
 
     for builder in [builder, config.into_builder()] {
+        // The server sends its version and then stops during key exchange.
+        let server = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(b"SSH-2.0-OpenDAL_test\r\n").await.unwrap();
+            let mut received = Vec::new();
+            timeout(Duration::from_secs(3), socket.read_to_end(&mut received)).await
+        };
         let op = Operator::new(builder).unwrap();
-        let error = timeout(Duration::from_secs(3), op.stat("file"))
-            .await
-            .expect("SSH connection must time out")
-            .unwrap_err();
+        let (result, closed) =
+            tokio::join!(timeout(Duration::from_secs(3), op.stat("file")), server);
+        let error = result.expect("SSH connection must time out").unwrap_err();
         assert!(error.is_temporary(), "{error:?}");
         assert!(
             error
@@ -54,6 +61,10 @@ async fn stalled_ssh_connection_respects_subsecond_timeout() {
                 .contains("SSH connection and authentication")
         );
         assert!(error.source().unwrap().is::<Elapsed>(), "{error:?}");
+        // The SSH session task owns the socket, so the timeout must close it.
+        closed
+            .expect("the client must close the socket after the timeout")
+            .unwrap();
     }
 }
 

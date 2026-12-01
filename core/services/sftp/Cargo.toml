@@ -49,4 +49,4 @@ url = { workspace = true }
 [dev-dependencies]
 anyhow = "1.0"
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

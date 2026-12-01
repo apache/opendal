@@ -273,6 +273,15 @@ With OpenDAL's default features disabled, enable `reqsign-rustcrypto` to use
 OpenDAL's default signing provider. When using a custom provider, inspect your
 resolved dependency graph if you need to exclude `reqsign-crypto-rustcrypto`.
 
+With the dependencies shown, Rustls uses its FIPS provider for TLS and BoringSSL
+signs requests with its FIPS mode disabled. In a live AWS S3 test on Linux
+x86-64, a SigV4 PUT and a presigned GET of the same object version both returned
+HTTP 200. The GET returned the bytes written by the PUT.
+
+Enabling `reqsign-crypto-boring/fips` with that TLS setup failed to link on
+Linux x86-64 with `boring-sys` 5.6.1 and `aws-lc-fips-sys` 0.14.4. Both static
+archives defined `BORINGSSL_integrity_test`.
+
 The standalone TLS example completed a live HTTPS read. An offline S3 presign
 exercised the BoringSSL signing provider. The live S3, Azure Blob, and GCS
 checks used OpenDAL's default RustCrypto signing provider for writes and

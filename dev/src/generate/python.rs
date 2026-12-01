@@ -2120,13 +2120,11 @@ const CHECKSUM_ALGORITHMS: &[(&str, &str)] = &[
 /// argument.
 #[derive(Debug, Clone, Copy)]
 enum PyWriteChecksum {
-    /// This string.
     Name(&'static str),
     /// A `ChecksumAlgorithm` name.
     Algorithm,
     /// An `(algorithm, digest)` tuple.
     Digest,
-    /// Python does not expose the variant.
     Deferred,
 }
 
@@ -2246,14 +2244,19 @@ Pass one of:
   with that algorithm and verifies it before commit.
 - An `(algorithm, digest)` tuple with the raw digest bytes, the form of
   `Metadata.checksum`. The service verifies the full object against the
-  digest before commit, so a mismatch does not replace the stored file.
+  digest before commit.
 
 When the service lacks `op.capability().write_with_checksum` or cannot
 verify the requested checksum, for example `\"sha256\"` on `s3`, the write
 raises `opendal.exceptions.Unsupported` before it sends a request. A digest
-of the wrong length raises `opendal.exceptions.ConfigInvalid`, and a failed
-verification raises `opendal.exceptions.ChecksumMismatch`. An append write
-raises `opendal.exceptions.Unsupported` for an algorithm name or a tuple.
+of the wrong length raises `opendal.exceptions.ConfigInvalid`. An append
+write raises `opendal.exceptions.Unsupported` for an algorithm name or a
+tuple.
+
+When OpenDAL recognizes that the service rejected the checksum before
+commit, the write raises `opendal.exceptions.ChecksumMismatch` and the
+stored file stays as it was. Another service error propagates, for example
+as `opendal.exceptions.Unexpected`, and leaves the commit status unknown.
 \"\"\"
 ";
 
@@ -4986,8 +4989,9 @@ print(json.dumps(docs))
             [
                 "Unsupported",
                 "ConfigInvalid",
+                "Unsupported",
                 "ChecksumMismatch",
-                "Unsupported"
+                "Unexpected"
             ]
         );
         let exceptions = py_names().exceptions;

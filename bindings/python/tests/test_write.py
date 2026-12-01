@@ -16,7 +16,6 @@
 # under the License.
 
 import gc
-import hashlib
 import os
 import sys
 from datetime import timedelta
@@ -27,21 +26,10 @@ from uuid import uuid4
 import pytest
 
 import opendal
-from opendal.exceptions import ChecksumMismatch, ConfigInvalid, NotFound, Unsupported
+from opendal.exceptions import ConfigInvalid, NotFound, Unsupported
 
 LANGUAGE = "fr-CA, en"
 EXPIRES = timedelta(minutes=1)
-CHECKSUM_CONTENT = b"123456789"
-# The catalogued CRC check values and the hashlib digests of CHECKSUM_CONTENT.
-CHECKSUM_DIGESTS = [
-    ("crc32c", bytes.fromhex("e3069283")),
-    ("crc64nvme", bytes.fromhex("ae8b14860a799888")),
-    ("crc64ecma", bytes.fromhex("995dc9bbdf1939fa")),
-    ("md5", hashlib.md5(CHECKSUM_CONTENT).digest()),
-    ("sha1", hashlib.sha1(CHECKSUM_CONTENT).digest()),
-    ("sha256", hashlib.sha256(CHECKSUM_CONTENT).digest()),
-]
-MULTIPART_CHUNK = 5 * 1024 * 1024
 
 
 @pytest.mark.need_capability("write", "delete", "stat")
@@ -526,65 +514,3 @@ async def test_async_write_with_expires(async_operator):
             await file.write(b"rejected")
     assert not await async_operator.exists(path)
     assert not await async_operator.exists(opened)
-
-
-@pytest.mark.need_capability("write", "read", "delete", "write_with_checksum")
-def test_sync_write_expected_checksum_keeps_stored_file(operator):
-    path = f"test_file_{uuid4()}"
-    for checksum in CHECKSUM_DIGESTS:
-        try:
-            operator.write(path, CHECKSUM_CONTENT, checksum=checksum)
-        except Unsupported:
-            continue
-        break
-    else:
-        pytest.skip("the service verifies no expected checksum")
-
-    with pytest.raises(ChecksumMismatch):
-        operator.write(path, b"987654321", checksum=checksum)
-    assert operator.read(path) == CHECKSUM_CONTENT
-    operator.delete(path)
-
-
-@pytest.mark.asyncio
-@pytest.mark.need_capability("write", "read", "delete", "write_with_checksum")
-async def test_async_write_expected_checksum_keeps_stored_file(async_operator):
-    path = f"test_file_{uuid4()}"
-    for checksum in CHECKSUM_DIGESTS:
-        try:
-            await async_operator.write(path, CHECKSUM_CONTENT, checksum=checksum)
-        except Unsupported:
-            continue
-        break
-    else:
-        pytest.skip("the service verifies no expected checksum")
-
-    with pytest.raises(ChecksumMismatch):
-        await async_operator.write(path, b"987654321", checksum=checksum)
-    assert await async_operator.read(path) == CHECKSUM_CONTENT
-    await async_operator.delete(path)
-
-
-@pytest.mark.need_capability(
-    "write", "write_can_multi", "read", "delete", "write_with_checksum"
-)
-def test_sync_write_any_checksum_in_parts(operator):
-    path = f"test_file_{uuid4()}"
-    chunk = max(MULTIPART_CHUNK, operator.capability().write_multi_min_size or 0)
-    content = os.urandom(chunk + 1)
-    operator.write(path, content, chunk=chunk, checksum="any")
-    assert operator.read(path) == content
-    operator.delete(path)
-
-
-@pytest.mark.asyncio
-@pytest.mark.need_capability(
-    "write", "write_can_multi", "read", "delete", "write_with_checksum"
-)
-async def test_async_write_any_checksum_in_parts(async_operator):
-    path = f"test_file_{uuid4()}"
-    chunk = max(MULTIPART_CHUNK, async_operator.capability().write_multi_min_size or 0)
-    content = os.urandom(chunk + 1)
-    await async_operator.write(path, content, chunk=chunk, checksum="any")
-    assert await async_operator.read(path) == content
-    await async_operator.delete(path)

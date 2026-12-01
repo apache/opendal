@@ -23,6 +23,7 @@ use pyo3::Bound;
 use pyo3::PyAny;
 use pyo3::PyErr;
 use pyo3::PyResult;
+use pyo3::buffer::PyBuffer;
 use pyo3::conversion::FromPyObjectOwned;
 use pyo3::exceptions::PyTypeError;
 use pyo3::exceptions::PyValueError;
@@ -35,11 +36,8 @@ use pyo3::types::PyTuple;
 use pyo3::types::PyTupleMethods;
 use pyo3::types::PyTypeMethods;
 
-use crate::utils::py_bytes_like_into_buffer;
-
 mod generated;
 pub use generated::*;
-use generated::{CHECKSUM_ALGORITHMS, WRITE_CHECKSUM_NAMES};
 
 fn map_exception(name: &str, err: PyErr) -> PyErr {
     PyErr::new::<PyTypeError, _>(format!("Unable to convert key: {name}. Error: {err}"))
@@ -265,9 +263,13 @@ pub(crate) fn parse_write_checksum(value: &Bound<'_, PyAny>) -> PyResult<ocore::
         }
         return parse_checksum_algorithm(name).map(ocore::WriteChecksum::Algo);
     }
-    if let Ok(tuple) = value.cast::<PyTuple>()
-        && tuple.len() == 2
-    {
+    if let Ok(tuple) = value.cast::<PyTuple>() {
+        if tuple.len() != 2 {
+            return Err(PyTypeError::new_err(format!(
+                "checksum tuple must have 2 items (algorithm, digest), not {}",
+                tuple.len()
+            )));
+        }
         let name = tuple.get_item(0)?;
         let name = name.cast::<PyString>().map_err(|_| {
             PyTypeError::new_err(format!(
@@ -277,15 +279,16 @@ pub(crate) fn parse_write_checksum(value: &Bound<'_, PyAny>) -> PyResult<ocore::
         })?;
         let algo = parse_checksum_algorithm(name.to_str()?)?;
         let digest = tuple.get_item(1)?;
-        let digest = py_bytes_like_into_buffer(&digest).map_err(|_| {
-            PyTypeError::new_err(format!(
-                "checksum digest must be bytes, not {}",
-                type_name(&digest)
-            ))
-        })?;
+        let digest = PyBuffer::<u8>::get(&digest)
+            .and_then(|buffer| buffer.to_vec(value.py()))
+            .map_err(|_| {
+                PyTypeError::new_err(format!(
+                    "checksum digest must be bytes, not {}",
+                    type_name(&digest)
+                ))
+            })?;
         return Ok(ocore::WriteChecksum::Expected(ocore::Checksum::new(
-            algo,
-            digest.to_vec(),
+            algo, digest,
         )));
     }
     Err(PyTypeError::new_err(format!(

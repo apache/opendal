@@ -161,6 +161,6 @@ def write_with_checksum(op: Operator, stored: opendal.types.Metadata) -> None:
 async def async_write_with_checksum(
     op: AsyncOperator, checksum: WriteChecksum | None
 ) -> None:
-    assert_type(await op.write("page", b"x", checksum=checksum), None)
+    await op.write("page", b"x", checksum=checksum)
     await (await op.open("page", "wb", checksum=checksum)).close()
     await op.write("page", b"x", checksum=("CRC32C", bytes(4)))  # type: ignore

@@ -33,8 +33,9 @@ provide a full-object checksum. `stat` does not read the object data to obtain i
 ## Verify a write with a checksum
 
 Pass the raw digest from a trusted source, such as a manifest, with its
-algorithm. The service verifies the full object before commit. On a mismatch,
-the write raises `ChecksumMismatch` and the stored object stays as it was.
+algorithm. The service verifies the full object before commit. When OpenDAL
+recognizes a rejected digest, the write raises `ChecksumMismatch` and the
+stored object stays as it was.
 
 ```python
 op.write(key, data, checksum=("crc32c", digest))

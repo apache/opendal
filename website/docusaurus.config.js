@@ -57,6 +57,10 @@ const config = {
   url: "https://opendal.apache.org/",
   baseUrl: "/",
 
+  // .cache/contributors/static holds the contributors' pictures, fetched by
+  // `pnpm contributors` (plugins/contributors-plugin.js)
+  staticDirectories: ["static", ".cache/contributors/static"],
+
   // Always set trailingSlash to true to avoid redirecting to a URL with a trailing slash
   trailingSlash: true,
 
@@ -162,6 +166,8 @@ const config = {
     require.resolve("docusaurus-lunr-search"),
     // Generates the /services section from data/services.json.
     require.resolve("./plugins/services-docs-plugin"),
+    // Generates /community/contributors from `pnpm contributors`' data.
+    require.resolve("./plugins/contributors-plugin"),
     localImages.plugin,
     [
       "docusaurus-plugin-llms-builder",

@@ -4974,9 +4974,9 @@ dependencies = [
 
 [[package]]
 name = "hdrs"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c1ac22889be3d758d8168395e2ab70374afb4b1959caa9586ab42e6dd9f454d"
+checksum = "8e616f0226da1501efae52e79f32a8148c04384b2b905c86aad79c4e8023a5c2"
 dependencies = [
  "blocking",
  "errno",

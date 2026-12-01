@@ -381,18 +381,27 @@ impl Manager {
             if authenticate_with_key(ssh, user, key, rsa_hash).await? {
                 return Ok(());
             }
-            return Err(authentication_failed(user));
+            return Err(authentication_failed(user, &[]));
         }
 
+        // Keys that could not be tried. They explain a failed authentication.
+        let mut skipped = Vec::new();
         let mut rejected = false;
         let result = async {
-            if authenticate_with_agent(ssh, user, rsa_hash, &mut rejected).await? {
+            if authenticate_with_agent(ssh, user, rsa_hash, &mut rejected, &mut skipped).await? {
                 return Ok(true);
             }
             for path in default_identity_files() {
-                // OpenSSH skips default identity files that it cannot load.
-                let Ok(key) = russh::keys::load_secret_key(&path, None) else {
+                if !path.exists() {
                     continue;
+                }
+                // Like OpenSSH, skip a default identity file that cannot be loaded.
+                let key = match russh::keys::load_secret_key(&path, None) {
+                    Ok(key) => key,
+                    Err(err) => {
+                        skipped.push(format!("{}: {err}", path.display()));
+                        continue;
+                    }
                 };
                 if authenticate_with_key(ssh, user, key, rsa_hash).await? {
                     return Ok(true);
@@ -404,10 +413,10 @@ impl Manager {
         .await;
         match result {
             Ok(true) => Ok(()),
-            Ok(false) => Err(authentication_failed(user)),
+            Ok(false) => Err(authentication_failed(user, &skipped)),
             // A server closes the connection after `MaxAuthTries` rejected keys.
             Err(err) if rejected && ssh.is_closed() => {
-                Err(authentication_failed(user).set_source(err))
+                Err(authentication_failed(user, &skipped).set_source(err))
             }
             Err(err) => Err(err),
         }
@@ -421,12 +430,17 @@ impl Manager {
     }
 }
 
-fn authentication_failed(user: &str) -> Error {
-    Error::new(
+fn authentication_failed(user: &str, skipped: &[String]) -> Error {
+    let err = Error::new(
         ErrorKind::PermissionDenied,
         "SSH public key authentication failed",
     )
-    .with_context("user", user)
+    .with_context("user", user);
+    if skipped.is_empty() {
+        err
+    } else {
+        err.with_context("skipped", skipped.join("; "))
+    }
 }
 
 async fn authenticate_with_key(
@@ -449,22 +463,35 @@ async fn authenticate_with_agent(
     user: &str,
     rsa_hash: Option<HashAlg>,
     rejected: &mut bool,
+    skipped: &mut Vec<String>,
 ) -> Result<bool> {
     use russh::AgentAuthError;
     use russh::keys::agent::AgentIdentity;
     use russh::keys::agent::client::AgentClient;
 
-    let Ok(mut agent) = AgentClient::connect_env().await else {
+    if std::env::var_os("SSH_AUTH_SOCK").is_none() {
         return Ok(false);
+    }
+    let mut agent = match AgentClient::connect_env().await {
+        Ok(agent) => agent,
+        Err(err) => {
+            skipped.push(format!("SSH agent: {err}"));
+            return Ok(false);
+        }
     };
-    let Ok(identities) = agent.request_identities().await else {
-        return Ok(false);
+    let identities = match agent.request_identities().await {
+        Ok(identities) => identities,
+        Err(err) => {
+            skipped.push(format!("SSH agent: {err}"));
+            return Ok(false);
+        }
     };
 
     for identity in identities {
         let AgentIdentity::PublicKey { key, .. } = identity else {
             continue;
         };
+        let fingerprint = key.fingerprint(HashAlg::Sha256);
         match ssh
             .authenticate_publickey_with(user, key, rsa_hash, &mut agent)
             .await
@@ -472,7 +499,9 @@ async fn authenticate_with_agent(
             Ok(result) if result.success() => return Ok(true),
             Ok(_) => *rejected = true,
             // The agent can refuse to sign with one key and still hold others.
-            Err(AgentAuthError::Key(err)) => debug!("SSH agent did not sign: {err}"),
+            Err(AgentAuthError::Key(err)) => {
+                skipped.push(format!("SSH agent key {fingerprint}: {err}"))
+            }
             Err(AgentAuthError::Send(_)) => return Err(parse_ssh_error(russh::Error::SendError)),
         }
     }
@@ -485,6 +514,7 @@ async fn authenticate_with_agent(
     _: &str,
     _: Option<HashAlg>,
     _: &mut bool,
+    _: &mut Vec<String>,
 ) -> Result<bool> {
     Ok(false)
 }

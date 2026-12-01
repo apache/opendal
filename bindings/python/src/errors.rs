@@ -101,8 +101,6 @@ create_exception!(
 );
 
 const FILE_CHECKSUM_MISMATCH_NAME: &str = "_FileChecksumMismatch";
-// Resolve the type when the error is raised, so a tokio task can create it without the GIL.
-pyo3::import_exception!(opendal.exceptions, _FileChecksumMismatch);
 
 fn file_checksum_mismatch_type(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
     static TYPE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -163,7 +161,12 @@ pub fn format_pyerr(err: ocore::Error) -> PyErr {
 pub fn format_pyerr_from_write_error(err: ocore::Error) -> PyErr {
     match err.kind() {
         ocore::ErrorKind::ConditionNotMatch => format_pyerr_impl(&err),
-        ocore::ErrorKind::ChecksumMismatch => _FileChecksumMismatch::new_err(err.to_string()),
+        ocore::ErrorKind::ChecksumMismatch => {
+            Python::attach(|py| match file_checksum_mismatch_type(py) {
+                Ok(class) => PyErr::from_type(class, err.to_string()),
+                Err(error) => error,
+            })
+        }
         _ => PyIOError::new_err(err.to_string()),
     }
 }

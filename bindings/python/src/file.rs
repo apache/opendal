@@ -642,6 +642,8 @@ impl BufferedReadDone {
             let reader = guard.reader_mut()?;
             if len == 0 {
                 reader.deferred_error = None;
+            } else if !future.call_method0("exception")?.is_none() {
+                // The bytes conversion failed, so keep the data for the next read.
             } else if len == reader.unread.len() {
                 reader.unread = ocore::Buffer::new();
             } else {
@@ -701,7 +703,7 @@ impl AsyncFile {
                 .await
                 .map_err(|err| PyIOError::new_err(err.to_string()))?;
 
-            Python::attach(|py| buffer_into_py_bytes(py, buffer).map(Bound::unbind))
+            Ok(PyBytesBuffer(buffer))
         })
     }
 
@@ -744,24 +746,20 @@ impl AsyncFile {
                 if let Some(err) = &reader.deferred_error {
                     Err(PyIOError::new_err(err.to_string()))
                 } else {
-                    return Python::attach(|py| {
-                        buffer_into_py_bytes(py, ocore::Buffer::new()).map(Bound::unbind)
-                    });
+                    return Ok(PyBytesBuffer(ocore::Buffer::new()));
                 }
             } else {
                 let mut buffer = reader.unread.clone();
                 buffer.truncate(len);
-                Python::attach(|py| buffer_into_py_bytes(py, buffer).map(Bound::unbind))
+                Ok(PyBytesBuffer(buffer))
             };
 
             // Keep the file locked until Python either accepts or cancels this
             // result. If the cancellation callback ran first, leave the data
             // available for the next operation and release the lock here.
-            if len == 0 || result.is_ok() {
-                let mut delivery = delivery.lock().unwrap();
-                if matches!(*delivery, BufferedReadDelivery::Waiting) {
-                    *delivery = BufferedReadDelivery::Ready(guard, len);
-                }
+            let mut delivery = delivery.lock().unwrap();
+            if matches!(*delivery, BufferedReadDelivery::Waiting) {
+                *delivery = BufferedReadDelivery::Ready(guard, len);
             }
             result
         })?;

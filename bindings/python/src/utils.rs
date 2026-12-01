@@ -81,6 +81,19 @@ pub fn buffer_into_py_bytes<'py>(
     }
 }
 
+/// An OpenDAL buffer that converts to Python `bytes` when a future resolves.
+pub struct PyBytesBuffer(pub ocore::Buffer);
+
+impl<'py> IntoPyObject<'py> for PyBytesBuffer {
+    type Target = PyBytes;
+    type Output = Bound<'py, PyBytes>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        buffer_into_py_bytes(py, self.0)
+    }
+}
+
 /// Recursively insert a module's nested `#[pymodule]` submodules into
 /// `sys.modules` under `parent_name` and qualify their `__name__`, so
 /// `from opendal.operator import ...` resolves.

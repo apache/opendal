@@ -1738,25 +1738,25 @@ impl Operator {
     ///
     /// Parameters
     /// ----------
-    /// path : str
+    /// path
     ///     The path of the object to stat.
-    /// expire_second : int
+    /// expire_second
     ///     The number of seconds until the presigned URL expires.
-    /// version : str, optional
+    /// version
     ///     The version of the file.
-    /// if_match : str, optional
+    /// if_match
     ///     The ETag to match.
-    /// if_none_match : str, optional
+    /// if_none_match
     ///     The ETag to not match.
-    /// if_modified_since : datetime, optional
+    /// if_modified_since
     ///     Only return if modified since this time.
-    /// if_unmodified_since : datetime, optional
+    /// if_unmodified_since
     ///     Only return if unmodified since this time.
-    /// content_type : str, optional
+    /// content_type
     ///     Override the content type in the presigned response.
-    /// cache_control : str, optional
+    /// cache_control
     ///     Override the cache control in the presigned response.
-    /// content_disposition : str, optional
+    /// content_disposition
     ///     Override the content disposition in the presigned response.
     ///
     /// Returns
@@ -1818,25 +1818,25 @@ impl Operator {
     ///
     /// Parameters
     /// ----------
-    /// path : str
+    /// path
     ///     The path of the object to read.
-    /// expire_second : int
+    /// expire_second
     ///     The number of seconds until the presigned URL expires.
-    /// version : str, optional
+    /// version
     ///     The version of the file.
-    /// if_match : str, optional
+    /// if_match
     ///     The ETag to match.
-    /// if_none_match : str, optional
+    /// if_none_match
     ///     The ETag to not match.
-    /// if_modified_since : datetime, optional
+    /// if_modified_since
     ///     Only return if modified since this time.
-    /// if_unmodified_since : datetime, optional
+    /// if_unmodified_since
     ///     Only return if unmodified since this time.
-    /// content_type : str, optional
+    /// content_type
     ///     Override the content type in the presigned response.
-    /// cache_control : str, optional
+    /// cache_control
     ///     Override the cache control in the presigned response.
-    /// content_disposition : str, optional
+    /// content_disposition
     ///     Override the content disposition in the presigned response.
     ///
     /// Returns
@@ -1898,25 +1898,25 @@ impl Operator {
     ///
     /// Parameters
     /// ----------
-    /// path : str
+    /// path
     ///     The path of the object to write to.
-    /// expire_second : int
+    /// expire_second
     ///     The number of seconds until the presigned URL expires.
-    /// content_type : str, optional
+    /// content_type
     ///     The content type header to set on the file.
-    /// content_disposition : str, optional
+    /// content_disposition
     ///     The content disposition header to set on the file.
-    /// content_encoding : str, optional
+    /// content_encoding
     ///     The content encoding header to set on the file.
-    /// cache_control : str, optional
+    /// cache_control
     ///     The cache control header to set on the file.
-    /// if_match : str, optional
+    /// if_match
     ///     The ETag to match when writing the file.
-    /// if_none_match : str, optional
+    /// if_none_match
     ///     The ETag to not match when writing the file.
-    /// if_not_exists : bool, optional
+    /// if_not_exists
     ///     Whether to fail if the file already exists.
-    /// user_metadata : dict, optional
+    /// user_metadata
     ///     The user metadata to set on the file.
     ///
     /// Returns
@@ -1978,11 +1978,11 @@ impl Operator {
     ///
     /// Parameters
     /// ----------
-    /// path : str
+    /// path
     ///     The path of the object to delete.
-    /// expire_second : int
+    /// expire_second
     ///     The number of seconds until the presigned URL expires.
-    /// version : str, optional
+    /// version
     ///     The version of the file to delete.
     ///
     /// Returns

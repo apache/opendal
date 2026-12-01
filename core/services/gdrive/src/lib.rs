@@ -33,6 +33,7 @@ pub fn register_gdrive_service(registry: &opendal_core::OperatorRegistry) {
     registry.register::<Gdrive>(GDRIVE_SCHEME);
 }
 
+mod auth;
 mod backend;
 mod config;
 mod core;
@@ -44,3 +45,6 @@ mod writer;
 
 pub use backend::GdriveBuilder as Gdrive;
 pub use config::GdriveConfig;
+
+/// Reqsign Google credential types used by [`Gdrive::credential_provider`].
+pub use reqsign_google;

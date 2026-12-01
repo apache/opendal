@@ -59,6 +59,9 @@ public interface ServiceConfig {
     /**
      * Configuration for service {{srv}}.
      */
+    {%- if srv == "gdrive" %}
+    @ToString(exclude = {"accessToken", "clientSecret", "credential", "refreshToken"})
+    {%- endif %}
     @Builder
     @Data
     {%- if srv == "baidu-netdisk" %}
@@ -105,6 +108,15 @@ public interface ServiceConfig {
             {% endfor -%}
             return map;
         }
+        {%- if srv == "gdrive" %}
+
+        public static class GdriveBuilder {
+            @Override
+            public String toString() {
+                return "GdriveBuilder";
+            }
+        }
+        {%- endif %}
     }
 {% endfor -%}
 }

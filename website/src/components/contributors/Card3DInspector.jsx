@@ -22,13 +22,14 @@
 // - Drag anywhere -> 360-degree free rotation (front <-> First mark back)
 // - Click card or backdrop (or press Esc) -> cushioned reverse arc return into the exact rack slot
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import { getThemeFinish } from "./lib/card3d-tiers";
 import { CARD_W, loadOrBuildCardMesh } from "./lib/card3d-mesh";
 import { CARD_VERTEX, FRONT_FRAGMENT, BACK_FRAGMENT, EDGE_FRAGMENT } from "./lib/card3d-shaders";
 import { buildThreeTextures, loadImageAsset } from "./lib/card3d-textures";
+import { month, no4 } from "./text";
 import "./card3d-inspector.css";
 
 function evalCubicBezier(p0, p1, p2, p3, t) {
@@ -75,7 +76,31 @@ export default function Card3DInspector({
 
   const stageRef = useRef(null);
   const closeRef = useRef(null);
+  const saveRef = useRef(null);
+  const copyTimerRef = useRef(0);
   const [phase, setPhase] = useState("entering");
+  const [copied, setCopied] = useState(false);
+
+  const shareText = useMemo(
+    () =>
+      `${card.name}’s layer in Apache OpenDAL · No. ${no4(card.no)} · ${card.role}. Part of OpenDAL since ${month(card.since.t)}.`,
+    [card]
+  );
+
+  const canonicalUrl = useMemo(() => {
+    if (typeof window === "undefined") {
+      return `https://opendal.apache.org/community/contributors/${card.id}/`;
+    }
+    try {
+      return profileHref
+        ? new URL(profileHref, window.location.origin).href
+        : window.location.href.split(/[?#]/)[0];
+    } catch {
+      return window.location.href.split(/[?#]/)[0];
+    }
+  }, [card.id, profileHref]);
+
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
@@ -152,7 +177,7 @@ export default function Card3DInspector({
         const vw = stageEl.clientWidth || window.innerWidth;
         const vh = stageEl.clientHeight || window.innerHeight;
         const worldW = 2 * currentHalfH * currentAspect;
-        const desiredPx = Math.min(vw * (vw < 700 ? 0.86 : 0.56), (vh - 140) * (1000 / 631) * 0.86, 680);
+        const desiredPx = Math.min(vw * (vw < 700 ? 0.88 : 0.54), (vh - 220) * (1000 / 631) * 0.86, 650);
         return ((desiredPx / vw) * worldW) / CARD_W;
       }
 
@@ -194,6 +219,7 @@ export default function Card3DInspector({
         const nextTex = buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan);
         if (currentTextures) currentTextures.dispose();
         currentTextures = nextTex;
+        saveRef.current = () => nextTex.saveBothFacesPng(`opendal-card-${card.id}.png`);
         uniforms.tBase.value = nextTex.tBase;
         uniforms.tTopo.value = nextTex.tTopo;
         uniforms.tInk.value = nextTex.tInk;
@@ -267,9 +293,10 @@ export default function Card3DInspector({
       const endScale = getInspectScale();
       const arcSide = startPose.x >= 0 ? 1 : -1;
 
+      const inspectY = 0.42;
       let animCurve = null;
       if (reduced) {
-        root.position.set(0, 0.08, 0);
+        root.position.set(0, inspectY, 0);
         root.scale.setScalar(endScale);
         rotX = targetX;
         rotY = targetY;
@@ -284,8 +311,8 @@ export default function Card3DInspector({
           duration: 720,
           p0: { x: startPose.x, y: startPose.y, z: 0 },
           p1: { x: startPose.x + arcSide * 1.35, y: startPose.y + 2.75, z: 1.8 },
-          p2: { x: -arcSide * 0.65, y: 1.35, z: 0.9 },
-          p3: { x: 0, y: 0.08, z: 0 },
+          p2: { x: -arcSide * 0.65, y: 1.55, z: 0.9 },
+          p3: { x: 0, y: inspectY, z: 0 },
           s0: startPose.scale,
           s1: endScale,
           rx0: 0,
@@ -445,7 +472,7 @@ export default function Card3DInspector({
               animCurve = null;
               state = "inspecting";
               setPhase("inspecting");
-              root.position.set(0, 0.08, 0);
+              root.position.set(0, inspectY, 0);
               rotX = targetX;
               rotY = targetY;
               stageEl.focus({ preventScroll: true });
@@ -500,6 +527,26 @@ export default function Card3DInspector({
 
   if (typeof document === "undefined") return null;
 
+  const handleSave = (e) => {
+    e.stopPropagation();
+    saveRef.current?.();
+  };
+
+  const handleCopy = (e) => {
+    e.stopPropagation();
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(canonicalUrl).then(
+      () => {
+        setCopied(true);
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600);
+      },
+      () => {}
+    );
+  };
+
+  const shareHref = `https://x.com/intent/post?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(canonicalUrl)}`;
+
   return createPortal(
     <div
       className="odl-c3d-overlay"
@@ -510,8 +557,33 @@ export default function Card3DInspector({
     >
       <div className="odl-c3d-scrim" onClick={() => closeRef.current?.()} />
       <div ref={stageRef} className="odl-c3d-stage" tabIndex={0} />
-      {profileHref && (
-        <div className="odl-c3d-foot">
+      <div className="odl-c3d-foot" onClick={(e) => e.stopPropagation()}>
+        <div className="odl-c3d-acts">
+          <button
+            type="button"
+            className="odl-c3d-btn odl-c3d-btn-primary"
+            onClick={handleSave}
+          >
+            Save image
+          </button>
+          <button
+            type="button"
+            className="odl-c3d-btn odl-c3d-btn-secondary"
+            onClick={handleCopy}
+          >
+            {copied ? "Copied" : "Copy link"}
+          </button>
+          <a
+            className="odl-c3d-btn odl-c3d-btn-secondary"
+            href={shareHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+          >
+            Share on X
+          </a>
+        </div>
+        {profileHref && (
           <a
             href={profileHref}
             className="odl-c3d-profile-link"
@@ -525,8 +597,8 @@ export default function Card3DInspector({
           >
             View {card.name}’s full profile →
           </a>
-        </div>
-      )}
+        )}
+      </div>
     </div>,
     document.body
   );

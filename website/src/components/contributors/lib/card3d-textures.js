@@ -835,6 +835,58 @@ export function buildThreeTextures(THREE, card, finish, releaseCount, assets, re
     tBackBase: toTex(c.backBase, true),
     tBackInk: toTex(c.backInk, true),
     tBackMask: toTex(c.backMask, false),
+    async saveBothFacesPng(filename) {
+      if (typeof document === "undefined" || !HTMLCanvasElement.prototype.toBlob) return;
+      const k = 2;
+      const pad = 80;
+      const gap = 56;
+      const out = document.createElement("canvas");
+      out.width = (W + pad * 2) * k;
+      out.height = (H * 2 + gap + pad * 2) * k;
+      const x = out.getContext("2d");
+      x.scale(k, k);
+      const dark = finish.mode === "dark";
+      x.fillStyle = dark ? "#0a0d11" : "#f6f8fa";
+      x.fillRect(0, 0, W + pad * 2, H * 2 + gap + pad * 2);
+
+      const faces = [
+        [c.frontBase, c.frontTopo, c.frontInk],
+        [c.backBase, c.backInk],
+      ];
+      faces.forEach((layers, side) => {
+        const y = pad + side * (H + gap);
+        x.save();
+        x.shadowColor = dark ? "rgba(0,0,0,.6)" : "rgba(10,13,17,.22)";
+        x.shadowBlur = 60;
+        x.shadowOffsetY = 28;
+        rrect(x, pad, y, W, H, R);
+        x.fillStyle = dark ? "#0a0d11" : "#d4dbe3";
+        x.fill();
+        x.restore();
+
+        x.save();
+        rrect(x, pad, y, W, H, R);
+        x.clip();
+        for (const layer of layers) x.drawImage(layer, pad, y, W, H);
+        x.restore();
+      });
+
+      x.fillStyle = dark ? "#a1acb9" : "#475569";
+      x.font = "20px system-ui, sans-serif";
+      x.textAlign = "center";
+      x.fillText(`opendal.apache.org/community/contributors/${card.id}`, W / 2 + pad, H * 2 + gap + pad * 1.57, W);
+
+      const blob = await new Promise((done) => out.toBlob(done, "image/png"));
+      if (!blob) return;
+      const a = Object.assign(document.createElement("a"), {
+        href: URL.createObjectURL(blob),
+        download: filename || `opendal-card-${card.id}.png`,
+      });
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    },
     dispose() {
       this.tBase.dispose();
       this.tTopo.dispose();

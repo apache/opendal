@@ -35,6 +35,7 @@ use russh_sftp::protocol::{
     StatusCode, Version,
 };
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 use crate::core::{MAX_CONCURRENT_HANDSHAKES, Manager, SftpCore, SshEndpoint};
 use crate::known_hosts::{HostKeyVerifier, KnownHostsStrategy};
@@ -42,6 +43,13 @@ use crate::known_hosts::{HostKeyVerifier, KnownHostsStrategy};
 // Test-only keys from `ssh-keygen -t ed25519 -N ''`.
 const HOST_KEY: &str = include_str!("testdata/host_key");
 const CLIENT_KEY: &str = include_str!("testdata/client_key");
+
+#[derive(Default)]
+pub struct ControlledReaddir {
+    pub started: Notify,
+    pub release: Notify,
+    pub reply_ready: Notify,
+}
 
 /// Replies that the SFTP subsystem gives instead of the normal ones.
 #[derive(Default)]
@@ -54,6 +62,7 @@ pub struct Faults {
     pub stall_open: bool,
     /// The delay before the reply to `readdir`, which carries one entry.
     pub readdir_delay: Option<Duration>,
+    pub controlled_readdir: Option<Arc<ControlledReaddir>>,
     pub stall_readdir: bool,
     pub stall_close: bool,
 }
@@ -254,29 +263,41 @@ impl russh_sftp::server::Handler for MemorySftp {
     }
 
     async fn readdir(&mut self, id: u32, _: SftpHandle) -> std::result::Result<Name, Self::Error> {
-        let (stall, delay, first) = {
+        let (stall, delay, controlled, first) = {
             let mut state = self.state.lock().unwrap();
             state.readdirs += 1;
             (
                 state.faults.stall_readdir,
                 state.faults.readdir_delay,
+                state.faults.controlled_readdir.clone(),
                 state.readdirs == 1,
             )
         };
         if stall {
             std::future::pending::<()>().await;
         }
-        let Some(delay) = delay.filter(|_| first) else {
+        if !first {
             return Err(StatusCode::Eof);
-        };
-        tokio::time::sleep(delay).await;
+        }
+        if let Some(controlled) = &controlled {
+            controlled.started.notify_one();
+            controlled.release.notified().await;
+        } else if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        } else {
+            return Err(StatusCode::Eof);
+        }
         let mut attrs = FileAttributes::empty();
         attrs.set_type(FileMode::REG);
         attrs.size = Some(1);
-        Ok(Name {
+        let reply = Name {
             id,
             files: vec![File::new("a", attrs)],
-        })
+        };
+        if let Some(controlled) = controlled {
+            controlled.reply_ready.notify_one();
+        }
+        Ok(reply)
     }
 
     async fn write(

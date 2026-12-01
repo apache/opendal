@@ -54,5 +54,5 @@ serde_json = { version = "1", optional = true }
 http = "1.4"
 
 [features]
-default = []
 b2-behavior-diagnostics = ["dep:http", "dep:serde", "dep:serde_json"]
+default = []

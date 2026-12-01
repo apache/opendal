@@ -112,6 +112,7 @@ jobs:
       - name: Build website for staging
         env:
           OPENDAL_WEBSITE_STAGING: "true"
+          OPENDAL_WEBSITE_URL: ${{ steps.target.outputs.url }}
         run: |
           pnpm build
           cp "${{ github.workspace }}/.asf.yaml" ./build/.asf.yaml

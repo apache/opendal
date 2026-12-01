@@ -537,7 +537,9 @@ test("supplies the Community directory and registers individual profiles", async
     addRoute: (route) => routes.push(route),
   };
 
+  const previews = path.join(siteDir, ".cache", "contributors", "static", "img", "contributor-cards");
   await plugin.contentLoaded({ content: await plugin.loadContent(), actions });
+  assert.deepEqual(await fs.readdir(previews), ["index.jpg"]);
   assert.deepEqual(modules.get("contributors-index.json").people, []);
   assert.deepEqual(routes, []);
 
@@ -550,4 +552,11 @@ test("supplies the Community directory and registers individual profiles", async
   assert.equal(modules.get("contributors-index.json").people[0].name, "Xuanwo");
   assert.deepEqual(routes.map((r) => r.path), ["/community/contributors/xuanwo"]);
   assert.ok(routes.every((r) => r.exact && r.modules.shared === "contributors-shared.json"));
+  const { loadImage } = require("@napi-rs/canvas");
+  const image = await loadImage(path.join(previews, "1.jpg"));
+  assert.deepEqual([image.width, image.height], [1200, 630]);
+
+  // Removing a profile from the data also withdraws its publicly served image.
+  await plugin.contentLoaded({ content: null, actions });
+  assert.deepEqual(await fs.readdir(previews), ["index.jpg"]);
 });

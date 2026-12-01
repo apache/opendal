@@ -54,7 +54,7 @@ const config = {
     latestRelease,
   },
 
-  url: "https://opendal.apache.org/",
+  url: process.env.OPENDAL_WEBSITE_URL || "https://opendal.apache.org/",
   baseUrl: "/",
 
   // .cache/contributors/static holds the contributors' pictures, fetched by

@@ -29,7 +29,7 @@
 // their first contribution, the release stripe and the places they shaped.
 //
 //   ready(src)                         resolves when the mark is loaded
-//   face(src)                          -> Promise<canvas|null>, square
+//   face(src)                          -> Promise<Image|null>
 //   render(layers, card, side, env, w) draw into { base, topo, ink }
 //   composite(card, side, env, k)      -> one flattened canvas
 //
@@ -50,8 +50,16 @@ const platinum = {
   border: "#adb8c4", borderStrong: "#758391", bar: "#17202a", accent: "#2156cb",
   line: "52,68,86", etch: "rgba(255,255,255,.95)", grid: "rgba(47,65,85,.07)", falloff: .07,
 };
-function palette() {
-  return document.documentElement.dataset.theme === "dark" ? obsidian : platinum;
+function browserCanvas(width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+function browserArt(env) {
+  const colors = document.documentElement.dataset.theme === "dark" ? obsidian : platinum;
+  return { ...env, colors, createCanvas: browserCanvas, mark };
 }
 const LABEL_TRACK = 0.12; // --odl-tracking-label, in ems
 const WIDE = /[　-鿿가-힯＀-￯]/; // scripts set without tracking or capitals
@@ -117,9 +125,9 @@ function clip(x, s, max) {
   return g.slice(0, lo).join("").trimEnd() + "…";
 }
 // set into the surface: a dark shadow below, then the ink
-function inset(x, paint, ink) {
+function inset(x, paint, ink, etch) {
   x.save();
-  x.shadowColor = palette().etch;
+  x.shadowColor = etch;
   x.shadowOffsetY = 1.5;
   x.shadowBlur = 1.5;
   x.fillStyle = ink;
@@ -133,8 +141,7 @@ function label(x, s, px, py, size, color, align) {
   return track(x, upper(s), px, py, size * LABEL_TRACK, align);
 }
 // the website's eyebrow: a small accent bar, then a label
-function eyebrow(x, s, px, py, align) {
-  const C = palette();
+function eyebrow(x, C, s, px, py, align) {
   const size = 12, bw = 24, bh = 8, gap = 12;
   x.font = `500 ${size}px ${MONO}`;
   const w = track(x, upper(s), 0, 0, size * LABEL_TRACK, "left", true);
@@ -144,10 +151,8 @@ function eyebrow(x, s, px, py, align) {
   label(x, s, left + bw + gap, py, size, C.muted);
 }
 // an image recoloured to one ink
-function tint(x, im, px, py, pw, ph, ink) {
-  if (!im) return;
-  const k = 3, o = document.createElement("canvas");
-  o.width = Math.ceil(pw * k); o.height = Math.ceil(ph * k);
+function tint(x, im, px, py, pw, ph, ink, createCanvas) {
+  const k = 3, o = createCanvas(Math.ceil(pw * k), Math.ceil(ph * k));
   const ox = o.getContext("2d");
   ox.drawImage(im, 0, 0, o.width, o.height);
   ox.globalCompositeOperation = "source-in";
@@ -156,9 +161,9 @@ function tint(x, im, px, py, pw, ph, ink) {
   x.drawImage(o, px, py, pw, ph);
 }
 // an offscreen canvas at the same pixel density as `x`
-function offscreen(x) {
-  const k = x.getTransform().a || 1, o = document.createElement("canvas");
-  o.width = Math.round(W * k); o.height = Math.round(H * k);
+function offscreen(x, createCanvas) {
+  const k = x.getTransform().a || 1;
+  const o = createCanvas(Math.round(W * k), Math.round(H * k));
   const ox = o.getContext("2d");
   ox.setTransform(k, 0, 0, k, 0, 0);
   return o;
@@ -186,18 +191,11 @@ export function ready(src) {
   if (!marked) marked = image(src).then((im) => { mark = im; });
   return marked;
 }
-// their picture, cropped square (pictures are served with the site)
+// Their picture, shared by the rack and the profile.
 const faces = new Map();
 export function face(src) {
   if (!src) return Promise.resolve(null);
-  if (!faces.has(src)) faces.set(src, image(src).then((im) => {
-    if (!im) return null;
-    const s = 256, o = document.createElement("canvas");
-    o.width = o.height = s;
-    const k = Math.min(im.naturalWidth, im.naturalHeight);
-    o.getContext("2d").drawImage(im, (im.naturalWidth - k) / 2, (im.naturalHeight - k) / 2, k, k, 0, 0, s, s);
-    return o;
-  }));
+  if (!faces.has(src)) faces.set(src, image(src));
   return faces.get(src);
 }
 
@@ -281,7 +279,7 @@ function contours(x, field, opts) {
     if (z < lo) lo = z;
     if (z > hi) hi = z;
   }
-  const { line } = palette();
+  const { line } = opts;
   const N = 32;
   for (let l = 1; l < N; l++) {
     const t = lo + (hi - lo) * (l / N);
@@ -322,8 +320,8 @@ function contours(x, field, opts) {
 // --------------------------------------------------------------- faces
 // the body: the dark ink ramp lit a little from above, the website's
 // blueprint grid washed out from the top right, a fine bevel at the edge
-function body(x) {
-  const C = palette();
+function body(x, env) {
+  const C = env.colors;
   rrect(x, 0, 0, W, H, R);
   x.clip();
   const g = x.createLinearGradient(0, 0, W * 0.6, H);
@@ -334,7 +332,7 @@ function body(x) {
   g.addColorStop(1, C.bg);
   x.fillStyle = g;
   x.fillRect(0, 0, W, H);
-  const o = offscreen(x), ox = o.getContext("2d");
+  const o = offscreen(x, env.createCanvas), ox = o.getContext("2d");
   ox.fillStyle = C.grid;
   for (let gx = 0; gx <= W; gx += 44) ox.fillRect(gx, 0, 1, H);
   for (let gy = 0; gy <= H; gy += 44) ox.fillRect(0, gy, W, 1);
@@ -360,9 +358,8 @@ function body(x) {
 // same land from behind, mirrored and fainter
 // The engraving follows the work: a storage map, a calibrated core, layers,
 // connections between projects, or signals from community participation.
-function engraving(x, c, back) {
+function engraving(x, c, back, C) {
   const rand = rng("engraving/" + c.id);
-  const C = palette();
   const cx = 740 + rand() * 48, cy = 267 + rand() * 34;
   x.save();
   if (back) { x.translate(W, 0); x.scale(-1, 1); }
@@ -417,14 +414,14 @@ function engraving(x, c, back) {
   x.restore();
 }
 
-function land(x, c, back) {
+function land(x, c, back, env) {
   if (c.rk && c.rk !== "service") {
-    engraving(x, c, back);
+    engraving(x, c, back, env.colors);
     if (c.rk !== "polymath") return;
   }
-  const o = offscreen(x), ox = o.getContext("2d");
+  const o = offscreen(x, env.createCanvas), ox = o.getContext("2d");
   const field = terrain(c);
-  contours(ox, field, { alpha: back ? 0.45 : 1, mirror: back });
+  contours(ox, field, { alpha: back ? 0.45 : 1, mirror: back, line: env.colors.line });
   ox.globalCompositeOperation = "destination-in";
   const g = back ? ox.createLinearGradient(W, 0, 0, 0) : ox.createLinearGradient(0, 0, W, 0);
   const stops = back ? [[0, 0.9], [0.55, 0.3], [1, 0.1]] : [[0, 0], [0.32, 0.05], [0.62, 1], [1, 1]];
@@ -436,12 +433,11 @@ function land(x, c, back) {
   x.clip();
   blit(x, o);
   x.restore();
-  if (!back) summits(x, field.peaks);
+  if (!back) summits(x, field.peaks, env.colors);
 }
 
 // A summit carries the name of a place. Move a colliding label around its mark.
-function summits(x, peaks) {
-  const C = palette();
+function summits(x, peaks, C) {
   const used = [];
   const free = (b) => !used.some((u) => b.x < u.x + u.w && b.x + b.w > u.x && b.y < u.y + u.h && b.y + b.h > u.y);
   x.save();
@@ -471,8 +467,8 @@ function summits(x, peaks) {
 // the project: its logo (the dark wordmark, solid bar with APACHE cut out),
 // or its name in plain type if the logo could not be loaded
 function brand(x, env) {
-  const C = palette();
-  if (mark) return tint(x, mark, M, 56, 148, 148 * (95.53 / 293.03), C.bar);
+  const C = env.colors;
+  if (env.mark) return tint(x, env.mark, M, 56, 148, 148 * (95.53 / 293.03), C.bar, env.createCanvas);
   const name = env.name || "Apache OpenDAL";
   x.font = `600 24px ${SANS}`;
   x.fillStyle = C.strong;
@@ -480,16 +476,16 @@ function brand(x, env) {
 }
 
 function front(L, c, env) {
-  const C = palette();
+  const C = env.colors;
   const x = L.ink;
-  L.base.save(); body(L.base); L.base.restore();
-  L.topo.save(); land(L.topo, c, false); L.topo.restore();
+  L.base.save(); body(L.base, env); L.base.restore();
+  L.topo.save(); land(L.topo, c, false, env); L.topo.restore();
 
   x.save();
   rrect(x, 0, 0, W, H, R);
   x.clip();
   brand(x, env);
-  eyebrow(x, c.role, W - M, 84, "right");
+  eyebrow(x, C, c.role, W - M, 84, "right");
 
   // the picture sits where a chip would
   const ax = M, ay = 168, as = 84;
@@ -498,8 +494,11 @@ function front(L, c, env) {
   x.clip();
   x.fillStyle = C.surface2;
   x.fillRect(ax, ay, as, as);
-  if (env.face) x.drawImage(env.face, ax, ay, as, as);
-  else {
+  if (env.face) {
+    const { width, height } = env.face;
+    const side = Math.min(width, height);
+    x.drawImage(env.face, (width - side) / 2, (height - side) / 2, side, side, ax, ay, as, as);
+  } else {
     x.fillStyle = C.muted;
     x.font = `600 36px ${MONO}`;
     x.textAlign = "center";
@@ -513,9 +512,9 @@ function front(L, c, env) {
 
   // the number
   x.font = `400 34px ${MONO}`;
-  inset(x, () => x.fillText("No.", M, 352), C.subtle);
+  inset(x, () => x.fillText("No.", M, 352), C.subtle, C.etch);
   x.font = `600 40px ${MONO}`;
-  inset(x, () => track(x, no4(c.no), M + 82, 352, 10), C.strong);
+  inset(x, () => track(x, no4(c.no), M + 82, 352, 10), C.strong, C.etch);
 
   // the name as a heading, tracked tight
   let size = 46, name = c.name;
@@ -523,7 +522,7 @@ function front(L, c, env) {
   x.font = `700 ${size}px ${SANS}`;
   while (size > 26 && track(x, name, 0, 0, tight(), "left", true) > W - 2 * M) x.font = `700 ${(size -= 2)}px ${SANS}`;
   if (track(x, name, 0, 0, tight(), "left", true) > W - 2 * M) name = clip(x, name, W - 2 * M);
-  inset(x, () => track(x, name, M, 432, tight()), C.strong);
+  inset(x, () => track(x, name, M, 432, tight()), C.strong, C.etch);
 
   // Each engraved tick locates a release this person contributed to.
   x.fillStyle = C.border;
@@ -550,10 +549,10 @@ function front(L, c, env) {
 const STRIPE = { y: 56, h: 84 };
 
 function back(L, c, env) {
-  const C = palette();
+  const C = env.colors;
   const x = L.ink;
-  L.base.save(); body(L.base); L.base.restore();
-  L.topo.save(); land(L.topo, c, true); L.topo.restore();
+  L.base.save(); body(L.base, env); L.base.restore();
+  L.topo.save(); land(L.topo, c, true, env); L.topo.restore();
 
   x.save();
   rrect(x, 0, 0, W, H, R);
@@ -588,7 +587,7 @@ function back(L, c, env) {
   if (env.first) {
     const { title, reference, version, date } = env.first;
     const month = new Date(date * 1000).toLocaleDateString("en", { month: "short", year: "numeric", timeZone: "UTC" });
-    eyebrow(x, "First mark", M, 242);
+    eyebrow(x, C, "First mark", M, 242);
     x.font = `500 18px ${MONO}`;
     x.fillStyle = C.muted;
     x.fillText([version || month, reference].join(" · "), M, 284);
@@ -649,16 +648,20 @@ export function render(layers, c, side, env, width) {
     L[name] = cv.getContext("2d");
     L[name].setTransform(k, 0, 0, k, 0, 0);
   }
-  draw(L, c, side, env);
+  draw(L, c, side, browserArt(env));
 }
 
 export function composite(c, side, env, k) {
-  const o = document.createElement("canvas");
-  o.width = Math.round(W * k); o.height = Math.round(H * k);
+  const o = browserCanvas(Math.round(W * k), Math.round(H * k));
   const x = o.getContext("2d");
   x.setTransform(k, 0, 0, k, 0, 0);
-  draw({ base: x, topo: x, ink: x }, c, side, env);
+  draw({ base: x, topo: x, ink: x }, c, side, browserArt(env));
   return o;
+}
+
+// Static share images use a fixed finish because link crawlers have no theme.
+export function drawShareCard(context, card, assets) {
+  front({ base: context, topo: context, ink: context }, card, { ...assets, colors: platinum });
 }
 
 export { W, H, R };

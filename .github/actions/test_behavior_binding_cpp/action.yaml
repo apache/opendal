@@ -78,12 +78,19 @@ runs:
                   ..
                 make -j\$(nproc) opendal_cpp_test
                 if [[ "\$RUNNER_OS" == "Linux" && "\$OPENDAL_TEST" == "hdfs" ]]; then
-                  export LSAN_OPTIONS="\${LSAN_OPTIONS:+\$LSAN_OPTIONS:}suppressions='\$GITHUB_WORKSPACE/.github/actions/test_behavior_binding_cpp/hdfs-lsan.supp'"
+                  lsan_dir="\$GITHUB_WORKSPACE/.github/actions/test_behavior_binding_cpp"
+                  lsan_suppressions="\$lsan_dir/hdfs-lsan.supp"
+                  if [[ "\$OPENDAL_TEST_SETUP" == "hdfs_default_gcs" ]]; then
+                    lsan_suppressions="\$RUNNER_TEMP/hdfs-gcs-lsan.supp"
+                    cat "\$lsan_dir/hdfs-lsan.supp" "\$lsan_dir/hdfs-gcs-lsan.supp" > "\$lsan_suppressions"
+                  fi
+                  export LSAN_OPTIONS="\${LSAN_OPTIONS:+\$LSAN_OPTIONS:}suppressions='\$lsan_suppressions'"
                 fi
                 ./opendal_cpp_test --gtest_filter="*BehaviorTest*:*Async*"
               fi
             env:
               OPENDAL_TEST: ${{ inputs.service }}
+              OPENDAL_TEST_SETUP: ${{ inputs.setup }}
         EOF
     - name: Run
       uses: ./dynamic_test_binding_cpp 

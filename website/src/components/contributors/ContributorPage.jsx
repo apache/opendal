@@ -29,6 +29,7 @@ import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import Breadcrumb from "../ui/Breadcrumb";
 import CardSurface from "./CardSurface";
+import ShareImage from "./ShareImage";
 import { mount } from "./lib/page";
 import { Credits } from "./parts";
 import { cardText, firstContribution, month, no4, plural, summary } from "./text";
@@ -80,7 +81,8 @@ export default function ContributorPage({ data, shared }) {
 
   const share = `${c.name}’s layer in Apache OpenDAL · No. ${no4(c.no)} · ${c.role}. Part of OpenDAL since ${month(c.since.t)}.`;
   return (
-    <Layout title={`${c.name} · Contributor No. ${no4(c.no)}`} description={`${c.role}. ${summary(c)}.`}>
+    <Layout title={`${c.name} · Contributor No. ${no4(c.no)}`} description={first ? `${c.role}. First contribution (${first.reference}): ${first.title}` : share}>
+      <ShareImage card={c} />
       <main className="odl-contributors" ref={root}>
         <div className="stage-wrap">
           <div className="grid-wash odl-grid-bg" aria-hidden="true" />

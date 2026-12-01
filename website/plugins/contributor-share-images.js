@@ -23,9 +23,17 @@ const { createCanvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 const { W, H, drawShareCard } = require("../src/components/contributors/lib/card.js");
 
 const WIDTH = 1200, HEIGHT = 630;
-// Headless build machines may have only Latin system fonts installed.
-const fontDir = path.dirname(require.resolve("@fontsource-variable/noto-sans-sc/package.json"));
-GlobalFonts.loadFontsFromDir(path.join(fontDir, "files"));
+// Supply the scripts used in contributor names even on Latin-only build hosts.
+for (const family of [
+  "@fontsource-variable/noto-sans-sc",
+  "@fontsource-variable/noto-sans-kr",
+  "@fontsource-variable/noto-sans-devanagari",
+  "@fontsource-variable/noto-sans-telugu",
+  "@fontsource/noto-sans-math",
+]) {
+  const fontDir = path.dirname(require.resolve(family + "/package.json"));
+  GlobalFonts.loadFontsFromDir(path.join(fontDir, "files"));
+}
 
 function backdrop() {
   const canvas = createCanvas(WIDTH, HEIGHT);

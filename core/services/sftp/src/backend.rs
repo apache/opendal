@@ -76,7 +76,11 @@ impl SftpBuilder {
     }
 
     /// set endpoint for sftp backend.
-    /// The format is either `[user@]hostname[:port]` or `ssh://[user@]hostname[:port]`, and the port defaults to 22. A username that is specified in the endpoint overrides the one set in the builder (but does not change the builder).
+    ///
+    /// The format is either `[user@]hostname[:port]` or
+    /// `ssh://[user@]hostname[:port]`, and the port defaults to 22. A username
+    /// in the endpoint overrides the one set in the builder, but does not
+    /// change the builder.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         self.config.endpoint = if endpoint.is_empty() {
             None

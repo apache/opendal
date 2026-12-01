@@ -58,10 +58,16 @@ C_LIB_FILE := opendal/bindings/c/target/debug/libopendal_c.$(LIB_EXT)
 SERVICE_PKG := $(shell echo $(SERVICE) | tr '-' '_')
 FINAL_LIB_FILE := $(GITHUB_WORKSPACE)/$(SERVICE_PKG)/libopendal_c.$(OS).$(ARCH).$(LIB_EXT).zst
 
-# Build C library only when source files change
+ifeq ($(SERVICE),b2)
+B2_DIAGNOSTICS := ,b2-behavior-diagnostics
+# Ask Cargo to select the diagnostic build even when a C library exists.
+.PHONY: force-b2-library
+$(C_LIB_FILE): force-b2-library
+endif
+
 $(C_LIB_FILE): opendal/bindings/c/src/*.rs opendal/bindings/c/Cargo.toml
 	@echo "Building C library for service: $(SERVICE)"
-	cd opendal/bindings/c && cargo build --features "opendal/services-$(shell echo $(SERVICE) | tr '_' '-')"
+	cd opendal/bindings/c && cargo build --features "opendal/services-$(shell echo $(SERVICE) | tr '_' '-')$(B2_DIAGNOSTICS)"
 ifeq ($(OS),windows)
 	@echo "Renaming opendal_c.$(LIB_EXT) to libopendal_c.$(LIB_EXT) on Windows"
 	mv opendal/bindings/c/target/debug/opendal_c.$(LIB_EXT) opendal/bindings/c/target/debug/libopendal_c.$(LIB_EXT)

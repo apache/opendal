@@ -32,6 +32,10 @@
 //!
 //! For examples, you may see the examples subdirectory
 
+#[cfg(feature = "b2-behavior-diagnostics")]
+#[path = "../tests/b2_behavior/observer.rs"]
+mod b2_behavior;
+
 mod cancel;
 pub use cancel::opendal_cancel_token;
 

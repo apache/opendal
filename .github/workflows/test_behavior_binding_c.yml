@@ -79,9 +79,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config uuid-dev libcurl4-gnutls-dev
 
+      - name: Install B2 response parser for the C behavior test
+        if: matrix.cases.service == 'b2'
+        run: sudo apt-get install -y nlohmann-json3-dev
+
       - name: Build OpenDAL C library
         working-directory: "bindings/c"
-        run: cargo build --features="opendal/${{ matrix.cases.feature }}"
+        run: cargo build --features="opendal/${{ matrix.cases.feature }}${{ matrix.cases.service == 'b2' && ',b2-behavior-diagnostics' || '' }}"
 
       - name: Test Core
         id: test

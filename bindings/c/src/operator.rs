@@ -39,6 +39,12 @@ pub(crate) struct OperatorInner {
 
 impl OperatorInner {
     fn new(handle: tokio::runtime::Handle, op: core::Operator) -> Self {
+        #[cfg(feature = "b2-behavior-diagnostics")]
+        let op = if crate::b2_behavior::enabled() && op.info().scheme() == "b2" {
+            op.layer(crate::b2_behavior::UploadObserver)
+        } else {
+            op
+        };
         Self {
             handle,
             op: Some(op),

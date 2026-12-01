@@ -642,8 +642,6 @@ impl BufferedReadDone {
             let reader = guard.reader_mut()?;
             if len == 0 {
                 reader.deferred_error = None;
-            } else if !future.call_method0("exception")?.is_none() {
-                // The bytes conversion failed, so keep the data for the next read.
             } else if len == reader.unread.len() {
                 reader.unread = ocore::Buffer::new();
             } else {
@@ -651,6 +649,21 @@ impl BufferedReadDone {
             }
         }
         Ok(())
+    }
+}
+
+/// Bytes for `read_buffered`. A failed conversion unlocks the file and keeps the data unread.
+struct BufferedReadBytes(ocore::Buffer, Arc<StdMutex<BufferedReadDelivery>>);
+
+impl<'py> IntoPyObject<'py> for BufferedReadBytes {
+    type Target = PyBytes;
+    type Output = Bound<'py, PyBytes>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        buffer_into_py_bytes(py, self.0).inspect_err(|_| {
+            *self.1.lock().unwrap() = BufferedReadDelivery::Finished;
+        })
     }
 }
 
@@ -746,17 +759,18 @@ impl AsyncFile {
                 if let Some(err) = &reader.deferred_error {
                     Err(PyIOError::new_err(err.to_string()))
                 } else {
-                    return Ok(PyBytesBuffer(ocore::Buffer::new()));
+                    return Ok(BufferedReadBytes(ocore::Buffer::new(), delivery));
                 }
             } else {
                 let mut buffer = reader.unread.clone();
                 buffer.truncate(len);
-                Ok(PyBytesBuffer(buffer))
+                Ok(BufferedReadBytes(buffer, delivery.clone()))
             };
 
-            // Keep the file locked until Python either accepts or cancels this
-            // result. If the cancellation callback ran first, leave the data
-            // available for the next operation and release the lock here.
+            // Keep the file locked until Python accepts or cancels this result,
+            // or its conversion fails. If the cancellation callback ran first,
+            // leave the data available for the next operation and release the
+            // lock here.
             let mut delivery = delivery.lock().unwrap();
             if matches!(*delivery, BufferedReadDelivery::Waiting) {
                 *delivery = BufferedReadDelivery::Ready(guard, len);

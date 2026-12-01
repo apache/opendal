@@ -56,7 +56,7 @@ credentials. [Services](/services) lists the backends and their configuration ke
 
 PyPI wheels ship the largest verified service set for each target. Every wheel
 includes the common `services-all` group. The 64-bit Linux, macOS, and Windows
-wheels also include Foyer and SFTP. See the
+wheels also include Foyer. See the
 [wheel service matrix](https://github.com/apache/opendal/blob/main/bindings/python/README.md#services-in-pypi-wheels)
 for target architectures.
 

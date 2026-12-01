@@ -355,7 +355,8 @@ async def test_async_reader_without_context(service_name, operator, async_operat
     read_content = await reader.read()
     assert read_content is not None
     assert read_content == content
-    await reader.close()
+    assert await reader.__aexit__(None, None, None) is None
+    assert await reader.closed
 
     await async_operator.delete(filename)
 

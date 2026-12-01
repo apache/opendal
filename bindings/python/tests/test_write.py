@@ -69,7 +69,7 @@ async def test_async_write(service_name, operator, async_operator):
     filename = f"test_file_{str(uuid4())}.txt"
     content = os.urandom(size)
     size = len(content)
-    await async_operator.write(filename, content)
+    assert await async_operator.write(filename, content) is None
     metadata = await async_operator.stat(filename)
     assert metadata is not None
     assert metadata.mode.is_file()
@@ -109,7 +109,7 @@ def test_sync_create_dir(service_name, operator, async_operator):
 @pytest.mark.need_capability("create_dir", "stat")
 async def test_async_create_dir(service_name, operator, async_operator):
     path = f"test_dir_{str(uuid4())}/"
-    await async_operator.create_dir(path)
+    assert await async_operator.create_dir(path) is None
     metadata = await async_operator.stat(path)
     assert metadata is not None
     assert metadata.mode.is_dir()
@@ -137,7 +137,7 @@ async def test_async_delete(service_name, operator, async_operator):
     content = os.urandom(size)
     size = len(content)
     await async_operator.write(filename, content)
-    await async_operator.delete(filename)
+    assert await async_operator.delete(filename) is None
     with pytest.raises(NotFound):
         await async_operator.stat(filename)
 
@@ -151,7 +151,7 @@ async def test_async_writer(service_name, operator, async_operator):
     f = await async_operator.open(filename, "wb")
     written_bytes = await f.write(content)
     assert written_bytes == size
-    await f.close()
+    assert await f.close() is None
     await async_operator.delete(filename)
     with pytest.raises(NotFound):
         await async_operator.stat(filename)

@@ -2383,8 +2383,8 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.write_options(&path, bs, opts.into())
                 .await
-                .map(|_| ())
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2577,8 +2577,8 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.copy_options(&source, &target, opts)
                 .await
-                .map(|_| ())
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2738,7 +2738,8 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.rename_options(&source, &target, opts)
                 .await
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2761,7 +2762,8 @@ impl AsyncOperator {
             this.delete_with(&path)
                 .recursive(true)
                 .await
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2779,7 +2781,10 @@ impl AsyncOperator {
     #[pyo3(signature = () -> "collections.abc.Awaitable[None]")]
     pub fn check<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        future_into_py(py, async move { this.check().await.map_err(format_pyerr) })
+        future_into_py(py, async move {
+            this.check().await.map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
+        })
     }
 
     /// Create a directory at the given path.
@@ -2803,7 +2808,8 @@ impl AsyncOperator {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
         future_into_py(py, async move {
-            this.create_dir(&path).await.map_err(format_pyerr)
+            this.create_dir(&path).await.map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2875,7 +2881,8 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.delete_options(&path, opts.into())
                 .await
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2918,14 +2925,15 @@ impl AsyncOperator {
         let this = self.core.clone();
         future_into_py(py, async move {
             if paths.is_empty() {
-                return Ok(());
+                return Ok(Python::attach(|py| py.None()));
             }
             let mut deleter = this
                 .deleter_options(opts.into())
                 .await
                 .map_err(format_pyerr)?;
             deleter.delete_iter(paths).await.map_err(format_pyerr)?;
-            deleter.close().await.map_err(format_pyerr)
+            deleter.close().await.map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 

@@ -17,6 +17,10 @@
  * under the License.
  */
 
+// Theme-aligned metallic card shaders (Light = Brushed Platinum, Dark = Forged Obsidian Steel)
+// with multi-layer UV parallax, Voronoi micro-sparkles, 24K gilded front Apache feather glint,
+// and rounded 360-degree metallic edge sheen.
+
 export const CARD_VERTEX = /* glsl */ `
 varying vec2 vUv;
 varying vec3 vNormal;
@@ -39,7 +43,7 @@ uniform float uFoil;
 uniform float uSparkle;
 uniform float uDepth;
 uniform float uBgDepth;
-uniform float uTierMode;
+uniform float uTierMode; // 0 = Light Brushed Platinum, 1 = Dark Forged Obsidian Steel
 uniform vec3 uView;
 uniform vec3 uEdgeBase;
 uniform vec3 uEdgeAccent;
@@ -62,50 +66,39 @@ float noise(vec2 p) {
   );
 }
 
-vec3 spectrum(float t, float mode) {
+// Pure forged metallic luster (zero neon rainbow halo)
+vec3 metalSpectrum(float t, float mode) {
   t = fract(t);
   if (mode < 0.5) {
-    vec3 a = vec3(0.76, 0.83, 0.92);
-    vec3 b = vec3(0.95, 0.97, 1.00);
-    vec3 c = vec3(0.68, 0.76, 0.88);
-    return t < 0.5 ? mix(a, b, t * 2.0) : mix(b, c, (t - 0.5) * 2.0);
-  }
-  if (mode < 1.5) {
-    vec3 a = vec3(0.62, 0.80, 0.96);
+    // Light Brushed Platinum: satin silver -> white platinum -> subtle OpenDAL ice-blue
+    vec3 a = vec3(0.68, 0.80, 0.94);
     vec3 b = vec3(0.96, 0.98, 1.00);
-    vec3 c = vec3(0.76, 0.82, 0.92);
-    if (t < 0.35) return mix(a, b, t / 0.35);
-    if (t < 0.70) return mix(b, c, (t - 0.35) / 0.35);
+    vec3 c = vec3(0.76, 0.82, 0.90);
+    if (t < 0.36) return mix(a, b, t / 0.36);
+    if (t < 0.70) return mix(b, c, (t - 0.36) / 0.34);
     return mix(c, a, (t - 0.70) / 0.30);
   }
-  if (mode < 2.5) {
-    vec3 steelDark = vec3(0.36, 0.42, 0.50);
-    vec3 steelBright = vec3(0.84, 0.90, 0.97);
-    vec3 steelBlue = vec3(0.54, 0.68, 0.86);
-    if (t < 0.38) return mix(steelDark, steelBright, t / 0.38);
-    if (t < 0.72) return mix(steelBright, steelBlue, (t - 0.38) / 0.34);
-    return mix(steelBlue, steelDark, (t - 0.72) / 0.28);
-  }
-  vec3 bronze = vec3(0.60, 0.46, 0.22);
-  vec3 gold = vec3(0.96, 0.84, 0.52);
-  vec3 highlight = vec3(1.00, 0.95, 0.80);
-  if (t < 0.38) return mix(bronze, gold, t / 0.38);
-  if (t < 0.70) return mix(gold, highlight, (t - 0.38) / 0.32);
-  return mix(highlight, bronze, (t - 0.70) / 0.30);
+  // Dark Forged Obsidian Steel: brushed gunmetal -> bright cold titanium -> OpenDAL steel-blue
+  vec3 steelDark = vec3(0.36, 0.42, 0.50);
+  vec3 steelBright = vec3(0.84, 0.90, 0.98);
+  vec3 steelBlue = vec3(0.54, 0.68, 0.86);
+  if (t < 0.38) return mix(steelDark, steelBright, t / 0.38);
+  if (t < 0.72) return mix(steelBright, steelBlue, (t - 0.38) / 0.34);
+  return mix(steelBlue, steelDark, (t - 0.72) / 0.28);
 }
 
 vec3 securitySealSheen(float t, float mode) {
   t = fract(t);
-  vec3 c0 = vec3(0.95, 0.48, 0.68);
-  vec3 c1 = vec3(0.96, 0.88, 0.52);
-  vec3 c2 = vec3(0.42, 0.88, 0.84);
-  vec3 c3 = vec3(0.46, 0.68, 0.98);
+  vec3 c0 = vec3(0.92, 0.52, 0.70);
+  vec3 c1 = vec3(0.95, 0.88, 0.56);
+  vec3 c2 = vec3(0.46, 0.86, 0.86);
+  vec3 c3 = vec3(0.48, 0.70, 0.98);
   vec3 prism = c3;
   if (t < 0.25) prism = mix(c0, c1, t * 4.0);
   else if (t < 0.50) prism = mix(c1, c2, (t - 0.25) * 4.0);
   else if (t < 0.75) prism = mix(c2, c3, (t - 0.50) * 4.0);
   else prism = mix(c3, c0, (t - 0.75) * 4.0);
-  return mode >= 1.5 ? spectrum(t, mode) * 1.08 : prism;
+  return mode >= 0.5 ? metalSpectrum(t, mode) * 1.08 : prism;
 }
 
 vec3 overlayBlend(vec3 b, vec3 f) {
@@ -172,42 +165,43 @@ void main() {
 
   float lineMask = texture2D(tMask, topoUv).r;
   vec4 surfaceMask = texture2D(tMask, uv);
-  float sealMask = surfaceMask.g;
-  float chipMask = surfaceMask.b;
+  float sealMask = surfaceMask.g;     // Bottom-right 26px OpenDAL 3-bar micro-seal
+  float goldRimMask = surfaceMask.b;  // 24K gilded rim of front Apache feather + avatar hairline bezel
   float inkProtect = inkTex.a;
 
   float w = holoWave(uv);
-  vec3 foilSpec = spectrum(w * 0.82 + noise(uv * 5.2) * 0.12, uTierMode);
+  vec3 foilSpec = metalSpectrum(w * 0.82 + noise(uv * 5.2) * 0.12, uTierMode);
 
   float sweepPhase = (uv.x * 0.84 + uv.y * 0.36 + uView.x * 1.75 + uView.y * 0.85) * 6.28318;
   float broadSweep = pow(max(0.0, sin(sweepPhase)), 7.0);
   float sharpSweep = pow(max(0.0, sin(sweepPhase + 0.18)), 16.0);
 
-  float baseFoilAmt = uFoil * (uTierMode < 0.5 ? 0.08 : (uTierMode < 1.5 ? 0.16 : 0.28));
+  float baseFoilAmt = uFoil * (uTierMode < 0.5 ? 0.14 : 0.24);
   vec3 col = mix(baseCol, overlayBlend(baseCol, foilSpec), baseFoilAmt);
   col = mix(col, topoTex.rgb, topoTex.a);
 
-  col += foilSpec * broadSweep * uFoil * (uTierMode < 1.5 ? 0.14 : 0.22);
+  col += foilSpec * broadSweep * uFoil * (uTierMode < 0.5 ? 0.12 : 0.20);
 
-  vec3 lineColor = mix(uLineGlow, foilSpec, uTierMode < 1.5 ? 0.32 : 0.62);
-  float lineHit = min(1.05, lineMask * (0.14 + sharpSweep * 0.92 + broadSweep * 0.34));
-  col += lineColor * lineHit * (0.22 + uFoil * 0.58) * (1.0 - inkProtect * 0.42);
+  vec3 lineColor = mix(uLineGlow, foilSpec, 0.45);
+  float lineHit = min(1.05, lineMask * (0.14 + sharpSweep * 0.88 + broadSweep * 0.32));
+  col += lineColor * lineHit * (0.20 + uFoil * 0.52) * (1.0 - inkProtect * 0.42);
 
-  float sp1 = voronoiStar(starUv, 108.0, 0.895, 0.0);
-  float sp2 = voronoiStar(starUv + vec2(0.017, -0.011), 148.0, 0.925, 19.7);
-  float quietZone = (1.0 - inkProtect * 0.82) * (1.0 - chipMask * 0.9);
-  vec3 stars = (uSparkleA * sp1 + uSparkleB * sp2 * (uTierMode > 2.5 ? 0.95 : 0.45)) * uSparkle * quietZone;
-  col += stars * 0.88;
+  float sp1 = voronoiStar(starUv, 108.0, 0.90, 0.0);
+  float sp2 = voronoiStar(starUv + vec2(0.017, -0.011), 148.0, 0.93, 19.7);
+  float quietZone = (1.0 - inkProtect * 0.84) * (1.0 - goldRimMask * 0.9);
+  vec3 stars = (uSparkleA * sp1 + uSparkleB * sp2 * 0.45) * uSparkle * quietZone;
+  col += stars * 0.82;
 
   col = mix(col, inkTex.rgb, inkTex.a);
 
-  if (chipMask > 0.05) {
-    float chipAniso = pow(max(0.0, sin((uv.x * 1.4 - uv.y * 0.6 + uView.x * 2.4 + uView.y * 1.3) * 6.28318)), 10.0);
-    float chipEdge = pow(max(0.0, 1.0 - abs(uView.z)), 1.6);
-    vec3 chipHighlight = mix(vec3(1.0, 0.98, 0.94), uLineGlow, 0.45);
-    col += chipHighlight * chipMask * (chipAniso * 0.34 + chipEdge * 0.14);
+  // 24K molten gilded gold glint sweeping along the front crimson Apache feather border
+  if (goldRimMask > 0.04) {
+    float goldSweep = pow(max(0.0, sin((uv.x * 1.2 + uv.y * 0.55 + uView.x * 2.2 + uView.y * 1.1) * 6.28318)), 9.0);
+    vec3 goldTint = mix(vec3(1.0, 0.86, 0.46), vec3(1.0, 0.96, 0.78), goldSweep);
+    col += goldTint * goldRimMask * (0.16 + goldSweep * 0.68 + broadSweep * 0.18);
   }
 
+  // Bottom-right 26px OpenDAL 3-bar micro-seal shimmer
   if (sealMask > 0.05) {
     float grating = sin((uv.x * 64.0 + uv.y * 46.0) + uView.x * 18.0 - uView.y * 13.0) * 0.5 + 0.5;
     vec3 sealHolo = securitySealSheen(w * 1.15 + grating * 0.32 + uView.x * 0.85, uTierMode);
@@ -218,9 +212,9 @@ void main() {
   }
 
   float ndotv = clamp(abs(uView.z), 0.25, 1.0);
-  col *= mix(0.76, 1.04, ndotv);
+  col *= mix(0.78, 1.03, ndotv);
   float rimFresnel = pow(1.0 - ndotv, 2.8);
-  col += mix(uEdgeAccent, foilSpec, 0.4) * rimFresnel * 0.16;
+  col += mix(uEdgeAccent, foilSpec, 0.35) * rimFresnel * 0.14;
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -244,36 +238,27 @@ void main() {
   vec3 baseCol = texture2D(tBackBase, baseUv).rgb;
   vec4 inkTex = texture2D(tBackInk, uv);
   vec4 bMask = texture2D(tBackMask, uv);
-  float emblemMask = bMask.r;
-  float stripeMask = bMask.g;
-  float goldRimMask = bMask.b;
+  float lineMask = bMask.r;   // Faint mirrored terrain/engraving + hairline
+  float stripeMask = bMask.g; // Release barcode magnetic bars
 
   float w = holoWave(uv);
-  vec3 foilSpec = spectrum(w * 0.85, uTierMode);
+  vec3 foilSpec = metalSpectrum(w * 0.85, uTierMode);
   float sweepPhase = (uv.x * 0.78 - uv.y * 0.32 - uView.x * 1.85 + uView.y * 0.95) * 6.28318;
   float broadSweep = pow(max(0.0, sin(sweepPhase)), 7.0);
   float sharpSweep = pow(max(0.0, sin(sweepPhase + 0.2)), 14.0);
 
-  vec3 col = mix(baseCol, overlayBlend(baseCol, foilSpec), uFoil * 0.14);
+  vec3 col = mix(baseCol, overlayBlend(baseCol, foilSpec), uFoil * 0.12);
+  col += foilSpec * broadSweep * uFoil * 0.10;
+  col += uLineGlow * lineMask * (0.06 + sharpSweep * 0.36 + broadSweep * 0.16) * (0.35 + uFoil * 0.45);
 
-  float sp = voronoiStar(baseUv, 118.0, 0.915, 7.4);
-  col += uSparkleA * sp * uSparkle * 0.45 * (1.0 - inkTex.a * 0.75);
+  float sp = voronoiStar(baseUv, 118.0, 0.92, 7.4);
+  col += uSparkleA * sp * uSparkle * 0.36 * (1.0 - inkTex.a * 0.85);
 
   col = mix(col, inkTex.rgb, inkTex.a);
-
-  vec3 emblemSheen = mix(uLineGlow, foilSpec, uTierMode < 1.5 ? 0.28 : 0.62);
-  col += emblemSheen * emblemMask * (0.08 + sharpSweep * 0.55 + broadSweep * 0.24) * (0.45 + uFoil * 0.65);
-
-  if (goldRimMask > 0.04) {
-    float goldSweep = pow(max(0.0, sin((uv.x * 1.15 + uv.y * 0.55 - uView.x * 2.2 + uView.y * 1.1) * 6.28318)), 9.0);
-    vec3 goldTint = mix(vec3(1.0, 0.86, 0.46), vec3(1.0, 0.96, 0.78), goldSweep);
-    col += goldTint * goldRimMask * (0.18 + goldSweep * 0.72 + broadSweep * 0.22);
-  }
-
   col += uLineGlow * stripeMask * broadSweep * 0.28;
 
   float ndotv = clamp(abs(uView.z), 0.25, 1.0);
-  col *= mix(0.76, 1.04, ndotv);
+  col *= mix(0.78, 1.03, ndotv);
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -285,17 +270,19 @@ export const EDGE_FRAGMENT =
   SHARED_GLSL +
   /* glsl */ `
 void main() {
-  vec3 lightDir = normalize(vec3(-0.42, 0.55, 0.72));
+  // Smooth rounded half-cylinder metallic rim with soft anisotropic highlight
+  vec3 lightDir = normalize(vec3(-0.38, 0.56, 0.74));
   vec3 viewDir = vec3(0.0, 0.0, 1.0);
   vec3 halfDir = normalize(lightDir + viewDir);
   vec3 n = normalize(vNormal);
 
-  float diff = 0.42 + 0.58 * max(dot(n, lightDir), 0.0);
-  float spec = pow(max(dot(n, halfDir), 0.0), 28.0);
-  vec3 holo = spectrum(holoWave(vUv * vec2(3.5, 1.0)), uTierMode);
+  float diff = 0.44 + 0.56 * max(dot(n, lightDir), 0.0);
+  float spec = pow(max(dot(n, halfDir), 0.0), 36.0);
+  float rimSheen = pow(1.0 - abs(dot(n, viewDir)), 2.2);
+  vec3 metal = metalSpectrum(holoWave(vUv * vec2(2.4, 1.0)), uTierMode);
 
-  vec3 col = mix(uEdgeBase, holo, uFoil * (uTierMode > 1.5 ? 0.55 : 0.22)) * diff;
-  col += mix(uEdgeAccent, holo, 0.35) * spec * 0.72;
+  vec3 col = mix(uEdgeBase, metal, uFoil * 0.34) * diff;
+  col += mix(uEdgeAccent, metal, 0.25) * (spec * 0.75 + rimSheen * 0.18);
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>

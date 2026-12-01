@@ -21,10 +21,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
-import CardSurface from "./CardSurface";
 import Card3DInspector from "./Card3DInspector";
 import { W, H } from "./lib/card";
-import { TIERS, inferTier } from "./lib/card3d-tiers";
+import { getThemeFinish } from "./lib/card3d-tiers";
 import { drawRackFrontInto, loadImageAsset } from "./lib/card3d-textures";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
@@ -32,21 +31,29 @@ import styles from "./directory.module.css";
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function CardFace({ person, pictures, logo, releaseCount }) {
+function CardFace({ person, pictures, logo, featherUrl, releaseCount }) {
   const canvasRef = useRef(null);
   useEffect(() => {
     let active = true;
+    let assetsCache = null;
+    const renderFace = () => {
+      if (!active || !canvasRef.current || !assetsCache) return;
+      drawRackFrontInto(canvasRef.current, person, getThemeFinish(), releaseCount, assetsCache);
+    };
     const timer = setTimeout(async () => {
-      const [brandMark, avatar] = await Promise.all([
+      const [brandMark, apacheFeather, avatar] = await Promise.all([
         loadImageAsset(logo),
+        loadImageAsset(featherUrl),
         loadImageAsset(person.pic ? pictures + person.pic : ""),
       ]);
-      if (!active || !canvasRef.current) return;
-      const tier = TIERS[inferTier(person)] || TIERS.standard;
-      drawRackFrontInto(canvasRef.current, person, tier, releaseCount, { brandMark, avatar });
+      if (!active) return;
+      assetsCache = { brandMark, apacheFeather, avatar };
+      renderFace();
     }, 60);
-    return () => { active = false; clearTimeout(timer); };
-  }, [person, pictures, logo, releaseCount]);
+    const themeObs = new MutationObserver(renderFace);
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => { active = false; clearTimeout(timer); themeObs.disconnect(); };
+  }, [person, pictures, logo, featherUrl, releaseCount]);
   return (
     <span className={"card3d " + styles.face}>
       <canvas ref={canvasRef} className={styles.faceCanvas} aria-hidden="true" />
@@ -81,11 +88,12 @@ function pose(distance, cardWidth, pitch, narrow, no, smallSlot) {
   };
 }
 
-export default function ContributorRack({ releaseCount, deck, index, select, drawing, remember, inspectSignal }) {
+export default function ContributorRack({ releaseCount, releaseSpan, deck, index, select, drawing, remember, inspectSignal }) {
   const history = useHistory();
   const profiles = useBaseUrl("/community/contributors/");
   const pictures = useBaseUrl("/img/contributors/");
   const logo = useBaseUrl("/img/logo_dark.svg");
+  const featherUrl = useBaseUrl("/img/apache_feather_gold.svg");
   const rack = useRef(null);
   const pointer = useRef(null);
   const sweep = useRef(null);
@@ -307,7 +315,7 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
                 setInspected(person);
               }}>
               {printed ? (
-                <CardFace person={person} releaseCount={releaseCount} logo={logo} pictures={pictures} />
+                <CardFace person={person} releaseCount={releaseCount} logo={logo} featherUrl={featherUrl} pictures={pictures} />
               ) : (
                 <span className={styles.spine} aria-hidden="true">
                   {person.pic ? <img src={pictures + person.pic} alt="" draggable="false" /> : <b>{[...person.name][0]}</b>}
@@ -331,6 +339,7 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
         <Card3DInspector
           card={inspected}
           releaseCount={releaseCount}
+          releaseSpan={releaseSpan}
           pictures={pictures}
           logo={logo}
           profileHref={`${profiles}${encodeURIComponent(inspected.id)}/`}

@@ -17,7 +17,11 @@
  * under the License.
  */
 
-// Layered procedural 2D texture generator for OpenDAL's 3D metallic contributor cards.
+// Layered procedural 2D texture generator for OpenDAL's equal theme-aware 3D metallic cards:
+// - Front: OpenDAL wordmark, gilded crimson Apache feather emblem in the left focal slot,
+//   top-right portrait + canonical eyebrow, No., name, engraving/contours, release bar, 26px 3-bar seal.
+// - Back: Original OpenDAL release-barcode stripe, First mark (first contribution), Shaped module chips,
+//   mirrored engraving watermark, and footer hallmark.
 
 export const W = 1000;
 export const H = 631;
@@ -121,6 +125,19 @@ function label(x, s, px, py, size, color, align = "left") {
   x.font = `500 ${bump(size, s)}px ${MONO}`;
   x.fillStyle = color;
   return track(x, upper(s), px, py, size * LABEL_TRACK, align);
+}
+
+function eyebrow(x, C, s, px, py, align = "left") {
+  const size = 12;
+  const bw = 22;
+  const bh = 7;
+  const gap = 12;
+  x.font = `500 ${size}px ${MONO}`;
+  const w = track(x, upper(s), 0, 0, size * LABEL_TRACK, "left", true);
+  const left = align === "right" ? px - w - gap - bw : px;
+  x.fillStyle = C.accent;
+  x.fillRect(left, py - bh - 1, bw, bh);
+  label(x, s, left + bw + gap, py, size, C.muted);
 }
 
 function tintImage(x, im, px, py, pw, ph, ink) {
@@ -330,9 +347,9 @@ function drawEngraving(x, c, back, C, monoRed = false) {
   }
   x.translate(cx, cy);
   x.strokeStyle = monoRed
-    ? `rgba(255,0,0,${back ? 0.35 : 0.92})`
-    : `rgba(${C.line},${back ? 0.1 : 0.38})`;
-  x.lineWidth = 1.65;
+    ? `rgba(255,0,0,${back ? 0.28 : 0.90})`
+    : `rgba(${C.line},${back ? 0.11 : 0.36})`;
+  x.lineWidth = 1.6;
   const count = 7 + Math.floor(rand() * 5);
   x.beginPath();
   if (c.rk === "core" || c.rk === "polymath") {
@@ -415,100 +432,27 @@ function drawHairlineFrame(x, color, lineWidthScale = 1) {
   x.restore();
 }
 
-function drawApacheFeather(x, cx, cy, size, strokeColor, fillColor) {
+// Front left focal emblem: 24K gilded crimson Apache official feather SVG (replaces bank EMV chip!)
+function drawFrontApacheFeather(x, maskCtx, apacheFeather, apacheFeatherMask) {
+  if (!apacheFeather) return;
+  const fh = 114;
+  const fw = fh * (218 / 326);
+  const fx = M + 4;
+  const fy = 160;
+
   x.save();
-  x.translate(cx, cy);
-  x.rotate(-0.42);
-  x.beginPath();
-  x.moveTo(0, -size * 0.56);
-  x.bezierCurveTo(size * 0.36, -size * 0.28, size * 0.38, size * 0.22, 0, size * 0.56);
-  x.bezierCurveTo(-size * 0.34, size * 0.24, -size * 0.32, -size * 0.26, 0, -size * 0.56);
-  x.closePath();
-  x.fillStyle = fillColor;
-  x.fill();
-  x.strokeStyle = strokeColor;
-  x.lineWidth = 1.25;
-  x.stroke();
-
-  x.beginPath();
-  x.moveTo(0, -size * 0.48);
-  x.lineTo(0, size * 0.68);
-  for (let i = -2; i <= 2; i++) {
-    const yy = i * size * 0.14;
-    x.moveTo(0, yy);
-    x.lineTo(size * 0.22, yy - size * 0.1);
-    x.moveTo(0, yy + size * 0.04);
-    x.lineTo(-size * 0.2, yy - size * 0.06);
-  }
-  x.lineWidth = 1.05;
-  x.stroke();
+  x.shadowColor = "rgba(0, 0, 0, 0.38)";
+  x.shadowBlur = 10;
+  x.shadowOffsetY = 3.5;
+  x.drawImage(apacheFeather, fx, fy, fw, fh);
   x.restore();
-}
 
-function drawApacheChip(x, maskCtx, C) {
-  const cx = M;
-  const cy = 178;
-  const cw = 114;
-  const ch = 86;
-  const cr = 13;
-
-  if (maskCtx) {
+  if (maskCtx && apacheFeatherMask) {
     maskCtx.save();
-    rrect(maskCtx, cx, cy, cw, ch, cr);
-    maskCtx.fillStyle = "rgba(0, 0, 255, 0.95)";
-    maskCtx.fill();
+    maskCtx.globalCompositeOperation = "lighter";
+    maskCtx.drawImage(apacheFeatherMask, fx, fy, fw, fh);
     maskCtx.restore();
   }
-
-  x.save();
-  rrect(x, cx - 1.5, cy - 1.5, cw + 3, ch + 3, cr + 1);
-  x.fillStyle = "rgba(0, 0, 0, 0.32)";
-  x.fill();
-
-  rrect(x, cx, cy, cw, ch, cr);
-  x.clip();
-  const mg = x.createLinearGradient(cx, cy, cx + cw, cy + ch);
-  mg.addColorStop(0, C.chipMetalA);
-  mg.addColorStop(0.32, C.chipMetalB);
-  mg.addColorStop(0.55, C.chipMetalA);
-  mg.addColorStop(0.84, C.chipMetalB);
-  mg.addColorStop(1, C.chipMetalA);
-  x.fillStyle = mg;
-  x.fillRect(cx, cy, cw, ch);
-
-  x.fillStyle = "rgba(255,255,255,0.14)";
-  for (let y = cy; y < cy + ch; y += 3) x.fillRect(cx, y, cw, 1);
-
-  x.strokeStyle = C.chipLine;
-  x.lineWidth = 1.4;
-  const midX = cx + cw * 0.5;
-  const midY = cy + ch * 0.5;
-  x.beginPath();
-  x.moveTo(cx + 34, cy);
-  x.lineTo(cx + 34, cy + ch);
-  x.moveTo(cx + cw - 34, cy);
-  x.lineTo(cx + cw - 34, cy + ch);
-  for (const yy of [cy + 27, cy + ch - 27]) {
-    x.moveTo(cx, yy);
-    x.lineTo(cx + 34, yy);
-    x.moveTo(cx + cw - 34, yy);
-    x.lineTo(cx + cw, yy);
-  }
-  x.moveTo(cx + 34, cy + 16);
-  x.quadraticCurveTo(midX, cy + 12, cx + cw - 34, cy + 16);
-  x.moveTo(cx + 34, cy + ch - 16);
-  x.quadraticCurveTo(midX, cy + ch - 12, cx + cw - 34, cy + ch - 16);
-  x.stroke();
-
-  drawApacheFeather(x, midX, midY, 44, C.chipLine, "rgba(255,255,255,0.22)");
-  x.restore();
-
-  x.save();
-  rrect(x, cx + 0.5, cy + 0.5, cw - 1, ch - 1, cr);
-  x.strokeStyle = C.chipLine;
-  x.lineWidth = 1.1;
-  x.stroke();
-  x.restore();
 }
 
 function drawSecurityHoloSeal(x, maskCtx, C) {
@@ -588,15 +532,6 @@ function drawContributorBadge(x, maskCtx, c, C, avatarImg) {
   x.lineWidth = 1.25;
   x.stroke();
   x.restore();
-
-  if (maskCtx) {
-    maskCtx.save();
-    rrect(maskCtx, ax, ay, size, size, cr);
-    maskCtx.strokeStyle = "rgba(0, 0, 255, 0.72)";
-    maskCtx.lineWidth = 1.8;
-    maskCtx.stroke();
-    maskCtx.restore();
-  }
 }
 
 function drawMetalBase(x, C) {
@@ -642,12 +577,12 @@ function drawMetalBase(x, C) {
   x.restore();
 }
 
-export function drawCardCanvases(card, tier, releaseCount, assets) {
+export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan = []) {
   const brandMark = assets?.brandMark ?? null;
   const apacheFeather = assets?.apacheFeather ?? null;
   const apacheFeatherMask = assets?.apacheFeatherMask ?? null;
   const avatarImg = assets?.avatar ?? null;
-  const C = tier.palette;
+  const C = finish.palette;
 
   const frontBase = makeCanvas();
   const frontTopo = makeCanvas();
@@ -659,31 +594,38 @@ export function drawCardCanvases(card, tier, releaseCount, assets) {
 
   const field = terrainField(card);
   const usesTerrain = !card.rk || card.rk === "service";
-  const paintArtwork = (ctx, monoRed) => {
+  const paintArtwork = (ctx, monoRed, isBack = false) => {
     if (!usesTerrain) {
-      drawEngraving(ctx, card, false, C, monoRed);
+      drawEngraving(ctx, card, isBack, C, monoRed);
     } else {
       const o = makeCanvas();
-      drawContours(o.ctx, field, { alpha: 0.9, mirror: false, line: C.line, mono: monoRed });
+      drawContours(o.ctx, field, {
+        alpha: isBack ? 0.42 : 0.9,
+        mirror: isBack,
+        line: C.line,
+        mono: monoRed,
+      });
       o.ctx.globalCompositeOperation = "destination-in";
-      const g = o.ctx.createLinearGradient(0, 0, W, 0);
-      g.addColorStop(0, "rgba(0,0,0,0)");
-      g.addColorStop(0.36, "rgba(0,0,0,0.06)");
-      g.addColorStop(0.66, "rgba(0,0,0,1)");
-      g.addColorStop(1, "rgba(0,0,0,1)");
+      const g = isBack
+        ? o.ctx.createLinearGradient(W, 0, 0, 0)
+        : o.ctx.createLinearGradient(0, 0, W, 0);
+      const stops = isBack
+        ? [[0, 0.85], [0.55, 0.28], [1, 0.08]]
+        : [[0, 0], [0.36, 0.06], [0.66, 1], [1, 1]];
+      for (const [at, a] of stops) g.addColorStop(at, `rgba(0,0,0,${a})`);
       o.ctx.fillStyle = g;
       o.ctx.fillRect(0, 0, W, H);
       ctx.drawImage(o.canvas, 0, 0, W, H);
     }
-    drawHairlineFrame(ctx, monoRed ? "rgba(255,0,0,0.72)" : C.guilloche, monoRed ? 1.15 : 1.0);
+    drawHairlineFrame(ctx, monoRed ? "rgba(255,0,0,0.65)" : C.hairline, monoRed ? 1.1 : 1.0);
   };
 
-  paintArtwork(frontTopo.ctx, false);
+  paintArtwork(frontTopo.ctx, false, false);
   if (usesTerrain) drawSummits(frontTopo.ctx, field.peaks, C);
 
   frontMask.ctx.save();
   frontMask.ctx.globalCompositeOperation = "lighter";
-  paintArtwork(frontMask.ctx, true);
+  paintArtwork(frontMask.ctx, true, false);
   frontMask.ctx.restore();
 
   const ix = frontInk.ctx;
@@ -695,17 +637,18 @@ export function drawCardCanvases(card, tier, releaseCount, assets) {
     track(ix, "Apache OpenDAL", M, 94, -0.4);
   }
 
+  // Top-right contributor portrait + canonical OpenDAL eyebrow
   drawContributorBadge(ix, frontMask.ctx, card, C, avatarImg);
   const roleRight = W - M - 88;
-  ix.font = `500 12px ${MONO}`;
-  const roleW = track(ix, upper(card.role || "Contributor"), 0, 0, 12 * LABEL_TRACK, "left", true);
-  ix.fillStyle = C.accent;
-  ix.fillRect(roleRight - roleW - 34, 88, 22, 7);
-  label(ix, card.role || "Contributor", roleRight, 96, 12, C.fg, "right");
+  eyebrow(ix, C, card.role || "Contributor", roleRight, 96, "right");
 
-  drawApacheChip(ix, frontMask.ctx, C);
+  // Front left focal slot: 24K gilded crimson Apache feather SVG (replaces bank EMV chip)
+  drawFrontApacheFeather(ix, frontMask.ctx, apacheFeather, apacheFeatherMask);
+
+  // Bottom-right 26px OpenDAL 3-bar holographic micro-seal
   drawSecurityHoloSeal(ix, frontMask.ctx, C);
 
+  // Etched No. & contributor name
   ix.font = `400 32px ${MONO}`;
   inset(ix, () => ix.fillText("No.", M, 352), C.subtle, C.etch);
   ix.font = `600 40px ${MONO}`;
@@ -724,9 +667,10 @@ export function drawCardCanvases(card, tier, releaseCount, assets) {
   }
   inset(ix, () => track(ix, displayName, M, 428, tight()), C.strong, C.etch);
 
+  // Release engraved tick timeline
   ix.fillStyle = C.border;
   ix.fillRect(M, 508, W - 2 * M, 1);
-  const relTotal = Math.max(releaseCount || 48, (card.rel?.length ? Math.max(...card.rel) + 1 : 0));
+  const relTotal = Math.max(releaseCount || 48, card.rel?.length ? Math.max(...card.rel) + 1 : 0);
   if (relTotal) {
     const pitch = (W - 2 * M) / relTotal;
     ix.fillStyle = C.accent;
@@ -749,33 +693,25 @@ export function drawCardCanvases(card, tier, releaseCount, assets) {
   ix.fillText(clipText(ix, card.gh ? "@" + card.login : card.login, 300), W - M, 558);
   ix.textAlign = "left";
 
-  // --- BACK ---
+  // --- BACK: Original OpenDAL Commemorative Layout (Release Stripe + First Mark + Shaped + Foot) ---
   const backBase = makeCanvas();
   const backInk = makeCanvas();
   const backMask = makeCanvas();
   backMask.ctx.clearRect(0, 0, W, H);
 
   drawMetalBase(backBase.ctx, C);
-  const drawBackDoubleHairline = (ctx, color, lw = 1) => {
-    ctx.save();
-    rrect(ctx, 18, 18, W - 36, H - 36, R - 10);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 0.85 * lw;
-    ctx.stroke();
-    rrect(ctx, 26, 26, W - 52, H - 52, R - 16);
-    ctx.lineWidth = 0.65 * lw;
-    ctx.stroke();
-    ctx.restore();
-  };
-  drawBackDoubleHairline(backBase.ctx, C.guilloche, 0.85);
-  drawBackDoubleHairline(backMask.ctx, "rgba(255,0,0,0.45)", 0.9);
+  paintArtwork(backBase.ctx, false, true);
+  backMask.ctx.save();
+  backMask.ctx.globalCompositeOperation = "lighter";
+  paintArtwork(backMask.ctx, true, true);
+  backMask.ctx.restore();
 
   const bx = backInk.ctx;
   const sy = 56;
-  const sh = 74;
+  const sh = 82;
   bx.fillStyle = C.inset;
   bx.fillRect(0, sy, W, sh);
-  bx.fillStyle = "rgba(255,255,255,0.06)";
+  bx.fillStyle = "rgba(246, 248, 250, 0.06)";
   bx.fillRect(0, sy, W, 1);
   bx.fillRect(0, sy + sh - 1, W, 1);
 
@@ -783,102 +719,90 @@ export function drawCardCanvases(card, tier, releaseCount, assets) {
     const mine = new Set(card.rel || []);
     const firstIdx = card.rel?.length ? Math.min(...card.rel) : -1;
     const step = (W - 2 * M) / relTotal;
-    const bw = Math.max(1.4, step * 0.5);
+    const bw = Math.max(1.5, step * 0.5);
     for (let i = 0; i < relTotal; i++) {
       const barX = M + i * step + (step - bw) / 2;
       if (mine.has(i)) {
         bx.fillStyle = i === firstIdx ? C.accent : C.bar;
-        bx.fillRect(barX, sy + 16, bw, sh - 32);
+        bx.fillRect(barX, sy + 18, bw, sh - 36);
         backMask.ctx.fillStyle = "rgba(0,255,0,0.75)";
-        backMask.ctx.fillRect(barX, sy + 16, bw, sh - 32);
+        backMask.ctx.fillRect(barX, sy + 18, bw, sh - 36);
       } else {
         bx.fillStyle = C.borderStrong;
-        bx.fillRect(barX, sy + sh - 28, bw, 12);
+        bx.fillRect(barX, sy + sh - 30, bw, 13);
       }
     }
-  }
-
-  const centerY = 324;
-  if (apacheFeather) {
-    const fh = 198;
-    const fw = fh * (218 / 326);
-    const fx = 204;
-    const fy = centerY - fh * 0.54;
-
-    bx.save();
-    bx.shadowColor = "rgba(0, 0, 0, 0.55)";
-    bx.shadowBlur = 14;
-    bx.shadowOffsetY = 5;
-    bx.drawImage(apacheFeather, fx, fy, fw, fh);
-    bx.restore();
-
-    if (apacheFeatherMask) {
-      backMask.ctx.save();
-      backMask.ctx.globalCompositeOperation = "lighter";
-      backMask.ctx.drawImage(apacheFeatherMask, fx, fy, fw, fh);
-      backMask.ctx.restore();
-    }
-
-    const divX = fx + fw + 26;
-    const dg = bx.createLinearGradient(divX, centerY - 62, divX, centerY + 52);
-    dg.addColorStop(0, "rgba(229, 193, 118, 0)");
-    dg.addColorStop(0.5, "rgba(229, 193, 118, 0.65)");
-    dg.addColorStop(1, "rgba(229, 193, 118, 0)");
-    bx.fillStyle = dg;
-    bx.fillRect(divX, centerY - 62, 1.4, 114);
-
-    if (brandMark) {
-      const lw = 408;
-      const lh = lw * (95.53 / 293.03);
-      const lx = divX + 28;
-      const ly = centerY - lh * 0.54;
-      bx.save();
-      bx.globalAlpha = 0.55;
-      tintImage(bx, brandMark, lx, ly + 2.5, lw, lh, C.etch);
-      bx.restore();
-      bx.save();
-      bx.globalAlpha = 0.9;
-      tintImage(bx, brandMark, lx, ly, lw, lh, C.bar);
-      bx.restore();
-
-      backMask.ctx.save();
-      backMask.ctx.globalCompositeOperation = "lighter";
-      tintImage(backMask.ctx, brandMark, lx, ly, lw, lh, "rgba(255,0,0,1.0)");
-      backMask.ctx.restore();
+    if (releaseSpan && releaseSpan.length === 2) {
+      const yr = (r) => new Date(r.t * 1000).getUTCFullYear();
+      const [a, z] = releaseSpan;
+      bx.font = `400 12px ${MONO}`;
+      bx.fillStyle = C.subtle;
+      bx.fillText(`${a.v} · ${yr(a)}`, M, sy + sh + 26);
+      bx.textAlign = "right";
+      bx.fillText(`${z.v} · ${yr(z)}`, W - M, sy + sh + 26);
+      bx.textAlign = "left";
     }
   }
 
-  bx.font = `500 15.5px ${MONO}`;
-  bx.fillStyle = C.muted;
-  track(
-    bx,
-    `${card.gh ? "@" + card.login : card.login}  ·  ${(card.role || "CONTRIBUTOR").toUpperCase()}`,
-    W * 0.5,
-    centerY + 124,
-    2.4,
-    "center"
-  );
+  // Commemorative First Mark (their very first contribution to Apache OpenDAL!)
+  if (card.first) {
+    const { title, reference, version: fVer, date } = card.first;
+    const monthStr = date
+      ? new Date(date * 1000).toLocaleDateString("en", { month: "short", year: "numeric", timeZone: "UTC" })
+      : "";
+    eyebrow(bx, C, "First mark", M, 242);
+    bx.font = `500 18px ${MONO}`;
+    bx.fillStyle = C.muted;
+    bx.fillText([fVer || monthStr, reference].filter(Boolean).join(" · "), M, 284);
 
-  const placesList = (card.places || []).slice(0, 4).map(([p]) => p).join(" · ");
-  if (placesList) {
-    bx.font = `400 12.5px ${MONO}`;
-    bx.fillStyle = C.subtle;
-    bx.fillText(clipText(bx, `SHAPED · ${placesList.toUpperCase()}`, W - 2 * M), M, 514);
+    bx.font = `600 32px ${SANS}`;
+    bx.fillStyle = C.strong;
+    const words = String(title || "").split(/\s+/u).filter(Boolean);
+    for (let row = 0; row < 3 && words.length; row++) {
+      let line = words.shift();
+      while (words.length && bx.measureText(line + " " + words[0]).width <= W - 2 * M) {
+        line += " " + words.shift();
+      }
+      if (row === 2 && words.length) line += " " + words.join(" ");
+      inset(bx, () => bx.fillText(clipText(bx, line, W - 2 * M), M, 346 + row * 42), C.strong, C.etch);
+    }
   }
 
+  // Shaped modules as OpenDAL crisp chips
+  const places = (card.places || []).slice(0, 6);
+  if (places.length) {
+    label(bx, "Shaped", M, 510, 11, C.subtle);
+    bx.font = `400 14px ${MONO}`;
+    let px = M + 94;
+    for (const [name] of places) {
+      const w = bx.measureText(name).width + 22;
+      if (px + w > W - M) break;
+      rrect(bx, px + 0.5, 488.5, w - 1, 31, 5);
+      bx.fillStyle = C.bg;
+      bx.fill();
+      bx.strokeStyle = C.border;
+      bx.lineWidth = 1;
+      bx.stroke();
+      bx.fillStyle = C.fg;
+      bx.fillText(name, px + 11, 509);
+      px += w + 8;
+    }
+  }
+
+  // Footer: One Layer, All Storage. + canonical sharp bar + No.
   bx.fillStyle = C.border;
-  bx.fillRect(M, 536, W - 2 * M, 1);
-  bx.font = `400 13px ${MONO}`;
+  bx.fillRect(M, 548, W - 2 * M, 1);
+  bx.font = `400 14px ${MONO}`;
   bx.fillStyle = C.subtle;
-  bx.fillText("One Layer, All Storage.  ·  opendal.apache.org", M, 574);
+  bx.fillText("One Layer, All Storage.  ·  opendal.apache.org", M, 584);
 
-  const noText = `NO. ${no4(card.no)}`;
-  bx.font = `600 13.5px ${MONO}`;
+  const noText = `No. ${no4(card.no)}`;
+  bx.font = `600 14px ${MONO}`;
   bx.fillStyle = C.fg;
   bx.textAlign = "right";
-  bx.fillText(noText, W - M, 574);
-  bx.fillStyle = C.accent;
-  bx.fillRect(W - M - bx.measureText(noText).width - 42, 565, 28, 7);
+  bx.fillText(noText, W - M, 584);
+  bx.fillStyle = C.bar;
+  bx.fillRect(W - M - bx.measureText(noText).width - 44, 575, 30, 8);
   bx.textAlign = "left";
 
   return {
@@ -892,8 +816,8 @@ export function drawCardCanvases(card, tier, releaseCount, assets) {
   };
 }
 
-export function buildThreeTextures(THREE, card, tier, releaseCount, assets) {
-  const c = drawCardCanvases(card, tier, releaseCount, assets);
+export function buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan = []) {
+  const c = drawCardCanvases(card, finish, releaseCount, assets, releaseSpan);
   const toTex = (canvas, srgb) => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -923,8 +847,8 @@ export function buildThreeTextures(THREE, card, tier, releaseCount, assets) {
   };
 }
 
-export function drawRackFrontInto(canvas, card, tier, releaseCount, assets) {
-  const c = drawCardCanvases(card, tier, releaseCount, assets);
+export function drawRackFrontInto(canvas, card, finish, releaseCount, assets) {
+  const c = drawCardCanvases(card, finish, releaseCount, assets);
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");

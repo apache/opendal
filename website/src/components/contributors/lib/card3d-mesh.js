@@ -20,7 +20,7 @@
 export const CARD_W = 10.0;
 export const CARD_H = 6.31;
 export const CORNER_R = 0.32;
-export const THICKNESS = 0.11;
+export const THICKNESS = 0.125;
 
 function createRoundedRectShape(THREE, w, h, r) {
   const hw = w * 0.5;
@@ -42,9 +42,9 @@ function buildProceduralBeveledCard(THREE, materials) {
   const group = new THREE.Group();
   group.name = "OpenDALCardProcedural";
 
-  const bevelSize = 0.022;
-  const bevelThickness = 0.022;
-  const bodyDepth = THICKNESS - bevelThickness * 2;
+  const bevelSize = 0.058;
+  const bevelThickness = 0.058;
+  const bodyDepth = Math.max(0.008, THICKNESS - bevelThickness * 2);
   const rimShape = createRoundedRectShape(
     THREE,
     CARD_W - bevelSize * 2,
@@ -54,7 +54,7 @@ function buildProceduralBeveledCard(THREE, materials) {
   const bodyGeo = new THREE.ExtrudeGeometry(rimShape, {
     depth: bodyDepth,
     bevelEnabled: true,
-    bevelSegments: 4,
+    bevelSegments: 10,
     steps: 1,
     bevelSize,
     bevelThickness,

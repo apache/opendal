@@ -17,17 +17,18 @@
  * under the License.
  */
 
-// Full-viewport transparent Three.js WebGL card inspector with cushioned Cubic Bezier
-// draw-out and click-to-return physics, 360-degree free drag rotation, and Blender GLB bevel.
+// Button-free transparent 3D card inspector:
+// - Click card in rack -> cushioned Cubic Bezier arc draw-out
+// - Drag anywhere -> 360-degree free rotation (front <-> First mark back)
+// - Click card or backdrop (or press Esc) -> cushioned reverse arc return into the exact rack slot
 
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import useBaseUrl from "@docusaurus/useBaseUrl";
-import { TIERS, inferTier } from "./lib/card3d-tiers";
+import { getThemeFinish } from "./lib/card3d-tiers";
 import { CARD_W, loadOrBuildCardMesh } from "./lib/card3d-mesh";
 import { CARD_VERTEX, FRONT_FRAGMENT, BACK_FRAGMENT, EDGE_FRAGMENT } from "./lib/card3d-shaders";
 import { buildThreeTextures, loadImageAsset } from "./lib/card3d-textures";
-import { no4 } from "./text";
 import "./card3d-inspector.css";
 
 function evalCubicBezier(p0, p1, p2, p3, t) {
@@ -61,6 +62,7 @@ export default function Card3DInspector({
   card,
   getSlotRect,
   releaseCount,
+  releaseSpan,
   pictures,
   logo,
   profileHref,
@@ -72,11 +74,8 @@ export default function Card3DInspector({
   const featherMaskUrl = useBaseUrl("/img/apache_feather_rim_mask.svg");
 
   const stageRef = useRef(null);
-  const controllerRef = useRef(null);
+  const closeRef = useRef(null);
   const [phase, setPhase] = useState("entering");
-  const [tierKey, setTierKey] = useState(() => inferTier(card));
-  const [showingBack, setShowingBack] = useState(false);
-  const [orbiting, setOrbiting] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
@@ -88,6 +87,7 @@ export default function Card3DInspector({
     let renderer;
     let currentTextures;
     let resizeObserver;
+    let themeObserver;
     const listeners = new AbortController();
     const { signal } = listeners;
 
@@ -152,24 +152,24 @@ export default function Card3DInspector({
         const vw = stageEl.clientWidth || window.innerWidth;
         const vh = stageEl.clientHeight || window.innerHeight;
         const worldW = 2 * currentHalfH * currentAspect;
-        const desiredPx = Math.min(vw * (vw < 700 ? 0.84 : 0.54), (vh - 170) * (1000 / 631) * 0.84, 680);
+        const desiredPx = Math.min(vw * (vw < 700 ? 0.86 : 0.56), (vh - 140) * (1000 / 631) * 0.86, 680);
         return ((desiredPx / vw) * worldW) / CARD_W;
       }
 
-      const initialTier = TIERS[inferTier(card)] || TIERS.standard;
+      const initialFinish = getThemeFinish();
       const uniforms = {
         uTime: { value: 0 },
-        uFoil: { value: initialTier.defaults.foil },
-        uSparkle: { value: initialTier.defaults.sparkle },
-        uDepth: { value: initialTier.defaults.depth },
-        uBgDepth: { value: initialTier.defaults.bgDepth },
-        uTierMode: { value: initialTier.shaderMode },
+        uFoil: { value: initialFinish.defaults.foil },
+        uSparkle: { value: initialFinish.defaults.sparkle },
+        uDepth: { value: initialFinish.defaults.depth },
+        uBgDepth: { value: initialFinish.defaults.bgDepth },
+        uTierMode: { value: initialFinish.shaderMode },
         uView: { value: new THREE.Vector3(0, 0, 1) },
-        uEdgeBase: { value: new THREE.Color(...initialTier.palette.edgeBase) },
-        uEdgeAccent: { value: new THREE.Color(...initialTier.palette.edgeAccent) },
-        uLineGlow: { value: new THREE.Color(...initialTier.palette.lineGlow) },
-        uSparkleA: { value: new THREE.Color(...initialTier.palette.sparkleA) },
-        uSparkleB: { value: new THREE.Color(...initialTier.palette.sparkleB) },
+        uEdgeBase: { value: new THREE.Color(...initialFinish.palette.edgeBase) },
+        uEdgeAccent: { value: new THREE.Color(...initialFinish.palette.edgeAccent) },
+        uLineGlow: { value: new THREE.Color(...initialFinish.palette.lineGlow) },
+        uSparkleA: { value: new THREE.Color(...initialFinish.palette.sparkleA) },
+        uSparkleB: { value: new THREE.Color(...initialFinish.palette.sparkleB) },
         tBase: { value: null },
         tTopo: { value: null },
         tInk: { value: null },
@@ -189,9 +189,9 @@ export default function Card3DInspector({
 
       const assets = { brandMark, apacheFeather, apacheFeatherMask, avatar };
 
-      function applyTier(nextTierKey) {
-        const tier = TIERS[nextTierKey] || TIERS.standard;
-        const nextTex = buildThreeTextures(THREE, card, tier, releaseCount, assets);
+      function applyCurrentThemeFinish() {
+        const finish = getThemeFinish();
+        const nextTex = buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan);
         if (currentTextures) currentTextures.dispose();
         currentTextures = nextTex;
         uniforms.tBase.value = nextTex.tBase;
@@ -201,19 +201,25 @@ export default function Card3DInspector({
         uniforms.tBackBase.value = nextTex.tBackBase;
         uniforms.tBackInk.value = nextTex.tBackInk;
         uniforms.tBackMask.value = nextTex.tBackMask;
-        uniforms.uFoil.value = tier.defaults.foil;
-        uniforms.uSparkle.value = tier.defaults.sparkle;
-        uniforms.uDepth.value = tier.defaults.depth;
-        uniforms.uBgDepth.value = tier.defaults.bgDepth;
-        uniforms.uTierMode.value = tier.shaderMode;
-        uniforms.uEdgeBase.value.setRGB(...tier.palette.edgeBase);
-        uniforms.uEdgeAccent.value.setRGB(...tier.palette.edgeAccent);
-        uniforms.uLineGlow.value.setRGB(...tier.palette.lineGlow);
-        uniforms.uSparkleA.value.setRGB(...tier.palette.sparkleA);
-        uniforms.uSparkleB.value.setRGB(...tier.palette.sparkleB);
+        uniforms.uFoil.value = finish.defaults.foil;
+        uniforms.uSparkle.value = finish.defaults.sparkle;
+        uniforms.uDepth.value = finish.defaults.depth;
+        uniforms.uBgDepth.value = finish.defaults.bgDepth;
+        uniforms.uTierMode.value = finish.shaderMode;
+        uniforms.uEdgeBase.value.setRGB(...finish.palette.edgeBase);
+        uniforms.uEdgeAccent.value.setRGB(...finish.palette.edgeAccent);
+        uniforms.uLineGlow.value.setRGB(...finish.palette.lineGlow);
+        uniforms.uSparkleA.value.setRGB(...finish.palette.sparkleA);
+        uniforms.uSparkleB.value.setRGB(...finish.palette.sparkleB);
       }
 
-      applyTier(initialTier.id);
+      applyCurrentThemeFinish();
+
+      themeObserver = new MutationObserver(() => applyCurrentThemeFinish());
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
 
       const materials = {
         front: new THREE.ShaderMaterial({
@@ -244,7 +250,6 @@ export default function Card3DInspector({
       scene.add(root);
 
       let state = "entering";
-      let auto = false;
       let dragging = false;
       let pointerDownInfo = null;
       let lastPointer = { x: 0, y: 0 };
@@ -252,7 +257,6 @@ export default function Card3DInspector({
       let targetY = -0.18;
       let rotX = 0;
       let rotY = 0;
-      let lastBack = false;
       let lastTime = performance.now();
       let elapsed = 0;
 
@@ -265,7 +269,7 @@ export default function Card3DInspector({
 
       let animCurve = null;
       if (reduced) {
-        root.position.set(0, 0.12, 0);
+        root.position.set(0, 0.08, 0);
         root.scale.setScalar(endScale);
         rotX = targetX;
         rotY = targetY;
@@ -281,7 +285,7 @@ export default function Card3DInspector({
           p0: { x: startPose.x, y: startPose.y, z: 0 },
           p1: { x: startPose.x + arcSide * 1.35, y: startPose.y + 2.75, z: 1.8 },
           p2: { x: -arcSide * 0.65, y: 1.35, z: 0.9 },
-          p3: { x: 0, y: 0.12, z: 0 },
+          p3: { x: 0, y: 0.08, z: 0 },
           s0: startPose.scale,
           s1: endScale,
           rx0: 0,
@@ -295,8 +299,6 @@ export default function Card3DInspector({
 
       function closeToRack() {
         if (state !== "inspecting") return;
-        auto = false;
-        setOrbiting(false);
         dragging = false;
         targetZoom = 1.0;
         resize();
@@ -330,48 +332,13 @@ export default function Card3DInspector({
           rxPeak: -0.18,
         };
       }
-
-      function flip() {
-        auto = false;
-        setOrbiting(false);
-        const halfTurns = Math.round(targetY / Math.PI);
-        const isBack = Math.abs(halfTurns) % 2 === 1;
-        targetY = (halfTurns + (isBack ? -1 : 1)) * Math.PI + (isBack ? -0.16 : -0.14);
-        targetX = 0.05;
-      }
-
-      function toggleAuto() {
-        auto = !auto;
-        setOrbiting(auto);
-      }
-
-      function savePng() {
-        renderer.render(scene, camera);
-        const side = Math.cos(rotY) < 0 ? "back" : "front";
-        const a = document.createElement("a");
-        a.download = `opendal-${card.id}-${side}.png`;
-        a.href = renderer.domElement.toDataURL("image/png");
-        a.click();
-      }
-
-      controllerRef.current = {
-        closeToRack,
-        flip,
-        toggleAuto,
-        savePng,
-        setTier(nextKey) {
-          setTierKey(nextKey);
-          applyTier(nextKey);
-        },
-      };
+      closeRef.current = closeToRack;
 
       stageEl.addEventListener(
         "pointerdown",
         (e) => {
           if (e.button !== 0 || state !== "inspecting") return;
           dragging = true;
-          auto = false;
-          setOrbiting(false);
           pointerDownInfo = { x: e.clientX, y: e.clientY, maxDist: 0, time: performance.now() };
           lastPointer = { x: e.clientX, y: e.clientY };
           try {
@@ -441,18 +408,11 @@ export default function Card3DInspector({
           if (k === "escape") {
             e.preventDefault();
             closeToRack();
-          } else if (k === "f") {
-            e.preventDefault();
-            flip();
           } else if (k === "arrowleft") {
             e.preventDefault();
-            auto = false;
-            setOrbiting(false);
             targetY -= 0.16;
           } else if (k === "arrowright") {
             e.preventDefault();
-            auto = false;
-            setOrbiting(false);
             targetY += 0.16;
           }
         },
@@ -485,7 +445,7 @@ export default function Card3DInspector({
               animCurve = null;
               state = "inspecting";
               setPhase("inspecting");
-              root.position.set(0, 0.12, 0);
+              root.position.set(0, 0.08, 0);
               rotX = targetX;
               rotY = targetY;
               stageEl.focus({ preventScroll: true });
@@ -506,10 +466,6 @@ export default function Card3DInspector({
             }
           }
         } else {
-          if (auto) {
-            targetY += dt * 0.65;
-            targetX = Math.sin(elapsed * 0.9) * 0.14;
-          }
           const ease = reduced ? 1 : 1 - Math.exp(-dt * 8.5);
           rotX += (targetX - rotX) * ease;
           rotY += (targetY - rotY) * ease;
@@ -517,17 +473,11 @@ export default function Card3DInspector({
         }
 
         root.updateMatrixWorld(true);
-        const isBack = Math.cos(rotY) < 0;
-        if (isBack !== lastBack) {
-          lastBack = isBack;
-          setShowingBack(isBack);
-        }
-
         uniforms.uView.value
           .copy(camera.position)
           .applyMatrix4(invMat.copy(root.matrixWorld).invert())
           .normalize();
-        uniforms.uTime.value = reduced && !auto ? 0 : elapsed;
+        uniforms.uTime.value = reduced ? 0 : elapsed;
 
         renderer.render(scene, camera);
         rafId = requestAnimationFrame(frame);
@@ -541,91 +491,42 @@ export default function Card3DInspector({
       listeners.abort();
       cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
+      themeObserver?.disconnect();
       currentTextures?.dispose();
       renderer?.dispose();
       renderer?.domElement?.remove();
     };
-  }, [card, glbUrl, featherUrl, featherMaskUrl, logo, pictures, releaseCount]);
+  }, [card, glbUrl, featherUrl, featherMaskUrl, logo, pictures, releaseCount, releaseSpan]);
 
   if (typeof document === "undefined") return null;
 
   return createPortal(
-    <div className="odl-c3d-overlay" data-state={phase} role="dialog" aria-modal="true" aria-label={`${card.name}'s 3D contributor card`}>
-      <div className="odl-c3d-scrim" onClick={() => controllerRef.current?.closeToRack()} />
-
-      <div className="odl-c3d-hud odl-c3d-hud-top">
-        <div className="odl-c3d-id">
-          <strong>{card.name}</strong>
-          <span>·</span>
-          <span>No. {no4(card.no)}</span>
-          <span>·</span>
-          <span>{card.role}</span>
-          <span>·</span>
-          <span className="odl-c3d-side">{showingBack ? "BACK" : "FRONT"}</span>
-        </div>
-        <button type="button" className="odl-c3d-btn" onClick={() => controllerRef.current?.closeToRack()}>
-          Put back · Esc
-        </button>
-      </div>
-
+    <div
+      className="odl-c3d-overlay"
+      data-state={phase}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${card.name}'s 3D contributor card. Drag to rotate, click to return to the rack.`}
+    >
+      <div className="odl-c3d-scrim" onClick={() => closeRef.current?.()} />
       <div ref={stageRef} className="odl-c3d-stage" tabIndex={0} />
-
-      <div className="odl-c3d-hud odl-c3d-hud-bottom">
-        <div className="odl-c3d-bar" onClick={(e) => e.stopPropagation()}>
-          <div className="odl-c3d-group" role="group" aria-label="Material tier">
-            {["standard", "silver", "obsidian", "founder"].map((key, idx) => (
-              <button
-                key={key}
-                type="button"
-                className={`odl-c3d-btn${tierKey === key ? " is-active" : ""}`}
-                onClick={() => controllerRef.current?.setTier(key)}
-              >
-                0{idx + 1} {key}
-              </button>
-            ))}
-          </div>
-          <div className="odl-c3d-group">
-            <button type="button" className="odl-c3d-btn" onClick={() => controllerRef.current?.flip()}>
-              {showingBack ? "Show front" : "Turn over"}
-            </button>
-            <button
-              type="button"
-              className="odl-c3d-btn"
-              aria-pressed={orbiting}
-              onClick={() => controllerRef.current?.toggleAuto()}
-            >
-              {orbiting ? "Pause orbit" : "360° Orbit"}
-            </button>
-            <button type="button" className="odl-c3d-btn" onClick={() => controllerRef.current?.savePng()}>
-              Save PNG
-            </button>
-            {profileHref && (
-              <a
-                href={profileHref}
-                className="odl-c3d-btn"
-                onClick={(e) => {
-                  if (onOpenProfile) {
-                    e.preventDefault();
-                    onOpenProfile();
-                  }
-                }}
-              >
-                Full profile →
-              </a>
-            )}
-            <button
-              type="button"
-              className="odl-c3d-btn odl-c3d-btn-primary"
-              onClick={() => controllerRef.current?.closeToRack()}
-            >
-              Put back
-            </button>
-          </div>
+      {profileHref && (
+        <div className="odl-c3d-foot">
+          <a
+            href={profileHref}
+            className="odl-c3d-profile-link"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onOpenProfile) {
+                e.preventDefault();
+                onOpenProfile();
+              }
+            }}
+          >
+            View {card.name}’s full profile →
+          </a>
         </div>
-        <p className="odl-c3d-hint">
-          Drag 360° to inspect front &amp; back · Scroll to zoom · Click card or backdrop to return to the rack
-        </p>
-      </div>
+      )}
     </div>,
     document.body
   );

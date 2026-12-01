@@ -79,7 +79,11 @@ as `Pick<Operator, 'read' | 'write'>` when that code only calls those methods.
 
 `BlockingWriter` gains `abort()`, as `Writer` has. Call it after a failed
 `close()` to release an unfinished upload, such as an S3 multipart upload.
-A `createWriteStream()` stream calls it for you when its commit fails.
+
+If a stream from `createWriteStream()` fails to commit, it reports the original
+commit error. By default, the stream destroys itself and attempts to abort the
+writer. With `autoDestroy: false`, call `destroy()` on the failed stream to
+trigger the abort attempt.
 
 Classes and test doubles that implement `BlockingWriter` structurally fail to
 compile (`TS2720`) until they declare `abort(): void`. A wrapper can forward it

@@ -54,6 +54,7 @@ export default function ContributorsIndex() {
   const [browseIndex, setBrowseIndex] = useState(null);
   const [searchIndex, setSearchIndex] = useState(null);
   const [draw, setDraw] = useState(null);
+  const [inspectSignal, setInspectSignal] = useState(null);
 
   useIsomorphicLayoutEffect(() => {
     const visit = window.history.state?.contributorsDirectory ?? profileOrigin;
@@ -90,17 +91,22 @@ export default function ContributorsIndex() {
 
   useEffect(() => {
     if (!draw) return undefined;
-    const open = () => history.push(profiles + encodeURIComponent(deck[draw.to].id) + "/");
+    const finish = () => {
+      const targetIndex = draw.to;
+      setDraw(null);
+      setInspectSignal({ index: targetIndex, stamp: Date.now() });
+    };
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      open();
+      select(draw.to);
+      finish();
       return undefined;
     }
     const timers = [.43, .77, 1].map((fraction, step) => setTimeout(() => {
       select(Math.round(draw.from + (draw.to - draw.from) * fraction));
     }, step * 100));
-    timers.push(setTimeout(open, 510));
+    timers.push(setTimeout(finish, 460));
     return () => timers.forEach(clearTimeout);
-  }, [draw, select, deck, history, profiles]);
+  }, [draw, select]);
 
   function drawCard() {
     if (!deck.length) return;
@@ -130,7 +136,7 @@ export default function ContributorsIndex() {
           <Shuffle /> Draw a card
         </button>
       </div>
-      <ContributorRack releaseCount={directory.releaseCount} deck={deck} index={index} select={select} drawing={!!draw} remember={remember} />
+      <ContributorRack releaseCount={directory.releaseCount} deck={deck} index={index} select={select} drawing={!!draw} remember={remember} inspectSignal={inspectSignal} />
       <details className={styles.about}>
         <summary>About these cards</summary>
         <Credits shared={directory} />

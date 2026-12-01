@@ -22,8 +22,10 @@ import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
 import CardSurface from "./CardSurface";
-import { face, ready, W, H } from "./lib/card";
-import { mount as mountCard } from "./lib/stage";
+import Card3DInspector from "./Card3DInspector";
+import { W, H } from "./lib/card";
+import { TIERS, inferTier } from "./lib/card3d-tiers";
+import { drawRackFrontInto, loadImageAsset } from "./lib/card3d-textures";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
 
@@ -31,27 +33,23 @@ const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function CardFace({ person, pictures, logo, releaseCount }) {
-  const surface = useRef(null);
+  const canvasRef = useRef(null);
   useEffect(() => {
-    const host = surface.current;
     let active = true;
-    let stage;
-    // Lay down the print and light it once the card stays in view.
     const timer = setTimeout(async () => {
-      const [, portrait] = await Promise.all([ready(logo), face(person.pic ? pictures + person.pic : "")]);
-      if (active) stage = mountCard(host, { card: person, env: { face: portrait, releaseCount } });
-    }, 90);
-    return () => { active = false; clearTimeout(timer); stage?.destroy(); };
+      const [brandMark, avatar] = await Promise.all([
+        loadImageAsset(logo),
+        loadImageAsset(person.pic ? pictures + person.pic : ""),
+      ]);
+      if (!active || !canvasRef.current) return;
+      const tier = TIERS[inferTier(person)] || TIERS.standard;
+      drawRackFrontInto(canvasRef.current, person, tier, releaseCount, { brandMark, avatar });
+    }, 60);
+    return () => { active = false; clearTimeout(timer); };
   }, [person, pictures, logo, releaseCount]);
   return (
-    <span ref={surface} className={"card3d " + styles.face}>
-      <CardSurface>
-        <span className={styles.proof}>
-          <img className={styles.wordmark} src={logo} alt="" />
-          {person.pic && <img className={styles.portrait} src={pictures + person.pic} alt="" />}
-          <small>No. {no4(person.no)}</small><strong>{person.name}</strong><span>{person.role}</span>
-        </span>
-      </CardSurface>
+    <span className={"card3d " + styles.face}>
+      <canvas ref={canvasRef} className={styles.faceCanvas} aria-hidden="true" />
     </span>
   );
 }
@@ -83,7 +81,7 @@ function pose(distance, cardWidth, pitch, narrow, no, smallSlot) {
   };
 }
 
-export default function ContributorRack({ releaseCount, deck, index, select, drawing, remember }) {
+export default function ContributorRack({ releaseCount, deck, index, select, drawing, remember, inspectSignal }) {
   const history = useHistory();
   const profiles = useBaseUrl("/community/contributors/");
   const pictures = useBaseUrl("/img/contributors/");
@@ -94,6 +92,7 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
   const flow = useRef(null);
   const dragged = useRef(false);
   const [width, setWidth] = useState(900);
+  const [inspected, setInspected] = useState(null);
   const narrow = width < 620;
   const showAllFaces = deck.length <= 3;
   const sparse = deck.length <= 7;
@@ -257,6 +256,11 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
     }
   }
 
+  useEffect(() => {
+    if (!inspectSignal || !deck[inspectSignal.index]) return;
+    setInspected(deck[inspectSignal.index]);
+  }, [inspectSignal, deck]);
+
   return (
     <>
       <div className={styles.rack} ref={rack} role="region" aria-label="Contributor deck" tabIndex={0}
@@ -292,15 +296,15 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
           return (
             <a key={person.id} className={styles.card} href={`${profiles}${encodeURIComponent(person.id)}/`}
               style={pose(distance, cardWidth, pitch, narrow, person.no, smallSlot)} data-card-index={position} data-id={person.id}
-              data-printed={printed || undefined} data-open={open || undefined} data-right={distance > 0 || undefined} tabIndex={open ? 0 : -1}
-              aria-label={`Open ${person.name}'s contributor card`} onClick={(event) => {
+              data-printed={printed || undefined} data-open={open || undefined} data-right={distance > 0 || undefined}
+              data-drawn-out={inspected?.id === person.id ? "true" : undefined} tabIndex={open ? 0 : -1}
+              aria-label={`Inspect ${person.name}'s 3D contributor card`} onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
                 if (drawing) return;
                 stopFlow();
                 if (!open) { select(position); return; }
-                remember();
-                history.push(event.currentTarget.pathname);
+                setInspected(person);
               }}>
               {printed ? (
                 <CardFace person={person} releaseCount={releaseCount} logo={logo} pictures={pictures} />
@@ -322,6 +326,26 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
             aria-valuetext={`${current.name}, ${index + 1} of ${deck.length}`} disabled={deck.length < 2 || drawing}
             onChange={(event) => { stopFlow(); sweep.current = null; select(Number(event.target.value)); }} />
         </div>
+      )}
+      {inspected && (
+        <Card3DInspector
+          card={inspected}
+          releaseCount={releaseCount}
+          pictures={pictures}
+          logo={logo}
+          profileHref={`${profiles}${encodeURIComponent(inspected.id)}/`}
+          getSlotRect={() => {
+            const el = rack.current?.querySelector(`[data-id="${CSS.escape(inspected.id)}"]`) || rack.current?.querySelector("[data-open]");
+            return el ? el.getBoundingClientRect() : null;
+          }}
+          onClosed={() => setInspected(null)}
+          onOpenProfile={() => {
+            const target = `${profiles}${encodeURIComponent(inspected.id)}/`;
+            setInspected(null);
+            remember();
+            history.push(target);
+          }}
+        />
       )}
     </>
   );

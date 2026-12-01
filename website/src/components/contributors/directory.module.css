@@ -83,6 +83,8 @@
   overflow: visible; transform-style: preserve-3d; background: none; border: 0; box-shadow: none;
 }
 .rack .card[data-open] { cursor: pointer; }
+.rack .card[data-drawn-out] { opacity: 0; pointer-events: none; transition: opacity 60ms linear; }
+.faceCanvas { display: block; width: 100%; height: 100%; border-radius: 3.2% / 5.07%; }
 .rack .card:focus-visible { outline: 3px solid var(--odl-accent); outline-offset: 3px; }
 .spine {
   position: absolute; inset: 0 auto 0 2px; width: 2.55rem;

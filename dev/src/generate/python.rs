@@ -16,6 +16,9 @@
 // under the License.
 
 use crate::generate::capability::{self, CapabilityField};
+use crate::generate::checksum::{
+    CHECKSUM_ALGORITHMS, WRITE_CHECKSUMS, WriteChecksumForm, check_checksum_variants,
+};
 use crate::generate::core_options::{self, OptionKind, OptionsStruct};
 use crate::generate::metadata::{self, MetadataKind};
 use crate::generate::parser::{Config, ConfigType, Services, service_feature, sorted_services};
@@ -2075,7 +2078,7 @@ fn render_options_rs(classes: &[PyClass]) -> Result<String> {
     let write_checksum_names: Vec<(&str, &str)> = WRITE_CHECKSUMS
         .iter()
         .filter_map(|&(variant, form)| match form {
-            PyWriteChecksum::Name(name) => Some((name, variant)),
+            WriteChecksumForm::Name(name) => Some((name, variant)),
             _ => None,
         })
         .collect();
@@ -2103,81 +2106,6 @@ fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
     fs::create_dir_all(output.parent().expect("output has a parent"))?;
     fs::write(output, render_options_rs(&classes)?)?;
     Ok(classes)
-}
-
-/// The Python name of each core `ChecksumAlgo` variant, as
-/// `(name, variant)`, in `ChecksumAlgorithm` order.
-const CHECKSUM_ALGORITHMS: &[(&str, &str)] = &[
-    ("crc32c", "Crc32c"),
-    ("crc64nvme", "Crc64Nvme"),
-    ("crc64ecma", "Crc64Ecma"),
-    ("md5", "Md5"),
-    ("sha1", "Sha1"),
-    ("sha256", "Sha256"),
-];
-
-/// The Python form of a core `WriteChecksum` variant in the `checksum` write
-/// argument.
-#[derive(Debug, Clone, Copy)]
-enum PyWriteChecksum {
-    Name(&'static str),
-    /// A `ChecksumAlgorithm` name.
-    Algorithm,
-    /// An `(algorithm, digest)` tuple.
-    Digest,
-    Deferred,
-}
-
-/// The Python form of each core `WriteChecksum` variant, in core order.
-const WRITE_CHECKSUMS: &[(&str, PyWriteChecksum)] = &[
-    ("Any", PyWriteChecksum::Name("any")),
-    // Deferred in #9316, because `Fast` excludes B2.
-    ("Fast", PyWriteChecksum::Deferred),
-    ("Algo", PyWriteChecksum::Algorithm),
-    ("Expected", PyWriteChecksum::Digest),
-];
-
-/// Fail when core `ChecksumAlgo` or `WriteChecksum`, parsed from the text of
-/// `core/core/src/types/checksum.rs`, has a variant that
-/// `CHECKSUM_ALGORITHMS` or `WRITE_CHECKSUMS` does not list, or lacks one
-/// that they list. Both enums are `#[non_exhaustive]`, so the binding's Rust
-/// code cannot match them exhaustively.
-fn check_checksum_variants(text: &str) -> Result<()> {
-    let file = syn::parse_file(text).context("failed to parse core checksum types")?;
-    let listed = [
-        (
-            "ChecksumAlgo",
-            "CHECKSUM_ALGORITHMS",
-            CHECKSUM_ALGORITHMS
-                .iter()
-                .map(|&(_, variant)| variant)
-                .collect::<Vec<_>>(),
-        ),
-        (
-            "WriteChecksum",
-            "WRITE_CHECKSUMS",
-            WRITE_CHECKSUMS
-                .iter()
-                .map(|&(variant, _)| variant)
-                .collect(),
-        ),
-    ];
-    for (name, table, listed) in listed {
-        let Some(core) = file.items.iter().find_map(|item| match item {
-            syn::Item::Enum(e) if e.ident == name => Some(e),
-            _ => None,
-        }) else {
-            bail!("core has no enum `{name}`");
-        };
-        let variants: Vec<String> = core.variants.iter().map(|v| v.ident.to_string()).collect();
-        if let Some(variant) = variants.iter().find(|v| !listed.contains(&v.as_str())) {
-            bail!("core {name}::{variant} has no Python form; add it to {table}");
-        }
-        if let Some(variant) = listed.iter().find(|v| !variants.iter().any(|c| c == *v)) {
-            bail!("{table} lists {name}::{variant}, which core does not define");
-        }
-    }
-    Ok(())
 }
 
 /// The `options.py` type of a keyword argument.
@@ -2216,10 +2144,10 @@ fn checksum_aliases_py() -> String {
     let mut forms: Vec<String> = Vec::new();
     for &(_, form) in WRITE_CHECKSUMS {
         match form {
-            PyWriteChecksum::Algorithm => forms.push("ChecksumAlgorithm".to_string()),
-            PyWriteChecksum::Name(name) => forms.push(format!("Literal[\"{name}\"]")),
-            PyWriteChecksum::Digest => forms.push("tuple[ChecksumAlgorithm, bytes]".to_string()),
-            PyWriteChecksum::Deferred => {}
+            WriteChecksumForm::Algorithm => forms.push("ChecksumAlgorithm".to_string()),
+            WriteChecksumForm::Name(name) => forms.push(format!("Literal[\"{name}\"]")),
+            WriteChecksumForm::Digest => forms.push("tuple[ChecksumAlgorithm, bytes]".to_string()),
+            WriteChecksumForm::Deferred => {}
         }
     }
     format!(
@@ -5005,47 +4933,6 @@ print(json.dumps(docs))
             "- An `(algorithm, digest)` tuple",
         ] {
             assert!(text.contains(form), "{form}");
-        }
-    }
-
-    /// A core `ChecksumAlgo` or `WriteChecksum` variant without a Python form
-    /// fails generation, and so does a listed variant that core removes.
-    #[test]
-    fn test_checksum_variants_reject_core_drift() {
-        let path = crate::workspace_dir().join("core/core/src/types/checksum.rs");
-        let core = fs::read_to_string(path).unwrap();
-        check_checksum_variants(&core).unwrap();
-        let cases = [
-            (
-                core.replace("    Crc64Ecma,\n}", "    Crc64Ecma,\n    Blake3,\n}"),
-                "core ChecksumAlgo::Blake3 has no Python form; add it to CHECKSUM_ALGORITHMS",
-            ),
-            (
-                core.replace(
-                    "    Expected(Checksum),\n}",
-                    "    Expected(Checksum),\n    Strict(Checksum),\n}",
-                ),
-                "core WriteChecksum::Strict has no Python form; add it to WRITE_CHECKSUMS",
-            ),
-            (
-                core.replace("    Md5,\n", ""),
-                "CHECKSUM_ALGORITHMS lists ChecksumAlgo::Md5, which core does not define",
-            ),
-            (
-                core.replace("    Fast,\n", ""),
-                "WRITE_CHECKSUMS lists WriteChecksum::Fast, which core does not define",
-            ),
-            (
-                core.replace("pub enum WriteChecksum {", "pub enum WriteIntent {"),
-                "core has no enum `WriteChecksum`",
-            ),
-        ];
-        for (text, error) in cases {
-            assert_ne!(text, core, "{error}");
-            assert_eq!(
-                check_checksum_variants(&text).unwrap_err().to_string(),
-                error
-            );
         }
     }
 

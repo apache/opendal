@@ -127,6 +127,36 @@ export function run(op) {
       expect(memory.existsSync('aborted.bin')).toBe(false)
     })
 
+    test('blocking write stream aborts the writer after a failed close', async () => {
+      const memory = new Operator('memory')
+      memory.writeSync('existing.bin', 'old')
+      const writer = memory.writerSync('existing.bin', { ifNotExists: true })
+      const ws = writer.createWriteStream()
+      ws.end('new')
+      await expect(finished(ws)).rejects.toThrow(/^ConditionNotMatch\b/)
+
+      expect(() => writer.write('again')).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+      expect(memory.readSync('existing.bin').toString()).toBe('old')
+    })
+
+    test('blocking writer abort releases an unfinished write', () => {
+      const memory = new Operator('memory')
+      const writer = memory.writerSync('aborted-direct.bin')
+      writer.write('hello')
+      writer.abort()
+      expect(memory.existsSync('aborted-direct.bin')).toBe(false)
+      expect(() => writer.close()).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+
+      // A failed close leaves the writer to abort.
+      memory.writeSync('existing-direct.bin', 'old')
+      const failed = memory.writerSync('existing-direct.bin', { ifNotExists: true })
+      failed.write('new')
+      expect(() => failed.close()).toThrow(/^ConditionNotMatch\b/)
+      failed.abort()
+      expect(() => failed.write('again')).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
+      expect(memory.readSync('existing-direct.bin').toString()).toBe('old')
+    })
+
     test.runIf(op.capability().read && op.capability().write)('blocking write with behavior', () => {
       let c = Buffer.from('hello world')
       const filename = `random_file_${randomUUID()}`

@@ -22,7 +22,7 @@ import { test, describe, expect } from 'vitest'
 import { setTimeout } from 'node:timers/promises'
 
 import { EntryMode } from '../../index.mjs'
-import { generateFixedBytes } from '../utils.mjs'
+import { CHECK_DIGESTS, CHECK_INPUT, generateFixedBytes } from '../utils.mjs'
 
 /**
  * @param {import("../../index").Operator} op
@@ -192,5 +192,18 @@ export function run(op) {
         await op.delete(filename)
       },
     )
+
+    test('stat with checksum reports the digest of the content', async () => {
+      const filename = `random_file_${randomUUID()}`
+      await op.write(filename, CHECK_INPUT)
+
+      // Services can ignore the hint, so only a reported digest is checked.
+      const { checksum } = await op.stat(filename, { checksum: true })
+      if (checksum !== null) {
+        expect(checksum.value.toString('hex')).toBe(CHECK_DIGESTS[checksum.algorithm])
+      }
+
+      await op.delete(filename)
+    })
   })
 }

@@ -69,6 +69,9 @@ export declare class BlockingWriter {
    *
    * Close this writer.
    *
+   * A failed close can leave an unfinished upload, such as an S3 multipart
+   * upload. Call `abort()` to release it.
+   *
    * ### Example
    *
    * ```javascript
@@ -78,6 +81,27 @@ export declare class BlockingWriter {
    * ```
    */
   close(): void
+  /**
+   * Abort an unfinished write and release resources held by the service.
+   *
+   * Once abort starts, `write()` and `close()` fail, even if abort fails. A
+   * failed abort can be retried. Services that write directly to the
+   * destination may leave partial data.
+   *
+   * ### Example
+   *
+   * ```javascript
+   * const writer = op.writerSync("path/to/file");
+   * try {
+   *   writer.write(Buffer.from("hello world"));
+   *   writer.close();
+   * } catch (error) {
+   *   writer.abort();
+   *   throw error;
+   * }
+   * ```
+   */
+  abort(): void
 }
 
 /**
@@ -485,6 +509,12 @@ export declare class Metadata {
    * Each read returns a new object, so mutating it does not update this `Metadata`.
    */
   get userMetadata(): Record<string, string> | null
+  /**
+   * Return this entry's full-file checksum, if available.
+   *
+   * Each read returns a new object, so mutating it does not update this `Metadata`.
+   */
+  get checksum(): Checksum | null
 }
 
 export declare class Operator {
@@ -642,6 +672,11 @@ export declare class Operator {
    * await op.write("path/to/file", "hello world");
    * // or
    * await op.write("path/to/file", Buffer.from("hello world"), { contentType: "text/plain" });
+   * // or, when the service supports it, verify a trusted digest before the write commits.
+   * // A mismatch fails with `ChecksumMismatch` and keeps the stored file.
+   * await op.write("path/to/file", "123456789", {
+   *   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
+   * });
    * ```
    */
   write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>
@@ -667,6 +702,11 @@ export declare class Operator {
    * op.writeSync("path/to/file", "hello world");
    * // or
    * op.writeSync("path/to/file", Buffer.from("hello world"), { contentType: "text/plain" });
+   * // or, when the service supports it, verify a trusted digest before the write commits.
+   * // A mismatch fails with `ChecksumMismatch` and keeps the stored file.
+   * op.writeSync("path/to/file", "123456789", {
+   *   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
+   * });
    * ```
    */
   writeSync(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Metadata
@@ -1339,6 +1379,9 @@ export declare class Writer {
   /**
    * Close this writer.
    *
+   * A failed close can leave an unfinished upload, such as an S3 multipart
+   * upload. Call `abort()` to release it.
+   *
    * ### Example
    * ```javascript
    * const writer = await op.writer("path/to/file");
@@ -1350,10 +1393,25 @@ export declare class Writer {
   /**
    * Abort an unfinished write and release resources held by the service.
    *
-   * A successful abort ends the writer. Services that write directly to the
+   * Once abort starts, `write()` and `close()` fail, even if abort fails. A
+   * failed abort can be retried. Services that write directly to the
    * destination may leave partial data.
    */
   abort(): Promise<void>
+}
+
+/**
+ * A full-file checksum: one algorithm and its raw digest bytes.
+ *
+ * `value` holds the raw digest in the byte order the algorithm defines (for
+ * CRCs, big-endian), not a hex or base64 string. Services encode the value
+ * as their wire format requires.
+ */
+export interface Checksum {
+  /** The algorithm that produced `value`. */
+  algorithm: 'crc32c' | 'crc64nvme' | 'crc64ecma' | 'md5' | 'sha1' | 'sha256'
+  /** The raw digest bytes. */
+  value: Buffer
 }
 
 /**
@@ -2477,6 +2535,15 @@ export interface StatOptions {
    * `Capability.statWithIfVersionNotMatch`.
    */
   ifVersionNotMatch?: string
+  /**
+   * Request full-file checksum metadata when the service can provide it.
+   *
+   * This hint defaults to `false`. Services can ignore it or return checksum
+   * metadata by default. OpenDAL does not read object data to obtain it.
+   *
+   * See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
+   */
+  checksum?: boolean
 }
 
 /**
@@ -2815,4 +2882,33 @@ export interface WriteOptions {
    * `stat()` or `statSync()`. Another value fails the operation.
    */
   ifNotChanged?: Metadata
+  /**
+   * Request native checksum verification for this write.
+   *
+   * `'any'` allows verification at the part or block level. An algorithm
+   * name and a `Checksum` require full-file verification before commit.
+   * `write()` and `writeSync()` return a `Metadata` whose `checksum`
+   * carries a verified full-file checksum when the service produces one.
+   *
+   * Returns an error whose message includes `Unsupported` before I/O if the service
+   * lacks `Capability.writeWithChecksum` or cannot fulfill the
+   * requested intent, algorithm, or write mode. Append always rejects
+   * an algorithm name and a `Checksum`. An expected digest of the wrong length produces
+   * an error whose message includes `ConfigInvalid`.
+   *
+   * A checksum rejection before commit leaves previously committed data
+   * intact, including earlier successful append blocks. A rejected
+   * whole-file creation leaves the key absent. OpenDAL produces
+   * an error whose message includes `ChecksumMismatch` for a recognized pre-commit
+   * checksum rejection. If OpenDAL cannot identify the rejection in the
+   * service response, it propagates the service error, which may be
+   * a non-temporary error whose message includes `Unexpected`.
+   *
+   * Failure to confirm a required checksum after commit produces a
+   * non-temporary error whose message includes `Unexpected`, and new data may already
+   * be visible. `Unexpected` alone leaves the commit status unknown.
+   *
+   * See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
+   */
+  checksum?: 'any' | Checksum['algorithm'] | Checksum
 }

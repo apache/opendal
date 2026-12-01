@@ -18,6 +18,7 @@
 mod c;
 mod capabilities_docs;
 mod capability;
+mod checksum;
 mod core_options;
 mod cpp;
 mod docs;

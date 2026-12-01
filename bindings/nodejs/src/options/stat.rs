@@ -135,6 +135,14 @@ pub struct StatOptions {
     /// service does not advertise
     /// `Capability.statWithIfVersionNotMatch`.
     pub if_version_not_match: Option<String>,
+
+    /// Request full-file checksum metadata when the service can provide it.
+    ///
+    /// This hint defaults to `false`. Services can ignore it or return checksum
+    /// metadata by default. OpenDAL does not read object data to obtain it.
+    ///
+    /// See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
+    pub checksum: Option<bool>,
 }
 
 impl TryFrom<StatOptions> for opendal::options::StatOptions {
@@ -158,7 +166,7 @@ impl TryFrom<StatOptions> for opendal::options::StatOptions {
             override_content_type: value.override_content_type,
             override_cache_control: value.override_cache_control,
             override_content_disposition: value.override_content_disposition,
-            checksum: Default::default(),
+            checksum: value.checksum.unwrap_or_default(),
         })
     }
 }

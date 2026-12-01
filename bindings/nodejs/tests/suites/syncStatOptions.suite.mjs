@@ -20,7 +20,7 @@
 import { randomUUID } from 'node:crypto'
 import { test, describe, expect } from 'vitest'
 import { EntryMode } from '../../index.mjs'
-import { generateFixedBytes } from '../utils.mjs'
+import { CHECK_DIGESTS, CHECK_INPUT, generateFixedBytes } from '../utils.mjs'
 
 /**
  * @param {import("../../index").Operator} op
@@ -187,5 +187,18 @@ export function run(op) {
         op.deleteSync(filename)
       },
     )
+
+    test('stat with checksum reports the digest of the content', () => {
+      const filename = `random_file_${randomUUID()}`
+      op.writeSync(filename, CHECK_INPUT)
+
+      // Services can ignore the hint, so only a reported digest is checked.
+      const { checksum } = op.statSync(filename, { checksum: true })
+      if (checksum !== null) {
+        expect(checksum.value.toString('hex')).toBe(CHECK_DIGESTS[checksum.algorithm])
+      }
+
+      op.deleteSync(filename)
+    })
   })
 }

@@ -40,6 +40,7 @@ use crate::metadata::Metadata;
 use crate::validate::parse_expires_secs;
 
 mod capability;
+mod checksum;
 mod layer;
 mod metadata;
 mod options;
@@ -363,6 +364,11 @@ impl Operator {
     /// await op.write("path/to/file", "hello world");
     /// // or
     /// await op.write("path/to/file", Buffer.from("hello world"), { contentType: "text/plain" });
+    /// // or, when the service supports it, verify a trusted digest before the write commits.
+    /// // A mismatch fails with `ChecksumMismatch` and keeps the stored file.
+    /// await op.write("path/to/file", "123456789", {
+    ///   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
+    /// });
     /// ```
     #[napi(ts_return_type = "Promise<Metadata>")]
     pub fn write<'env>(
@@ -440,6 +446,11 @@ impl Operator {
     /// op.writeSync("path/to/file", "hello world");
     /// // or
     /// op.writeSync("path/to/file", Buffer.from("hello world"), { contentType: "text/plain" });
+    /// // or, when the service supports it, verify a trusted digest before the write commits.
+    /// // A mismatch fails with `ChecksumMismatch` and keeps the stored file.
+    /// op.writeSync("path/to/file", "123456789", {
+    ///   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
+    /// });
     /// ```
     #[napi]
     pub fn write_sync(
@@ -1405,6 +1416,7 @@ async fn unless_env_shutdown<F: Future>(
 
 /// Copies a JS `Buffer` into an owned `Vec<u8>` on the JS thread so async
 /// writes never read from an `ArrayBuffer` that JS may detach or mutate.
+#[derive(Debug)]
 pub struct OwnedBuffer(Vec<u8>);
 
 impl TypeName for OwnedBuffer {
@@ -1433,6 +1445,12 @@ impl FromNapiValue for OwnedBuffer {
     ) -> Result<Self> {
         let slice = unsafe { BufferSlice::from_napi_value(env, napi_val)? };
         Ok(Self(slice.as_ref().to_vec()))
+    }
+}
+
+impl ToNapiValue for OwnedBuffer {
+    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
+        unsafe { Buffer::to_napi_value(env, Buffer::from(val.0)) }
     }
 }
 
@@ -1618,6 +1636,9 @@ impl BlockingWriter {
     ///
     /// Close this writer.
     ///
+    /// A failed close can leave an unfinished upload, such as an S3 multipart
+    /// upload. Call `abort()` to release it.
+    ///
     /// ### Example
     ///
     /// ```javascript
@@ -1628,6 +1649,29 @@ impl BlockingWriter {
     #[napi]
     pub unsafe fn close(&mut self) -> Result<()> {
         self.0.close().map(|_| ()).map_err(format_napi_error)
+    }
+
+    /// Abort an unfinished write and release resources held by the service.
+    ///
+    /// Once abort starts, `write()` and `close()` fail, even if abort fails. A
+    /// failed abort can be retried. Services that write directly to the
+    /// destination may leave partial data.
+    ///
+    /// ### Example
+    ///
+    /// ```javascript
+    /// const writer = op.writerSync("path/to/file");
+    /// try {
+    ///   writer.write(Buffer.from("hello world"));
+    ///   writer.close();
+    /// } catch (error) {
+    ///   writer.abort();
+    ///   throw error;
+    /// }
+    /// ```
+    #[napi]
+    pub fn abort(&mut self) -> Result<()> {
+        self.0.abort().map_err(format_napi_error)
     }
 }
 
@@ -1672,6 +1716,9 @@ impl Writer {
 
     /// Close this writer.
     ///
+    /// A failed close can leave an unfinished upload, such as an S3 multipart
+    /// upload. Call `abort()` to release it.
+    ///
     /// ### Example
     /// ```javascript
     /// const writer = await op.writer("path/to/file");
@@ -1690,7 +1737,8 @@ impl Writer {
 
     /// Abort an unfinished write and release resources held by the service.
     ///
-    /// A successful abort ends the writer. Services that write directly to the
+    /// Once abort starts, `write()` and `close()` fail, even if abort fails. A
+    /// failed abort can be retried. Services that write directly to the
     /// destination may leave partial data.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn abort<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {

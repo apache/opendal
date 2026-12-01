@@ -105,3 +105,4 @@ jobs:
           path: |
             ${{ runner.temp }}/hf3fs-journal.log
             ${{ runner.temp }}/hf3fs-cluster/log
+            ${{ runner.temp }}/hf3fs-delete-stream/${{ github.run_id }}-${{ github.run_attempt }}/delete-stream.tsv

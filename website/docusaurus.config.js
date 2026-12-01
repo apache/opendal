@@ -163,10 +163,12 @@ const config = {
         createRedirects: createLegacyDocsRedirect,
       },
     ],
-    require.resolve("docusaurus-lunr-search"),
+    [require.resolve("docusaurus-lunr-search"), {
+      excludeRoutes: ["community/contributors", "community/contributors/**"],
+    }],
     // Generates the /services section from data/services.json.
     require.resolve("./plugins/services-docs-plugin"),
-    // Generates /community/contributors from `pnpm contributors`' data.
+    // Supplies the Community directory and generates individual contributor profiles.
     require.resolve("./plugins/contributors-plugin"),
     localImages.plugin,
     [

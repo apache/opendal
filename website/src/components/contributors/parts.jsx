@@ -22,30 +22,13 @@
 import React from "react";
 import { plural } from "./text";
 
-export const REPO = "https://github.com/apache/opendal";
-
-export function Chevron({ dir }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d={dir === "prev" ? "M14.5 5.5 8 12l6.5 6.5" : "M9.5 5.5 16 12l-6.5 6.5"} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+const REPO = "https://github.com/apache/opendal";
 
 export function Shuffle() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <path d="M3 6h3.5c2 0 3 1 4.2 3.2l.6 1.2C12.5 12.8 13.5 14 15.6 14H17M3 14h3.5c1.4 0 2.3-.5 3.1-1.5M12.3 7.4C13.1 6.5 14 6 15.6 6H17m-2-2 2 2-2 2m0 4 2 2-2 2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
-  );
-}
-
-export function Pause() {
-  return (
-    <>
-      <svg className="i-pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4.5v11M13 4.5v11" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-      <svg className="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.5v11l9-5.5z" fill="currentColor" /></svg>
-    </>
   );
 }
 

@@ -29,8 +29,6 @@
      labels used here (4.47:1 on white, 4.2:1 on the subtle band); a step
      darker clears 4.5:1 on both */
   --odl-fg-subtle: #5f6874;
-  /* the card's shadow on the ground: a floating surface, so it may cast one */
-  --card-ground: rgba(10, 13, 17, 0.34);
   /* the contribution wall's steps of ink */
   --w0: var(--odl-ink-100); --w1: var(--odl-ink-300); --w2: var(--odl-ink-500); --w3: var(--odl-ink-700); --w4: var(--odl-ink-950);
   font: 400 var(--odl-text-base)/var(--odl-leading-normal) var(--odl-font-sans);
@@ -40,7 +38,6 @@
   /* a step lighter than the site's #76828f, which falls to 4.37:1 on the
      raised surfaces */
   --odl-fg-subtle: #7f8b98;
-  --card-ground: rgba(0, 0, 0, 0.85);
   --w0: #161c24; --w1: #313b46; --w2: #4f5864; --w3: #98a2b0; --w4: #f6f8fa;
 }
 /* Infima styles bare elements for prose; this page sets its own */
@@ -70,7 +67,6 @@
 .odl-contributors .credits p + p { margin-top: var(--odl-space-2); }
 .odl-contributors .credits a { color: var(--odl-fg-muted); }
 .odl-contributors .credits a:hover { color: var(--odl-accent); }
-.odl-contributors .empty { margin-top: var(--odl-space-6); max-width: 40rem; color: var(--odl-fg-muted); }
 
 /* ---- buttons ------------------------------------------------------------- */
 .odl-contributors .btn {
@@ -86,16 +82,6 @@
 .odl-contributors .btn-primary:hover { background: var(--odl-action-bg-hover); color: var(--odl-action-fg); }
 .odl-contributors .btn-secondary { background: var(--odl-surface); color: var(--odl-fg-strong); border-color: var(--odl-border-strong); }
 .odl-contributors .btn-secondary:hover { color: var(--odl-fg-strong); border-color: var(--odl-fg-strong); background: var(--odl-surface-2); }
-.odl-contributors .btn-arrow { transition: transform var(--odl-dur) var(--odl-ease-out); }
-.odl-contributors .btn:hover .btn-arrow { transform: translateX(3px); }
-
-.odl-contributors .icon-btn {
-  width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border: 0; border-radius: var(--odl-radius-md);
-  background: transparent; color: var(--odl-fg-muted); cursor: pointer; transition: color var(--odl-dur-fast) var(--odl-ease), background-color var(--odl-dur-fast) var(--odl-ease);
-}
-.odl-contributors .icon-btn:hover { color: var(--odl-accent); background: var(--odl-surface-2); }
-.odl-contributors .icon-btn svg { width: 20px; height: 20px; display: block; }
-
 /* ---- the way back up: a floating bar, the one floating surface besides the card */
 .odl-contributors .float {
   position: fixed; left: 50%; bottom: max(var(--odl-space-5), env(safe-area-inset-bottom)); z-index: 30;
@@ -130,17 +116,20 @@
 .odl-contributors .acts { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--odl-space-3); padding-bottom: var(--odl-space-8); }
 
 .odl-contributors .who { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--odl-space-6); }
-.odl-contributors .who h1 { margin: var(--odl-space-4) 0 0; font-size: var(--odl-text-3xl); line-height: var(--odl-leading-tight); font-weight: 700; }
-.odl-contributors .who h1 a { color: inherit; }
-.odl-contributors .who h1 a:hover { color: var(--odl-accent); }
+.odl-contributors .card-heading { position: relative; text-align: center; padding-top: var(--odl-space-7); }
+.odl-contributors .card-heading h1 { margin: .45rem 0; font-size: clamp(1.7rem, 3.3vw, 2.9rem); line-height: 1.1; }
+.odl-contributors .card-heading span, .odl-contributors .first-mark p { margin: 0; font: 500 .78rem var(--odl-font-mono); color: var(--odl-fg-muted); }
+.odl-contributors .footprint { margin: 0; }
+.odl-contributors .footprint div { padding: .75rem 0; display: grid; grid-template-columns: minmax(6rem, 28%) 1fr; gap: 1rem; border-top: 1px solid var(--odl-border); }
+.odl-contributors .footprint dt { font-weight: 600; }
+.odl-contributors .footprint dd { margin: 0; font-family: var(--odl-font-mono); font-size: .86rem; align-self: center; overflow-wrap: anywhere; }
+.odl-contributors .first-mark { margin-top: var(--odl-space-4); }
+.odl-contributors .first-mark h2 { margin: 0 0 .5rem; font-size: var(--odl-text-xl); }
+.odl-contributors .first-mark a { display: inline-block; margin-top: .5rem; }
 .odl-contributors .who .lede { margin: var(--odl-space-3) 0 0; font-size: var(--odl-text-md); color: var(--odl-fg-muted); }
 .odl-contributors .who .lede b { color: var(--odl-fg-strong); font-weight: 600; }
 .odl-contributors .who .lede code { color: var(--odl-fg); }
 
-.odl-contributors .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--odl-space-4); margin: 0; border-top: 1px solid var(--odl-border); padding-top: var(--odl-space-5); }
-.odl-contributors .stats div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.odl-contributors .stats dd { order: -1; margin: 0; font: 600 var(--odl-text-xl)/1.2 var(--odl-font-mono); color: var(--odl-fg-strong); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.odl-contributors .stats dt { font-size: var(--odl-text-xs); color: var(--odl-fg-subtle); }
 
 /* the two pictures of their history: a label row, then the picture */
 .odl-contributors .viz { margin-top: var(--odl-space-7); }
@@ -251,126 +240,13 @@
 @keyframes contributors-hit { 0%, 55% { background: var(--odl-accent-subtle); box-shadow: inset 2px 0 0 var(--odl-accent); } 100% { background: transparent; box-shadow: inset 2px 0 0 transparent; } }
 @keyframes contributors-hit-rel { 0%, 55% { background: var(--odl-accent-subtle); box-shadow: inset 3px 0 0 var(--odl-accent); } 100% { box-shadow: inset 3px 0 0 transparent; } }
 
-/* ======================================================== the directory */
-.odl-contributors .intro { position: relative; padding-top: clamp(2rem, 1rem + 3vw, 3.5rem); padding-bottom: clamp(3rem, 2rem + 5vw, 5.5rem); }
-.odl-contributors .intro-inner { position: relative; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: clamp(2rem, 1rem + 4vw, 4.5rem); align-items: center; }
-.odl-contributors .intro-title { margin: var(--odl-space-5) 0 0; font-size: var(--odl-text-display); line-height: var(--odl-leading-tight); font-weight: 700; }
-.odl-contributors .intro-title span { color: var(--odl-accent); }
-.odl-contributors .intro-lede { margin: var(--odl-space-5) 0 0; max-width: 34rem; font-size: var(--odl-text-md); color: var(--odl-fg-muted); }
-.odl-contributors .intro-actions { display: flex; flex-wrap: wrap; gap: var(--odl-space-3); margin-top: var(--odl-space-6); }
-.odl-contributors .intro .stats { margin-top: var(--odl-space-8); }
-
-/* the ring: eight cards round a slowly turning ring (directory.js sets
-   --theta, --r and each card's shade) */
-.odl-contributors .ring { position: relative; display: flex; flex-direction: column; gap: var(--odl-space-4); }
-.odl-contributors .ring-stage {
-  position: relative; height: clamp(16rem, 29vw, 24rem); perspective: 1500px; perspective-origin: 50% 35%;
-  cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none;
-}
-.odl-contributors .ring-stage:active { cursor: grabbing; }
-.odl-contributors .ring-spin {
-  --theta: 0deg; --r: 360px;
-  position: absolute; left: 50%; top: 46%; width: clamp(12rem, 21vw, 18.5rem); aspect-ratio: 1000 / 631;
-  transform-style: preserve-3d;
-  transform: translate(-50%, -50%) translateZ(calc(var(--r) * -1)) rotateX(-7deg) rotateY(var(--theta));
-}
-.odl-contributors .ring-card {
-  position: absolute; inset: 0; display: block; transform-style: preserve-3d; border-radius: 3.2% / 5.07%;
-  transform: rotateY(var(--a)) translateZ(var(--r));
-}
-.odl-contributors .ring-face {
-  position: absolute; inset: 0; overflow: hidden; border-radius: 3.2% / 5.07%; background: #0a0d11;
-  -webkit-backface-visibility: hidden; backface-visibility: hidden;
-  box-shadow: 0 18px 40px -16px var(--card-ground), inset 0 1px 0 rgba(246, 248, 250, .12);
-}
-.odl-contributors .ring-face.is-back { transform: rotateY(180deg); }
-[data-theme="dark"] .odl-contributors .ring-face { box-shadow: 0 18px 40px -16px var(--card-ground), inset 0 0 0 1px #313b46; }
-.odl-contributors .ring-face canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.odl-contributors .ring-shade { position: absolute; inset: 0; background: #05070a; opacity: 0; pointer-events: none; }
-.odl-contributors .ring-card.is-front-card .ring-face.is-front { box-shadow: 0 26px 50px -18px var(--card-ground), 0 0 0 1px rgba(133, 169, 255, .35), inset 0 1px 0 rgba(246, 248, 250, .14); }
-.odl-contributors .ring-card:focus-visible { outline: none; }
-.odl-contributors .ring-card:focus-visible .ring-face.is-front { box-shadow: 0 0 0 2px var(--odl-bg), 0 0 0 4px var(--odl-accent); }
-/* the back of a card: the website's grid, the project's name, the bar */
-.odl-contributors .deck-back {
-  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-  background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(135deg, #161c24, #0a0d11);
-  background-size: 16px 16px, 16px 16px, auto;
-  font: 600 0.8125rem/1 var(--odl-font-sans); color: #e7ebf0; letter-spacing: -0.01em;
-}
-.odl-contributors .deck-back i { width: 30px; height: 7px; background: #85a9ff; }
-/* a soft pool of shadow on the floor under the ring */
-.odl-contributors .ring-floor {
-  position: absolute; left: 12%; right: 12%; bottom: 0; height: 26%; border-radius: 50%;
-  background: radial-gradient(closest-side, var(--card-ground), transparent); opacity: .5; filter: blur(8px); pointer-events: none;
-}
-.odl-contributors .ring-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--odl-space-4); }
-.odl-contributors .ring-caption { margin: 0; min-width: 0; font-size: var(--odl-text-sm); color: var(--odl-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.odl-contributors .deck-no { font: 500 var(--odl-text-xs) var(--odl-font-mono); color: var(--odl-fg-subtle); }
-.odl-contributors .deck-role { color: var(--odl-fg-muted); }
-.odl-contributors .ring-controls { display: flex; gap: 2px; flex: none; }
-.odl-contributors .ring-controls .icon-btn { width: 2rem; height: 2rem; }
-.odl-contributors .ring-controls svg { width: 18px; height: 18px; }
-.odl-contributors .ring-pause .i-play, .odl-contributors .ring.paused .ring-pause .i-pause { display: none; }
-.odl-contributors .ring.paused .ring-pause .i-play { display: block; }
-
-/* browse by first letter */
-.odl-contributors .browse { display: flex; flex-wrap: wrap; gap: 4px; margin-top: var(--odl-space-4); }
-.odl-contributors .letter {
-  min-width: 2rem; height: 2rem; padding: 0 0.4rem; border: 1px solid var(--odl-border); border-radius: var(--odl-radius-sm);
-  background: var(--odl-surface); color: var(--odl-fg); font: 500 var(--odl-text-xs)/1 var(--odl-font-mono); cursor: pointer;
-  transition: border-color var(--odl-dur) var(--odl-ease), background-color var(--odl-dur) var(--odl-ease), color var(--odl-dur) var(--odl-ease);
-}
-.odl-contributors .letter:hover:not(:disabled) { border-color: var(--odl-accent); }
-.odl-contributors .letter[aria-pressed="true"] { border-color: var(--odl-accent-border); background: var(--odl-accent-subtle); color: var(--odl-accent); }
-.odl-contributors .letter:disabled { color: var(--odl-fg-subtle); opacity: .45; cursor: default; }
-.odl-contributors .intro { overflow-x: clip; }
-
-.odl-contributors .finder-search {
-  display: flex; align-items: center; gap: var(--odl-space-2); height: 2.5rem; padding: 0 var(--odl-space-3);
-  border: 1px solid var(--odl-border-strong); border-radius: var(--odl-radius-md); background: var(--odl-surface); color: var(--odl-fg-subtle);
-  transition: border-color var(--odl-dur) var(--odl-ease);
-}
-.odl-contributors .finder-search:focus-within { border-color: var(--odl-accent); }
-.odl-contributors .finder-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--odl-fg); font: 400 var(--odl-text-sm) var(--odl-font-sans); }
-.odl-contributors .finder-search input::placeholder { color: var(--odl-fg-subtle); }
-.odl-contributors .finder-note { margin: var(--odl-space-3) 0 0; font: 400 var(--odl-text-xs) var(--odl-font-mono); color: var(--odl-fg-subtle); }
-/* matches, alphabetical, in the website's hairline table */
-.odl-contributors .finder-list { list-style: none; margin: var(--odl-space-4) 0 0; padding: 0; border: 1px solid var(--odl-border); border-radius: var(--odl-radius-lg); background: var(--odl-surface); overflow: hidden; }
-.odl-contributors .finder-list[hidden] { display: none; }
-.odl-contributors .finder-list li { border-top: 1px solid var(--odl-border); }
-.odl-contributors .finder-list li:first-child { border-top: 0; }
-.odl-contributors .finder-list a {
-  display: grid; grid-template-columns: auto minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--odl-space-4); align-items: center;
-  padding: var(--odl-space-3) var(--odl-space-5); color: var(--odl-fg); transition: background-color var(--odl-dur) var(--odl-ease);
-}
-.odl-contributors .finder-list a:hover { background: var(--odl-surface-2); color: var(--odl-fg); }
-.odl-contributors .r-pic {
-  flex: none; width: 2rem; height: 2rem; border-radius: var(--odl-radius-sm); overflow: hidden; display: grid; place-items: center;
-  background: var(--odl-bg-inset); border: 1px solid var(--odl-border); color: var(--odl-fg-subtle); font: 600 var(--odl-text-sm) var(--odl-font-mono);
-}
-.odl-contributors .r-pic img { width: 100%; height: 100%; object-fit: cover; }
-.odl-contributors .r-name { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
-.odl-contributors .r-name b { font-weight: 600; font-size: 0.9375rem; color: var(--odl-fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.odl-contributors .r-name small { font: 400 var(--odl-text-xs) var(--odl-font-mono); color: var(--odl-fg-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.odl-contributors .r-role { font-size: var(--odl-text-sm); color: var(--odl-fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.odl-contributors .r-places { display: flex; gap: var(--odl-space-1); min-width: 0; overflow: hidden; }
-.odl-contributors .r-places span { flex: none; padding: 0.1rem 0.45rem; border: 1px solid var(--odl-border); border-radius: var(--odl-radius-sm); background: var(--odl-bg); font: 400 var(--odl-text-2xs)/1.6 var(--odl-font-mono); color: var(--odl-fg-muted); }
-
-@media (max-width: 996px) {
-  .odl-contributors .intro-inner { grid-template-columns: minmax(0, 1fr); }
-  .odl-contributors .finder-list a { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); }
-  .odl-contributors .finder-list .r-places { display: none; }
-}
 @media (max-width: 640px) {
-  .odl-contributors .finder-list a { grid-template-columns: auto minmax(0, 1fr); padding-inline: var(--odl-space-4); }
-  .odl-contributors .finder-list .r-role { display: none; }
   .odl-contributors .wall { overflow-x: auto; padding-top: 2.4rem; margin-top: -2.4rem; scrollbar-width: thin; }
   .odl-contributors .wall-grid { --cell: 10px; grid-template-columns: 5.25rem repeat(var(--cols), 10px); width: max-content; }
   .odl-contributors .wall-row { position: sticky; left: 0; z-index: 1; background: var(--odl-bg); height: 100%; }
   .odl-contributors .rb-axis { flex-wrap: wrap; }
   .odl-contributors .rb-key { order: 3; flex-basis: 100%; }
   .odl-contributors .acts .btn { height: 2.5rem; padding-inline: 0.85rem; font-size: 0.8125rem; }
-  .odl-contributors .stats { grid-template-columns: repeat(2, 1fr); row-gap: var(--odl-space-5); }
   .odl-contributors .log > li { grid-template-columns: minmax(0, 1fr); }
   .odl-contributors .log-rel { border-right: 0; border-bottom: 1px solid var(--odl-border); padding-block: var(--odl-space-3); }
   .odl-contributors .log-rel > div { position: static; flex-direction: row; gap: var(--odl-space-3); align-items: baseline; }
@@ -387,126 +263,10 @@
   animation: contributors-stage-in var(--odl-dur-slow) var(--odl-ease-out) both;
 }
 .odl-contributors .stage[hidden] { display: none; }
-/* the card between its neighbours: arrows in the space either side */
-.odl-contributors .stage-row { display: grid; grid-template-columns: auto minmax(0, 33rem) auto; align-items: center; gap: clamp(0.75rem, 5vw, 4rem); width: 100%; justify-content: center; }
-.odl-contributors .stage-row .card3d { width: 100%; }
-.odl-contributors .flip-nav { display: flex; flex-direction: column; align-items: center; gap: var(--odl-space-2); color: var(--odl-fg-muted); }
-.odl-contributors .flip-nav-icon {
-  width: 3rem; height: 3rem; display: grid; place-items: center; border: 1px solid var(--odl-border-strong); border-radius: var(--odl-radius-pill);
-  background: var(--odl-surface); transition: border-color var(--odl-dur) var(--odl-ease), color var(--odl-dur) var(--odl-ease), transform var(--odl-dur-fast) var(--odl-ease);
-}
-.odl-contributors .flip-nav-icon svg { width: 22px; height: 22px; }
-.odl-contributors .flip-nav-no { font: 500 var(--odl-text-2xs) var(--odl-font-mono); letter-spacing: var(--odl-tracking-label); color: var(--odl-fg-subtle); }
-.odl-contributors .flip-nav:hover { color: var(--odl-accent); }
-.odl-contributors .flip-nav:hover .flip-nav-icon { border-color: var(--odl-accent); }
-.odl-contributors .flip-nav.is-prev:hover .flip-nav-icon { transform: translateX(-2px); }
-.odl-contributors .flip-nav.is-next:hover .flip-nav-icon { transform: translateX(2px); }
-.odl-contributors .flip-nav:focus-visible { outline: none; }
-.odl-contributors .flip-nav:focus-visible .flip-nav-icon { box-shadow: 0 0 0 2px var(--odl-bg), 0 0 0 4px var(--odl-accent); }
-.odl-contributors .stage-random {
-  display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer;
-  font: 500 var(--odl-text-xs)/1 var(--odl-font-mono); color: var(--odl-accent);
-}
-.odl-contributors .stage-random svg { width: 15px; height: 15px; }
-.odl-contributors .stage-random:hover { color: var(--odl-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
-/* going left or right: the card slides out that way, the next slides in */
-.odl-contributors .stage.leave-next .card3d { transition: transform 220ms var(--odl-ease), opacity 220ms var(--odl-ease); transform: translateX(-8%) rotateY(14deg); opacity: 0; }
-.odl-contributors .stage.leave-prev .card3d { transition: transform 220ms var(--odl-ease), opacity 220ms var(--odl-ease); transform: translateX(8%) rotateY(-14deg); opacity: 0; }
-.odl-contributors .stage.enter-from-right .card3d { animation: contributors-from-right 420ms var(--odl-ease-out) both; }
-.odl-contributors .stage.enter-from-left .card3d { animation: contributors-from-left 420ms var(--odl-ease-out) both; }
-@keyframes contributors-from-right { from { transform: translateX(10%) rotateY(-16deg); opacity: 0; } }
-@keyframes contributors-from-left { from { transform: translateX(-10%) rotateY(16deg); opacity: 0; } }
-@media (max-width: 640px) {
-  .odl-contributors .stage-row { gap: var(--odl-space-2); }
-  .odl-contributors .flip-nav-icon { width: 2.25rem; height: 2.25rem; }
-  .odl-contributors .flip-nav-no { display: none; }
-}
 @keyframes contributors-stage-in { from { opacity: 0; transform: translateY(12px); } }
 
-.odl-contributors .card3d {
-  --thick: 4px; --px: 0; --py: 0; --mx: 50%; --my: 50%;
-  position: relative; display: block; width: min(33rem, 100%); aspect-ratio: 1000 / 631;
-  padding: 0; border: 0; background: none; color: inherit; cursor: pointer;
-  border-radius: 3.2% / 5.07%; transform-style: preserve-3d;
-  -webkit-tap-highlight-color: transparent;
-}
-.odl-contributors .card3d:focus-visible { outline: none; }
-.odl-contributors .card3d:focus-visible .card3d-face { box-shadow: 0 0 0 2px var(--odl-bg), 0 0 0 4px var(--odl-accent); }
-.odl-contributors .card3d-body { position: absolute; inset: 0; transform-style: preserve-3d; will-change: transform; }
-
-/* the faces, half the card's thickness out from its middle either way */
-.odl-contributors .card3d-face {
-  position: absolute; inset: 0; overflow: hidden; isolation: isolate;
-  border-radius: 3.2% / 5.07%; background: #0a0d11;
-  -webkit-backface-visibility: hidden; backface-visibility: hidden;
-  box-shadow: inset 0 1px 0 rgba(246, 248, 250, .12), inset 0 -1px 0 rgba(0, 0, 0, .55);
-}
-.odl-contributors .card3d-face.is-front { transform: translateZ(calc(var(--thick) / 2)); }
-.odl-contributors .card3d-face.is-back { transform: rotateY(180deg) translateZ(calc(var(--thick) / 2)); }
-/* WebKit draws canvases in layers of their own that ignore backface
-   visibility, so the face turned away is hidden outright */
-.odl-contributors .card3d[data-side="front"] .is-back, .odl-contributors .card3d[data-side="back"] .is-front { visibility: hidden; }
-[data-theme="dark"] .odl-contributors .card3d-face { box-shadow: inset 0 0 0 1px #313b46, inset 0 1px 0 rgba(246, 248, 250, .16); }
-.odl-contributors .card3d-face canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-/* the terrain lies a layer below the ink and drifts against it */
-.odl-contributors .card3d-face .l-topo {
-  transform: translate3d(calc(var(--px) * -7px), calc(var(--py) * -5px), 0) scale(1.035);
-  transition: transform var(--odl-dur-slow) var(--odl-ease-out);
-}
-.odl-contributors .card3d.lit .card3d-face .l-topo { transition-duration: var(--odl-dur-fast); }
-.odl-contributors .card3d-shade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
-/* the highlight where the lamp glances off (stage.js sets --band, --band-a) */
-.odl-contributors .card3d-gloss {
-  --band: 50%; --band-a: 0;
-  position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen;
-  background: linear-gradient(105deg, transparent calc(var(--band) - 22%), rgba(225, 235, 255, var(--band-a)) var(--band), transparent calc(var(--band) + 22%));
-}
-/* a soft glow that follows the pointer, only while it is over the card */
-.odl-contributors .card3d-gloss::after {
-  content: ""; position: absolute; inset: 0;
-  background: radial-gradient(circle at var(--mx) var(--my), rgba(246, 248, 250, .16), rgba(246, 248, 250, 0) 46%);
-  opacity: 0; transition: opacity var(--odl-dur-slow) var(--odl-ease);
-}
-/* the back is turned over, so in its own frame the pointer is mirrored */
-.odl-contributors .card3d-face.is-back .card3d-gloss::after { background: radial-gradient(circle at calc(100% - var(--mx)) var(--my), rgba(246, 248, 250, .16), rgba(246, 248, 250, 0) 46%); }
-.odl-contributors .card3d.lit .card3d-gloss::after { opacity: 1; }
-.odl-contributors .card3d.turning .card3d-gloss::after { opacity: 0; transition-duration: var(--odl-dur-fast); }
-@media (hover: hover) and (pointer: fine) {
-  .odl-contributors .card3d:active { scale: .99; }
-}
-.odl-contributors .card3d { transition: scale var(--odl-dur-fast) var(--odl-ease); }
-
-/* the rims: thin planes standing at the left and right edges, clear of the
-   rounded corners, seen only as the card goes edge-on */
-.odl-contributors .card3d-rim {
-  position: absolute; top: 5.07%; bottom: 5.07%; width: var(--thick);
-  background: #242c35; transform: rotateY(90deg);
-}
-.odl-contributors .card3d-rim.is-left { left: calc(var(--thick) / -2); }
-.odl-contributors .card3d-rim.is-right { right: calc(var(--thick) / -2); }
-
-/* its shadow on the ground, narrowing as the card goes edge-on */
-.odl-contributors .card3d-shadow {
-  position: absolute; left: 8%; right: 8%; top: 18%; bottom: -2%;
-  border-radius: 10% / 16%; background: var(--card-ground); filter: blur(22px);
-  transform-origin: 50% 50%; pointer-events: none;
-}
-.odl-contributors .card3d-shadow { translate: 0 0 -60px; }
-
 .odl-contributors .stage-foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: var(--odl-space-2) var(--odl-space-5); margin-top: var(--odl-space-6); }
-.odl-contributors .stage-more { font: 500 var(--odl-text-xs)/1 var(--odl-font-mono); color: var(--odl-accent); }
-.odl-contributors .stage-more:hover { color: var(--odl-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
 .odl-contributors .stage-hint {
   min-height: 1em; margin: 0; font: 500 var(--odl-text-2xs)/1 var(--odl-font-mono);
   letter-spacing: var(--odl-tracking-label); text-transform: uppercase; color: var(--odl-fg-subtle); text-align: center;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .odl-contributors .card3d-body { transform: none !important; }
-  .odl-contributors .card3d-face, .odl-contributors .card3d[data-side] .card3d-face { transform: none; visibility: visible; transition: opacity var(--odl-dur) var(--odl-ease); }
-  .odl-contributors .card3d .is-back { opacity: 0; }
-  .odl-contributors .card3d.is-flipped .is-front { opacity: 0; }
-  .odl-contributors .card3d.is-flipped .is-back { opacity: 1; }
-  .odl-contributors .card3d-rim { display: none; }
-  .odl-contributors .card3d-face .l-topo { transform: scale(1.035); }
 }

@@ -23,45 +23,62 @@
 // mounted once the page is in the browser; what is here renders on the
 // server, so the page reads without JavaScript too.
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import Layout from "@theme/Layout";
-import Link from "@docusaurus/Link";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import Breadcrumb from "../ui/Breadcrumb";
+import CardSurface from "./CardSurface";
 import { mount } from "./lib/page";
-import { Chevron, Credits, Shuffle } from "./parts";
-import { cardText, no4, plural, summary } from "./text";
+import { Credits } from "./parts";
+import { cardText, firstContribution, month, no4, plural, summary } from "./text";
 import "./contributors.css";
 
-function FlipNav({ dir, to, person }) {
+function ContributionFootprint({ card, shared, first }) {
+  const modules = new Map();
+  for (const change of card.lines) {
+    if (!change.s) continue;
+    const scopes = modules.get(change.k) ?? new Map();
+    scopes.set(change.s, (scopes.get(change.s) ?? 0) + 1);
+    modules.set(change.k, scopes);
+  }
+  const rows = shared.areas.filter(([key]) => card.areas[key]).map(([key, label]) => {
+    const scopes = [...(modules.get(key) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 3);
+    return [label, scopes.map(([scope]) => scope).join(" · ") || plural(card.areas[key], "commit")];
+  });
+  const community = [[card.r, "review"], [card.i, "issue"], [card.q, "discussion"]]
+    .filter(([count]) => count).map(([count, kind]) => plural(count, kind));
+  if (community.length) rows.push(["Community", community.join(" · ")]);
   return (
-    <Link
-      className={`flip-nav is-${dir}`}
-      to={to}
-      data-dir={dir}
-      aria-label={`${dir === "prev" ? "Previous" : "Next"} card: No. ${no4(person.no)}, ${person.name}`}
-    >
-      <span className="flip-nav-icon"><Chevron dir={dir} /></span>
-      <span className="flip-nav-no">No. {no4(person.no)}</span>
-    </Link>
+    <>
+      <dl className="footprint">{rows.map(([label, value]) => (
+        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+      ))}</dl>
+      {first && (
+        <div className="first-mark">
+          <h2>First contribution</h2>
+          <p>{new Date(first.date * 1000).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })} · {first.reference}</p>
+          <a href={`${shared.github}/${first.path}`}>{first.title}</a>
+        </div>
+      )}
+    </>
   );
 }
 
 export default function ContributorPage({ data, shared }) {
-  const { card: c, near } = data;
+  const { card: c } = data;
+  const first = useMemo(() => firstContribution(c), [c]);
+  const spansMonths = month(c.since.t) !== month(c.last);
   const root = useRef(null);
   const history = useHistory();
-  const base = useBaseUrl("/community/contributors/");
   const pictures = useBaseUrl("/img/contributors/");
   const logo = useBaseUrl("/img/logo_dark.svg");
 
   useEffect(() => {
-    const enter = history.location.state && history.location.state.enter;
-    return mount(root.current, { card: c, near, shared }, { navigate: (to, state) => history.push(to, state), enter, base, pictures, logo });
-  }, [c, near, shared, history, base, pictures, logo]);
+    return mount(root.current, { card: c, shared, first }, { navigate: (to) => history.push(to), pictures, logo });
+  }, [c, shared, first, history, pictures, logo]);
 
-  const share = `I'm Apache OpenDAL contributor No. ${no4(c.no)}: ${c.role}.`;
+  const share = `${c.name}’s layer in Apache OpenDAL · No. ${no4(c.no)} · ${c.role}. Part of OpenDAL since ${month(c.since.t)}.`;
   return (
     <Layout title={`${c.name} · Contributor No. ${no4(c.no)}`} description={`${c.role}. ${summary(c)}.`}>
       <main className="odl-contributors" ref={root}>
@@ -75,37 +92,18 @@ export default function ContributorPage({ data, shared }) {
               rootHref="/community/"
               items={[{ label: "Contributors", href: "/community/contributors/" }, { label: c.name }]}
             />
+            <header className="card-heading">
+              <h1>{c.name}’s layer in OpenDAL</h1>
+              <span>No. {no4(c.no)} · One of {shared.totals.people.toLocaleString("en")} contributors</span>
+            </header>
             <div className="stage" hidden>
-              <div className="stage-row">
-                <FlipNav dir="prev" to={`/community/contributors/${near.prev.id}/`} person={near.prev} />
-                <button className="card3d" type="button" aria-label={`${c.name}'s contributor card. Turn it over`} aria-pressed="false" aria-describedby="card-text">
-                  <span className="card3d-shadow" aria-hidden="true" />
-                  <span className="card3d-body">
-                    {["front", "back"].map((side) => (
-                      <span key={side} className={`card3d-face is-${side}`}>
-                        <canvas className="l-base" aria-hidden="true" />
-                        <canvas className="l-topo" aria-hidden="true" />
-                        <canvas className="l-ink" aria-hidden="true" />
-                        <span className="card3d-shade" />
-                        <span className="card3d-gloss" />
-                      </span>
-                    ))}
-                    <span className="card3d-rim is-left" />
-                    <span className="card3d-rim is-right" />
-                  </span>
-                </button>
-                <FlipNav dir="next" to={`/community/contributors/${near.next.id}/`} person={near.next} />
-              </div>
+              <button className="card3d" type="button" aria-label={`${c.name}'s contributor card. Turn it over`} aria-pressed="false" aria-describedby="card-text">
+                <CardSurface twoSided />
+              </button>
               <div className="stage-foot">
                 <p className="stage-hint" aria-live="polite" />
-                <button className="stage-random" type="button"><Shuffle /><span>Someone at random</span></button>
-                {c.lines.length ? (
-                  <a className="stage-more" href="#changelog">See all {plural(c.lines.length, "change")} <span aria-hidden="true">↓</span></a>
-                ) : (
-                  <a className="stage-more" href="#activity">See all {plural(c.acts.length, "contribution")} <span aria-hidden="true">↓</span></a>
-                )}
               </div>
-              <div className="sr-only" id="card-text">{cardText(c)}</div>
+              <div className="sr-only" id="card-text">{cardText(c, first)}</div>
             </div>
             <div className="acts">
               <button className="btn btn-primary act-save" type="button" hidden>Save image</button>
@@ -120,23 +118,19 @@ export default function ContributorPage({ data, shared }) {
         <section className="section">
           <div className="odl-container narrow who">
             <div>
-              <span className="odl-eyebrow">Contributor No. {no4(c.no)}</span>
-              <h1>{c.gh ? <a href={`https://github.com/${c.login}`}>{c.name}</a> : c.name}</h1>
-              <p className="lede"><b>{c.role}.</b> {summary(c)}.</p>
+              <h2 className="section-title">Where {c.name} contributed</h2>
+              <p className="lede">{summary(c)}. {c.gh ? <a href={`https://github.com/${c.login}`}>@{c.login}</a> : null}</p>
             </div>
-            <dl className="stats">
-              <div><dt>Commits</dt><dd>{c.c.toLocaleString("en")}</dd></div>
-              <div><dt>Reviews</dt><dd>{c.r.toLocaleString("en")}</dd></div>
-              <div><dt>Issues</dt><dd>{c.i.toLocaleString("en")}</dd></div>
-              <div><dt>Releases</dt><dd>{c.n}</dd></div>
-            </dl>
-            <div className="viz">
-              <div className="viz-head">
-                <span className="viz-label">Contribution wall</span>
-                <span className="viz-note">What they did, by month: code by area, then reviews, issues and discussions. Select a cell to see it.</span>
+            <ContributionFootprint card={c} shared={shared} first={first} />
+            {spansMonths && (
+              <div className="viz">
+                <div className="viz-head">
+                  <span className="viz-label">Contribution wall</span>
+                  <span className="viz-note">What they did, by month: code by area, then reviews, issues and discussions. Select a cell to see it.</span>
+                </div>
+                <div className="wall" role="group" aria-label="Contribution wall: contributions by month and kind. Arrow keys move between months and rows." />
               </div>
-              <div className="wall" role="group" aria-label="Contribution wall: contributions by month and kind. Arrow keys move between months and rows." />
-            </div>
+            )}
             {c.n ? (
               <div className="viz">
                 <div className="viz-head">

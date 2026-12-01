@@ -17,120 +17,122 @@
  * under the License.
  */
 
-// /community/contributors: a turning ring of cards picked at random, and a
-// finder. No ranking anywhere. The ring and the finder are plain DOM code
-// (lib/directory.js), mounted once the page is in the browser.
-
-import React, { useEffect, useRef } from "react";
-import Layout from "@theme/Layout";
+import React, { useEffect, useMemo, useState } from "react";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
-import { mount } from "./lib/directory";
-import { Chevron, Credits, Pause, REPO, Shuffle } from "./parts";
-import { plural } from "./text";
-import "./contributors.css";
+import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
+import directory from "@generated/opendal-contributors/default/contributors-index.json";
+import ContributorRack from "./ContributorRack";
+import { Credits, Shuffle } from "./parts";
+import { no4 } from "./text";
+import styles from "./directory.module.css";
 
-const LEDE = "Everyone who has landed a change, reviewed a pull request, filed an issue or answered a question in OpenDAL, numbered in the order they first showed up. Each card is cut from its owner's work: summits named after the services and bindings they shaped, and a stripe with a bar for every release they are in.";
+const people = directory.people.map((person, index) => ({
+  ...person,
+  index,
+  search: [person.name, `@${person.login}`, person.role, `No.${no4(person.no)}`, ...person.topics].join(" ").toLowerCase(),
+}));
 
-export default function ContributorsIndex({ data, shared }) {
-  const root = useRef(null);
+function shuffle() {
+  const order = [...people];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
+// The breadcrumb opens a new history entry; Back restores the existing one.
+let profileOrigin;
+
+export default function ContributorsIndex() {
   const history = useHistory();
-  const base = useBaseUrl("/community/contributors/");
-  const pictures = useBaseUrl("/img/contributors/");
-  const logo = useBaseUrl("/img/logo_dark.svg");
+  const profiles = useBaseUrl("/community/contributors/");
+  const [order, setOrder] = useState(people);
+  const [query, setQuery] = useState("");
+  const [browseIndex, setBrowseIndex] = useState(null);
+  const [searchIndex, setSearchIndex] = useState(null);
+  const [draw, setDraw] = useState(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const visit = window.history.state?.contributorsDirectory ?? profileOrigin;
+    profileOrigin = undefined;
+    if (!visit || visit.generatedAt !== directory.generatedAt) {
+      setOrder(shuffle());
+      return undefined;
+    }
+    setOrder(visit.order.map((index) => people[index]));
+    setQuery(visit.query);
+    setBrowseIndex(visit.browseIndex);
+    setSearchIndex(visit.searchIndex);
+    const frame = requestAnimationFrame(() => window.scrollTo(0, visit.scrollY));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  function remember() {
+    const visit = { generatedAt: directory.generatedAt, order: order.map((person) => person.index), query, browseIndex, searchIndex, scrollY: window.scrollY };
+    window.history.replaceState({ ...window.history.state, contributorsDirectory: visit }, "");
+    profileOrigin = visit;
+  }
+
+  const search = query.trim().toLowerCase();
+  const deck = useMemo(() => {
+    if (!search) return order;
+    const terms = search.split(/\s+/);
+    return order.filter((person) => terms.every((term) => person.search.includes(term)));
+  }, [order, search]);
+  const select = search ? setSearchIndex : setBrowseIndex;
+  const at = (search ? searchIndex : browseIndex) ?? Math.floor(deck.length / 2);
+  const index = Math.min(deck.length - 1, at);
 
   useEffect(() => {
-    if (!shared) return undefined;
-    return mount(root.current, { people: data.people, shared }, { navigate: (to) => history.push(to), base, pictures, logo });
-  }, [data, shared, history, base, pictures, logo]);
+    if (!draw) return undefined;
+    const open = () => history.push(profiles + encodeURIComponent(deck[draw.to].id) + "/");
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      open();
+      return undefined;
+    }
+    const timers = [.43, .77, 1].map((fraction, step) => setTimeout(() => {
+      select(Math.round(draw.from + (draw.to - draw.from) * fraction));
+    }, step * 100));
+    timers.push(setTimeout(open, 510));
+    return () => timers.forEach(clearTimeout);
+  }, [draw, select, deck, history, profiles]);
 
-  const t = shared && shared.totals;
+  function drawCard() {
+    if (!deck.length) return;
+    remember();
+    const to = deck.length === 1 ? 0 : (index + 1 + Math.floor(Math.random() * (deck.length - 1))) % deck.length;
+    setDraw({ from: index, to });
+  }
+
+  function changeQuery(value) {
+    setDraw(null);
+    setSearchIndex(null);
+    setQuery(value);
+  }
+
+  if (!people.length) return <p>Contributor data is unavailable for this build.</p>;
   return (
-    <Layout
-      title="Contributors"
-      description={`One Layer, Many Hands. Everyone who has contributed to Apache OpenDAL${t ? `: ${plural(t.people, "person")}, ${plural(t.commits, "commit")}, ${plural(t.reviews, "review")}, ${plural(t.releases, "release")}` : ""}.`}
-    >
-      <main className="odl-contributors" ref={root}>
-        <header className="intro">
-          <div className="grid-wash odl-grid-bg" aria-hidden="true" />
-          <div className="odl-container intro-inner">
-            <div>
-              <span className="odl-eyebrow">Apache OpenDAL™ — Contributors</span>
-              <h1 className="intro-title">
-                One Layer, <br />
-                <span>Many Hands.</span>
-              </h1>
-              <p className="intro-lede">{LEDE}</p>
-              {t ? (
-                <>
-                  <div className="intro-actions">
-                    <a className="btn btn-primary act-random" href="#find">
-                      Meet someone at random <span className="btn-arrow">→</span>
-                    </a>
-                    <a className="btn btn-secondary" href={`${REPO}/blob/main/CONTRIBUTING.md`}>
-                      Become a contributor
-                    </a>
-                  </div>
-                  <dl className="stats">
-                    <div><dt>Contributors</dt><dd>{t.people.toLocaleString("en")}</dd></div>
-                    <div><dt>Commits</dt><dd>{t.commits.toLocaleString("en")}</dd></div>
-                    <div><dt>Reviews</dt><dd>{t.reviews.toLocaleString("en")}</dd></div>
-                    <div><dt>Releases</dt><dd>{t.releases}</dd></div>
-                  </dl>
-                </>
-              ) : (
-                <p className="empty">
-                  This build has no contributor data. Run <code>pnpm contributors</code> with a <code>GITHUB_TOKEN</code>, then build again.
-                </p>
-              )}
-            </div>
-            {t ? (
-              <section className="ring" aria-roledescription="carousel" aria-label="Contributors picked at random">
-                <div className="ring-stage">
-                  <div className="ring-spin" />
-                  <div className="ring-floor" aria-hidden="true" />
-                </div>
-                <div className="ring-foot">
-                  <p className="ring-caption" aria-live="off" />
-                  <div className="ring-controls">
-                    <button className="icon-btn ring-prev" type="button" aria-label="Previous card"><Chevron dir="prev" /></button>
-                    <button className="icon-btn ring-pause" type="button" aria-pressed="false" aria-label="Pause"><Pause /></button>
-                    <button className="icon-btn ring-next" type="button" aria-label="Next card"><Chevron dir="next" /></button>
-                    <button className="icon-btn ring-shuffle" type="button" aria-label="Pick others at random"><Shuffle /></button>
-                  </div>
-                </div>
-              </section>
-            ) : null}
-          </div>
-        </header>
-
-        {t ? (
-          <section className="section section-subtle" id="find">
-            <div className="odl-container narrow">
-              <div className="section-head">
-                <span className="odl-eyebrow">Find a contributor</span>
-                <h2 className="section-title">Everyone has a card. Find one.</h2>
-                <p className="section-lede">
-                  Search by name, handle, title, or a service or binding someone worked on, or browse by the first letter of a name. There's no
-                  ranking here: everything comes in alphabetical order.
-                </p>
-              </div>
-              <label className="finder-search">
-                <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-                  <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                  <path d="m10.5 10.5 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-                <input type="search" placeholder="xuanwo, s3, python, Reviewer…" aria-label="Find a contributor" aria-describedby="find-note" autoComplete="off" spellCheck="false" />
-              </label>
-              <div className="browse" role="group" aria-label="Browse by the first letter of a name" />
-              <p className="finder-note" id="find-note" aria-live="polite">{plural(t.people, "contributor")} to find.</p>
-              <ol className="finder-list" hidden />
-            </div>
-          </section>
-        ) : null}
-
-        {shared ? <Credits shared={shared} /> : null}
-      </main>
-    </Layout>
+    <div className={styles.directory} id="find">
+      <div className={styles.toolbar}>
+        <label className={styles.search}>
+          <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+            <circle cx="8" cy="8" r="5" /><path d="m12 12 5 5" />
+          </svg>
+          <input type="search" aria-label="Find a contributor" placeholder="Name, handle or area" value={query}
+            onChange={(event) => changeQuery(event.target.value)} autoComplete="off" spellCheck="false" />
+        </label>
+        <button type="button" className={styles.draw} disabled={!deck.length || !!draw} onClick={drawCard}>
+          <Shuffle /> Draw a card
+        </button>
+      </div>
+      <ContributorRack releaseCount={directory.releaseCount} deck={deck} index={index} select={select} drawing={!!draw} remember={remember} />
+      <details className={styles.about}>
+        <summary>About these cards</summary>
+        <Credits shared={directory} />
+        <a href="https://github.com/apache/opendal/blob/main/CONTRIBUTING.md">Become a contributor</a>
+      </details>
+    </div>
   );
 }

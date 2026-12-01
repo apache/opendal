@@ -1,0 +1,99 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+.card3d {
+  --card-ground: rgba(10, 13, 17, .34); --thick: 4px; --px: 0; --py: 0; --mx: 50%; --my: 50%;
+  position: relative; display: block; width: min(33rem, 100%); aspect-ratio: 1000 / 631;
+  padding: 0; border: 0; background: none; color: inherit; cursor: pointer;
+  border-radius: 3.2% / 5.07%; transform-style: preserve-3d;
+  -webkit-tap-highlight-color: transparent;
+}
+.card3d:focus-visible { outline: none; }
+.card3d:focus-visible .card3d-face { box-shadow: 0 0 0 2px var(--odl-bg), 0 0 0 4px var(--odl-accent); }
+.card3d-body { position: absolute; inset: 0; transform-style: preserve-3d; will-change: transform; }
+
+/* the faces, half the card's thickness out from its middle either way */
+.card3d-face {
+  position: absolute; inset: 0; overflow: hidden; isolation: isolate;
+  border-radius: 3.2% / 5.07%; background: #d4dbe3;
+  -webkit-backface-visibility: hidden; backface-visibility: hidden;
+  box-shadow: inset 0 1px 0 rgba(246, 248, 250, .12), inset 0 -1px 0 rgba(0, 0, 0, .55);
+}
+.card3d-face.is-front { transform: translateZ(calc(var(--thick) / 2)); }
+.card3d-face.is-back { transform: rotateY(180deg) translateZ(calc(var(--thick) / 2)); }
+/* WebKit draws canvases in layers of their own that ignore backface
+   visibility, so the face turned away is hidden outright */
+.card3d[data-side="front"] .is-back, .card3d[data-side="back"] .is-front { visibility: hidden; }
+[data-theme="dark"] .card3d { --card-ground: rgba(0, 0, 0, .85); }
+[data-theme="dark"] .card3d-face { background: #0a0d11; box-shadow: inset 0 0 0 1px #655f55, inset 0 1px 0 rgba(246, 248, 250, .16); }
+.card3d-face canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+/* the terrain lies a layer below the ink and drifts against it */
+.card3d-face .l-topo {
+  transform: translate3d(calc(var(--px) * -7px), calc(var(--py) * -5px), 0) scale(1.035);
+  transition: transform var(--odl-dur-slow) var(--odl-ease-out);
+}
+.card3d.lit .card3d-face .l-topo { transition-duration: var(--odl-dur-fast); }
+.card3d-shade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+/* the highlight where the lamp glances off (stage.js sets --band, --band-a) */
+.card3d-gloss {
+  --band: 50%; --band-a: 0;
+  position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen;
+  background: linear-gradient(105deg, transparent calc(var(--band) - 22%), rgba(225, 235, 255, var(--band-a)) var(--band), transparent calc(var(--band) + 22%));
+}
+/* a soft glow that follows the pointer, only while it is over the card */
+.card3d-gloss::after {
+  content: ""; position: absolute; inset: 0;
+  background: radial-gradient(circle at var(--mx) var(--my), rgba(246, 248, 250, .16), rgba(246, 248, 250, 0) 46%);
+  opacity: 0; transition: opacity var(--odl-dur-slow) var(--odl-ease);
+}
+/* the back is turned over, so in its own frame the pointer is mirrored */
+.card3d-face.is-back .card3d-gloss::after { background: radial-gradient(circle at calc(100% - var(--mx)) var(--my), rgba(246, 248, 250, .16), rgba(246, 248, 250, 0) 46%); }
+.card3d.lit .card3d-gloss::after { opacity: 1; }
+.card3d.turning .card3d-gloss::after { opacity: 0; transition-duration: var(--odl-dur-fast); }
+@media (hover: hover) and (pointer: fine) {
+  .card3d:active { scale: .99; }
+}
+.card3d { transition: scale var(--odl-dur-fast) var(--odl-ease); }
+
+/* the rims: thin planes standing at the left and right edges, clear of the
+   rounded corners, seen only as the card goes edge-on */
+.card3d-rim {
+  position: absolute; top: 5.07%; bottom: 5.07%; width: var(--thick);
+  background: #242c35; transform: rotateY(90deg);
+}
+.card3d-rim.is-left { left: calc(var(--thick) / -2); }
+.card3d-rim.is-right { right: calc(var(--thick) / -2); }
+
+/* its shadow on the ground, narrowing as the card goes edge-on */
+.card3d-shadow {
+  position: absolute; left: 8%; right: 8%; top: 18%; bottom: -2%;
+  border-radius: 10% / 16%; background: var(--card-ground); filter: blur(22px);
+  transform-origin: 50% 50%; pointer-events: none;
+}
+.card3d-shadow { translate: 0 0 -60px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .card3d-body { transform: none !important; }
+  .card3d-face, .card3d[data-side] .card3d-face { transform: none; visibility: visible; transition: opacity var(--odl-dur) var(--odl-ease); }
+  .card3d .is-back { opacity: 0; }
+  .card3d.is-flipped .is-front { opacity: 0; }
+  .card3d.is-flipped .is-back { opacity: 1; }
+  .card3d-rim { display: none; }
+  .card3d-face .l-topo { transform: scale(1.035); }
+}

@@ -269,10 +269,39 @@ let op = Operator::new(S3::default().bucket("bucket").region("us-east-1"))?
     .with_context(context);
 ```
 
-This configures the providers for TLS and S3 signing. Protocol digests remain
-part of OpenDAL's dependency graph, including `md-5` in `opendal-core`. Follow
-[#7592](https://github.com/apache/opendal/issues/7592) for the broader FIPS
-readiness work.
+With OpenDAL's default features disabled, enable `reqsign-rustcrypto` to use
+OpenDAL's default signing provider. When using a custom provider, inspect your
+resolved dependency graph if you need to exclude `reqsign-crypto-rustcrypto`.
+
+The standalone TLS example completed a live HTTPS read. An offline S3 presign
+exercised the BoringSSL signing provider. The live S3, Azure Blob, and GCS
+checks used OpenDAL's default RustCrypto signing provider for writes and
+presigned reads. [TLS example validation](https://github.com/apache/opendal/pull/8672)
+· [Offline S3 presign](https://github.com/apache/opendal/issues/7592#issuecomment-7208676319)
+· [Live storage checks](https://github.com/apache/opendal/pull/9271#testing)
+
+### Protocol checksums and customer-provided keys
+
+OpenDAL handles protocol checksums independently of the TLS and Reqsign
+providers. `opendal-core` includes `md-5` for shared `Content-MD5` helpers even
+with default features disabled.
+
+- **S3 batch delete.** OpenDAL calculates `Content-MD5` over the XML
+  `DeleteObjects` request body.
+- **GCS uploads and metadata.** When the service advertises `write_with_checksum`,
+  set `WriteOptions::checksum` to `Some(WriteChecksum::Algo(ChecksumAlgo::Crc32c))`
+  to send a CRC32C. OpenDAL checks the returned CRC32C against the sent value.
+  GCS object metadata exposes a returned CRC32C through `Metadata::checksum()`
+  and a returned `md5Hash` through `Metadata::content_md5()`.
+- **Optional checksum layer.** Enable `layers-checksum` and attach
+  `ChecksumLayer` to request native write checksums and locally verify supported
+  digests on single-response whole-object reads. [Checksum layer](https://github.com/apache/opendal/tree/main/core/layers/checksum)
+- **Customer-provided encryption keys.** The
+  `server_side_encryption_with_customer_key` builder helper computes a digest
+  directly over the raw key for a request header. S3 SSE-C uses MD5 and Azure
+  Blob CPK uses SHA-256.
+
+Follow the broader Rust source profile work in [#7592](https://github.com/apache/opendal/issues/7592).
 
 ## WASM targets
 

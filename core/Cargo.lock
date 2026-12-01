@@ -7731,6 +7731,8 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-layer-retry",
+ "reqsign-b2",
+ "reqsign-core",
  "serde",
  "serde_json",
  "sha1 0.11.0",
@@ -10160,6 +10162,21 @@ dependencies = [
  "log",
  "pem",
  "percent-encoding",
+ "reqsign-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "reqsign-b2"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73fefd60df644d5375d0c18a047dcc8e18f64d26b866b14919a627723929eb2d"
+dependencies = [
+ "bytes",
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "log",
  "reqsign-core",
  "serde",
  "serde_json",

@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures::stream;
-use http::{Request, Response, StatusCode};
+use http::{Request, Response, StatusCode, header};
 use opendal_core::options::WriteOptions;
 use opendal_core::{
     Buffer, Checksum, ChecksumAlgo, ErrorKind, HttpBody, HttpTransport, HttpTransporter,
@@ -56,20 +56,24 @@ impl HttpTransport for UploadScript {
         let (status, body) = match req.uri().path() {
             "/b2api/v4/b2_authorize_account" => (
                 StatusCode::OK,
-                json!({"authorizationToken": "token", "apiInfo": {"storageApi": {
+                json!({"authorizationToken": "account-token", "apiInfo": {"storageApi": {
                     "apiUrl": "https://api.example", "downloadUrl": "https://download.example"
                 }}}),
             ),
-            "/b2api/v2/b2_get_upload_url" => (
-                StatusCode::OK,
-                json!({"uploadUrl": "https://upload.example/file", "authorizationToken": "token"}),
-            ),
+            "/b2api/v2/b2_get_upload_url" => {
+                assert_eq!(req.headers()[header::AUTHORIZATION], "account-token");
+                (
+                    StatusCode::OK,
+                    json!({"uploadUrl": "https://upload.example/file", "authorizationToken": "file-token"}),
+                )
+            }
             "/b2api/v2/b2_start_large_file" => (StatusCode::OK, json!({"fileId": "large-file"})),
             "/b2api/v2/b2_get_upload_part_url" => {
+                assert_eq!(req.headers()[header::AUTHORIZATION], "account-token");
                 assert_eq!(req.uri().query(), Some("fileId=large-file"));
                 (
                     StatusCode::OK,
-                    json!({"uploadUrl": "https://upload.example/part", "authorizationToken": "token"}),
+                    json!({"uploadUrl": "https://upload.example/part", "authorizationToken": "part-token"}),
                 )
             }
             path => {
@@ -82,11 +86,13 @@ impl HttpTransport for UploadScript {
                 match expected {
                     UploadRequest::File(digest) => {
                         assert_eq!(path, "/file");
+                        assert_eq!(req.headers()[header::AUTHORIZATION], "file-token");
                         assert_eq!(req.headers()[SHA1_HEADER], digest);
                         assert_eq!(req.body().to_bytes().as_ref(), b"abc");
                     }
                     UploadRequest::Part(number, digest) => {
                         assert_eq!(path, "/part");
+                        assert_eq!(req.headers()[header::AUTHORIZATION], "part-token");
                         assert_eq!(req.headers()["x-bz-part-number"], number.to_string());
                         assert_eq!(req.headers()[SHA1_HEADER], digest);
                         let bytes = req.body().to_bytes();
@@ -386,6 +392,7 @@ async fn no_intent_keeps_unchecked_uploads_and_presign() -> Result<()> {
         None
     );
     let signed = op.presign_write("file", Duration::from_secs(60)).await?;
+    assert_eq!(signed.header()[header::AUTHORIZATION], "file-token");
     assert_eq!(signed.header()[SHA1_HEADER], no_verify);
     assert!(script.0.lock().unwrap().is_empty());
     Ok(())

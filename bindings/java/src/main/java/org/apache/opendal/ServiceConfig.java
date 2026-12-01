@@ -5482,6 +5482,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(exclude = "password")
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Sftp implements ServiceConfig {
         /**
@@ -5517,6 +5518,10 @@ public interface ServiceConfig {
          */
         public final String knownHostsStrategy;
         /**
+         * <p>Password for SSH password authentication. Mutually exclusive with <code>key</code>.</p>
+         */
+        public final String password;
+        /**
          * <p>root of this backend</p>
          */
         public final String root;
@@ -5524,6 +5529,13 @@ public interface ServiceConfig {
          * <p>user of this backend</p>
          */
         public final String user;
+
+        public static class SftpBuilder {
+            @Override
+            public String toString() {
+                return "SftpBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -5553,6 +5565,9 @@ public interface ServiceConfig {
             }
             if (knownHostsStrategy != null) {
                 map.put("known_hosts_strategy", knownHostsStrategy);
+            }
+            if (password != null) {
+                map.put("password", password);
             }
             if (root != null) {
                 map.put("root", root);

@@ -36,6 +36,8 @@ pub struct SftpConfig {
     pub user: Option<String>,
     /// key of this backend
     pub key: Option<String>,
+    /// Password for SSH password authentication. Mutually exclusive with `key`.
+    pub password: Option<String>,
     /// known_hosts_strategy of this backend
     pub known_hosts_strategy: Option<String>,
     /// Time limit for waiting for an SFTP connection pool slot. Defaults to 10 seconds. Zero disables the limit.
@@ -246,6 +248,63 @@ mod tests {
             assert!(!debug.contains(marker), "{debug}");
             assert!(debug.contains("/data"), "{debug}");
         }
+    }
+
+    #[test]
+    fn password_is_omitted_from_debug() {
+        use opendal_core::Builder;
+
+        let password = "sftp-test-password-marker";
+        let options = [("endpoint", "alice@host"), ("password", password)];
+        let config =
+            SftpConfig::from_iter(options.map(|(key, value)| (key.into(), value.into()))).unwrap();
+        assert_eq!(config.password.as_deref(), Some(password));
+        let config_debug = format!("{config:?}");
+        let builder = config.into_builder();
+        let builder_debug = format!("{builder:?}");
+        let service = builder.build().unwrap();
+        let service_debug = format!("{service:?}");
+
+        for debug in [config_debug, builder_debug, service_debug] {
+            assert!(!debug.contains(password));
+        }
+    }
+
+    #[test]
+    fn build_rejects_combining_key_and_password() {
+        use opendal_core::{Builder, ErrorKind};
+
+        let key = "sftp-test-key-path-marker";
+        let password = "sftp-test-password-marker";
+        let builder = SftpBuilder::default()
+            .endpoint("alice@host")
+            .key(key)
+            .password(password);
+        let options = [
+            ("endpoint", "alice@host"),
+            ("key", key),
+            ("password", password),
+        ];
+        let config =
+            SftpConfig::from_iter(options.map(|(key, value)| (key.into(), value.into()))).unwrap();
+
+        for builder in [builder, config.into_builder()] {
+            let error = builder.build().expect_err("conflicting credentials");
+            assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+            let diagnostics = format!("{error}\n{error:?}");
+            assert!(diagnostics.contains("key and password"));
+            assert!(!diagnostics.contains(key));
+            assert!(!diagnostics.contains(password));
+        }
+    }
+
+    #[test]
+    fn from_uri_ignores_password_in_userinfo() {
+        let uri = OperatorUri::new("sftp://alice:ignored-test-password@host", []).unwrap();
+
+        let config = SftpConfig::from_uri(&uri).unwrap();
+        assert_eq!(config.user.as_deref(), Some("alice"));
+        assert_eq!(config.password, None);
     }
 
     #[test]

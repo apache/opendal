@@ -1559,6 +1559,8 @@ class SftpConfig(TypedDict):
     """key of this backend"""
     known_hosts_strategy: NotRequired[str]
     """known_hosts_strategy of this backend"""
+    password: NotRequired[str]
+    """Password for SSH password authentication. Mutually exclusive with `key`."""
     root: NotRequired[str | os.PathLike[str]]
     """root of this backend"""
     user: NotRequired[str]

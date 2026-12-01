@@ -38,7 +38,6 @@ const POOL_CAPACITY: usize = 64;
 pub struct SftpCore {
     pub info: ServiceInfo,
     pub capability: Capability,
-    pub endpoint: String,
     pub root: String,
     client: Arc<unbounded::Pool<Sftp, Manager>>,
     capacity: Arc<Semaphore>,
@@ -48,7 +47,6 @@ pub struct SftpCore {
 impl Debug for SftpCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SftpCore")
-            .field("endpoint", &self.endpoint)
             .field("root", &self.root)
             .finish_non_exhaustive()
     }
@@ -64,7 +62,6 @@ impl SftpCore {
         Self {
             info,
             capability,
-            endpoint: manager.endpoint.clone(),
             root: manager.root.clone(),
             client: unbounded::Pool::new(unbounded::PoolConfig::default(), manager),
             capacity: Arc::new(Semaphore::new(POOL_CAPACITY)),
@@ -202,7 +199,7 @@ impl ManageObject for Manager {
                 session
                     .connect(&self.endpoint)
                     .await
-                    .map_err(parse_ssh_error)
+                    .map_err(|err| parse_ssh_error(err, &self.endpoint))
             },
         )
         .await?;
@@ -304,9 +301,19 @@ fn classify_sftp_error(error: &SftpClientError) -> (ErrorKind, bool) {
     }
 }
 
-pub fn parse_ssh_error(e: SshError) -> Error {
+fn parse_ssh_error(e: SshError, endpoint: &str) -> Error {
     let (kind, temporary) = classify_ssh_error(&e);
-    let error = Error::new(kind, "failed to establish SSH connection").set_source(e);
+    let destination = endpoint.strip_prefix("ssh://").unwrap_or(endpoint);
+    let source = match e {
+        SshError::Connect(err)
+            if err.get_ref().is_some() && destination.contains(['@', '/', '?', '#']) =>
+        {
+            // OpenSSH may echo the destination or its userinfo in stderr.
+            SshError::Connect(err.kind().into())
+        }
+        _ => e,
+    };
+    let error = Error::new(kind, "failed to establish SSH connection").set_source(source);
     if temporary {
         error.set_temporary()
     } else {
@@ -497,7 +504,7 @@ mod tests {
                 false,
             ),
         ] {
-            let error = parse_ssh_error(source);
+            let error = parse_ssh_error(source, "host");
             assert_eq!(error.kind(), expected_kind, "{error:?}");
             assert_eq!(error.is_temporary(), temporary, "{error:?}");
             assert!(error.source().unwrap().is::<SshError>());
@@ -515,10 +522,10 @@ mod tests {
             "read: Broken pipe",
             "ssh_exchange_identification: Connection closed by remote host",
         ] {
-            let error = parse_ssh_error(SshError::Connect(io::Error::new(
-                io::ErrorKind::ConnectionAborted,
-                diagnostic,
-            )));
+            let error = parse_ssh_error(
+                SshError::Connect(io::Error::new(io::ErrorKind::ConnectionAborted, diagnostic)),
+                "host",
+            );
             assert_eq!(error.kind(), ErrorKind::Unexpected, "{error:?}");
             assert!(error.is_temporary(), "{error:?}");
             assert!(error.source().unwrap().is::<SshError>());

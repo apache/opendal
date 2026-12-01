@@ -90,6 +90,32 @@ async fn sshd_authentication_and_permission_failures_are_permanent() {
 
 #[tokio::test]
 #[ignore = "requires the real OpenSSH SFTP fixture"]
+async fn sshd_connection_error_omits_endpoint_userinfo() {
+    let endpoint = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
+    let authority = endpoint.strip_prefix("ssh://").unwrap_or(&endpoint);
+    let marker = "endpoint-test-marker";
+    let endpoint = format!("ssh://invalid-opendal-user:{marker}@{authority}");
+
+    let op = Operator::new(fixture_builder(&endpoint)).unwrap();
+    let error = op.stat("upload/").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error:?}");
+    assert!(!error.is_temporary(), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .contains("SSH connection and authentication")
+    );
+
+    let source = error.source().unwrap().downcast_ref::<openssh::Error>();
+    let Some(openssh::Error::Connect(source)) = source else {
+        panic!("expected an SSH connection error, got {error:?}");
+    };
+    assert!(!source.to_string().contains(marker), "{source}");
+    assert!(!format!("{error:?}").contains(marker), "{error:?}");
+}
+
+#[tokio::test]
+#[ignore = "requires the real OpenSSH SFTP fixture"]
 async fn sshd_replaces_stalled_pooled_connection() {
     let upstream = std::env::var("OPENDAL_SFTP_ENDPOINT").unwrap();
     let upstream = upstream.strip_prefix("ssh://").unwrap().to_owned();

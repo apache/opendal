@@ -40,22 +40,8 @@ use crate::core::{MAX_CONCURRENT_HANDSHAKES, Manager, SftpCore, SshEndpoint};
 use crate::known_hosts::{HostKeyVerifier, KnownHostsStrategy};
 
 // Test-only keys from `ssh-keygen -t ed25519 -N ''`.
-const HOST_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
-QyNTUxOQAAACCQn9MO3yj4tvf17TlYjyNPo+OuZn4KRtUNKucuI07BLgAAAIiDzK2Og8yt
-jgAAAAtzc2gtZWQyNTUxOQAAACCQn9MO3yj4tvf17TlYjyNPo+OuZn4KRtUNKucuI07BLg
-AAAECLa/XZzBBTD7rXj6AQ2JEMCjk9LhOcis/9MJP7Pi0Kc5Cf0w7fKPi29/XtOViPI0+j
-465mfgpG1Q0q5y4jTsEuAAAAAAECAwQF
------END OPENSSH PRIVATE KEY-----
-";
-const CLIENT_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
-QyNTUxOQAAACBB7JrBEtzFbdvl8tKD4sh45rGgc8Mj8BbsCNn6TTfBmwAAAIicw5fPnMOX
-zwAAAAtzc2gtZWQyNTUxOQAAACBB7JrBEtzFbdvl8tKD4sh45rGgc8Mj8BbsCNn6TTfBmw
-AAAECv8gq0pRGmXBzI+QWpjpy2oT517ESaxKCP99ZeBwYv0UHsmsES3MVt2+Xy0oPiyHjm
-saBzwyPwFuwI2fpNN8GbAAAAAAECAwQF
------END OPENSSH PRIVATE KEY-----
-";
+const HOST_KEY: &str = include_str!("testdata/host_key");
+const CLIENT_KEY: &str = include_str!("testdata/client_key");
 
 /// Replies that the SFTP subsystem gives instead of the normal ones.
 #[derive(Default)]

@@ -19,11 +19,14 @@
 
 require "rbconfig"
 
+# We support two packaging formats: conventional gems and skinny gems.
+# This custom loader loads the corresponding binary for the running Ruby.
 ruby_abi = RUBY_VERSION.split(".").first(2).join(".")
 precompiled_extension = "opendal_ruby/#{ruby_abi}/opendal_ruby"
 if File.file?(File.join(__dir__, "#{precompiled_extension}.#{RbConfig::CONFIG.fetch("DLEXT")}"))
   require_relative precompiled_extension
 else
+  # Source gem installations and local builds use an unversioned extension.
   require_relative "opendal_ruby"
 end
 require_relative "opendal_ruby/io"

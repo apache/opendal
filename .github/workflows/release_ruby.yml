@@ -90,12 +90,14 @@ jobs:
           VERSION=$(bundle exec rake version)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-          echo "## Ruby gem built successfully! 📦" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          printf '**Ref:** %s\n' "${GITHUB_REF_NAME:-$GITHUB_REF}" >> "$GITHUB_STEP_SUMMARY"
-          echo "**Version:** $VERSION" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Ruby gem built successfully! 📦"
+            echo ""
+            printf '**Ref:** %s\n' "${GITHUB_REF_NAME:-$GITHUB_REF}"
+            echo "**Version:** $VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  smoke-test:
+  smoke-test-source:
     needs: build
     runs-on: ubuntu-latest
 
@@ -127,33 +129,26 @@ jobs:
           raise "bad read" unless op.read("hello.txt") == "hello"
           EOF
 
-  # We maintain multiple build targets for native gems.
-  # We only provide best-effort support for native gems. We could withdraw the support to these builds at any time.
   build-native:
+    name: Build and package ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          # Build against the oldest tested glibc so gems also load on newer Ubuntu runners.
+          - os: ubuntu-22.04
             platform: x86_64-linux
             rust_target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             platform: aarch64-linux
             rust_target: aarch64-unknown-linux-gnu
           # Publish a versionless macOS platform gem. RubyGems matches
-          # arm64-darwin against runtime platforms like arm64-darwin23/24/25,
-          # so separate Darwin-version gems only add release artifacts.
-          # Compatibility with older macOS is controlled by the binary's
-          # deployment target, not this platform suffix. For Rust ARM64 macOS,
-          # rustc defaults to macOS 11.0 unless MACOSX_DEPLOYMENT_TARGET is set.
-          #
-          # Read more https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html
+          # arm64-darwin against runtime platforms like arm64-darwin23/24/25.
           - os: macos-latest
             platform: arm64-darwin
             rust_target: aarch64-apple-darwin
 
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
 
     env:
       CARGO_BUILD_TARGET: ${{ matrix.rust_target }}
@@ -170,7 +165,6 @@ jobs:
           rustup target add ${{ matrix.rust_target }}
 
       - name: Setup Ruby 3.3
-        id: ruby-3-3
         uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
         with:
           ruby-version: "3.3"
@@ -181,7 +175,6 @@ jobs:
         run: bundle exec rake native:compile
 
       - name: Setup Ruby 3.4
-        id: ruby-3-4
         uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
         with:
           ruby-version: "3.4"
@@ -192,58 +185,209 @@ jobs:
         run: bundle exec rake native:compile
 
       - name: Setup Ruby 4.0
-        id: ruby-4-0
+        # Pin RubyGems/Bundler 4.1.0 even for Ruby 4.0, which only bundles 4.0;
+        # RubyGems 4.1+ is required to package content-addressable gems.
         uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
         with:
           ruby-version: "4.0"
+          rubygems: "4.1.0"
+          bundler: "4.1.0"
           bundler-cache: true
           working-directory: bindings/ruby
 
-      - name: Compile the Ruby 4.0 extension and package the native gem
-        run: bundle exec rake native:compile native:opendal
+      - name: Compile the Ruby 4.0 extension and package native gems
+        run: bundle exec rake native:compile native:opendal native:content_addressable
 
-      - name: Smoke test the native gem on each Ruby version
-        env:
-          RUBY_33: ${{ steps.ruby-3-3.outputs.ruby-prefix }}
-          RUBY_34: ${{ steps.ruby-3-4.outputs.ruby-prefix }}
-          RUBY_40: ${{ steps.ruby-4-0.outputs.ruby-prefix }}
+      - name: Verify packaged native gems
         run: |
-          for prefix in "$RUBY_33" "$RUBY_34" "$RUBY_40"; do
-            "$prefix/bin/ruby" "$prefix/bin/gem" install --local pkg/opendal-*.gem --no-document
-            "$prefix/bin/ruby" -ropendal -rtmpdir <<'RUBY'
+          ruby <<'RUBY'
+          require "rbconfig"
+          require "rubygems/package"
+
+          platform = Gem::Platform.new(ENV.fetch("OPENDAL_RUBY_PLATFORM"))
+          source_spec = Gem::Specification.load("opendal.gemspec")
+          dlext = RbConfig::CONFIG.fetch("DLEXT")
+          expected = {
+            ">= 3.3, < 4.1.dev" => %w[3.3 3.4 4.0],
+            "~> 3.3.0" => %w[3.3],
+            "~> 3.4.0" => %w[3.4],
+            "~> 4.0.0" => %w[4.0]
+          }
+
+          gem_paths = Dir.glob("pkg/#{source_spec.name}-#{source_spec.version}-*.gem").sort
+          abort "Expected #{expected.size} native gems, found #{gem_paths.size}" unless gem_paths.size == expected.size
+
+          seen = []
+          gem_paths.each do |path|
+            package = Gem::Package.new(path)
+            spec = package.spec
+            abort "Unexpected platform #{spec.platform} for #{path}" unless spec.platform == platform
+            ruby_req = spec.required_ruby_version.to_s
+            abis = expected.fetch(ruby_req) do
+              abort "Unexpected required_ruby_version #{ruby_req} for #{path}"
+            end
+            seen << ruby_req
+
+            missing_legal = %w[LICENSE NOTICE] - package.contents
+            abort "Missing legal files #{missing_legal.join(", ")} in #{path}" unless missing_legal.empty?
+
+            expected_exts = abis.map { |abi| "lib/opendal_ruby/#{abi}/opendal_ruby.#{dlext}" }.sort
+            actual_exts = package.contents.grep(/\.(?:so|bundle)\z/).sort
+            unless actual_exts == expected_exts
+              abort "Unexpected extensions in #{path}: got #{actual_exts}, expected #{expected_exts}"
+            end
+
+            if abis.size > 1
+              abort "Conventional gem #{path} must not be content-addressed" unless package.content_address.nil?
+              unless spec.required_rubygems_version.satisfied_by?(Gem::Version.new("3.5.22"))
+                abort "Conventional gem #{path} rejected RubyGems 3.5.22: #{spec.required_rubygems_version}"
+              end
+            else
+              abort "Skinny gem #{path} missing content_address" if package.content_address.nil?
+              unless spec.required_rubygems_version.satisfied_by?(Gem::Version.new("4.1.0")) &&
+                  !spec.required_rubygems_version.satisfied_by?(Gem::Version.new("3.5.22"))
+                abort "Unexpected required_rubygems_version on #{path}: #{spec.required_rubygems_version}"
+              end
+            end
+          end
+
+          abort "Missing expected gem variants" unless seen.uniq.size == expected.size
+          puts "Verified #{gem_paths.size} native gems for #{platform}"
+          RUBY
+
+      - name: Upload native gems
+        uses: actions/upload-artifact@v7
+        with:
+          name: opendal-ruby-gem-${{ matrix.platform }}
+          path: bindings/ruby/pkg/*.gem
+          if-no-files-found: error
+          retention-days: 30
+
+  smoke-test-native:
+    name: Smoke test ${{ matrix.target.os }} / ${{ matrix.target.platform }} / Ruby ${{ matrix.ruby-version }} / ${{ matrix.format }}
+    needs: build-native
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.3", "3.4", "4.0"]
+        format: [conventional, content-addressable]
+        target:
+          - os: ubuntu-latest
+            platform: x86_64-linux
+          # GitHub has no ubuntu-latest-arm label; use the latest Ubuntu ARM runner.
+          - os: ubuntu-26.04-arm
+            platform: aarch64-linux
+          - os: macos-latest
+            platform: arm64-darwin
+        include:
+          # Both formats ship the same compiled extension, so sample older
+          # Ubuntu releases with the minimum supported Ruby.
+          - target: { os: ubuntu-24.04, platform: x86_64-linux }
+            ruby-version: "3.3"
+            format: content-addressable
+          - target: { os: ubuntu-22.04, platform: x86_64-linux }
+            ruby-version: "3.3"
+            format: conventional
+          - target: { os: ubuntu-22.04-arm, platform: aarch64-linux }
+            ruby-version: "3.3"
+            format: content-addressable
+
+    runs-on: ${{ matrix.target.os }}
+
+    env:
+      OPENDAL_RUBY_PLATFORM: ${{ matrix.target.platform }}
+      OPENDAL_RUBY_GEM_FORMAT: ${{ matrix.format }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Ruby for installation
+        # These tests use RubyGems directly and need no Bundler dependencies or cache.
+        # Conventional gems test the bundled RubyGems (e.g. 3.5.x on Ruby 3.3);
+        # content-addressable gems pin 4.1.0 even for Ruby 4.0, which only bundles 4.0.
+        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+        with:
+          ruby-version: ${{ matrix.ruby-version }}
+          rubygems: ${{ matrix.format == 'content-addressable' && '4.1.0' || 'default' }}
+
+      - name: Download precompiled gems
+        uses: actions/download-artifact@v8
+        with:
+          name: opendal-ruby-gem-${{ matrix.target.platform }}
+          path: bindings/ruby/pkg/
+
+      - name: Install and smoke test the precompiled gem
+        run: |
+          gem_file=$(ruby <<'RUBY'
+          require "rubygems/package"
+
+          ruby_abi = RUBY_VERSION.split(".").first(2).join(".")
+          gem_format = ENV.fetch("OPENDAL_RUBY_GEM_FORMAT")
+          requirement = case gem_format
+          when "conventional"
+            Gem::Requirement.new(">= 3.3", "< 4.1.dev")
+          when "content-addressable"
+            Gem::Requirement.new("~> #{ruby_abi}.0")
+          else
+            abort "Unknown native gem format: #{gem_format}"
+          end
+          platform = Gem::Platform.new(ENV.fetch("OPENDAL_RUBY_PLATFORM"))
+          source_spec = Gem::Specification.load("opendal.gemspec")
+          gem_files = Dir.glob("pkg/#{source_spec.name}-#{source_spec.version}-*.gem").select do |path|
+            spec = Gem::Package.new(path).spec
+            spec.platform == platform && spec.required_ruby_version == requirement
+          end
+          abort "Expected one #{gem_format} gem for #{platform} / Ruby #{ruby_abi}, found #{gem_files.size}" unless gem_files.one?
+          puts gem_files.first
+          RUBY
+          )
+
+          export GEM_HOME="$RUNNER_TEMP/opendal-gem-smoke" GEM_PATH="$RUNNER_TEMP/opendal-gem-smoke"
+          unset RUBYOPT RUBYLIB BUNDLE_GEMFILE
+          gem install --local "$gem_file" --no-document
+          ruby - "$gem_file" <<'RUBY'
+          require "rbconfig"
+          require "rubygems/package"
+          require "tmpdir"
+
+          package = Gem::Package.new(ARGV.fetch(0))
+          expected = package.spec
+          require "opendal"
+          installed = Gem.loaded_specs.fetch(expected.name)
+          expected_ca = package.respond_to?(:content_address) ? package.content_address : nil
+          installed_ca = installed.respond_to?(:content_address) ? installed.content_address : nil
+          unless [installed.version, installed.platform, installed_ca] ==
+              [expected.version, expected.platform, expected_ca]
+            abort "The loaded gem does not match the selected artifact"
+          end
+          unless installed.full_gem_path.start_with?(File.join(ENV.fetch("GEM_HOME"), "gems") + File::SEPARATOR)
+            abort "The loaded gem is outside the isolated installation"
+          end
+
+          ruby_abi = RUBY_VERSION.split(".").first(2).join(".")
+          extension_path = File.join(installed.full_gem_path, "lib", "opendal_ruby", ruby_abi,
+            "opendal_ruby.#{RbConfig::CONFIG.fetch("DLEXT")}")
+          abort "The installed gem did not load the Ruby #{ruby_abi} extension" unless $LOADED_FEATURES.include?(extension_path)
+
           Dir.mktmpdir do |root|
             op = OpenDal::Operator.new("fs", {"root" => root})
             op.write("hello.txt", "hello")
             raise "bad read on Ruby #{RUBY_VERSION}" unless op.read("hello.txt") == "hello"
-            expected = Time.utc(2024, 1, 2, 3, 4, 5, 125_000)
-            File.utime(expected, expected, File.join(root, "hello.txt"))
-            raise "bad last_modified on Ruby #{RUBY_VERSION}" unless op.stat("hello.txt").last_modified == expected
+            expected_time = Time.utc(2024, 1, 2, 3, 4, 5, 125_000)
+            File.utime(expected_time, expected_time, File.join(root, "hello.txt"))
+            raise "bad last_modified on Ruby #{RUBY_VERSION}" unless op.stat("hello.txt").last_modified == expected_time
           end
+
+          puts "#{File.basename(ARGV.fetch(0))} passed on #{installed.platform} / Ruby #{RUBY_VERSION}"
           RUBY
-          done
-
-      - name: Collect built gem
-        run: |
-          echo "Built gem file:"
-          ls -la pkg/
-          echo ""
-
-          mkdir -p pkg_out
-          cp -r pkg/*.gem pkg_out/
-
-      - name: Upload gem artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: opendal-ruby-gem-${{ matrix.platform }}
-          path: bindings/ruby/pkg_out/*.gem
-          retention-days: 30
 
   publish:
     # RC tags only build artifacts for release verification. RubyGems does not
     # provide a staging registry, so publish only from the final release tag.
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
 
-    needs: [build, smoke-test, build-native]
+    needs: [smoke-test-source, smoke-test-native]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -256,8 +400,12 @@ jobs:
           persist-credentials: false
 
       - name: Setup Ruby and install dependencies
+        # Implicitly uses .tool-versions.
+        # Pin RubyGems/Bundler 4.1.0 even for Ruby 4.0, which only bundles 4.0.
         uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
         with:
+          rubygems: "4.1.0"
+          bundler: "4.1.0"
           bundler-cache: true
           working-directory: bindings/ruby
 
@@ -278,10 +426,103 @@ jobs:
         with:
           working-directory: bindings/ruby
 
+      - name: Verify published ABI variants
+        timeout-minutes: 10
+        run: |
+          ruby <<'RUBY'
+          require "digest"
+          require "net/http"
+          require "rubygems/package"
+          require "rubygems/resolver/api_set/gem_parser"
+          require "uri"
+
+          def fetch_body(url, limit = 5)
+            raise "Too many redirects for #{url}" if limit == 0
+            uri = URI(url)
+            Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https", open_timeout: 10, read_timeout: 30) do |http|
+              response = http.request(Net::HTTP::Get.new(uri))
+              case response
+              when Net::HTTPSuccess
+                response.body
+              when Net::HTTPRedirection
+                fetch_body(URI.join(url, response["location"]).to_s, limit - 1)
+              else
+                raise "GET #{url} failed: #{response.code} #{response.message}"
+              end
+            end
+          end
+
+          parser = Gem::Resolver::APISet::GemParser.new
+          variants = Dir.glob("pkg/*.gem").sort.filter_map do |path|
+            package = Gem::Package.new(path)
+            next if package.content_address.nil?
+            {
+              filename: File.basename(path),
+              name: package.spec.name,
+              version: package.spec.version.to_s,
+              platform: package.spec.platform.to_s,
+              ruby: package.spec.required_ruby_version,
+              address: package.content_address,
+              sha256: Digest::SHA256.file(path).hexdigest
+            }
+          end
+          abort "Expected content-addressable gems in pkg/" if variants.empty?
+
+          gem_name = variants.first.fetch(:name)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 300
+          pending = variants.dup
+          last_error = nil
+          loop do
+            begin
+              info = fetch_body("https://index.rubygems.org/info/#{gem_name}")
+              entries = info.lines
+                .drop_while { |line| line.strip != "---" }
+                .drop(1)
+                .map(&:strip)
+                .reject(&:empty?)
+                .map do |line|
+                  version, suffix, _deps, reqs = parser.parse(line)
+                  {version: version, suffix: suffix, reqs: reqs.to_h}
+                end
+
+              pending = pending.reject do |variant|
+                indexed = entries.any? do |entry|
+                  entry[:version] == variant[:version] &&
+                    entry[:suffix] == variant[:address] &&
+                    entry[:reqs]["platform"] == [variant[:platform]] &&
+                    entry[:reqs]["checksum"] == [variant[:sha256]] &&
+                    Gem::Requirement.new(entry[:reqs]["ruby"]) == variant[:ruby]
+                end
+                next false unless indexed
+
+                url = "https://rubygems.org/gems/#{variant[:filename]}"
+                Digest::SHA256.hexdigest(fetch_body(url)) == variant[:sha256]
+              rescue => e
+                last_error = e.message
+                false
+              end
+            rescue => e
+              last_error = e.message
+            end
+
+            break if pending.empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+            sleep 10
+          end
+
+          unless pending.empty?
+            detail = last_error ? " (last error: #{last_error})" : ""
+            abort "Unverified ABI variants: #{pending.map { |v| v[:filename] }.join(", ")}#{detail}"
+          end
+
+          puts "Verified #{variants.size} published ABI variants in compact index and gem downloads"
+          RUBY
+
       - name: Log Release
         run: |
-          echo "## Ruby binding released! 🚀" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "**Version:** $(bundle exec rake version)" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Check out the [RubyGems page](https://rubygems.org/gems/opendal) for more details." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Ruby binding released! 🚀"
+            echo ""
+            echo "**Version:** $(bundle exec rake version)"
+            echo ""
+            echo "Check out the [RubyGems page](https://rubygems.org/gems/opendal) for more details."
+          } >> "$GITHUB_STEP_SUMMARY"

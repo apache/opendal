@@ -365,7 +365,7 @@ test("publishes pictures only for people with a card", async (t) => {
   await fs.writeFile(path.join(pictures, "bob.png"), "b"); // bob has since asked to be left out
   const src = "https://avatars.githubusercontent.com/alice";
   const key = require("node:crypto").createHash("sha1").update(`${src}?s=160`).digest("hex").slice(0, 12);
-  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png", at: Date.now() }, bob: { key: "x", file: "bob.png" } }));
+  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png" }, bob: { key: "x", file: "bob.png" } }));
   github(t, () => { throw new Error("nothing should be downloaded"); });
 
   const cards = [{ id: "alice", avatar: src }];
@@ -503,37 +503,6 @@ test("retries a request whose connection drops", async (t) => {
   t.after(() => { globalThis.fetch = real; });
   assert.deepEqual(await fetchHistory({ token: "t", file: path.join(dir, "history.json"), config: repoConfig }), []);
   assert.equal(calls, 2);
-});
-
-test("checks pictures again after a week, without downloading unchanged ones", async (t) => {
-  const { avatars } = await import(path.join(scripts, "avatars.mjs"));
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-avatars-"));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const pictures = path.join(dir, "img"), index = path.join(dir, "avatars.json");
-  await fs.mkdir(pictures);
-  await fs.writeFile(path.join(pictures, "alice.png"), "old");
-  const src = "https://avatars.githubusercontent.com/u/1?v=4";
-  const key = require("node:crypto").createHash("sha1").update(`${src}&s=160`).digest("hex").slice(0, 12);
-  const weekAgo = Date.now() - 8 * 86400e3;
-  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
-  let answer;
-  const real = globalThis.fetch;
-  globalThis.fetch = async (url, init) => answer(init.headers || {});
-  t.after(() => { globalThis.fetch = real; });
-
-  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png", at: weekAgo, etag: '"v1"' } }));
-  answer = (headers) => { assert.equal(headers["If-None-Match"], '"v1"'); return { ok: false, status: 304, headers: new Map() }; };
-  let r = await avatars([{ id: "alice", avatar: src }], { dir: pictures, index });
-  assert.equal(r.fetched, 0);
-  assert.equal(await fs.readFile(path.join(pictures, "alice.png"), "utf8"), "old");
-  assert.ok(JSON.parse(await fs.readFile(index, "utf8")).alice.at > weekAgo);
-
-  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png", at: weekAgo, etag: '"v1"' } }));
-  answer = () => ({ ok: true, status: 200, headers: new Map([["etag", '"v2"']]), arrayBuffer: async () => png });
-  r = await avatars([{ id: "alice", avatar: src }], { dir: pictures, index });
-  assert.equal(r.fetched, 1);
-  assert.deepEqual(await fs.readFile(path.join(pictures, "alice.png")), png);
-  assert.equal(JSON.parse(await fs.readFile(index, "utf8")).alice.etag, '"v2"');
 });
 
 test("builds the landing page, and a page per contributor, from the data", async () => {

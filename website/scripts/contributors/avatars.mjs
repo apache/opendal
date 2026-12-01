@@ -20,18 +20,18 @@
 // Pictures are served with the site rather than fetched from GitHub by each
 // reader: no third-party requests from the page, no cross-origin trouble
 // when a card is drawn on a canvas, and saved images always have their
-// faces. Downloads are kept between builds and checked again once a week (a
-// conditional request: unchanged pictures aren't sent again), so a changed
-// picture shows up within a week. `dir` is published as it is, so it holds the pictures of
-// the people with a card and nothing else: anyone left out since the last
-// build (they asked to be) has theirs removed.
+// faces. Downloads are kept between builds, and a picture is fetched again
+// only when its URL changes: GitHub's avatar URLs carry a fingerprint of the
+// picture (`?u=...`), so a new picture comes with a new URL. `dir` is
+// published as it is, so it holds the pictures of the people with a card and
+// nothing else: anyone left out since the last build (they asked to be) has
+// theirs removed.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SIZE = 160; // the card draws its picture at 84 units, so 168px at 2x
-const RECHECK = 7 * 86400e3;
 
 export async function avatars(cards, { dir, index: indexFile }) {
   mkdirSync(dir, { recursive: true });
@@ -42,20 +42,14 @@ export async function avatars(cards, { dir, index: indexFile }) {
     const src = c.avatar + (c.avatar.includes("?") ? "&" : "?") + `s=${SIZE}`;
     const key = createHash("sha1").update(src).digest("hex").slice(0, 12);
     const had = Object.hasOwn(index, c.id) ? index[c.id] : null; // ids can be any name, "constructor" too
-    const have = had && had.key === key && existsSync(join(dir, had.file)) ? had : null;
-    if (have && Date.now() - (have.at || 0) < RECHECK) return have.file;
+    if (had && had.key === key && existsSync(join(dir, had.file))) return had.file;
     try {
-      const headers = have && have.etag ? { "If-None-Match": have.etag } : {};
-      const res = await fetch(src, { redirect: "follow", headers, signal: AbortSignal.timeout(15000) });
-      if (have && res.status === 304) {
-        have.at = Date.now();
-        return have.file;
-      }
+      const res = await fetch(src, { redirect: "follow", signal: AbortSignal.timeout(15000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
       const file = `${c.id}.${kind(buf)}`;
       writeFileSync(join(dir, file), buf);
-      index[c.id] = { key, file, at: Date.now(), etag: res.headers.get("etag") || "" };
+      index[c.id] = { key, file };
       fetched++;
       return file;
     } catch {

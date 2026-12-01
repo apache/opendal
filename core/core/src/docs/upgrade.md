@@ -148,10 +148,18 @@ timestamps before the Unix epoch. Convert a `jiff::Timestamp` directly with
 
 ## reqsign 0.21 and crypto providers
 
-OpenDAL now uses reqsign 0.21 (`reqsign-core` 4.0). Request signing uses a
-`reqsign_core::crypto::CryptoProvider`. The `opendal` facade and
-`object_store_opendal` enable `reqsign-rustcrypto` by default. This feature
-supplies the RustCrypto provider when no process-wide provider is installed.
+OpenDAL now uses reqsign 0.21 (`reqsign-core` 4.0). Request signing runs through
+a `reqsign_core::crypto::CryptoProvider`. The `opendal` facade defaults supply
+RustCrypto for the enabled signing services and select the algorithms those
+services use. The `reqsign-rustcrypto` feature enables all of RustCrypto's
+default algorithms for the target. `object_store_opendal` enables this feature
+by default.
+
+If your application uses `opendal::raw::reqsign_context` for its own signing,
+enable `reqsign-rustcrypto` to restore the full RustCrypto provider, or install
+a process-wide provider. For example, facade defaults with only `services-fs`
+supply no RustCrypto provider, and defaults with only `services-s3` supply
+SigV4 HMAC without RSA, P-256, or AES-GCM.
 
 If you use the facade with `default-features = false` or depend directly on
 the split service crates, choose a provider for local signing and credential
@@ -191,7 +199,7 @@ With `default-features = false`, `auto-register-services` is off, so
 For split-crate builds, enable `opendal-core/reqsign-rustcrypto` or call
 `opendal_core::reqsign_core::crypto::install_default` before building the
 operator. A provider installed before operator construction takes precedence
-over `reqsign-rustcrypto`.
+over RustCrypto.
 
 When no provider is available, the result depends on where the operation
 needs cryptography.

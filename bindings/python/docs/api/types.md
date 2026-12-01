@@ -25,6 +25,8 @@ This page documents all types in OpenDAL.
 
 .. autodata:: opendal.options.ChecksumAlgorithm
 
+.. autodata:: opendal.options.WriteChecksum
+
 .. autoclass:: opendal.options.OpenKwargs
 
 .. autoclass:: opendal.options.ListKwargs

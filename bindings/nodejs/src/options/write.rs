@@ -337,6 +337,35 @@ pub struct WriteOptions {
     /// Pass a `Metadata` that this binding returned, such as the result of
     /// `stat()` or `statSync()`. Another value fails the operation.
     pub if_not_changed: Option<super::MetadataArg>,
+
+    #[napi(ts_type = "'any' | Checksum['algorithm'] | Checksum")]
+    /// Request native checksum verification for this write.
+    ///
+    /// `'any'` allows verification at the part or block level. An algorithm
+    /// name and a `Checksum` require full-file verification before commit.
+    /// `write()` and `writeSync()` return a `Metadata` whose `checksum`
+    /// carries a verified full-file checksum when the service produces one.
+    ///
+    /// Returns an error whose message includes `Unsupported` before I/O if the service
+    /// lacks `Capability.writeWithChecksum` or cannot fulfill the
+    /// requested intent, algorithm, or write mode. Append always rejects
+    /// an algorithm name and a `Checksum`. An expected digest of the wrong length produces
+    /// an error whose message includes `ConfigInvalid`.
+    ///
+    /// A checksum rejection before commit leaves previously committed data
+    /// intact, including earlier successful append blocks. A rejected
+    /// whole-file creation leaves the key absent. OpenDAL produces
+    /// an error whose message includes `ChecksumMismatch` for a recognized pre-commit
+    /// checksum rejection. If OpenDAL cannot identify the rejection in the
+    /// service response, it propagates the service error, which may be
+    /// a non-temporary error whose message includes `Unexpected`.
+    ///
+    /// Failure to confirm a required checksum after commit produces a
+    /// non-temporary error whose message includes `Unexpected`, and new data may already
+    /// be visible. `Unexpected` alone leaves the commit status unknown.
+    ///
+    /// See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
+    pub checksum: Option<napi::bindgen_prelude::Either<String, crate::checksum::Checksum>>,
 }
 
 impl TryFrom<WriteOptions> for opendal::options::WriteOptions {
@@ -367,7 +396,10 @@ impl TryFrom<WriteOptions> for opendal::options::WriteOptions {
                 .transpose()?
                 .unwrap_or_default(),
             chunk: value.chunk.map(|v| v.get_u64().1 as usize),
-            ..Default::default()
+            checksum: value
+                .checksum
+                .map(crate::checksum::write_checksum)
+                .transpose()?,
         })
     }
 }

@@ -23,6 +23,7 @@ import path from 'node:path'
 import { assert, describe, expect, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
+import { CHECK_DIGESTS } from './utils.mjs'
 
 const content = '0123456789abcdef'
 
@@ -53,7 +54,11 @@ const FROZEN_MEMBERS = [
   ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'writeWithIfVersionNotMatch'],
   // Core derives a condition from `ifNotChanged`; its own test below covers it.
   ['ifNotChanged?: Metadata', null, 'if_not_changed', null],
+  ["checksum?: 'any' | Checksum['algorithm'] | Checksum", 'any', 'checksum', 'writeWithChecksum'],
 ]
+
+// The checksum algorithm names that Python's `ChecksumAlgorithm` accepts.
+const CHECKSUM_ALGORITHMS = Object.keys(CHECK_DIGESTS)
 
 const FROZEN_SIGNATURES = [
   'write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>',
@@ -213,6 +218,61 @@ describe('WriteOptions keeps its historical surface', () => {
       for (const expires of [0, 1.5, -1, 2 ** 32]) {
         await expect(write(op, fresh(), content, { expires })).rejects.toThrowError(
           'expires must be an integer between 1 and 4294967295',
+        )
+      }
+    })
+  }
+
+  test('declares Checksum with the checksum algorithm names', () => {
+    assert.sameMembers(declared('interface', 'Checksum'), [
+      `algorithm: ${CHECKSUM_ALGORITHMS.map((name) => `'${name}'`).join(' | ')}`,
+      'value: Buffer',
+    ])
+  })
+
+  for (const [method, write] of WRITERS) {
+    test(`${method} passes each checksum form to core`, async () => {
+      // Memory has no `writeWithChecksum`, so a form that converts fails in
+      // core, which names the option.
+      const unsupported = /^Unsupported \(permanent\) at write\b.* with the arguments checksum\./
+      for (const checksum of [
+        'any',
+        ...CHECKSUM_ALGORITHMS,
+        ...CHECKSUM_ALGORITHMS.map((algorithm) => ({ algorithm, value: Buffer.from(CHECK_DIGESTS[algorithm], 'hex') })),
+      ]) {
+        const path = fresh()
+        await expect(write(op, path, content, { checksum }), JSON.stringify(checksum)).rejects.toThrowError(unsupported)
+        await expect(op.read(path)).rejects.toThrowError(/^NotFound /)
+      }
+    })
+
+    test(`${method} rejects an expected digest of the wrong length`, async () => {
+      const path = fresh()
+      await expect(
+        write(op, path, content, {
+          checksum: { algorithm: 'crc64nvme', value: Buffer.from(CHECK_DIGESTS.crc32c, 'hex') },
+        }),
+      ).rejects.toThrowError(/^ConfigInvalid \(permanent\) at write\b/)
+      await expect(op.read(path)).rejects.toThrowError(/^NotFound /)
+    })
+
+    test(`${method} rejects an unknown checksum`, async () => {
+      // Core `WriteChecksum::Fast` is not exposed.
+      for (const checksum of ['fast', 'CRC32C', 'crc32']) {
+        await expect(write(op, fresh(), content, { checksum })).rejects.toThrowError(
+          "checksum must be one of 'any', 'crc32c', 'crc64nvme', 'crc64ecma', 'md5', 'sha1', 'sha256'",
+        )
+      }
+      for (const algorithm of ['any', 'fast', 'crc32']) {
+        await expect(
+          write(op, fresh(), content, { checksum: { algorithm, value: Buffer.from([1, 2, 3, 4]) } }),
+        ).rejects.toThrowError(
+          "checksum.algorithm must be one of 'crc32c', 'crc64nvme', 'crc64ecma', 'md5', 'sha1', 'sha256'",
+        )
+      }
+      for (const checksum of [4, { algorithm: 'crc32c' }, { algorithm: 'crc32c', value: 'e3069283' }]) {
+        await expect(write(op, fresh(), content, { checksum })).rejects.toThrowError(
+          'Value is none of these types `String`, `Checksum`,  on WriteOptions.checksum',
         )
       }
     })

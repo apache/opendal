@@ -22,7 +22,7 @@ import { setTimeout } from 'node:timers/promises'
 import { test, describe, expect, assert } from 'vitest'
 
 import { EntryMode, Metadata } from '../../index.mjs'
-import { generateBytes, generateFixedBytes } from '../utils.mjs'
+import { CHECK_DIGESTS, CHECK_INPUT, generateBytes, generateFixedBytes } from '../utils.mjs'
 
 /**
  * @param {import("../../index").Operator} op
@@ -271,4 +271,94 @@ export function run(op) {
       },
     )
   })
+
+  describe.runIf(capability.read && capability.write && capability.writeWithChecksum)(
+    'async write checksum test',
+    () => {
+      const versions = async (path) =>
+        capability.listWithVersions
+          ? (await op.list(path, { versions: true }))
+              .filter((entry) => entry.path() === path)
+              .map((entry) => entry.metadata().version)
+          : []
+      const writeWithWriter = async (path, content, options) => {
+        const writer = await op.writer(path, options)
+        await writer.write(content)
+        await writer.close()
+      }
+
+      test('write verifies an expected checksum before commit', async () => {
+        const path = `random_file_${randomUUID()}`
+        let verified = 0
+        for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
+          const checksum = { algorithm, value: Buffer.from(digest, 'hex') }
+          let written
+          try {
+            written = await op.write(path, CHECK_INPUT, { checksum })
+          } catch (error) {
+            // The service does not verify this algorithm.
+            expect(error.message).toMatch(/^Unsupported /)
+            continue
+          }
+          verified++
+          expect(written.checksum).toEqual(checksum)
+          const before = await versions(path)
+
+          // A wrong digest fails before commit and keeps the stored file.
+          const wrong = Buffer.from(digest, 'hex')
+          wrong[0] ^= 0xff
+          const options = { checksum: { algorithm, value: wrong } }
+          await expect(op.write(path, 'tampered', options)).rejects.toThrowError(/^ChecksumMismatch /)
+          await expect(writeWithWriter(path, 'tampered', options)).rejects.toThrowError(/^ChecksumMismatch /)
+          expect((await op.read(path)).toString()).toBe(CHECK_INPUT)
+          expect(await versions(path)).toEqual(before)
+          if (written.version !== null) {
+            expect((await op.stat(path)).version).toBe(written.version)
+          }
+        }
+        expect(verified).toBeGreaterThan(0)
+
+        await op.delete(path)
+      })
+
+      test('write returns the digest of the named algorithm', async () => {
+        const path = `random_file_${randomUUID()}`
+        let verified = 0
+        for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
+          let written
+          try {
+            written = await op.write(path, CHECK_INPUT, { checksum: algorithm })
+          } catch (error) {
+            expect(error.message).toMatch(/^Unsupported /)
+            continue
+          }
+          verified++
+          expect(written.checksum).toEqual({ algorithm, value: Buffer.from(digest, 'hex') })
+        }
+        expect(verified).toBeGreaterThan(0)
+
+        await op.delete(path)
+      })
+
+      test('write with any checksum', async () => {
+        const path = `random_file_${randomUUID()}`
+        await op.write(path, CHECK_INPUT, { checksum: 'any' })
+        expect((await op.read(path)).toString()).toBe(CHECK_INPUT)
+        await writeWithWriter(path, 'OpenDAL', { checksum: 'any' })
+        expect((await op.read(path)).toString()).toBe('OpenDAL')
+
+        await op.delete(path)
+      })
+
+      test.runIf(capability.writeCanMulti)('write parts with any checksum', async () => {
+        const path = `random_file_${randomUUID()}`
+        const part = capability.writeMultiMinSize ?? 5n * 1024n * 1024n
+        const content = generateFixedBytes(Number(part) * 2 + 1)
+        await op.write(path, content, { checksum: 'any', chunk: part })
+        assert.equal(Buffer.compare(await op.read(path), content), 0)
+
+        await op.delete(path)
+      })
+    },
+  )
 }

@@ -16,6 +16,7 @@
 // under the License.
 
 use crate::generate::capability::{self, CapabilityField};
+use crate::generate::checksum;
 use crate::generate::core_options::{self, OptionKind, OptionsStruct};
 use crate::generate::metadata::{self, MetadataKind};
 use crate::generate::parser::{Config, ConfigType, Services, service_feature, sorted_services};
@@ -2155,9 +2156,14 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     out.push_str(
         "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom os import PathLike\nfrom typing import Literal, Required, TypeAlias, TypedDict\n\nfrom opendal.types import Metadata\n",
     );
-    out.push_str(
-        "\nChecksumAlgorithm: TypeAlias = Literal[\n    \"crc32c\", \"crc64nvme\", \"crc64ecma\", \"md5\", \"sha1\", \"sha256\"\n]\n\"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n",
-    );
+    let algorithms: Vec<String> = checksum::CHECKSUM_ALGORITHMS
+        .iter()
+        .map(|(name, _)| format!("\"{name}\""))
+        .collect();
+    out.push_str(&format!(
+        "\nChecksumAlgorithm: TypeAlias = Literal[\n    {}\n]\n\"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n",
+        algorithms.join(", ")
+    ));
 
     let mut exports = vec!["ChecksumAlgorithm".to_string()];
     for class in &classes {

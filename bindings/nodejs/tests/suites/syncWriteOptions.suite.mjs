@@ -22,7 +22,7 @@ import { setTimeout } from 'node:timers/promises'
 import { test, describe, expect, assert } from 'vitest'
 
 import { EntryMode, Metadata } from '../../index.mjs'
-import { generateBytes, generateFixedBytes } from '../utils.mjs'
+import { CHECK_DIGESTS, CHECK_INPUT, generateBytes, generateFixedBytes } from '../utils.mjs'
 
 /**
  * @param {import("../../index").Operator} op
@@ -266,4 +266,95 @@ export function run(op) {
       op.deleteSync(filename)
     })
   })
+
+  describe.runIf(capability.read && capability.write && capability.writeWithChecksum)(
+    'sync write checksum test',
+    () => {
+      const versions = (path) =>
+        capability.listWithVersions
+          ? op
+              .listSync(path, { versions: true })
+              .filter((entry) => entry.path() === path)
+              .map((entry) => entry.metadata().version)
+          : []
+      const writeWithWriter = (path, content, options) => {
+        const writer = op.writerSync(path, options)
+        writer.write(content)
+        writer.close()
+      }
+
+      test('write verifies an expected checksum before commit', () => {
+        const path = `random_file_${randomUUID()}`
+        let verified = 0
+        for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
+          const checksum = { algorithm, value: Buffer.from(digest, 'hex') }
+          let written
+          try {
+            written = op.writeSync(path, CHECK_INPUT, { checksum })
+          } catch (error) {
+            // The service does not verify this algorithm.
+            expect(error.message).toMatch(/^Unsupported /)
+            continue
+          }
+          verified++
+          expect(written.checksum).toEqual(checksum)
+          const before = versions(path)
+
+          // A wrong digest fails before commit and keeps the stored file.
+          const wrong = Buffer.from(digest, 'hex')
+          wrong[0] ^= 0xff
+          const options = { checksum: { algorithm, value: wrong } }
+          expect(() => op.writeSync(path, 'tampered', options)).toThrowError(/^ChecksumMismatch /)
+          expect(() => writeWithWriter(path, 'tampered', options)).toThrowError(/^ChecksumMismatch /)
+          expect(op.readSync(path).toString()).toBe(CHECK_INPUT)
+          expect(versions(path)).toEqual(before)
+          if (written.version !== null) {
+            expect(op.statSync(path).version).toBe(written.version)
+          }
+        }
+        expect(verified).toBeGreaterThan(0)
+
+        op.deleteSync(path)
+      })
+
+      test('write returns the digest of the named algorithm', () => {
+        const path = `random_file_${randomUUID()}`
+        let verified = 0
+        for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
+          let written
+          try {
+            written = op.writeSync(path, CHECK_INPUT, { checksum: algorithm })
+          } catch (error) {
+            expect(error.message).toMatch(/^Unsupported /)
+            continue
+          }
+          verified++
+          expect(written.checksum).toEqual({ algorithm, value: Buffer.from(digest, 'hex') })
+        }
+        expect(verified).toBeGreaterThan(0)
+
+        op.deleteSync(path)
+      })
+
+      test('write with any checksum', () => {
+        const path = `random_file_${randomUUID()}`
+        op.writeSync(path, CHECK_INPUT, { checksum: 'any' })
+        expect(op.readSync(path).toString()).toBe(CHECK_INPUT)
+        writeWithWriter(path, 'OpenDAL', { checksum: 'any' })
+        expect(op.readSync(path).toString()).toBe('OpenDAL')
+
+        op.deleteSync(path)
+      })
+
+      test.runIf(capability.writeCanMulti)('write parts with any checksum', () => {
+        const path = `random_file_${randomUUID()}`
+        const part = capability.writeMultiMinSize ?? 5n * 1024n * 1024n
+        const content = generateFixedBytes(Number(part) * 2 + 1)
+        op.writeSync(path, content, { checksum: 'any', chunk: part })
+        assert.equal(Buffer.compare(op.readSync(path), content), 0)
+
+        op.deleteSync(path)
+      })
+    },
+  )
 }

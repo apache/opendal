@@ -14,8 +14,8 @@ such as `class CachedMetadata implements Metadata`, fail to compile (`TS2720`)
 until they declare the new members. The added members also compile against
 v0.49.13, so you can add them before upgrading.
 
-`Metadata` gains `contentLanguage` and `isCurrent()`. Both can return `null`
-when the value is unknown:
+`Metadata` gains `contentLanguage`, `isCurrent()`, and `checksum`. Each can
+return `null` when the value is unknown:
 
 ```diff
  import type { Metadata } from 'opendal'
@@ -28,8 +28,14 @@ when the value is unknown:
 +  isCurrent(): boolean | null {
 +    return null
 +  }
++  get checksum(): null {
++    return null
++  }
  }
 ```
+
+A class that reports checksums declares `get checksum(): Checksum | null`
+instead. `Checksum` is new in v0.50.
 
 `Capability` gains getters for the core capabilities it did not expose before,
 such as `restore`, `deleteWithRecursive`, and `writeWithChecksum`. Declare each

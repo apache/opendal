@@ -18,6 +18,7 @@
  */
 
 import { Readable, ReadableOptions, Writable, WritableOptions } from 'node:stream'
+import type { Checksum } from './generated'
 
 declare module './generated' {
   interface BlockingReader {
@@ -45,3 +46,6 @@ declare module './generated' {
 }
 
 export * from './generated'
+
+/** A full-file checksum algorithm. Each service defines the algorithms it supports. */
+export type ChecksumAlgorithm = Checksum['algorithm']

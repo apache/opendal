@@ -40,6 +40,7 @@ use crate::metadata::Metadata;
 use crate::validate::parse_expires_secs;
 
 mod capability;
+mod checksum;
 mod layer;
 mod metadata;
 mod options;
@@ -363,6 +364,11 @@ impl Operator {
     /// await op.write("path/to/file", "hello world");
     /// // or
     /// await op.write("path/to/file", Buffer.from("hello world"), { contentType: "text/plain" });
+    /// // or, when the service supports it, verify a trusted digest before the write commits.
+    /// // A mismatch fails with `ChecksumMismatch` and keeps the stored file.
+    /// await op.write("path/to/file", "123456789", {
+    ///   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
+    /// });
     /// ```
     #[napi(ts_return_type = "Promise<Metadata>")]
     pub fn write<'env>(
@@ -440,6 +446,11 @@ impl Operator {
     /// op.writeSync("path/to/file", "hello world");
     /// // or
     /// op.writeSync("path/to/file", Buffer.from("hello world"), { contentType: "text/plain" });
+    /// // or, when the service supports it, verify a trusted digest before the write commits.
+    /// // A mismatch fails with `ChecksumMismatch` and keeps the stored file.
+    /// op.writeSync("path/to/file", "123456789", {
+    ///   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
+    /// });
     /// ```
     #[napi]
     pub fn write_sync(
@@ -1405,6 +1416,7 @@ async fn unless_env_shutdown<F: Future>(
 
 /// Copies a JS `Buffer` into an owned `Vec<u8>` on the JS thread so async
 /// writes never read from an `ArrayBuffer` that JS may detach or mutate.
+#[derive(Debug)]
 pub struct OwnedBuffer(Vec<u8>);
 
 impl TypeName for OwnedBuffer {
@@ -1433,6 +1445,12 @@ impl FromNapiValue for OwnedBuffer {
     ) -> Result<Self> {
         let slice = unsafe { BufferSlice::from_napi_value(env, napi_val)? };
         Ok(Self(slice.as_ref().to_vec()))
+    }
+}
+
+impl ToNapiValue for OwnedBuffer {
+    unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
+        unsafe { Buffer::to_napi_value(env, Buffer::from(val.0)) }
     }
 }
 

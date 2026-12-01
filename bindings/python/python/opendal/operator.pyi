@@ -1694,6 +1694,169 @@ class Operator:
         File
             A file-like object.
         """
+    def presign_delete(
+        self,
+        /,
+        path: str | PathLike[str],
+        expire_second: SupportsIndex,
+        *,
+        version: str | None = None,
+    ) -> PresignedRequest:
+        """
+        Create a presigned request for a delete operation.
+
+        Parameters
+        ----------
+        path
+            The path of the object to delete.
+        expire_second
+            The number of seconds until the presigned URL expires.
+        version
+            The version of the file to delete.
+
+        Returns
+        -------
+        PresignedRequest
+            The presigned request.
+        """
+    def presign_read(
+        self,
+        /,
+        path: str | PathLike[str],
+        expire_second: SupportsIndex,
+        *,
+        version: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_modified_since: datetime | None = None,
+        if_unmodified_since: datetime | None = None,
+        content_type: str | None = None,
+        cache_control: str | None = None,
+        content_disposition: str | None = None,
+    ) -> PresignedRequest:
+        """
+        Create a presigned request for a read operation.
+
+        Parameters
+        ----------
+        path
+            The path of the object to read.
+        expire_second
+            The number of seconds until the presigned URL expires.
+        version
+            The version of the file.
+        if_match
+            The ETag to match.
+        if_none_match
+            The ETag to not match.
+        if_modified_since
+            Only return if modified since this time.
+        if_unmodified_since
+            Only return if unmodified since this time.
+        content_type
+            Override the content type in the presigned response.
+        cache_control
+            Override the cache control in the presigned response.
+        content_disposition
+            Override the content disposition in the presigned response.
+
+        Returns
+        -------
+        PresignedRequest
+            The presigned request.
+        """
+    def presign_stat(
+        self,
+        /,
+        path: str | PathLike[str],
+        expire_second: SupportsIndex,
+        *,
+        version: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_modified_since: datetime | None = None,
+        if_unmodified_since: datetime | None = None,
+        content_type: str | None = None,
+        cache_control: str | None = None,
+        content_disposition: str | None = None,
+    ) -> PresignedRequest:
+        """
+        Create a presigned request for a stat operation.
+
+        Parameters
+        ----------
+        path
+            The path of the object to stat.
+        expire_second
+            The number of seconds until the presigned URL expires.
+        version
+            The version of the file.
+        if_match
+            The ETag to match.
+        if_none_match
+            The ETag to not match.
+        if_modified_since
+            Only return if modified since this time.
+        if_unmodified_since
+            Only return if unmodified since this time.
+        content_type
+            Override the content type in the presigned response.
+        cache_control
+            Override the cache control in the presigned response.
+        content_disposition
+            Override the content disposition in the presigned response.
+
+        Returns
+        -------
+        PresignedRequest
+            The presigned request.
+        """
+    def presign_write(
+        self,
+        /,
+        path: str | PathLike[str],
+        expire_second: SupportsIndex,
+        *,
+        content_type: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        cache_control: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_not_exists: bool | None = None,
+        user_metadata: dict[str, str] | None = None,
+    ) -> PresignedRequest:
+        """
+        Create a presigned request for a write operation.
+
+        Parameters
+        ----------
+        path
+            The path of the object to write to.
+        expire_second
+            The number of seconds until the presigned URL expires.
+        content_type
+            The content type header to set on the file.
+        content_disposition
+            The content disposition header to set on the file.
+        content_encoding
+            The content encoding header to set on the file.
+        cache_control
+            The cache control header to set on the file.
+        if_match
+            The ETag to match when writing the file.
+        if_none_match
+            The ETag to not match when writing the file.
+        if_not_exists
+            Whether to fail if the file already exists.
+        user_metadata
+            The user metadata to set on the file.
+
+        Returns
+        -------
+        PresignedRequest
+            The presigned request.
+        """
     def read(
         self,
         /,

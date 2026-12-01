@@ -19,10 +19,10 @@
 //!
 //! Core `ChecksumAlgo` and `WriteChecksum` are `#[non_exhaustive]`, so a
 //! binding cannot match them exhaustively. Bindings map them through the
-//! tables here, and [`parse`] fails when core adds or removes a variant.
+//! tables here, and [`check_checksum_variants`] fails when core adds or
+//! removes a variant.
 
 use anyhow::{Context, Result, bail};
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use syn::{Fields, Item};
@@ -62,6 +62,51 @@ pub const WRITE_CHECKSUMS: &[(&str, WriteChecksumForm)] = &[
     ("Expected", WriteChecksumForm::Digest),
 ];
 
+/// Fail when core `ChecksumAlgo` or `WriteChecksum`, parsed from the text of
+/// `core/core/src/types/checksum.rs`, has a variant that
+/// [`CHECKSUM_ALGORITHMS`] or [`WRITE_CHECKSUMS`] does not list, or lacks one
+/// that they list.
+pub fn check_checksum_variants(text: &str) -> Result<()> {
+    check_file(&syn::parse_file(text).context("failed to parse core checksum types")?)
+}
+
+fn check_file(file: &syn::File) -> Result<()> {
+    let listed = [
+        (
+            "ChecksumAlgo",
+            "CHECKSUM_ALGORITHMS",
+            CHECKSUM_ALGORITHMS
+                .iter()
+                .map(|&(_, variant)| variant)
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "WriteChecksum",
+            "WRITE_CHECKSUMS",
+            WRITE_CHECKSUMS
+                .iter()
+                .map(|&(variant, _)| variant)
+                .collect(),
+        ),
+    ];
+    for (name, table, listed) in listed {
+        let Some(core) = file.items.iter().find_map(|item| match item {
+            Item::Enum(e) if e.ident == name => Some(e),
+            _ => None,
+        }) else {
+            bail!("core has no enum `{name}`");
+        };
+        let variants: Vec<String> = core.variants.iter().map(|v| v.ident.to_string()).collect();
+        if let Some(variant) = variants.iter().find(|v| !listed.contains(&v.as_str())) {
+            bail!("core {name}::{variant} has no binding form; add it to {table}");
+        }
+        if let Some(variant) = listed.iter().find(|v| !variants.iter().any(|c| c == *v)) {
+            bail!("{table} lists {name}::{variant}, which core does not define");
+        }
+    }
+    Ok(())
+}
+
 /// Core `Checksum`, the value of `Metadata::checksum` and
 /// `WriteChecksum::Expected`.
 #[derive(Debug)]
@@ -73,27 +118,13 @@ pub struct CoreChecksum {
     pub fields: Vec<(String, Vec<String>)>,
 }
 
-/// Parse core `Checksum` from the given source file.
-///
-/// Fails when [`CHECKSUM_ALGORITHMS`] or [`WRITE_CHECKSUMS`] does not list
-/// exactly the variants of core `ChecksumAlgo` or `WriteChecksum`.
+/// Parse core `Checksum` from the given source file, after
+/// [`check_checksum_variants`].
 pub fn parse(path: &Path) -> Result<CoreChecksum> {
     let content =
         fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    parse_file(&syn::parse_file(&content)?)
-}
-
-fn parse_file(file: &syn::File) -> Result<CoreChecksum> {
-    check_variants(
-        file,
-        "ChecksumAlgo",
-        CHECKSUM_ALGORITHMS.iter().map(|&(_, variant)| variant),
-    )?;
-    check_variants(
-        file,
-        "WriteChecksum",
-        WRITE_CHECKSUMS.iter().map(|&(variant, _)| variant),
-    )?;
+    let file = syn::parse_file(&content).context("failed to parse core checksum types")?;
+    check_file(&file)?;
 
     let Some(checksum) = file.items.iter().find_map(|item| match item {
         Item::Struct(s) if s.ident == "Checksum" => Some(s),
@@ -122,41 +153,17 @@ fn parse_file(file: &syn::File) -> Result<CoreChecksum> {
     Ok(CoreChecksum { doc, fields })
 }
 
-/// Fail unless `listed` names exactly the variants of the core enum `name`.
-fn check_variants<'a>(
-    file: &syn::File,
-    name: &str,
-    listed: impl Iterator<Item = &'a str>,
-) -> Result<()> {
-    let Some(variants) = file.items.iter().find_map(|item| match item {
-        Item::Enum(e) if e.ident == name => Some(&e.variants),
-        _ => None,
-    }) else {
-        bail!("core has no enum `{name}`");
-    };
-    let core: BTreeSet<String> = variants.iter().map(|v| v.ident.to_string()).collect();
-    let listed: BTreeSet<String> = listed.map(str::to_string).collect();
-    if core != listed {
-        bail!(
-            "core `{name}` has the variants {core:?}, but dev/src/generate/checksum.rs maps \
-             {listed:?}; map each core variant for the bindings before regenerating"
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn core_file() -> syn::File {
-        let path = crate::workspace_dir().join("core/core/src/types/checksum.rs");
-        syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap()
+    fn core_path() -> std::path::PathBuf {
+        crate::workspace_dir().join("core/core/src/types/checksum.rs")
     }
 
     #[test]
-    fn test_tables_map_every_core_variant() {
-        let checksum = parse_file(&core_file()).expect("the tables map core");
+    fn test_parse_core_checksum() {
+        let checksum = parse(&core_path()).expect("the tables map core");
         let names: Vec<&str> = checksum.fields.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["algo", "value"]);
         assert_eq!(
@@ -171,40 +178,43 @@ mod tests {
         );
     }
 
+    /// A core `ChecksumAlgo` or `WriteChecksum` variant without a binding form
+    /// fails generation, and so does a listed variant that core removes.
     #[test]
-    fn test_new_core_variant_fails() {
-        for (name, variant) in [("ChecksumAlgo", "Blake3"), ("WriteChecksum", "Strong")] {
-            let mut file = core_file();
-            let added: syn::Variant = syn::parse_str(variant).unwrap();
-            let Some(Item::Enum(e)) = file
-                .items
-                .iter_mut()
-                .find(|item| matches!(item, Item::Enum(e) if e.ident == name))
-            else {
-                panic!("core has enum {name}");
-            };
-            e.variants.push(added);
-            let err = parse_file(&file).expect_err("an unmapped variant fails");
-            assert!(err.to_string().contains(variant), "{name}: {err}");
+    fn test_checksum_variants_reject_core_drift() {
+        let core = fs::read_to_string(core_path()).unwrap();
+        check_checksum_variants(&core).unwrap();
+        let cases = [
+            (
+                core.replace("    Crc64Ecma,\n}", "    Crc64Ecma,\n    Blake3,\n}"),
+                "core ChecksumAlgo::Blake3 has no binding form; add it to CHECKSUM_ALGORITHMS",
+            ),
+            (
+                core.replace(
+                    "    Expected(Checksum),\n}",
+                    "    Expected(Checksum),\n    Strict(Checksum),\n}",
+                ),
+                "core WriteChecksum::Strict has no binding form; add it to WRITE_CHECKSUMS",
+            ),
+            (
+                core.replace("    Md5,\n", ""),
+                "CHECKSUM_ALGORITHMS lists ChecksumAlgo::Md5, which core does not define",
+            ),
+            (
+                core.replace("    Fast,\n", ""),
+                "WRITE_CHECKSUMS lists WriteChecksum::Fast, which core does not define",
+            ),
+            (
+                core.replace("pub enum WriteChecksum {", "pub enum WriteIntent {"),
+                "core has no enum `WriteChecksum`",
+            ),
+        ];
+        for (text, error) in cases {
+            assert_ne!(text, core, "{error}");
+            assert_eq!(
+                check_checksum_variants(&text).unwrap_err().to_string(),
+                error
+            );
         }
-    }
-
-    #[test]
-    fn test_removed_core_variant_fails() {
-        let mut file = core_file();
-        let Some(Item::Enum(e)) = file
-            .items
-            .iter_mut()
-            .find(|item| matches!(item, Item::Enum(e) if e.ident == "ChecksumAlgo"))
-        else {
-            panic!("core has enum ChecksumAlgo");
-        };
-        e.variants = e
-            .variants
-            .iter()
-            .filter(|v| v.ident != "Md5")
-            .cloned()
-            .collect();
-        assert!(parse_file(&file).is_err());
     }
 }

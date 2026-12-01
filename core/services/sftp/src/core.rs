@@ -371,11 +371,16 @@ impl Drop for OpenHandle {
     }
 }
 
+pub(super) enum Authentication {
+    Password(String),
+    PublicKey(Option<PathBuf>),
+}
+
 pub struct Manager {
     pub(super) endpoint: SshEndpoint,
     pub(super) root: String,
     pub(super) user: String,
-    pub(super) key: Option<PathBuf>,
+    pub(super) authentication: Authentication,
     pub(super) host_keys: HostKeyVerifier,
     pub(super) connect_timeout: Option<Duration>,
     pub(super) handshakes: Semaphore,
@@ -407,12 +412,26 @@ impl Manager {
         Ok(ssh)
     }
 
-    /// Authenticates with `key`, or with the SSH agent and the default
-    /// identity files when `key` is not set.
     async fn authenticate(&self, ssh: &mut client::Handle<SshHandler>, user: &str) -> Result<()> {
-        let mut rsa_hash = RsaHash::default();
+        let key = match &self.authentication {
+            Authentication::Password(password) => {
+                let result = ssh
+                    .authenticate_password(user, password.as_str())
+                    .await
+                    .map_err(parse_ssh_error)?;
+                if result.success() {
+                    return Ok(());
+                }
+                return Err(Error::new(
+                    ErrorKind::PermissionDenied,
+                    "SSH password authentication failed",
+                ));
+            }
+            Authentication::PublicKey(key) => key,
+        };
 
-        if let Some(path) = &self.key {
+        let mut rsa_hash = RsaHash::default();
+        if let Some(path) = key {
             let key = russh::keys::load_secret_key(path, None).map_err(|err| {
                 Error::new(ErrorKind::ConfigInvalid, "failed to load SSH private key")
                     .with_context("key", path.display())
@@ -1010,19 +1029,44 @@ mod tests {
     use russh_sftp::protocol::Status;
 
     use super::*;
+    use crate::Sftp;
     use crate::known_hosts::KnownHostsStrategy;
-    use crate::test_server::{Faults, TestServer};
+    use crate::test_server::{Faults, TEST_PASSWORD, TestServer};
 
     fn manager(endpoint: &str) -> Manager {
         Manager {
             endpoint: SshEndpoint::parse(endpoint).unwrap(),
             root: String::new(),
             user: "user".to_string(),
-            key: None,
+            authentication: Authentication::PublicKey(None),
             host_keys: HostKeyVerifier::new(KnownHostsStrategy::Strict),
             connect_timeout: None,
             handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),
         }
+    }
+
+    #[tokio::test]
+    async fn password_authentication_refusal_is_permanent() {
+        let server = TestServer::start(Faults::default()).await;
+        let endpoint = server.endpoint();
+        let builder = || {
+            Sftp::default()
+                .endpoint(&endpoint)
+                .user("test")
+                .known_hosts_strategy("accept")
+        };
+
+        let op = Operator::new(builder().password(TEST_PASSWORD)).unwrap();
+        assert!(op.stat("directory/").await.unwrap().is_dir());
+
+        let wrong_password = "sftp-fixture-wrong-password";
+        let op = Operator::new(builder().password(wrong_password)).unwrap();
+        let error = op.stat("directory/").await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert!(error.is_permanent());
+        let diagnostics = format!("{error}\n{error:?}");
+        assert!(diagnostics.contains("SSH password authentication failed"));
+        assert!(!diagnostics.contains(wrong_password));
     }
 
     #[tokio::test]

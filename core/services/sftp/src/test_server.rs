@@ -37,12 +37,13 @@ use russh_sftp::protocol::{
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
-use crate::core::{MAX_CONCURRENT_HANDSHAKES, Manager, SftpCore, SshEndpoint};
+use crate::core::{Authentication, MAX_CONCURRENT_HANDSHAKES, Manager, SftpCore, SshEndpoint};
 use crate::known_hosts::{HostKeyVerifier, KnownHostsStrategy};
 
 // Test-only keys from `ssh-keygen -t ed25519 -N ''`.
 const HOST_KEY: &str = include_str!("testdata/host_key");
 const CLIENT_KEY: &str = include_str!("testdata/client_key");
+pub const TEST_PASSWORD: &str = "sftp-fixture-password";
 
 #[derive(Default)]
 pub struct ControlledReaddir {
@@ -132,15 +133,19 @@ impl TestServer {
         self.state.lock().unwrap().connections
     }
 
+    pub fn endpoint(&self) -> String {
+        format!("127.0.0.1:{}", self.port)
+    }
+
     pub fn core(&self, connect_timeout: Option<Duration>) -> SftpCore {
         SftpCore::new(
             ServiceInfo::new("sftp", "", ""),
             Capability::default(),
             Manager {
-                endpoint: SshEndpoint::parse(&format!("127.0.0.1:{}", self.port)).unwrap(),
+                endpoint: SshEndpoint::parse(&self.endpoint()).unwrap(),
                 root: String::new(),
                 user: "test".to_string(),
-                key: Some(self.key_path.clone()),
+                authentication: Authentication::PublicKey(Some(self.key_path.clone())),
                 host_keys: HostKeyVerifier::new(KnownHostsStrategy::Accept),
                 connect_timeout,
                 handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),
@@ -157,6 +162,18 @@ struct SshSession {
 
 impl russh::server::Handler for SshSession {
     type Error = russh::Error;
+
+    async fn auth_password(
+        &mut self,
+        _: &str,
+        password: &str,
+    ) -> std::result::Result<Auth, Self::Error> {
+        Ok(if password == TEST_PASSWORD {
+            Auth::Accept
+        } else {
+            Auth::reject()
+        })
+    }
 
     async fn auth_publickey(
         &mut self,

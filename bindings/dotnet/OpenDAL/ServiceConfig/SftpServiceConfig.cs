@@ -59,6 +59,10 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? KnownHostsStrategy { get; init; }
         /// <summary>
+        /// Password for SSH password authentication, including an empty string. Mutually exclusive with `key`.
+        /// </summary>
+        public string? Password { get; init; }
+        /// <summary>
         /// root of this backend
         /// </summary>
         public string? Root { get; init; }
@@ -103,6 +107,10 @@ namespace OpenDAL.ServiceConfig
             if (KnownHostsStrategy is not null)
             {
                 map["known_hosts_strategy"] = Utilities.ToOptionString(KnownHostsStrategy);
+            }
+            if (Password is not null)
+            {
+                map["password"] = Utilities.ToOptionString(Password);
             }
             if (Root is not null)
             {

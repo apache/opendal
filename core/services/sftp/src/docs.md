@@ -42,7 +42,17 @@ subsecond values such as `500ms`. Set either limit to `0s` to disable it.
 ### Authentication
 
 The service logs in as `user`, which defaults to the `USER` or `USERNAME`
-environment variable. It authenticates with a public key, in this order:
+environment variable.
+
+Set `password` to use only SSH password authentication. The builder and string
+options preserve the supplied string, including an empty string and whitespace.
+The service applies `known_hosts_strategy` before sending the password. A
+server refusal returns permanent `ErrorKind::PermissionDenied`. Setting both
+`key` and `password` returns `ErrorKind::ConfigInvalid` when building the
+service. Supply a password through the `password` option when configuring the
+service with a URI.
+
+With `password` unset, the service tries public keys in this order:
 
 1. The private key at `key`, when set. The service tries no other key.
 2. The keys of the SSH agent at `SSH_AUTH_SOCK`, on Unix.
@@ -50,10 +60,6 @@ environment variable. It authenticates with a public key, in this order:
 
 The service cannot decrypt a passphrase-protected key. It skips such a default
 key, and returns `ErrorKind::ConfigInvalid` when `key` points to one.
-
-For security reasons, it doesn't support password login. Use SSH key-based
-authentication (e.g., configure your public key on the server via
-`ssh-copy-id` and provide the private key here).
 
 ### Host key verification
 

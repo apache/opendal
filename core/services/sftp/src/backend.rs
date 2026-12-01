@@ -25,6 +25,7 @@ use serde::Serialize;
 
 use super::SFTP_SCHEME;
 use super::config::SftpConfig;
+use super::core::Authentication;
 use super::core::MAX_CONCURRENT_HANDSHAKES;
 use super::core::Manager;
 use super::core::OpenHandle;
@@ -129,6 +130,16 @@ impl SftpBuilder {
         self
     }
 
+    /// Sets the password for SSH password authentication.
+    ///
+    /// The service uses the supplied string verbatim, including an empty string.
+    /// Setting both a password and a private key returns [`ErrorKind::ConfigInvalid`]
+    /// when building the service.
+    pub fn password(mut self, password: &str) -> Self {
+        self.config.password = Some(password.to_owned());
+        self
+    }
+
     /// set known_hosts strategy for sftp backend.
     /// available values:
     /// - Strict (default)
@@ -166,11 +177,21 @@ impl SftpBuilder {
 impl Builder for SftpBuilder {
     type Config = SftpConfig;
 
-    fn build(self) -> Result<impl Service> {
+    fn build(mut self) -> Result<impl Service> {
         debug!("sftp backend build started: {:?}", self);
         let endpoint = match self.config.endpoint.as_deref() {
             Some(v) => SshEndpoint::parse(v)?,
             None => return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")),
+        };
+        let authentication = match (self.config.key.as_deref(), self.config.password.take()) {
+            (Some(_), Some(_)) => {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "key and password are mutually exclusive",
+                ));
+            }
+            (None, Some(password)) => Authentication::Password(password),
+            (key, None) => Authentication::PublicKey(key.map(expand_home)),
         };
 
         // A user in the endpoint takes precedence over the configured user.
@@ -255,7 +276,7 @@ impl Builder for SftpBuilder {
                 endpoint,
                 root,
                 user,
-                key: self.config.key.as_deref().map(expand_home),
+                authentication,
                 host_keys: HostKeyVerifier::new(known_hosts_strategy),
                 connect_timeout,
                 handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),

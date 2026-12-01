@@ -17,7 +17,7 @@
  * under the License.
  */
 
-// Adds /community/contributors, and a page per contributor at
+// Supplies the Community directory and adds a page per contributor at
 // /community/contributors/<login>, from the data `pnpm contributors` gathers
 // into .cache/contributors/contributors.json (see scripts/contributors/).
 // Without that file the landing page is still built, and says so.
@@ -31,13 +31,15 @@ function joinUrl(parts) {
   return joined.startsWith("/") ? joined : `/${joined}`;
 }
 
-// What a landing page needs about each person: enough to draw the front of a
-// card and to search. No order beyond arrival (the number), never a rank.
-function brief(c) {
+// Search every commit scope, including work outside the highlights on a card.
+function brief({ id, login, gh, name, no, role, rk, rel, pic, places, areas, since, n, c, r, i, q, lines }) {
+  const topics = new Set(places.map(([place]) => place));
+  for (const line of lines) {
+    if (line.s) topics.add(line.s);
+  }
   return {
-    id: c.id, login: c.login, gh: c.gh, name: c.name, no: c.no, role: c.role, since: c.since,
-    n: c.n, c: c.c, r: c.r, i: c.i, q: c.q, pic: c.pic,
-    places: c.places.slice(0, 3), areas: c.places.length ? undefined : c.areas,
+    id, login, gh, name, no, role, rk, rel, pic, since, n, c, r, i, q,
+    places: places.slice(0, 3), areas: places.length ? undefined : areas, topics: [...topics],
   };
 }
 
@@ -52,18 +54,9 @@ function routes(data) {
     kinds: data.kinds,
     releases: data.releases,
     totals: data.totals,
-    ids: cards.map((c) => c.id),
   };
-  const near = (c) => ({ id: c.id, no: c.no, name: c.name });
-  const pages = cards.map((card, i) => ({
-    id: card.id,
-    data: {
-      card,
-      // the cards either side, by number (arrival, not rank), wrapping round
-      near: { prev: near(cards[(i - 1 + cards.length) % cards.length]), next: near(cards[(i + 1) % cards.length]) },
-    },
-  }));
-  return { index: { people: cards.map(brief) }, shared, pages };
+  const pages = cards.map((card) => ({ id: card.id, data: { card } }));
+  return { index: { people: cards.map(brief), releaseCount: data.releases.length, totals: data.totals, generatedAt: data.generatedAt }, shared, pages };
 }
 
 module.exports = function contributorsPlugin(context) {
@@ -86,17 +79,10 @@ module.exports = function contributorsPlugin(context) {
       const base = joinUrl([baseUrl, "community", "contributors"]);
       const { index, shared, pages } = routes(content);
 
-      // a module's value may not be null, so without data there is none
-      const sharedData = shared && (await createData("contributors-shared.json", JSON.stringify(shared)));
-      addRoute({
-        path: base,
-        component: "@site/src/components/contributors/ContributorsIndex.jsx",
-        modules: {
-          data: await createData("contributors-index.json", JSON.stringify(index)),
-          ...(sharedData ? { shared: sharedData } : {}),
-        },
-        exact: true,
-      });
+      // The Community document imports this even in builds without a cache.
+      await createData("contributors-index.json", JSON.stringify(index));
+      if (!shared) return;
+      const sharedData = await createData("contributors-shared.json", JSON.stringify(shared));
 
       for (const page of pages) {
         addRoute({

@@ -508,12 +508,13 @@ test("retries a request whose connection drops", async (t) => {
 test("builds the landing page, and a page per contributor, from the data", async () => {
   const card = (id, no) => ({ id, no, name: id, login: id, gh: 1, role: "Core Machinist", since: { v: "v0.1.0", t: 0 }, n: 1, c: 1, r: 0, i: 0, q: 0, pic: "", places: [], areas: { core: 1 }, lines: [], acts: [] });
   const data = { generatedAt: "2024-01-01T00:00:00Z", github: "https://github.com/apache/opendal", areas: [], kinds: [], releases: [], totals: {}, cards: [card("a", 1), card("b", 2), card("c", 3)] };
+  data.cards[0].lines = [{ s: "bindings/java" }];
   const { index, shared, pages } = contributorsPlugin.routes(data);
+  assert.ok(index.people[0].topics.includes("bindings/java"));
   assert.deepEqual(index.people.map((p) => p.id), ["a", "b", "c"]);
   assert.equal(index.people[0].lines, undefined); // the landing page carries no histories
-  assert.deepEqual(shared.ids, ["a", "b", "c"]);
-  // neighbours by number, wrapping round
-  assert.deepEqual(pages.map((p) => [p.data.near.prev.id, p.id, p.data.near.next.id]), [["c", "a", "b"], ["a", "b", "c"], ["b", "c", "a"]]);
+  assert.deepEqual(shared.releases, data.releases);
+  assert.deepEqual(pages.map((p) => p.data.card), data.cards);
 
   // without data there is still a landing page, and nothing else
   const empty = contributorsPlugin.routes(null);
@@ -522,16 +523,23 @@ test("builds the landing page, and a page per contributor, from the data", async
   assert.deepEqual(empty.pages, []);
 });
 
-test("registers the routes under /community/contributors", async (t) => {
+test("supplies the Community directory and registers individual profiles", async (t) => {
   const siteDir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-contributors-site-"));
   t.after(() => fs.rm(siteDir, { recursive: true, force: true }));
   const plugin = contributorsPlugin({ baseUrl: "/", siteDir });
   const routes = [];
-  const actions = { createData: async (name) => name, addRoute: (r) => routes.push(r) };
+  const modules = new Map();
+  const actions = {
+    async createData(name, json) {
+      modules.set(name, JSON.parse(json));
+      return name;
+    },
+    addRoute: (route) => routes.push(route),
+  };
 
   await plugin.contentLoaded({ content: await plugin.loadContent(), actions });
-  assert.deepEqual(routes.map((r) => r.path), ["/community/contributors"]);
-  assert.deepEqual(Object.keys(routes[0].modules), ["data"]); // Docusaurus refuses modules whose value is null
+  assert.deepEqual(modules.get("contributors-index.json").people, []);
+  assert.deepEqual(routes, []);
 
   const file = path.join(siteDir, ".cache", "contributors", "contributors.json");
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -539,6 +547,7 @@ test("registers the routes under /community/contributors", async (t) => {
   await fs.writeFile(file, JSON.stringify({ generatedAt: "", github: "", areas: [], kinds: [], releases: [], totals: {}, cards: [card] }));
   routes.length = 0;
   await plugin.contentLoaded({ content: await plugin.loadContent(), actions });
-  assert.deepEqual(routes.map((r) => r.path), ["/community/contributors", "/community/contributors/xuanwo"]);
+  assert.equal(modules.get("contributors-index.json").people[0].name, "Xuanwo");
+  assert.deepEqual(routes.map((r) => r.path), ["/community/contributors/xuanwo"]);
   assert.ok(routes.every((r) => r.exact && r.modules.shared === "contributors-shared.json"));
 });

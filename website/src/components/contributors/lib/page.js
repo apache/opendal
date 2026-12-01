@@ -24,76 +24,29 @@
 
 import { face, ready as markReady } from "./card";
 import { mount as mountStage } from "./stage";
-import { backbar, behavior, esc, focusOn, fragment, here, month, plural, pulse, reduced, rove, spa, tooltip } from "./ui";
+import { backbar, behavior, esc, focusOn, fragment, here, month, plural, pulse, rove, spa, tooltip } from "./ui";
 
-// data: { card, near, shared }; opts: { navigate, enter, base, pictures, logo }.
+// data: { card, shared, first }; opts: { navigate, pictures, logo }.
 // Returns a function that undoes it all.
 export function mount(root, data, opts) {
   const { card: c, shared } = data;
-  const { releases, github, ids } = shared;
+  const { releases, github } = shared;
   const site = { areas: shared.areas, kinds: shared.kinds, github };
   const $ = (s) => root.querySelector(s);
   const controller = new AbortController();
   const { signal } = controller;
   const relDate = new Map(releases.map((r) => [r.v, r.t]));
   const pic = c.pic ? opts.pictures + c.pic : "";
-  const env = { releases, face: null, name: "Apache OpenDAL", github };
-  const full = { ...c, total: c.lines.length };
+  const env = { releases, first: data.first, face: null };
   const kindOf = (a) => (a.k === "answer" ? "discussion" : a.k); // the list's filters, the wall's rows
   const ym = (t) => { const d = new Date(t * 1000); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
   const code = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 
   // ------------------------------------------------------------ the card
-  const stage = mountStage($(".stage"), { card: full, env, hint: $(".stage-hint") });
+  const display = $(".stage");
+  display.hidden = false;
+  const stage = mountStage($(".card3d"), { card: c, env, hint: $(".stage-hint"), pointerArea: display });
   const ready = Promise.all([markReady(opts.logo), face(pic).then((f) => { env.face = f; })]).then(() => { if (!signal.aborted) stage.redraw(); });
-
-  // ------------------------------------------------- left and right
-  // Step to the cards either side (by number, which is arrival, not rank),
-  // or to someone at random: by the arrows beside the card, the arrow keys,
-  // or a swipe. The card slides out the way you went and the next one
-  // slides in from the other side.
-  const stageEl = $(".stage");
-  function go(url, dir) {
-    const enter = dir === "prev" ? "from-left" : "from-right";
-    if (reduced()) { opts.navigate(url, { enter }); return; }
-    stageEl.classList.add(`leave-${dir}`);
-    setTimeout(() => { if (!signal.aborted) opts.navigate(url, { enter }); }, 220);
-  }
-  if (opts.enter === "from-left" || opts.enter === "from-right") stageEl.classList.add(`enter-${opts.enter}`);
-  for (const a of root.querySelectorAll(".flip-nav")) {
-    a.addEventListener("click", (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // a new tab: just open it
-      e.preventDefault();
-      go(a.getAttribute("href"), a.dataset.dir);
-    });
-  }
-  document.addEventListener("keydown", (e) => {
-    if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.metaKey || e.ctrlKey || e.altKey) return;
-    // the wall, the ribbon and form fields use the arrow keys themselves
-    if (e.target.closest?.("input, textarea, select, [contenteditable], .wall, .ribbon")) return;
-    const a = $(`.flip-nav.is-${e.key === "ArrowLeft" ? "prev" : "next"}`);
-    if (a) { e.preventDefault(); go(a.getAttribute("href"), a.dataset.dir); }
-  }, { signal });
-  // a swipe across the card; the tap that ends it must not turn the card
-  let swipe = null, swiped = false;
-  stageEl.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse") swipe = { x: e.clientX, y: e.clientY }; });
-  stageEl.addEventListener("pointerup", (e) => {
-    if (!swipe) return;
-    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
-    swipe = null;
-    if (Math.abs(dx) > 60 && Math.abs(dy) < 50) {
-      swiped = true;
-      setTimeout(() => { swiped = false; }, 400);
-      const a = $(`.flip-nav.is-${dx > 0 ? "prev" : "next"}`);
-      if (a) go(a.getAttribute("href"), a.dataset.dir);
-    }
-  });
-  stage.el.addEventListener("click", (e) => { if (swiped) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-  const randomBtn = $(".stage-random");
-  const others = ids.filter((id) => id !== c.id);
-  if (randomBtn && others.length) randomBtn.addEventListener("click", () => {
-    go(`${opts.base}${encodeURIComponent(others[Math.floor(Math.random() * others.length)])}/`, "next");
-  });
 
   const link = location.href.split(/[?#]/)[0];
   const save = $(".act-save");
@@ -226,13 +179,6 @@ export function mount(root, data, opts) {
     item: (a) => `<span><span class="sc">${TAG[a.k]}</span>${code(a.t)}${a.k === "review" && a.v ? ` <span class="sc">→ ${esc(a.v === "next" ? "main" : a.v)}</span>` : ""}</span>`
       + `<a class="pr" href="${site.github}/${HREF[a.k]}/${a.n}">#${a.n}</a>`,
     onFilter: (k) => wall.follow(k),
-  });
-
-  // the link under the card leads to whichever list there is
-  const toList = $(".stage-more");
-  if (toList) toList.addEventListener("click", (e) => {
-    e.preventDefault();
-    (changelog || activity).open(here(toList, "the card"));
   });
 
   // ------------------------------------------------------ release ribbon

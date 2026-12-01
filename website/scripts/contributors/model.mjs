@@ -106,7 +106,7 @@ export function model(P, repo, history, activity, numbers, cachedCards = []) {
       const p = id && !P.bots.test(login) ? person(id, login, !!account) : null;
       if (original && !noreply) {
         const key = `${c.oid}:${original.id}`;
-        authorsAtCommit.set(key, !authorsAtCommit.has(key) && p ? { id, name: original.name } : null);
+        authorsAtCommit.set(key, !authorsAtCommit.has(key) && p ? { id, name: original.name, author: a } : null);
         if (p && a.wasUnlinked) {
           p.former.add(original.name.toLowerCase());
           p.former.add(original.id);
@@ -162,6 +162,7 @@ export function model(P, repo, history, activity, numbers, cachedCards = []) {
   // its number. Without that evidence a bare id can be a GitHub account
   // whose last contribution disappeared, so its number stays reserved.
   const renamed = [];
+  const linkedAuthors = [];
   for (const [from, oids] of unlinkedCommits) {
     // A legacy table without commit anchors cannot distinguish who held an
     // id that is still in use. A published anchor can prove a ~id was held
@@ -172,7 +173,10 @@ export function model(P, repo, history, activity, numbers, cachedCards = []) {
     const to = authors[0]?.id;
     if (!to || to === from || !authors.every((a) => a?.id === to)) continue;
     const p = people.get(to);
-    for (const { name } of authors) p.former.add(name.toLowerCase());
+    for (const { name, author } of authors) {
+      p.former.add(name.toLowerCase());
+      if (p.linked && !author.wasUnlinked) linkedAuthors.push(author);
+    }
     p.former.add(originalId);
     p.former.add(from);
     renamed.push([to, from]);
@@ -253,7 +257,7 @@ export function model(P, repo, history, activity, numbers, cachedCards = []) {
     first: tags.length ? tagDate.get(tags[0]) : 0,
     lastAt: Math.max(0, ...cards.map((c) => c.last)),
   };
-  return { cards, releases, totals, numbers: numbered };
+  return { cards, releases, totals, numbers: numbered, linkedAuthors };
 }
 
 // "v0.10.2" -> [0, 10, 2]

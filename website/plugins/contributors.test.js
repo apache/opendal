@@ -256,13 +256,15 @@ test("linking the same commit author keeps the published number across builds", 
   // The previously visible card also proves ownership for a new name opt-out.
   await publishNumbers(initial.numbers);
   await fs.rm(cache, { recursive: true });
-  const optedOut = await build({ commits: linked, exclude: [unlinkedAuthor.name] });
-  assert.deepEqual(cardNumbers(optedOut), {});
-  assert.deepEqual(optedOut.numbers.ids, {});
-  assert.equal(optedOut.numbers.next, 2);
-  assert.ok(!optedOut.published.includes(unlinkedAuthor.name));
-  assert.ok(!optedOut.published.includes("julesp"));
-  assert.ok(!optedOut.published.includes(history[0].oid));
+  for (const refresh of [true, false, true]) {
+    const optedOut = await build({ commits: linked, exclude: [unlinkedAuthor.name], refresh });
+    assert.deepEqual(cardNumbers(optedOut), {});
+    assert.deepEqual(optedOut.numbers.ids, {});
+    assert.equal(optedOut.numbers.next, 2);
+    assert.ok(!optedOut.published.includes(unlinkedAuthor.name));
+    assert.ok(!optedOut.published.includes("julesp"));
+    assert.ok(!optedOut.published.includes(history[0].oid));
+  }
 });
 
 test("a name opt-out follows the same commit to its linked account across builds", async (t) => {

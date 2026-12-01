@@ -125,6 +125,12 @@ try {
 }
 try {
   const data = model(config, REPO, history.commits, activity && activity.complete ? activity : null, numbers, cachedCards);
+  // When the previous published card supplied the link, remember it before
+  // replacing that table. Later builds still need it for name opt-outs.
+  if (data.linkedAuthors.length) {
+    for (const author of data.linkedAuthors) author.wasUnlinked = true;
+    write(files.history, history);
+  }
   const pics = await avatars(data.cards, { dir: PICTURES, index: files.avatars });
   write(files.numbers, data.numbers);
   write(PUBLISHED, data.numbers);

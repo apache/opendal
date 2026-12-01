@@ -1120,21 +1120,22 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<std::time::Duration>",
             ),
         ],
-        // No binding mirrors core `WriteChecksum` yet (#9316), so Python
-        // keeps its algorithm name from main.
+        // The core options parser skips `WriteChecksum`, so Python converts
+        // its own `WriteChecksum` forms (see `WRITE_CHECKSUMS`).
         unmirrored: &[PyUnmirrored {
             name: "checksum",
-            py_type: OptionType::ChecksumAlgo,
-            rust_type: "Option<ocore::ChecksumAlgo>",
-            extract: ".map(|name: String| super::parse_checksum_algorithm(&name))\
+            py_type: OptionType::WriteChecksum,
+            rust_type: "Option<ocore::WriteChecksum>",
+            extract: ".map(|value: pyo3::Bound<'_, pyo3::PyAny>| \
+                      super::parse_write_checksum(&value))\
                       .transpose()?",
-            convert: ".map(ocore::WriteChecksum::Algo)",
+            convert: "",
         }],
         docs: &[(
             "checksum",
             &[
-                "The algorithm the service uses to verify the full object before committing.",
-                "`None` preserves the service default.",
+                "Request checksum verification for this write. See `WriteChecksum` for",
+                "each form and its errors. `None` preserves the service default.",
             ],
         )],
         // Python has no writer or `Reader::metadata`; `open()` sets a `chunk`
@@ -2071,11 +2072,20 @@ fn generated_classes(parsed: &[OptionsStruct], names: &PyNames) -> Result<Vec<Py
 }
 
 fn render_options_rs(classes: &[PyClass]) -> Result<String> {
+    let write_checksum_names: Vec<(&str, &str)> = WRITE_CHECKSUMS
+        .iter()
+        .filter_map(|&(variant, form)| match form {
+            PyWriteChecksum::Name(name) => Some((name, variant)),
+            _ => None,
+        })
+        .collect();
     let mut env = Environment::new();
     env.add_template("options_rs", include_str!("python/options_rs.j2"))?;
-    let rendered = env
-        .get_template("options_rs")?
-        .render(context! { classes => Serde(classes) })?;
+    let rendered = env.get_template("options_rs")?.render(context! {
+        classes => Serde(classes),
+        checksum_algorithms => Serde(CHECKSUM_ALGORITHMS),
+        write_checksum_names => Serde(&write_checksum_names),
+    })?;
     Ok(format!("{rendered}\n"))
 }
 
@@ -2085,10 +2095,91 @@ fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
     let source = workspace_dir.join("core/core/src/types/options.rs");
     let names = PyNames::parse(workspace_dir)?;
     let classes = generated_classes(&core_options::parse(&source)?, &names)?;
+    let checksum = workspace_dir.join("core/core/src/types/checksum.rs");
+    let text = fs::read_to_string(&checksum)
+        .with_context(|| format!("failed to read {}", checksum.display()))?;
+    check_checksum_variants(&text)?;
     let output = workspace_dir.join("bindings/python/src/options/generated.rs");
     fs::create_dir_all(output.parent().expect("output has a parent"))?;
     fs::write(output, render_options_rs(&classes)?)?;
     Ok(classes)
+}
+
+/// The Python name of each core `ChecksumAlgo` variant, as
+/// `(name, variant)`, in `ChecksumAlgorithm` order.
+const CHECKSUM_ALGORITHMS: &[(&str, &str)] = &[
+    ("crc32c", "Crc32c"),
+    ("crc64nvme", "Crc64Nvme"),
+    ("crc64ecma", "Crc64Ecma"),
+    ("md5", "Md5"),
+    ("sha1", "Sha1"),
+    ("sha256", "Sha256"),
+];
+
+/// The Python form of a core `WriteChecksum` variant in the `checksum` write
+/// argument.
+#[derive(Debug, Clone, Copy)]
+enum PyWriteChecksum {
+    /// This string.
+    Name(&'static str),
+    /// A `ChecksumAlgorithm` name.
+    Algorithm,
+    /// An `(algorithm, digest)` tuple.
+    Digest,
+    /// Python does not expose the variant.
+    Deferred,
+}
+
+/// The Python form of each core `WriteChecksum` variant, in core order.
+const WRITE_CHECKSUMS: &[(&str, PyWriteChecksum)] = &[
+    ("Any", PyWriteChecksum::Name("any")),
+    // Deferred in #9316, because `Fast` excludes B2.
+    ("Fast", PyWriteChecksum::Deferred),
+    ("Algo", PyWriteChecksum::Algorithm),
+    ("Expected", PyWriteChecksum::Digest),
+];
+
+/// Fail when core `ChecksumAlgo` or `WriteChecksum`, parsed from the text of
+/// `core/core/src/types/checksum.rs`, has a variant that
+/// `CHECKSUM_ALGORITHMS` or `WRITE_CHECKSUMS` does not list, or lacks one
+/// that they list. Both enums are `#[non_exhaustive]`, so the binding's Rust
+/// code cannot match them exhaustively.
+fn check_checksum_variants(text: &str) -> Result<()> {
+    let file = syn::parse_file(text).context("failed to parse core checksum types")?;
+    let listed = [
+        (
+            "ChecksumAlgo",
+            "CHECKSUM_ALGORITHMS",
+            CHECKSUM_ALGORITHMS
+                .iter()
+                .map(|&(_, variant)| variant)
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "WriteChecksum",
+            "WRITE_CHECKSUMS",
+            WRITE_CHECKSUMS
+                .iter()
+                .map(|&(variant, _)| variant)
+                .collect(),
+        ),
+    ];
+    for (name, table, listed) in listed {
+        let Some(core) = file.items.iter().find_map(|item| match item {
+            syn::Item::Enum(e) if e.ident == name => Some(e),
+            _ => None,
+        }) else {
+            bail!("core has no enum `{name}`");
+        };
+        let variants: Vec<String> = core.variants.iter().map(|v| v.ident.to_string()).collect();
+        if let Some(variant) = variants.iter().find(|v| !listed.contains(&v.as_str())) {
+            bail!("core {name}::{variant} has no Python form; add it to {table}");
+        }
+        if let Some(variant) = listed.iter().find(|v| !variants.iter().any(|c| c == *v)) {
+            bail!("{table} lists {name}::{variant}, which core does not define");
+        }
+    }
+    Ok(())
 }
 
 /// The `options.py` type of a keyword argument.
@@ -2101,7 +2192,7 @@ enum OptionType {
     TimeDelta,
     Dict,
     Metadata,
-    ChecksumAlgo,
+    WriteChecksum,
 }
 
 fn make_option_type(ty: OptionType) -> &'static str {
@@ -2113,9 +2204,58 @@ fn make_option_type(ty: OptionType) -> &'static str {
         OptionType::TimeDelta => "timedelta",
         OptionType::Dict => "dict[str, str]",
         OptionType::Metadata => "Metadata",
-        OptionType::ChecksumAlgo => "ChecksumAlgorithm | None",
+        OptionType::WriteChecksum => "WriteChecksum | None",
     }
 }
+
+/// The `options.py` aliases of the checksum names: `ChecksumAlgorithm`, and
+/// `WriteChecksum`, the `checksum` write argument.
+fn checksum_aliases_py() -> String {
+    let algorithms: Vec<String> = CHECKSUM_ALGORITHMS
+        .iter()
+        .map(|&(name, _)| format!("\"{name}\""))
+        .collect();
+    let mut forms: Vec<String> = Vec::new();
+    for &(_, form) in WRITE_CHECKSUMS {
+        match form {
+            PyWriteChecksum::Algorithm => forms.push("ChecksumAlgorithm".to_string()),
+            PyWriteChecksum::Name(name) => forms.push(format!("Literal[\"{name}\"]")),
+            PyWriteChecksum::Digest => forms.push("tuple[ChecksumAlgorithm, bytes]".to_string()),
+            PyWriteChecksum::Deferred => {}
+        }
+    }
+    format!(
+        "\nChecksumAlgorithm: TypeAlias = Literal[\n    {}\n]\n\
+         \"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n\
+         \nWriteChecksum: TypeAlias = (\n    {}\n)\n{WRITE_CHECKSUM_ALIAS_DOC}",
+        algorithms.join(", "),
+        forms.join(" | "),
+    )
+}
+
+/// The docstring of the `WriteChecksum` alias in `options.py`, the one
+/// place that describes each form.
+const WRITE_CHECKSUM_ALIAS_DOC: &str =
+    "\"\"\"The checksum verification that `write()` and `open()` request for one write.
+
+Pass one of:
+
+- `\"any\"`. OpenDAL selects an algorithm that the service supports. The
+  service can verify each part or block instead of the full object.
+- A `ChecksumAlgorithm` name. The service computes a full-object checksum
+  with that algorithm and verifies it before commit.
+- An `(algorithm, digest)` tuple with the raw digest bytes, the form of
+  `Metadata.checksum`. The service verifies the full object against the
+  digest before commit, so a mismatch does not replace the stored file.
+
+When the service lacks `op.capability().write_with_checksum` or cannot
+verify the requested checksum, for example `\"sha256\"` on `s3`, the write
+raises `opendal.exceptions.Unsupported` before it sends a request. A digest
+of the wrong length raises `opendal.exceptions.ConfigInvalid`, and a failed
+verification raises `opendal.exceptions.ChecksumMismatch`. An append write
+raises `opendal.exceptions.Unsupported` for an algorithm name or a tuple.
+\"\"\"
+";
 
 /// Generate `bindings/python/python/opendal/options.py`, the typed keyword
 /// arguments accepted by the operator methods, from the generated classes.
@@ -2155,11 +2295,9 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     out.push_str(
         "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom os import PathLike\nfrom typing import Literal, Required, TypeAlias, TypedDict\n\nfrom opendal.types import Metadata\n",
     );
-    out.push_str(
-        "\nChecksumAlgorithm: TypeAlias = Literal[\n    \"crc32c\", \"crc64nvme\", \"crc64ecma\", \"md5\", \"sha1\", \"sha256\"\n]\n\"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n",
-    );
+    out.push_str(&checksum_aliases_py());
 
-    let mut exports = vec!["ChecksumAlgorithm".to_string()];
+    let mut exports = vec!["ChecksumAlgorithm".to_string(), "WriteChecksum".to_string()];
     for class in &classes {
         let kwargs = typed_dict_name(class.name);
         exports.push(kwargs.clone());
@@ -2595,10 +2733,10 @@ mod tests {
             .collect()
     }
 
-    /// The `checksum` doc on main (a2ef00d6e). Python does not mirror core
-    /// `WriteChecksum` yet (#9316).
-    const WRITE_CHECKSUM_DOC: &str = "The algorithm the service uses to verify the full object before committing.\n\
-         `None` preserves the service default.";
+    /// The Python `checksum` doc. It replaces the core doc, which names the
+    /// Rust `WriteChecksum` variants.
+    const WRITE_CHECKSUM_DOC: &str = "Request checksum verification for this write. See `WriteChecksum` for\n\
+         each form and its errors. `None` preserves the service default.";
 
     /// The Python wording of the `ListOptions` docs for core text that does
     /// not hold for Python, as `(core, Python)`. Python drops the core
@@ -3117,7 +3255,7 @@ print(json.dumps(docs))
                 "if_not_changed: Option<ocore::Metadata>",
                 "user_metadata: Option<std::collections::HashMap<String, String>>",
                 "expires: Option<std::time::Duration>",
-                "checksum: Option<ocore::ChecksumAlgo>",
+                "checksum: Option<ocore::WriteChecksum>",
             ]
         );
 
@@ -3188,7 +3326,7 @@ print(json.dumps(docs))
                 "returns `opendal.exceptions.",
                 "return an error",
                 "Some(",
-                "WriteChecksum",
+                "WriteChecksum::",
                 "the writer",
                 "this writer",
                 "as it arrives",
@@ -4010,7 +4148,7 @@ print(json.dumps(docs))
                 "if_not_changed: opts.if_not_changed",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
-                "checksum: opts.checksum.map(ocore::WriteChecksum::Algo)",
+                "checksum: opts.checksum",
             ]
         );
 
@@ -4050,7 +4188,8 @@ print(json.dumps(docs))
                 "user_metadata: extract_optional(&dict, \"user_metadata\")?,",
                 "expires: extract_optional(&dict, \"expires\")?,",
                 "checksum: extract_optional(&dict, \"checksum\")?\
-                 .map(|name: String| super::parse_checksum_algorithm(&name)).transpose()?,",
+                 .map(|value: pyo3::Bound<'_, pyo3::PyAny>| super::parse_write_checksum(&value))\
+                 .transpose()?,",
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
@@ -4563,7 +4702,7 @@ print(json.dumps(docs))
                 "if_not_changed: Metadata | None",
                 "user_metadata: dict[str, str]",
                 "expires: timedelta | None",
-                "checksum: ChecksumAlgorithm | None",
+                "checksum: WriteChecksum | None",
             ]
         );
         assert_eq!(
@@ -4778,6 +4917,131 @@ print(json.dumps(docs))
                     field.doc.join("\n")
                 );
             }
+        }
+    }
+
+    /// The checksum algorithm names on main (a2ef00d6e), copied from
+    /// `bindings/python/src/options.rs` and `python/opendal/options.py`, plus
+    /// the `"any"` and `(algorithm, digest)` forms of the `checksum` write
+    /// argument.
+    #[test]
+    fn test_checksum_names_match_main() {
+        let generated = generated_classes(&core_options(), &py_names()).unwrap();
+        let rs = render_options_rs(&generated).unwrap();
+        let table = |name: &str| -> Vec<String> {
+            rs.split_once(&format!("pub(crate) const {name}: "))
+                .unwrap()
+                .1
+                .split_once("];")
+                .unwrap()
+                .0
+                .lines()
+                .skip(1)
+                .map(|line| line.trim().to_string())
+                .collect()
+        };
+        assert_eq!(
+            table("CHECKSUM_ALGORITHMS"),
+            [
+                "(\"crc32c\", ocore::ChecksumAlgo::Crc32c),",
+                "(\"crc64nvme\", ocore::ChecksumAlgo::Crc64Nvme),",
+                "(\"crc64ecma\", ocore::ChecksumAlgo::Crc64Ecma),",
+                "(\"md5\", ocore::ChecksumAlgo::Md5),",
+                "(\"sha1\", ocore::ChecksumAlgo::Sha1),",
+                "(\"sha256\", ocore::ChecksumAlgo::Sha256),",
+            ]
+        );
+        assert_eq!(
+            table("WRITE_CHECKSUM_NAMES"),
+            ["(\"any\", ocore::WriteChecksum::Any),"]
+        );
+
+        let py = render_options_py(&generated).unwrap();
+        assert!(py.contains(
+            "\nChecksumAlgorithm: TypeAlias = Literal[\n    \
+             \"crc32c\", \"crc64nvme\", \"crc64ecma\", \"md5\", \"sha1\", \"sha256\"\n]\n"
+        ));
+        assert!(py.contains(
+            "\nWriteChecksum: TypeAlias = (\n    \
+             Literal[\"any\"] | ChecksumAlgorithm | tuple[ChecksumAlgorithm, bytes]\n)\n"
+        ));
+        assert!(py.contains("\n__all__ = [\n    \"ChecksumAlgorithm\",\n    \"WriteChecksum\",\n"));
+
+        // The `WriteChecksum` docstring describes each form, with the
+        // capability and the exceptions that Python exposes.
+        let doc: Vec<String> = py
+            .split_once("bytes]\n)\n\"\"\"")
+            .unwrap()
+            .1
+            .split_once("\"\"\"")
+            .unwrap()
+            .0
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(spans(&doc, "op.capability()."), ["write_with_checksum"]);
+        let raised = spans(&doc, "opendal.exceptions.");
+        assert_eq!(
+            raised,
+            [
+                "Unsupported",
+                "ConfigInvalid",
+                "ChecksumMismatch",
+                "Unsupported"
+            ]
+        );
+        let exceptions = py_names().exceptions;
+        for name in raised {
+            assert!(exceptions.values().any(|class| class == name), "{name}");
+        }
+        let text = doc.join(" ");
+        for form in [
+            "- `\"any\"`.",
+            "- A `ChecksumAlgorithm` name.",
+            "- An `(algorithm, digest)` tuple",
+        ] {
+            assert!(text.contains(form), "{form}");
+        }
+    }
+
+    /// A core `ChecksumAlgo` or `WriteChecksum` variant without a Python form
+    /// fails generation, and so does a listed variant that core removes.
+    #[test]
+    fn test_checksum_variants_reject_core_drift() {
+        let path = crate::workspace_dir().join("core/core/src/types/checksum.rs");
+        let core = fs::read_to_string(path).unwrap();
+        check_checksum_variants(&core).unwrap();
+        let cases = [
+            (
+                core.replace("    Crc64Ecma,\n}", "    Crc64Ecma,\n    Blake3,\n}"),
+                "core ChecksumAlgo::Blake3 has no Python form; add it to CHECKSUM_ALGORITHMS",
+            ),
+            (
+                core.replace(
+                    "    Expected(Checksum),\n}",
+                    "    Expected(Checksum),\n    Strict(Checksum),\n}",
+                ),
+                "core WriteChecksum::Strict has no Python form; add it to WRITE_CHECKSUMS",
+            ),
+            (
+                core.replace("    Md5,\n", ""),
+                "CHECKSUM_ALGORITHMS lists ChecksumAlgo::Md5, which core does not define",
+            ),
+            (
+                core.replace("    Fast,\n", ""),
+                "WRITE_CHECKSUMS lists WriteChecksum::Fast, which core does not define",
+            ),
+            (
+                core.replace("pub enum WriteChecksum {", "pub enum WriteIntent {"),
+                "core has no enum `WriteChecksum`",
+            ),
+        ];
+        for (text, error) in cases {
+            assert_ne!(text, core, "{error}");
+            assert_eq!(
+                check_checksum_variants(&text).unwrap_err().to_string(),
+                error
+            );
         }
     }
 
@@ -6116,8 +6380,8 @@ print(json.dumps(docs))
     fn test_options_table_rejects_bad_unmirrored_rows() {
         const CHECKSUM: PyUnmirrored = PyUnmirrored {
             name: "checksum",
-            py_type: OptionType::ChecksumAlgo,
-            rust_type: "Option<ocore::ChecksumAlgo>",
+            py_type: OptionType::WriteChecksum,
+            rust_type: "Option<ocore::WriteChecksum>",
             extract: "",
             convert: "",
         };

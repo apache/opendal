@@ -53,6 +53,29 @@ ChecksumAlgorithm: TypeAlias = Literal[
 ]
 """Full-object checksum algorithms. Each service defines the algorithms it supports."""
 
+WriteChecksum: TypeAlias = (
+    Literal["any"] | ChecksumAlgorithm | tuple[ChecksumAlgorithm, bytes]
+)
+"""The checksum verification that `write()` and `open()` request for one write.
+
+Pass one of:
+
+- `"any"`. OpenDAL selects an algorithm that the service supports. The
+  service can verify each part or block instead of the full object.
+- A `ChecksumAlgorithm` name. The service computes a full-object checksum
+  with that algorithm and verifies it before commit.
+- An `(algorithm, digest)` tuple with the raw digest bytes, the form of
+  `Metadata.checksum`. The service verifies the full object against the
+  digest before commit, so a mismatch does not replace the stored file.
+
+When the service lacks `op.capability().write_with_checksum` or cannot
+verify the requested checksum, for example `"sha256"` on `s3`, the write
+raises `opendal.exceptions.Unsupported` before it sends a request. A digest
+of the wrong length raises `opendal.exceptions.ConfigInvalid`, and a failed
+verification raises `opendal.exceptions.ChecksumMismatch`. An append write
+raises `opendal.exceptions.Unsupported` for an algorithm name or a tuple.
+"""
+
 
 class ReadKwargs(TypedDict, total=False):
     """Options for read operations.
@@ -563,9 +586,9 @@ class WriteKwargs(TypedDict, total=False):
     advertise `op.capability().write_with_expires`. A zero or
     unrepresentable duration raises `opendal.exceptions.ConfigInvalid`.
     """
-    checksum: ChecksumAlgorithm | None
-    """The algorithm the service uses to verify the full object before committing.
-    `None` preserves the service default.
+    checksum: WriteChecksum | None
+    """Request checksum verification for this write. See `WriteChecksum` for
+    each form and its errors. `None` preserves the service default.
     """
 
 
@@ -1274,11 +1297,12 @@ class OpenKwargs(TypedDict, total=False):
     if_not_changed: Metadata | None
     user_metadata: dict[str, str]
     expires: timedelta | None
-    checksum: ChecksumAlgorithm | None
+    checksum: WriteChecksum | None
 
 
 __all__ = [
     "ChecksumAlgorithm",
+    "WriteChecksum",
     "ReadKwargs",
     "WriteKwargs",
     "ListKwargs",

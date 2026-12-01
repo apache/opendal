@@ -966,9 +966,9 @@ pub struct WriteOptions {
     /// advertise `op.capability().write_with_expires`. A zero or
     /// unrepresentable duration raises `opendal.exceptions.ConfigInvalid`.
     pub expires: Option<std::time::Duration>,
-    /// The algorithm the service uses to verify the full object before committing.
-    /// `None` preserves the service default.
-    pub checksum: Option<ocore::ChecksumAlgo>,
+    /// Request checksum verification for this write. See `WriteChecksum` for
+    /// each form and its errors. `None` preserves the service default.
+    pub checksum: Option<ocore::WriteChecksum>,
 }
 
 impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
@@ -996,7 +996,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for WriteOptions {
             user_metadata: extract_optional(&dict, "user_metadata")?,
             expires: extract_optional(&dict, "expires")?,
             checksum: extract_optional(&dict, "checksum")?
-                .map(|name: String| super::parse_checksum_algorithm(&name))
+                .map(|value: pyo3::Bound<'_, pyo3::PyAny>| super::parse_write_checksum(&value))
                 .transpose()?,
         })
     }
@@ -1021,7 +1021,7 @@ impl From<WriteOptions> for ocore::options::WriteOptions {
             if_not_changed: opts.if_not_changed,
             concurrent: opts.concurrent.unwrap_or_default(),
             chunk: opts.chunk,
-            checksum: opts.checksum.map(ocore::WriteChecksum::Algo),
+            checksum: opts.checksum,
         }
     }
 }
@@ -1491,3 +1491,17 @@ impl From<ComposeSourceOptions> for ocore::options::ComposeSourceOptions {
         }
     }
 }
+
+/// The Python name of each core checksum algorithm.
+pub(crate) const CHECKSUM_ALGORITHMS: &[(&str, ocore::ChecksumAlgo)] = &[
+    ("crc32c", ocore::ChecksumAlgo::Crc32c),
+    ("crc64nvme", ocore::ChecksumAlgo::Crc64Nvme),
+    ("crc64ecma", ocore::ChecksumAlgo::Crc64Ecma),
+    ("md5", ocore::ChecksumAlgo::Md5),
+    ("sha1", ocore::ChecksumAlgo::Sha1),
+    ("sha256", ocore::ChecksumAlgo::Sha256),
+];
+
+/// The Python name of each core write checksum without a value.
+pub(crate) const WRITE_CHECKSUM_NAMES: &[(&str, ocore::WriteChecksum)] =
+    &[("any", ocore::WriteChecksum::Any)];

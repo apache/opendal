@@ -15,39 +15,82 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::path::Path;
-use std::pin::Pin;
+use std::collections::VecDeque;
 
-use futures::StreamExt;
-use openssh_sftp_client::fs::ReadDir;
-use openssh_sftp_client::metadata::MetaData as SftpMeta;
+use log::debug;
+use russh_sftp::client::error::Error as SftpClientError;
+use russh_sftp::protocol::File;
+use russh_sftp::protocol::Name;
+use tokio::task::JoinHandle;
 
-use super::core::SftpConnection;
+use super::core::OpenHandle;
+use super::core::is_eof;
 use super::core::parse_sftp_error;
 use super::core::to_metadata;
 use opendal_core::Error;
 use opendal_core::ErrorKind;
+use opendal_core::Metadata;
 use opendal_core::MetadataBuilder;
 use opendal_core::Result;
-use opendal_core::raw::Timestamp;
 use opendal_core::raw::oio;
 use opendal_core::raw::oio::Entry;
 
 pub struct SftpLister {
-    dir: Option<Pin<Box<ReadDir>>>,
+    /// `None` once the server has returned the last entry.
+    dir: Option<OpenHandle>,
+    /// A sent `readdir` request. The server moves past its entries when it
+    /// replies, so a call after a cancelled one must wait for this request.
+    pending: Option<JoinHandle<Result<Name, SftpClientError>>>,
     prefix: String,
-    // Keep the connection checked out until after the directory handle drops.
-    _conn: Option<SftpConnection>,
+    entries: VecDeque<File>,
+    /// Whether the listed directory itself has been returned.
+    returned_dir: bool,
 }
 
 impl SftpLister {
-    pub fn new(dir: ReadDir, path: String, conn: SftpConnection) -> Self {
-        let prefix = if path == "/" { "".to_owned() } else { path };
+    pub fn new(dir: OpenHandle, path: &str) -> Self {
+        let prefix = if path == "/" { "" } else { path };
 
         SftpLister {
-            dir: Some(Box::pin(dir)),
-            prefix,
-            _conn: Some(conn),
+            dir: Some(dir),
+            pending: None,
+            prefix: prefix.to_string(),
+            entries: VecDeque::new(),
+            returned_dir: false,
+        }
+    }
+
+    /// Reads the next batch of entries. Returns `false` at the end of the directory.
+    async fn read_batch(&mut self) -> Result<bool> {
+        let Some(dir) = self.dir.as_ref() else {
+            return Ok(false);
+        };
+        let pending = self.pending.get_or_insert_with(|| {
+            let conn = dir.connection().clone();
+            let handle = dir.handle().clone();
+            dir.client()
+                .runtime
+                .spawn(async move { conn.sftp.readdir(handle).await })
+        });
+        let result = pending.await.map_err(|err| {
+            Error::new(ErrorKind::Unexpected, "sftp readdir task failed").set_source(err)
+        });
+        self.pending = None;
+        match result? {
+            Ok(name) => {
+                self.entries.extend(name.files);
+                Ok(true)
+            }
+            Err(err) if is_eof(&err) => {
+                if let Some(dir) = self.dir.take()
+                    && let Err(err) = dir.close().await
+                {
+                    // All entries have been read, so a failed close loses nothing.
+                    debug!("failed to close SFTP directory after listing: {err}");
+                }
+                Ok(false)
+            }
+            Err(err) => Err(parse_sftp_error(err)),
         }
     }
 }
@@ -55,116 +98,114 @@ impl SftpLister {
 impl oio::List for SftpLister {
     async fn next(&mut self) -> Result<Option<Entry>> {
         loop {
-            let Some(dir) = self.dir.as_mut() else {
+            let Some(file) = self.entries.pop_front() else {
+                if self.read_batch().await? {
+                    continue;
+                }
+                // OpenSSH for Windows does not return `.`, but a listing
+                // must include the directory itself.
+                if !self.returned_dir {
+                    self.returned_dir = true;
+                    return Ok(Some(dir_entry(
+                        &self.prefix,
+                        MetadataBuilder::dir().build(),
+                    )));
+                }
                 return Ok(None);
             };
-            let item = dir.next().await.transpose().map_err(parse_sftp_error)?;
 
-            match item {
-                Some(e) => {
-                    let filename = e.filename();
-                    if filename == Path::new("..") {
-                        continue;
-                    } else if filename == Path::new(".") {
-                        return Ok(Some(map_current_dir_entry(
-                            self.prefix.as_str(),
-                            e.metadata(),
-                        )));
-                    } else {
-                        return Ok(Some(map_entry(
-                            self.prefix.as_str(),
-                            filename,
-                            e.metadata(),
-                        )?));
+            match file.filename.as_bytes() {
+                b".." => continue,
+                b"." => {
+                    self.returned_dir = true;
+                    let mut metadata = MetadataBuilder::dir();
+                    if let Some(modified) = to_metadata(&file.attrs)?.last_modified() {
+                        metadata.last_modified(modified);
                     }
+                    return Ok(Some(dir_entry(&self.prefix, metadata.build())));
                 }
-                None => {
-                    // Drop the directory handle before releasing the pooled connection.
-                    self.dir = None;
-                    self._conn = None;
-                    return Ok(None);
-                }
+                _ => return map_entry(&self.prefix, file).map(Some),
             }
         }
     }
 }
 
-fn map_current_dir_entry(prefix: &str, meta: SftpMeta) -> Entry {
+fn dir_entry(prefix: &str, metadata: Metadata) -> Entry {
     let path = if prefix.is_empty() { "/" } else { prefix };
-    let mut metadata = MetadataBuilder::dir();
-    if let Some(modified) = meta.modified()
-        && let Ok(m) = Timestamp::try_from(modified.as_system_time())
-    {
-        metadata.last_modified(m);
-    }
-
-    Entry::new(path, metadata.build())
+    Entry::new(path, metadata)
 }
 
-fn map_entry(prefix: &str, filename: &Path, meta: SftpMeta) -> Result<Entry> {
-    let filename = filename
-        .to_str()
-        .ok_or_else(|| Error::new(ErrorKind::Unexpected, "sftp filename is not valid utf-8"))?;
-    let is_dir = meta.file_type().is_some_and(|ft| ft.is_dir());
-    let path = format!("{prefix}{filename}{}", if is_dir { "/" } else { "" });
+fn map_entry(prefix: &str, file: File) -> Result<Entry> {
+    let filename = file
+        .filename
+        .into_string()
+        .map_err(|_| Error::new(ErrorKind::Unexpected, "sftp filename is not valid utf-8"))?;
+    let suffix = if file.attrs.file_type().is_dir() {
+        "/"
+    } else {
+        ""
+    };
+    let path = format!("{prefix}{filename}{suffix}");
 
-    Ok(Entry::new(path.as_str(), to_metadata(meta)?))
+    Ok(Entry::new(path.as_str(), to_metadata(&file.attrs)?))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use opendal_core::EntryMode;
-    use openssh_sftp_client::metadata::{MetaDataBuilder, Permissions, RawPermissions};
+    use russh_sftp::protocol::FileAttributes;
+
+    use super::*;
+
+    fn file(name: &[u8], attrs: FileAttributes) -> File {
+        File {
+            filename: name.to_vec().into(),
+            longname: String::new(),
+            attrs,
+        }
+    }
 
     #[test]
     fn map_entry_handles_missing_permissions() {
-        let meta = MetaDataBuilder::new().create();
-        let entry = map_entry("dir/", Path::new("entry"), meta).unwrap();
+        let entry = map_entry("dir/", file(b"entry", FileAttributes::empty())).unwrap();
         assert_eq!(entry.path(), "dir/entry");
         assert_eq!(entry.mode(), EntryMode::Unknown);
     }
 
     #[test]
-    fn map_current_dir_entry_handles_missing_permissions() {
-        let meta = MetaDataBuilder::new().create();
-        let root_entry = map_current_dir_entry("", meta);
-        assert_eq!(root_entry.path(), "/");
-        assert_eq!(root_entry.mode(), EntryMode::DIR);
-
-        let sub_entry = map_current_dir_entry("dir/", MetaDataBuilder::new().create());
-        assert_eq!(sub_entry.path(), "dir/");
-        assert_eq!(sub_entry.mode(), EntryMode::DIR);
-    }
-
-    #[test]
     fn map_entry_maps_directory_and_file() {
-        let dir_perm = Permissions::from_raw(RawPermissions::from_bits_retain(0o040_755));
-        let dir_meta = MetaDataBuilder::new().permissions(dir_perm).create();
-        let dir_entry = map_entry("prefix/", Path::new("sub"), dir_meta).unwrap();
+        let dir = FileAttributes {
+            permissions: Some(0o040_755),
+            ..FileAttributes::empty()
+        };
+        let dir_entry = map_entry("prefix/", file(b"sub", dir)).unwrap();
         assert_eq!(dir_entry.path(), "prefix/sub/");
         assert_eq!(dir_entry.mode(), EntryMode::DIR);
 
-        let file_perm = Permissions::from_raw(RawPermissions::from_bits_retain(0o100_644));
-        let file_meta = MetaDataBuilder::new()
-            .permissions(file_perm)
-            .len(42)
-            .create();
-        let file_entry = map_entry("prefix/", Path::new("data.bin"), file_meta).unwrap();
+        let regular = FileAttributes {
+            permissions: Some(0o100_644),
+            size: Some(42),
+            ..FileAttributes::empty()
+        };
+        let file_entry = map_entry("prefix/", file(b"data.bin", regular)).unwrap();
         assert_eq!(file_entry.path(), "prefix/data.bin");
         assert_eq!(file_entry.mode(), EntryMode::FILE);
         assert_eq!(file_entry.metadata().content_length(), 42);
     }
 
-    #[cfg(unix)]
     #[test]
     fn map_entry_rejects_non_utf8_filename_without_panic() {
-        use std::ffi::OsStr;
-        use std::os::unix::ffi::OsStrExt;
-
-        let filename = Path::new(OsStr::from_bytes(b"bad-\xff-name"));
-        let err = map_entry("", filename, MetaDataBuilder::new().create())
+        let err = map_entry("", file(b"bad-\xff-name", FileAttributes::empty()))
             .expect_err("non-utf8 filename must return an error");
         assert_eq!(err.kind(), ErrorKind::Unexpected);
+    }
+
+    #[test]
+    fn dir_entry_uses_root_for_empty_prefix() {
+        assert_eq!(dir_entry("", MetadataBuilder::dir().build()).path(), "/");
+        assert_eq!(
+            dir_entry("dir/", MetadataBuilder::dir().build()).path(),
+            "dir/"
+        );
     }
 }

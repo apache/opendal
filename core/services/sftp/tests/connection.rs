@@ -77,15 +77,24 @@ async fn sshd_authentication_and_permission_failures_are_permanent() {
     let error = op.stat("upload/").await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     assert!(!error.is_temporary(), "{error:?}");
-    let source = error.source().unwrap().downcast_ref::<openssh::Error>();
-    assert!(matches!(source, Some(openssh::Error::Connect(_))));
+    assert!(error.to_string().contains("authentication failed"));
+    assert!(
+        error
+            .to_string()
+            .contains("SSH connection and authentication")
+    );
 
     let op = Operator::new(fixture_builder(&endpoint).root("/forbidden")).unwrap();
     let error = op.stat("file").await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     assert!(!error.is_temporary(), "{error:?}");
     assert!(error.to_string().contains("SFTP root initialization"));
-    assert!(error.source().unwrap().is::<openssh_sftp_client::Error>());
+    assert!(
+        error
+            .source()
+            .unwrap()
+            .is::<russh_sftp::client::error::Error>()
+    );
 }
 
 #[tokio::test]
@@ -100,9 +109,8 @@ async fn sshd_replaces_stalled_pooled_connection() {
     let proxy = tokio::spawn(async move {
         let (mut untrusted, _) = proxy.accept().await.unwrap();
         let mut server = TcpStream::connect(&upstream).await.unwrap();
-        tokio::io::copy_bidirectional(&mut untrusted, &mut server)
-            .await
-            .unwrap();
+        // The client can reset the connection after it rejects the host key.
+        let _ = tokio::io::copy_bidirectional(&mut untrusted, &mut server).await;
 
         let (mut first, _) = proxy.accept().await.unwrap();
         let mut server = TcpStream::connect(&upstream).await.unwrap();
@@ -126,7 +134,7 @@ async fn sshd_replaces_stalled_pooled_connection() {
     let error = untrusted.stat("upload/").await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     assert!(!error.is_temporary(), "{error:?}");
-    assert!(error.source().unwrap().is::<openssh::Error>());
+    assert!(error.to_string().contains("host key verification failed"));
 
     let op = Operator::new(
         fixture_builder(&endpoint)

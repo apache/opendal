@@ -42,10 +42,11 @@ pub struct SftpConfig {
     pub acquire_timeout: Option<SignedDuration>,
     /// Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit.
     pub connect_timeout: Option<SignedDuration>,
-    /// Directory for the SSH control socket.
-    ///
-    /// The SSH client creates a temporary directory holding the control socket here.
-    /// Defaults to `$XDG_STATE_HOME` or `$HOME/.local/state`, falling back to the current directory.
+    /// Deprecated: the SSH client no longer uses a control socket.
+    #[deprecated(
+        since = "0.60.0",
+        note = "The SSH client no longer uses a control socket, so this option has no effect."
+    )]
     pub control_directory: Option<String>,
     /// Deprecated: SFTP copy capability is enabled by default.
     #[deprecated(
@@ -124,11 +125,6 @@ mod tests {
         assert_eq!(cfg.endpoint.as_deref(), Some("ssh://127.0.0.1:2222"));
         assert_eq!(cfg.user.as_deref(), Some("foo"));
         assert_eq!(cfg.root.as_deref(), Some("upload/data"));
-
-        let builder = openssh::SessionBuilder::default();
-        let (resolved, destination) = builder.resolve(cfg.endpoint.as_deref().unwrap());
-        assert_eq!(resolved.get_port(), Some("2222"));
-        assert_eq!(destination, "127.0.0.1");
     }
 
     #[test]
@@ -206,42 +202,20 @@ mod tests {
     }
 
     #[test]
-    fn control_directory_from_map_builder_and_uri() {
-        let cfg = SftpConfig::from_iter([(
-            "control_directory".to_string(),
-            "/tmp/sftp-control".to_string(),
-        )])
-        .unwrap();
-        assert_eq!(cfg.control_directory.as_deref(), Some("/tmp/sftp-control"));
+    #[allow(deprecated)]
+    fn deprecated_control_directory_is_accepted_and_ignored() {
+        use opendal_core::Builder;
 
-        let builder = SftpBuilder::default().control_directory("/tmp/sftp-control");
-        assert_eq!(
-            builder.config.control_directory.as_deref(),
-            Some("/tmp/sftp-control")
-        );
-        assert_eq!(
-            SftpBuilder::default()
-                .control_directory("")
-                .config
-                .control_directory,
-            None
-        );
-
-        let uri = OperatorUri::new(
-            "sftp://host",
-            [(
+        let cfg = SftpConfig::from_iter([
+            ("endpoint".to_string(), "host".to_string()),
+            (
                 "control_directory".to_string(),
                 "/tmp/sftp-control".to_string(),
-            )],
-        )
+            ),
+        ])
         .unwrap();
-        let cfg = SftpConfig::from_uri(&uri).unwrap();
         assert_eq!(cfg.control_directory.as_deref(), Some("/tmp/sftp-control"));
-    }
-
-    #[test]
-    fn builder_builds_with_control_directory() {
-        use opendal_core::Builder;
+        assert!(cfg.into_builder().build().is_ok());
 
         let builder = SftpBuilder::default()
             .endpoint("host")

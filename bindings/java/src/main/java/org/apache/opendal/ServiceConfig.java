@@ -5493,9 +5493,9 @@ public interface ServiceConfig {
          */
         public final Duration connectTimeout;
         /**
-         * <p>Directory for the SSH control socket.</p>
-         * <p>The SSH client creates a temporary directory holding the control socket here.
-         * Defaults to <code>$XDG_STATE_HOME</code> or <code>$HOME/.local/state</code>, falling back to the current directory.</p>
+         * <p>Deprecated: the SSH client no longer uses a control socket.</p>
+         *
+         * @deprecated The SSH client no longer uses a control socket, so this option has no effect.
          */
         public final String controlDirectory;
         /**

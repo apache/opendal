@@ -15,24 +15,97 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+`copy` needs the `copy-data` SFTP extension, which OpenSSH supports from 9.0.
+Without it, `copy` returns `ErrorKind::Unsupported`. `rename` replaces an
+existing destination only when the server supports `posix-rename@openssh.com`.
+
 ## Configuration
 
 Use [`crate::SftpConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
 
+The service connects with a built-in SSH client. It does not run the `ssh`
+executable and works on Linux, macOS, and Windows.
+
 `acquire_timeout` applies only while waiting for a pool slot. Once a slot is
-available, `connect_timeout` applies separately to the SSH connection and
-authentication, SFTP subsystem initialization, root directory initialization,
-and each pooled connection health check. Both limits default to `10s` and
-accept subsecond values such as `500ms`. Set either limit to `0s` to disable
-it. The OpenSSH client's own configuration can still impose limits.
+available, `connect_timeout` applies separately to each connection setup stage
+and to each pooled connection health check. The stages are waiting for a
+handshake slot, SSH connection and authentication, SFTP subsystem
+initialization, and root directory initialization. A pool runs at most 4 SSH
+handshakes at a time, because OpenSSH drops unauthenticated connections past
+`MaxStartups`, which defaults to 10. Both limits default to `10s` and accept
+subsecond values such as `500ms`. Set either limit to `0s` to disable it.
 
-`control_directory` sets where the SSH client creates the temporary directory
-holding the control socket. It defaults to `$XDG_STATE_HOME` or
-`$HOME/.local/state`, falling back to the current directory.
+`control_directory` is deprecated and has no effect.
 
-For security reasons, it doesn't support password login. Use SSH key-based authentication (e.g., configure your public key on the server via `ssh-copy-id` and provide the private key here).
+### Authentication
+
+The service logs in as `user`, which defaults to the `USER` or `USERNAME`
+environment variable. It authenticates with a public key, in this order:
+
+1. The private key at `key`, when set. The service tries no other key.
+2. The keys of the SSH agent at `SSH_AUTH_SOCK`, on Unix.
+3. `~/.ssh/id_rsa`, `~/.ssh/id_ecdsa`, and `~/.ssh/id_ed25519`.
+
+The service cannot decrypt a passphrase-protected key. It skips such a default
+key, and returns `ErrorKind::ConfigInvalid` when `key` points to one.
+
+For security reasons, it doesn't support password login. Use SSH key-based
+authentication (e.g., configure your public key on the server via
+`ssh-copy-id` and provide the private key here).
+
+### Host key verification
+
+`known_hosts_strategy` selects how the service checks the host key of the
+server against the files that OpenSSH reads by default: `~/.ssh/known_hosts`,
+`~/.ssh/known_hosts2`, and `ssh_known_hosts` and `ssh_known_hosts2` in
+`/etc/ssh`, or in `%PROGRAMDATA%\ssh` on Windows:
+
+| Strategy | Recorded key | Different key or algorithm, or `@revoked` key | Host not in `known_hosts` |
+| --- | --- | --- | --- |
+| `strict` (default) | Accept | Reject | Reject |
+| `add` | Accept | Reject | Record the key, then accept |
+| `accept` | Accept | Accept | Accept |
+
+`add` records keys only in `~/.ssh/known_hosts`, with the host name in plain
+text, and rejects a new host if it cannot record the key. `strict` and `add`
+reject the connection if they cannot read a file that exists. `accept` does
+not read or write any file. The files can contain hashed host names, wildcard
+patterns, and `[host]:port` entries. Like OpenSSH, the service asks the server
+for a key type that the files record for the host first. It does not support
+host certificates and ignores `@cert-authority` entries.
+
+## Differences from the OpenSSH client
+
+The service does not read the OpenSSH client configuration. It reads only the
+options of this service and the `known_hosts` files.
+
+| OpenSSH client feature | What to do |
+| --- | --- |
+| `~/.ssh/config` (`Host` aliases, `HostName`, `User`, `Port`, `IdentityFile`) | Set `endpoint`, `user`, and `key` explicitly. |
+| `ProxyJump` and `ProxyCommand` | Not supported. Forward a local port to the server, for example with `ssh -N -L 2222:sftp.internal:22 jump.example.com`, and set `endpoint` to `127.0.0.1:2222`. The host key is then checked for `[127.0.0.1]:2222`. |
+| Passphrase-protected keys | On Unix, load the key into the SSH agent and leave `key` unset. |
+| User certificates (`*-cert.pub` files and agent certificates) | Not supported. Authenticate with a plain key. |
+| SSH agent on Windows | Not supported. Set `key` to a key without a passphrase. |
+| `StrictHostKeyChecking=no`, which records new keys | `accept` does not record keys. Use `add` to record them. |
+
+Add a verified host key to `~/.ssh/known_hosts`. Compare the fingerprint that
+`ssh-keygen -lf` prints with one from the server administrator first:
+
+```shell
+ssh-keyscan -p 2222 sftp.example.com > sftp.example.com.key
+ssh-keygen -lf sftp.example.com.key
+cat sftp.example.com.key >> ~/.ssh/known_hosts
+```
+
+Load a passphrase-protected key into the SSH agent before you start the
+application:
+
+```shell
+eval "$(ssh-agent)"
+ssh-add ~/.ssh/id_ed25519
+```
 
 ## Example
 
@@ -45,10 +118,10 @@ use opendal_core::Operator;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let mut builder = Sftp::default()
-        .endpoint("127.0.0.1")
-        .user("test")
-        .key("test_key");
+    let builder = Sftp::default()
+        .endpoint("ssh://alice@sftp.example.com:2222")
+        .key("/home/alice/.ssh/id_ed25519")
+        .root("/upload");
 
     let op: Operator = Operator::new(builder)?;
     Ok(())

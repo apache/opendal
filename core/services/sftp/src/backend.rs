@@ -17,25 +17,30 @@
 
 use std::sync::Arc;
 
+use asyncband::semaphore::Semaphore;
 use log::debug;
-use openssh::KnownHosts;
+use russh_sftp::client::error::Error as SftpClientError;
+use russh_sftp::protocol::{OpenFlags, Packet, SftpHandle, StatusCode};
+use serde::Serialize;
 
 use super::SFTP_SCHEME;
 use super::config::SftpConfig;
+use super::core::MAX_CONCURRENT_HANDSHAKES;
 use super::core::Manager;
+use super::core::OpenHandle;
 use super::core::SftpCore;
+use super::core::SshEndpoint;
 use super::core::create_dir_all;
 use super::core::parse_sftp_error;
 use super::core::to_metadata;
 use super::deleter::SftpDeleter;
+use super::known_hosts::HostKeyVerifier;
+use super::known_hosts::KnownHostsStrategy;
 use super::reader::*;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-/// SFTP services support. (only works on unix)
-///
-/// If you are interested in working on windows, please refer to [this](https://github.com/apache/opendal/issues/2963) issue.
-/// Welcome to leave your comments or make contributions.
+/// SFTP services support.
 ///
 /// Warning: Maximum number of file holdings is depending on the remote system configuration.
 ///
@@ -62,16 +67,16 @@ impl SftpBuilder {
 
     /// Sets the time limit for each connection setup stage and each pooled connection health check.
     ///
-    /// The limit applies separately to SSH connection and authentication, SFTP subsystem
-    /// initialization, and root directory initialization. Defaults to 10 seconds.
-    /// A zero duration disables these limits.
+    /// The limit applies separately to waiting for an SSH handshake slot, SSH connection and
+    /// authentication, SFTP subsystem initialization, and root directory initialization.
+    /// Defaults to 10 seconds. A zero duration disables these limits.
     pub fn connect_timeout(mut self, timeout: Duration) -> Self {
         self.connect_timeout = Some(timeout);
         self
     }
 
     /// set endpoint for sftp backend.
-    /// The format is same as `openssh`, using either `[user@]hostname` or `ssh://[user@]hostname[:port]`. A username or port that is specified in the endpoint overrides the one set in the builder (but does not change the builder).
+    /// The format is either `[user@]hostname[:port]` or `ssh://[user@]hostname[:port]`, and the port defaults to 22. A username that is specified in the endpoint overrides the one set in the builder (but does not change the builder).
     pub fn endpoint(mut self, endpoint: &str) -> Self {
         self.config.endpoint = if endpoint.is_empty() {
             None
@@ -95,6 +100,7 @@ impl SftpBuilder {
     }
 
     /// set user for sftp backend.
+    /// Defaults to the `USER` or `USERNAME` environment variable.
     pub fn user(mut self, user: &str) -> Self {
         self.config.user = if user.is_empty() {
             None
@@ -131,16 +137,12 @@ impl SftpBuilder {
         self
     }
 
-    /// set control directory for sftp backend.
-    /// The SSH client creates a temporary directory holding the control socket here.
-    /// Defaults to `$XDG_STATE_HOME` or `$HOME/.local/state`, falling back to the current directory.
-    pub fn control_directory(mut self, dir: &str) -> Self {
-        self.config.control_directory = if dir.is_empty() {
-            None
-        } else {
-            Some(dir.to_string())
-        };
-
+    /// Deprecated: the SSH client no longer uses a control socket.
+    #[deprecated(
+        since = "0.60.0",
+        note = "The SSH client no longer uses a control socket, so this option has no effect."
+    )]
+    pub fn control_directory(self, _dir: &str) -> Self {
         self
     }
 
@@ -159,12 +161,27 @@ impl Builder for SftpBuilder {
 
     fn build(self) -> Result<impl Service> {
         debug!("sftp backend build started: {:?}", self);
-        let endpoint = match self.config.endpoint.clone() {
-            Some(v) => v,
+        let endpoint = match self.config.endpoint.as_deref() {
+            Some(v) => SshEndpoint::parse(v)?,
             None => return Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")),
         };
 
-        let user = self.config.user.clone();
+        // A user in the endpoint takes precedence over the configured user.
+        let user = endpoint
+            .user
+            .clone()
+            .or_else(|| self.config.user.clone())
+            .or_else(|| {
+                ["USER", "USERNAME"]
+                    .into_iter()
+                    .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+            })
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "user is not set, and USER or USERNAME is not in the environment",
+                )
+            })?;
 
         let root = self
             .config
@@ -174,22 +191,8 @@ impl Builder for SftpBuilder {
             .unwrap_or_default();
 
         let known_hosts_strategy = match &self.config.known_hosts_strategy {
-            Some(v) => {
-                let v = v.to_lowercase();
-                if v == "strict" {
-                    KnownHosts::Strict
-                } else if v == "accept" {
-                    KnownHosts::Accept
-                } else if v == "add" {
-                    KnownHosts::Add
-                } else {
-                    return Err(Error::new(
-                        ErrorKind::ConfigInvalid,
-                        format!("unknown known_hosts strategy: {v}").as_str(),
-                    ));
-                }
-            }
-            None => KnownHosts::Strict,
+            Some(v) => v.parse()?,
+            None => KnownHostsStrategy::Strict,
         };
 
         const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -246,10 +249,9 @@ impl Builder for SftpBuilder {
                 root,
                 user,
                 key: self.config.key.clone(),
-                known_hosts_strategy,
+                host_keys: HostKeyVerifier::new(known_hosts_strategy),
                 connect_timeout,
-                #[cfg(not(windows))]
-                control_directory: self.config.control_directory.clone(),
+                handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),
             },
             acquire_timeout,
         ));
@@ -287,30 +289,28 @@ impl Service for SftpBackend {
         _: OpCreateDir,
     ) -> Result<RpCreateDir> {
         let client = self.core.connect().await?;
-        create_dir_all(&client, &self.core.root, path.trim_start_matches('/')).await?;
+        create_dir_all(&client.sftp, &self.core.root, path).await?;
 
         Ok(RpCreateDir::default())
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
         let client = self.core.connect().await?;
-        let mut fs = client.fs();
-        fs.set_cwd(&self.core.root);
+        let attrs = client
+            .sftp
+            .stat(self.core.remote_path(path))
+            .await
+            .map_err(parse_sftp_error)?;
 
-        let meta: Metadata = to_metadata(fs.metadata(path).await.map_err(parse_sftp_error)?)?;
-
-        Ok(RpStat::new(meta))
+        Ok(RpStat::new(to_metadata(&attrs.attrs)?))
     }
-    fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<SftpReader> = {
-            Ok(oio::StreamReader::new(SftpReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
 
-        Ok(output)
+    fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
+        Ok(oio::StreamReader::new(SftpReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, op: OpWrite) -> Result<Self::Writer> {
@@ -318,13 +318,9 @@ impl Service for SftpBackend {
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<SftpDeleter> = {
-            Ok(oio::OneShotDeleter::new(SftpDeleter::new(
-                self.core.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(SftpDeleter::new(
+            self.core.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
@@ -338,96 +334,18 @@ impl Service for SftpBackend {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let backend = self.clone();
+        let core = self.core.clone();
         let from = from.to_string();
         let to = to.to_string();
         let source_content_length_hint = args.source_content_length_hint();
 
         Ok(oio::OneShotCopier::new_with(move || {
-            let backend = backend.clone();
-            let from = from.clone();
-            let to = to.clone();
-
-            async move {
-                let client = backend.core.connect().await?;
-                if !client.support_copy() {
-                    return Err(Error::new(
-                        ErrorKind::Unsupported,
-                        "sftp server does not support copy-data extension",
-                    ));
-                }
-
-                let mut fs = client.fs();
-                fs.set_cwd(&backend.core.root);
-
-                let src = fs.canonicalize(&from).await.map_err(parse_sftp_error)?;
-                let mut src_file = client.open(&src).await.map_err(parse_sftp_error)?;
-
-                let source_size = match source_content_length_hint {
-                    Some(size) => size,
-                    None => match src_file.metadata().await.map_err(parse_sftp_error) {
-                        Ok(meta) => match meta.len() {
-                            Some(len) => len,
-                            None => {
-                                let _ = src_file.close().await;
-                                return Err(Error::new(
-                                    ErrorKind::Unexpected,
-                                    "sftp source metadata does not contain file length",
-                                ));
-                            }
-                        },
-                        Err(err) => {
-                            let _ = src_file.close().await;
-                            return Err(err);
-                        }
-                    },
-                };
-
-                if let Some((dir, _)) = to.rsplit_once('/')
-                    && let Err(err) =
-                        create_dir_all(&client, &backend.core.root, dir.trim_start_matches('/'))
-                            .await
-                {
-                    let _ = src_file.close().await;
-                    return Err(err);
-                }
-
-                let dst = match fs.canonicalize(&to).await.map_err(parse_sftp_error) {
-                    Ok(dst) => dst,
-                    Err(err) => {
-                        let _ = src_file.close().await;
-                        return Err(err);
-                    }
-                };
-                if src == dst {
-                    let _ = src_file.close().await;
-                    return Err(Error::new(
-                        ErrorKind::IsSameFile,
-                        "copy source and destination resolve to the same file",
-                    ));
-                }
-
-                let mut dst_file = match client.create(dst).await.map_err(parse_sftp_error) {
-                    Ok(dst_file) => dst_file,
-                    Err(err) => {
-                        let _ = src_file.close().await;
-                        return Err(err);
-                    }
-                };
-
-                let copy_res = src_file
-                    .copy_all_to(&mut dst_file)
-                    .await
-                    .map_err(parse_sftp_error);
-                let dst_close_res = dst_file.close().await.map_err(parse_sftp_error);
-                let src_close_res = src_file.close().await.map_err(parse_sftp_error);
-
-                copy_res?;
-                dst_close_res?;
-                src_close_res?;
-
-                Ok(MetadataBuilder::file(source_size).build())
-            }
+            copy_file(
+                core.clone(),
+                from.clone(),
+                to.clone(),
+                source_content_length_hint,
+            )
         }))
     }
 
@@ -439,16 +357,27 @@ impl Service for SftpBackend {
         _: OpRename,
     ) -> Result<RpRename> {
         let client = self.core.connect().await?;
-
-        let mut fs = client.fs();
-        fs.set_cwd(&self.core.root);
+        let from = self.core.remote_path(from);
 
         if let Some((dir, _)) = to.rsplit_once('/') {
             // Verify source exists before creating destination parent directories.
-            fs.metadata(from).await.map_err(parse_sftp_error)?;
-            create_dir_all(&client, &self.core.root, dir.trim_start_matches('/')).await?;
+            client
+                .sftp
+                .stat(from.as_str())
+                .await
+                .map_err(parse_sftp_error)?;
+            create_dir_all(&client.sftp, &self.core.root, dir).await?;
         }
-        fs.rename(from, to).await.map_err(parse_sftp_error)?;
+
+        let to = self.core.remote_path(to);
+        // SFTP v3 rename fails when the destination exists, but the OpenSSH
+        // extension replaces it atomically.
+        if client.posix_rename {
+            client.sftp.posix_rename(from, to).await
+        } else {
+            client.sftp.rename(from, to).await
+        }
+        .map_err(parse_sftp_error)?;
 
         Ok(RpRename::default())
     }
@@ -464,4 +393,109 @@ impl Service for SftpBackend {
             "operation is not supported",
         ))
     }
+}
+
+/// Request data of the `copy-data` extension in
+/// draft-ietf-secsh-filexfer-extensions-00.
+#[derive(Serialize)]
+struct CopyData<'a> {
+    read_from: &'a SftpHandle,
+    read_from_offset: u64,
+    /// Zero copies until the end of the source.
+    read_data_length: u64,
+    write_to: &'a SftpHandle,
+    write_to_offset: u64,
+}
+
+async fn copy_file(
+    core: Arc<SftpCore>,
+    from: String,
+    to: String,
+    source_content_length_hint: Option<u64>,
+) -> Result<Metadata> {
+    let client = Arc::new(core.connect().await?);
+    if !client.copy_data {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "sftp server does not support copy-data extension",
+        ));
+    }
+
+    let canonicalize = |path: String| {
+        let client = client.clone();
+        async move {
+            let mut name = client.sftp.realpath(path).await.map_err(parse_sftp_error)?;
+            name.files
+                .pop()
+                .map(|file| file.filename)
+                .ok_or_else(|| Error::new(ErrorKind::Unexpected, "sftp realpath returned no path"))
+        }
+    };
+
+    let src_path = canonicalize(core.remote_path(&from)).await?;
+    let src = OpenHandle::open(client.clone(), src_path.clone(), OpenFlags::READ)
+        .await
+        .map_err(parse_sftp_error)?;
+
+    let source_size = match source_content_length_hint {
+        Some(size) => size,
+        None => client
+            .sftp
+            .fstat(src.handle().clone())
+            .await
+            .map_err(parse_sftp_error)?
+            .attrs
+            .size
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Unexpected,
+                    "sftp source metadata does not contain file length",
+                )
+            })?,
+    };
+
+    if let Some((dir, _)) = to.rsplit_once('/') {
+        create_dir_all(&client.sftp, &core.root, dir).await?;
+    }
+
+    let dst_path = canonicalize(core.remote_path(&to)).await?;
+    if src_path == dst_path {
+        return Err(Error::new(
+            ErrorKind::IsSameFile,
+            "copy source and destination resolve to the same file",
+        ));
+    }
+
+    let dst = OpenHandle::open(
+        client.clone(),
+        dst_path,
+        OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE,
+    )
+    .await
+    .map_err(parse_sftp_error)?;
+
+    let request = russh_sftp::ser::to_bytes(&CopyData {
+        read_from: src.handle(),
+        read_from_offset: 0,
+        read_data_length: 0,
+        write_to: dst.handle(),
+        write_to_offset: 0,
+    })
+    .map_err(|err| {
+        Error::new(ErrorKind::Unexpected, "failed to encode copy-data request").set_source(err)
+    })?;
+    let copy_res = match client.sftp.extended("copy-data", request.to_vec()).await {
+        Ok(Packet::Status(status)) if status.status_code == StatusCode::Ok => Ok(()),
+        Ok(Packet::Status(status)) => Err(parse_sftp_error(SftpClientError::Status(status))),
+        Ok(_) => Err(parse_sftp_error(SftpClientError::UnexpectedPacket)),
+        Err(err) => Err(parse_sftp_error(err)),
+    };
+    let dst_close_res = dst.close().await;
+    let src_close_res = src.close().await;
+
+    copy_res?;
+    dst_close_res?;
+    src_close_res?;
+
+    Ok(MetadataBuilder::file(source_size).build())
 }

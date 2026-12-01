@@ -24,6 +24,7 @@ mod backend;
 mod config;
 mod core;
 mod deleter;
+mod known_hosts;
 mod lister;
 mod reader;
 mod writer;

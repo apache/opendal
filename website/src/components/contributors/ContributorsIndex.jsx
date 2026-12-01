@@ -23,6 +23,7 @@ import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
 import directory from "@generated/opendal-contributors/default/contributors-index.json";
 import ContributorRack from "./ContributorRack";
+import { fragment } from "./lib/ui";
 import { Credits, Shuffle } from "./parts";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
@@ -71,7 +72,9 @@ export default function ContributorsIndex() {
 
   function remember() {
     const visit = { generatedAt: directory.generatedAt, order: order.map((person) => person.index), query, browseIndex, searchIndex, scrollY: window.scrollY };
-    window.history.replaceState({ ...window.history.state, contributorsDirectory: visit }, "");
+    // Docusaurus decodes the saved hash when Back scrolls to its anchor.
+    const url = window.location.hash && !fragment() ? window.location.href.split("#")[0] : window.location.href;
+    window.history.replaceState({ ...window.history.state, contributorsDirectory: visit }, "", url);
     profileOrigin = visit;
   }
 

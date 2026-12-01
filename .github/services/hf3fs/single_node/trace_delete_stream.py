@@ -63,35 +63,50 @@ def write_key_trace(raw_trace: Path, root: str, output: Path) -> None:
         return
 
     header = "unix_time\tthread\tkey\toperation\tsyscall\tresult\terrno\n"
-    output.write_text(header + "".join(rows[candidates[0]]), encoding="ascii")
+    filtered = raw_trace.with_suffix(".tsv")
+    filtered.write_text(header + "".join(rows[candidates[0]]), encoding="ascii")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    filtered.replace(output)
 
 
 def main(command: list[str]) -> int:
     if not Path(command[0]).name.startswith("behavior-"):
         os.execv(command[0], command)
 
-    runner_temp = Path(os.environ["RUNNER_TEMP"])
-    root = os.environ["OPENDAL_HF3FS_ROOT"].rstrip("/")
-    output = runner_temp / "hf3fs-cluster" / "log" / "delete-stream.tsv"
-    # Two separators, the UUID and the largest key add 40 bytes to the root.
-    path_length = len(os.fsencode(root)) + 40
     status = None
     try:
+        runner_temp = Path(os.environ["RUNNER_TEMP"])
+        root = os.environ["OPENDAL_HF3FS_ROOT"].rstrip("/")
+        # The upload step selects this attempt even when fixture setup fails.
+        attempt = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+        output = runner_temp / "hf3fs-delete-stream" / attempt / "delete-stream.tsv"
+        output.unlink(missing_ok=True)
+
+        # Two separators, the UUID and the largest key add 40 bytes to the root.
+        path_length = len(os.fsencode(root)) + 40
         with tempfile.TemporaryDirectory(dir=runner_temp, ignore_cleanup_errors=True) as scratch:
             raw_trace = Path(scratch) / "syscalls"
-            status = subprocess.run(
+            started = Path(scratch) / "started"
+            # A tracer can fail before starting its tracee with the same exit
+            # code as a failing test. Mark the launch and exec in the same PID.
+            traced = subprocess.run(
                 [
-                    "strace", "-f", "-qq", "-b", "execve", "-ttt",
-                    "-s", str(path_length),
+                    "strace", "-f", "-qq", "-ttt", "-s", str(path_length),
                     "-e", f"trace={SYSCALLS}", "-e", "status=successful,failed", "-e", "signal=none",
-                    "-o", raw_trace, "--", *command,
+                    "-o", raw_trace, "--",
+                    "/bin/sh", "-c", ': > "$1" || exit; shift; exec "$@"',
+                    "hf3fs-trace", started, *command,
                 ],
                 check=False,
-            ).returncode
-            write_key_trace(raw_trace, root, output)
-    except OSError:
-        print("::warning::Could not collect HF3FS delete-stream diagnostics", file=sys.stderr)
+            )
+            if started.exists():
+                status = traced.returncode
+                write_key_trace(raw_trace, root, output)
+    except (KeyError, OSError):
+        if status is not None:
+            print("::warning::Could not write HF3FS delete-stream diagnostics", file=sys.stderr)
     if status is None:
+        print("::warning::Could not start HF3FS tracing; running behavior directly", file=sys.stderr)
         os.execv(command[0], command)
     if status < 0:
         signum = -status

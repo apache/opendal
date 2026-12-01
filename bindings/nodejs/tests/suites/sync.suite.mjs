@@ -107,7 +107,7 @@ export function run(op) {
       expect(memory.readSync('encoded.bin')).toEqual(expected)
     })
 
-    test('blocking write stream destroy aborts the writer without closing', async () => {
+    test('blocking write stream destroy releases writer without closing', async () => {
       const memory = new Operator('memory')
       const writer = memory.writerSync('aborted.bin')
       let closeCalled = false
@@ -125,7 +125,6 @@ export function run(op) {
       expect(ws.destroyed).toBe(true)
       expect(closeCalled).toBe(false)
       expect(memory.existsSync('aborted.bin')).toBe(false)
-      expect(() => originalClose()).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
     })
 
     test('blocking write stream aborts the writer after a failed close', async () => {
@@ -154,6 +153,7 @@ export function run(op) {
       failed.write('new')
       expect(() => failed.close()).toThrow(/^ConditionNotMatch\b/)
       failed.abort()
+      expect(() => failed.write('again')).toThrow(/^Unexpected\b.*\bafter abort has started\b/)
       expect(memory.readSync('existing-direct.bin').toString()).toBe('old')
     })
 

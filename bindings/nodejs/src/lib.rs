@@ -1653,7 +1653,8 @@ impl BlockingWriter {
 
     /// Abort an unfinished write and release resources held by the service.
     ///
-    /// A successful abort ends the writer. Services that write directly to the
+    /// Once abort starts, `write()` and `close()` fail, even if abort fails. A
+    /// failed abort can be retried. Services that write directly to the
     /// destination may leave partial data.
     ///
     /// ### Example
@@ -1736,7 +1737,8 @@ impl Writer {
 
     /// Abort an unfinished write and release resources held by the service.
     ///
-    /// A successful abort ends the writer. Services that write directly to the
+    /// Once abort starts, `write()` and `close()` fail, even if abort fails. A
+    /// failed abort can be retried. Services that write directly to the
     /// destination may leave partial data.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn abort<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {

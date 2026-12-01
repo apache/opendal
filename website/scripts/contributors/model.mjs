@@ -21,10 +21,13 @@
 // contributors: who they are, in what order they arrived, what they landed
 // and in which releases. Project specifics (which tags are releases, how a
 // scope maps to an area, what the titles are) come from config.mjs.
+//
+// `numbers` is the numbering the page was last published with ({ next, ids:
+// { id: no } }); everyone in it keeps their number.
 
 import { execFileSync } from "node:child_process";
 
-export function model(P, repo, history, activity) {
+export function model(P, repo, history, activity, numbers) {
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
 
   // ---------------------------------------------------------------- releases
@@ -133,9 +136,12 @@ export function model(P, repo, history, activity) {
     }
   }
 
-  const cards = [...people.values()]
-    .sort((a, b) => before(a.first, b.first))
-    .map((p, i) => {
+  // people who asked to be left out are left out before anyone is numbered
+  const arrivals = keep([...people.values()], P.exclude)
+    .sort((a, b) => before(a.first, b.first));
+  const numbered = number(arrivals.map((p) => p.id), numbers, P.exclude);
+  const cards = arrivals
+    .map((p) => {
       p.commits.sort((a, b) => b.o - a.o);
       p.acts.sort((a, b) => b.d - a.d || b.n - a.n);
       const rels = [...new Set(p.commits.map((c) => c.rel).filter(Boolean))].sort(byVersion);
@@ -154,7 +160,7 @@ export function model(P, repo, history, activity) {
         login: p.login,
         gh: p.linked ? 1 : 0,
         name: (p.name || (usual && usual[0]) || p.login).trim() || p.login,
-        no: i + 1,
+        no: numbered.ids[p.id],
         avatar: p.avatar || (p.linked ? `https://avatars.githubusercontent.com/${encodeURIComponent(p.login)}` : ""),
         role: t.title,
         rk: t.key,
@@ -177,21 +183,20 @@ export function model(P, repo, history, activity) {
       };
     });
 
-  // numbers are given before anyone is left out, so they never shift
-  const kept = keep(cards, P.exclude);
+  cards.sort((a, b) => a.no - b.no);
   const releases = tags.map((t) => ({ v: t, t: tagDate.get(t) }));
-  const sum = (k) => kept.reduce((s, c) => s + c[k], 0);
+  const sum = (k) => cards.reduce((s, c) => s + c[k], 0);
   const totals = {
-    people: kept.length,
+    people: cards.length,
     commits: commits.length,
     reviews: sum("r"),
     issues: sum("i"),
     discussions: sum("q"),
     releases: tags.length,
     first: tags.length ? tagDate.get(tags[0]) : 0,
-    lastAt: Math.max(0, ...kept.map((c) => c.last)),
+    lastAt: Math.max(0, ...cards.map((c) => c.last)),
   };
-  return { cards: kept, releases, totals, excluded: cards.length - kept.length };
+  return { cards, releases, totals, numbers: numbered };
 }
 
 // "v0.10.2" -> [0, 10, 2]
@@ -223,6 +228,25 @@ export function title(P, areas, kinds) {
   const polymath = code >= 20 && ranked[0][1] / code < 0.4 && broad >= 4;
   const key = polymath ? "polymath" : ranked[0][0];
   return { key, title: polymath ? P.polymath : P.areas.find((x) => x.key === key).role };
+}
+
+// Numbers, once published, stay. Someone keeps theirs even when something
+// that counts later (a review on a pull request merged today, say) puts their
+// first contribution after someone numbered since; newcomers are numbered
+// after everyone numbered before, in the order they first showed up. The
+// numbering keeps people who are missing from this build, so they come back
+// with their number, but not people who asked to be left out: their logins
+// are not kept, and their numbers are not given again.
+//
+//   ids: everyone in this build, in first-contribution order
+//   previous: { next, ids: { id: no } }, the last numbering published
+export function number(ids, previous, exclude = []) {
+  const out = new Set(exclude.map((x) => x.toLowerCase()));
+  const was = (previous && previous.ids) || {};
+  const kept = Object.fromEntries(Object.entries(was).filter(([id]) => !out.has(id)));
+  let next = Math.max((previous && previous.next) || 1, ...Object.values(was).map((n) => n + 1));
+  for (const id of ids) if (!kept[id]) kept[id] = next++;
+  return { next, ids: kept };
 }
 
 // Everyone not on the exclude list (logins, or card ids for people without

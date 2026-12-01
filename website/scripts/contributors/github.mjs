@@ -26,10 +26,16 @@
 //   (who started each, and whose answer was accepted).
 //
 // Both are incremental: a re-run reads newest first and stops at what it has
-// already seen, so a daily build costs a few requests.
+// already seen, so a daily build costs a few requests. A commit's authors and
+// a pull request's reviews are read to their last page, however many there
+// are.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+
+// 2: authors and reviews read in full (version 1 kept the first ten); a
+// cache from before is read again from the start
+const VERSION = 2;
 
 const read = (file, fallback) => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : fallback);
 function write(file, data) {
@@ -56,6 +62,21 @@ async function graphql(token, query, variables) {
   throw new Error("the GitHub API kept failing");
 }
 
+// Every node of a connection nested in another: its first page came with its
+// parent, and `next(cursor)` reads the page after `cursor`.
+async function all(connection, next) {
+  const nodes = [...connection.nodes];
+  let page = connection.pageInfo;
+  while (page.hasNextPage) {
+    const more = await next(page.endCursor);
+    nodes.push(...more.nodes);
+    page = more.pageInfo;
+  }
+  return nodes;
+}
+
+const PAGE = "pageInfo { hasNextPage endCursor }";
+const AUTHOR = "name email user { login name avatarUrl }";
 const HISTORY = `
 query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
@@ -63,38 +84,40 @@ query($owner: String!, $name: String!, $cursor: String) {
       target {
         ... on Commit {
           history(first: 100, after: $cursor) {
-            totalCount
-            pageInfo { hasNextPage endCursor }
-            nodes {
-              oid
-              committedDate
-              messageHeadline
-              authors(first: 10) {
-                nodes { name email user { login name avatarUrl } }
-              }
-            }
+            ${PAGE}
+            nodes { oid committedDate messageHeadline authors(first: 100) { ${PAGE} nodes { ${AUTHOR} } } }
           }
         }
       }
     }
   }
 }`;
+const AUTHORS = `
+query($owner: String!, $name: String!, $oid: GitObjectID!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $oid) { ... on Commit { authors(first: 100, after: $cursor) { ${PAGE} nodes { ${AUTHOR} } } } }
+  }
+}`;
 
 export async function fetchHistory({ token, file, config }) {
-  const cache = read(file, { commits: [] });
-  const known = new Set(cache.commits.map((c) => c.oid));
+  const cache = read(file, null);
+  const kept = cache && cache.version === VERSION ? cache.commits : [];
+  const known = new Set(kept.map((c) => c.oid));
+  const repo = { owner: config.owner, name: config.repo };
   const fresh = [];
   let cursor = null, done = false;
   while (!done) {
-    const data = await graphql(token, HISTORY, { owner: config.owner, name: config.repo, cursor });
+    const data = await graphql(token, HISTORY, { ...repo, cursor });
     const h = data.repository.defaultBranchRef.target.history;
     for (const c of h.nodes) {
       if (known.has(c.oid)) { done = true; break; }
+      const authors = await all(c.authors, async (after) =>
+        (await graphql(token, AUTHORS, { ...repo, oid: c.oid, cursor: after })).repository.object.authors);
       fresh.push({
         oid: c.oid,
         date: c.committedDate,
         head: c.messageHeadline,
-        authors: c.authors.nodes.map((a) => ({
+        authors: authors.map((a) => ({
           name: a.name, email: a.email,
           login: a.user?.login || null,
           uname: a.user?.name || null,
@@ -105,28 +128,38 @@ export async function fetchHistory({ token, file, config }) {
     if (!h.pageInfo.hasNextPage) done = true;
     cursor = h.pageInfo.endCursor;
   }
-  cache.commits = fresh.concat(cache.commits);
-  cache.fetchedAt = new Date().toISOString();
-  write(file, cache);
-  console.log(`contributors: ${fresh.length} new commits, ${cache.commits.length} in all`);
-  return cache.commits;
+  const commits = fresh.concat(kept);
+  write(file, { version: VERSION, fetchedAt: new Date().toISOString(), commits });
+  console.log(`contributors: ${fresh.length} new commits, ${commits.length} in all`);
+  return commits;
 }
 
 const WHO = "login avatarUrl ... on User { name }";
 const who = (a) => ({ login: a.login, name: a.name || null, avatar: a.avatarUrl || null });
+const REVIEW = `state submittedAt author { ${WHO} }`;
+const REVIEWS = `
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { latestReviews(first: 100, after: $cursor) { ${PAGE} nodes { ${REVIEW} } } }
+  }
+}`;
 const COLLECTIONS = {
   prs: {
     field: "pullRequests(states: MERGED, first: 50, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC})",
     node: `number title updatedAt mergedAt mergeCommit { oid } author { login }
-           latestReviews(first: 10) { nodes { state submittedAt author { ${WHO} } } }`,
-    keep: (n) => ({
-      title: n.title, merged: n.mergedAt, merge: n.mergeCommit && n.mergeCommit.oid, author: n.author && n.author.login,
-      reviews: n.latestReviews.nodes.filter((r) => r.author && r.state !== "PENDING").map((r) => ({ at: r.submittedAt, state: r.state, who: who(r.author) })),
-    }),
+           latestReviews(first: 100) { ${PAGE} nodes { ${REVIEW} } }`,
+    async keep(n, ask) {
+      const reviews = await all(n.latestReviews, async (after) =>
+        (await ask(REVIEWS, { number: n.number, cursor: after })).repository.pullRequest.latestReviews);
+      return {
+        title: n.title, merged: n.mergedAt, merge: n.mergeCommit && n.mergeCommit.oid, author: n.author && n.author.login,
+        reviews: reviews.filter((r) => r.author && r.state !== "PENDING").map((r) => ({ at: r.submittedAt, state: r.state, who: who(r.author) })),
+      };
+    },
   },
   issues: {
     field: "issues(first: 100, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC})",
-    node: `number title updatedAt createdAt state stateReason author { ${WHO} } labels(first: 10) { nodes { name } }`,
+    node: `number title updatedAt createdAt state stateReason author { ${WHO} } labels(first: 100) { nodes { name } }`,
     keep: (n) => ({ title: n.title, at: n.createdAt, state: n.state, reason: n.stateReason, labels: n.labels.nodes.map((l) => l.name.toLowerCase()), who: n.author && who(n.author) }),
   },
   discussions: {
@@ -139,39 +172,46 @@ const COLLECTIONS = {
   },
 };
 
-// If the API budget runs low part-way, what was read is kept and the cache
-// is marked incomplete; the page leaves activity out until a run finishes.
+// A refresh reads everything updated since the last one that finished (with
+// two days' overlap). If the API budget runs low part-way, the items it read
+// are kept (each replaces its older copy whole), but the cut-off and the
+// completeness stay those of the last refresh that finished: the page keeps
+// using that snapshot, and the next run starts again from the same cut-off.
 export async function fetchActivity({ token, file, config }) {
   const cache = read(file, {});
-  // only trust the last run's cut-off if that run finished (two days' overlap)
-  const since = cache.complete && cache.fetchedAt ? Date.parse(cache.fetchedAt) - 2 * 86400e3 : 0;
+  const current = cache.version === VERSION;
+  const since = current && cache.complete && cache.fetchedAt ? Date.parse(cache.fetchedAt) - 2 * 86400e3 : 0;
   const started = new Date().toISOString();
-  let complete = true;
+  const repo = { owner: config.owner, name: config.repo };
+  const ask = (query, variables) => graphql(token, query, { ...repo, ...variables });
+  let finished = true;
   for (const [key, spec] of Object.entries(COLLECTIONS)) {
     const store = (cache[key] = cache[key] || {});
     const query = `query($owner: String!, $name: String!, $cursor: String) {
-      repository(owner: $owner, name: $name) { c: ${spec.field} { pageInfo { hasNextPage endCursor } nodes { ${spec.node} } } }
+      repository(owner: $owner, name: $name) { c: ${spec.field} { ${PAGE} nodes { ${spec.node} } } }
       rateLimit { remaining }
     }`;
     let cursor = null, seen = 0;
     for (;;) {
-      const data = await graphql(token, query, { owner: config.owner, name: config.repo, cursor });
+      const data = await ask(query, { cursor });
       const page = data.repository.c;
       let older = false;
       for (const n of page.nodes) {
         if (Date.parse(n.updatedAt) < since) { older = true; break; }
-        store[n.number] = spec.keep(n);
+        store[n.number] = await spec.keep(n, ask);
         seen++;
       }
       if (older || !page.pageInfo.hasNextPage) break;
-      if (data.rateLimit.remaining < 30) { complete = false; break; }
+      if (data.rateLimit.remaining < 30) { finished = false; break; }
       cursor = page.pageInfo.endCursor;
     }
     console.log(`contributors: ${seen} ${key} updated, ${Object.keys(store).length} in all`);
-    if (!complete) { console.warn("contributors: the API budget ran low; activity is left out until a run finishes"); break; }
+    if (!finished) {
+      console.warn(`contributors: the API budget ran low; keeping the activity of ${cache.complete ? cache.fetchedAt : "no finished refresh yet"}`);
+      break;
+    }
   }
-  cache.complete = complete;
-  if (complete) cache.fetchedAt = started;
+  if (finished) Object.assign(cache, { version: VERSION, complete: true, fetchedAt: started });
   write(file, cache);
   return cache;
 }

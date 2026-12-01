@@ -26,10 +26,13 @@ export default {
   owner: "apache",
   repo: "opendal",
   github: "https://github.com/apache/opendal",
+  // where the page is published; its numbering is read from there when the
+  // build cache is gone, so numbers never change once given
+  published: "https://opendal.apache.org/community/contributors/",
 
   // People who asked not to have a card: GitHub logins, or the card id of
-  // someone without an account. They are left out entirely; everyone else
-  // keeps their number, so links to existing cards never change.
+  // someone without an account. They are left out entirely, pictures
+  // included; everyone else keeps their number (see number() in model.mjs).
   exclude: [],
 
   // Final releases of the core line. Release candidates are not releases,

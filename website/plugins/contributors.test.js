@@ -91,8 +91,10 @@ test("leaves out people who asked, by login or card id", async () => {
   assert.deepEqual(keep(cards).map((c) => c.id), ["alice", "bob", "carol-ng"]);
 });
 
-test("credits commits, reviews and issues to the right people and releases", async (t) => {
-  const { config, model } = await load();
+// A small repository: alice adds S3 and is released in v0.1.0, bob fixes the
+// Python binding for v0.2.0, alice adds range reads after v0.1.1 was tagged
+// on main (not a release of this line), and a bot bumps a dependency.
+async function fixture(t) {
   const repo = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-contributors-"));
   t.after(() => fs.rm(repo, { recursive: true, force: true }));
   const git = (args, date) => execFileSync("git", ["-C", repo, ...args], {
@@ -109,7 +111,7 @@ test("credits commits, reviews and issues to the right people and releases", asy
   const c2 = commit("fix(bindings/python): fix reads (#2)", "2024-02-01T00:00:00Z");
   git(["tag", "v0.2.0"]);
   const c3 = commit("feat(services/s3): support range reads (#3)", "2024-03-01T00:00:00Z");
-  git(["tag", "v0.1.1"]); // cut on main after v0.2.0: not a release of this line
+  git(["tag", "v0.1.1"]);
   const c4 = commit("chore(deps): bump serde (#4)", "2024-04-01T00:00:00Z");
 
   const alice = { name: "Alice", email: "alice@example.org", login: "alice", uname: "Alice A.", avatar: null };
@@ -119,10 +121,18 @@ test("credits commits, reviews and issues to the right people and releases", asy
     { oid: c2, date: "2024-02-01T00:00:00Z", head: "fix(bindings/python): fix reads (#2)", authors: [{ name: "Bob", email: "123+bob@users.noreply.github.com", login: null }] },
     { oid: c1, date: "2024-01-01T00:00:00Z", head: "feat(services/s3): add s3 (#1)", authors: [alice] },
   ];
+  return { repo, c2, history };
+}
+
+const review = (login, at) => ({ at, state: "APPROVED", who: { login, name: null, avatar: null } });
+
+test("credits commits, reviews and issues to the right people and releases", async (t) => {
+  const { config, model } = await load();
+  const { repo, c2, history } = await fixture(t);
   const activity = {
     prs: { 2: { title: "fix reads", merged: "2024-02-01T00:00:00Z", merge: c2, author: "bob", reviews: [
-      { at: "2024-02-02T00:00:00Z", state: "APPROVED", who: { login: "carol", name: "Carol", avatar: null } },
-      { at: "2024-02-02T00:00:00Z", state: "COMMENTED", who: { login: "bob", name: "Bob", avatar: null } }, // their own PR
+      review("carol", "2024-02-02T00:00:00Z"),
+      review("bob", "2024-02-02T00:00:00Z"), // their own PR
     ] } },
     issues: {
       5: { title: "s3 fails", at: "2024-01-15T00:00:00Z", state: "OPEN", reason: null, labels: [], who: { login: "alice" } },
@@ -130,7 +140,7 @@ test("credits commits, reviews and issues to the right people and releases", asy
     },
     discussions: {},
   };
-  const { cards, releases, totals } = model(config, repo, history, activity);
+  const { cards, releases, totals, numbers } = model(config, repo, history, activity);
 
   assert.deepEqual(releases.map((r) => r.v), ["v0.1.0", "v0.2.0"]);
   assert.deepEqual(cards.map((c) => [c.no, c.id, c.role]), [
@@ -148,6 +158,142 @@ test("credits commits, reviews and issues to the right people and releases", asy
   assert.deepEqual(c.acts.map((x) => [x.k, x.n, x.v]), [["review", 2, "v0.2.0"]]);
   assert.equal(totals.people, 3);
   assert.equal(totals.releases, 2);
+  assert.deepEqual(numbers, { next: 4, ids: { alice: 1, bob: 2, carol: 3 } });
+});
+
+test("keeps published numbers when activity that counts later reorders people", async (t) => {
+  const { config, model } = await load();
+  const { repo, c2, history } = await fixture(t);
+  const first = model(config, repo, history, { prs: {}, issues: {}, discussions: {} });
+  assert.deepEqual(first.numbers, { next: 3, ids: { alice: 1, bob: 2 } });
+
+  // carol reviewed a pull request before bob's first commit; it counts once merged
+  const later = { prs: { 2: { title: "fix reads", merged: "2024-02-01T00:00:00Z", merge: c2, author: "bob", reviews: [review("carol", "2024-01-20T00:00:00Z")] } }, issues: {}, discussions: {} };
+  assert.deepEqual(model(config, repo, history, later).cards.map((c) => [c.no, c.id]), [[1, "alice"], [2, "carol"], [3, "bob"]]); // from scratch
+  const again = model(config, repo, history, later, first.numbers);
+  assert.deepEqual(again.cards.map((c) => [c.no, c.id]), [[1, "alice"], [2, "bob"], [3, "carol"]]);
+  assert.deepEqual(again.numbers, { next: 4, ids: { alice: 1, bob: 2, carol: 3 } });
+});
+
+test("numbers newcomers after everyone numbered before, and never reuses a number", async () => {
+  const { number } = await load();
+  const previous = { next: 4, ids: { alice: 1, bob: 2, carol: 3 } };
+  // someone missing from this build keeps their number for when they come back
+  assert.deepEqual(number(["alice", "dave", "carol"], previous), { next: 5, ids: { alice: 1, bob: 2, carol: 3, dave: 4 } });
+  // someone who asked to be left out is no longer listed, and their number is not given again
+  assert.deepEqual(number(["alice", "bob", "dave"], previous, ["Carol"]), { next: 5, ids: { alice: 1, bob: 2, dave: 4 } });
+  assert.deepEqual(number(["bob", "alice"], undefined), { next: 3, ids: { bob: 1, alice: 2 } });
+});
+
+// GitHub, offline: `answer(query, variables)` gives the `data` of a response
+function github(t, answer) {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const { query, variables } = JSON.parse(init.body);
+    return { ok: true, json: async () => ({ data: answer(query, variables) }) };
+  };
+  t.after(() => { globalThis.fetch = real; });
+}
+const done = { hasNextPage: false, endCursor: null };
+const more = (cursor) => ({ hasNextPage: true, endCursor: cursor });
+const user = (i) => ({ name: `Person ${i}`, email: `p${i}@example.org`, user: { login: `p${i}`, name: null, avatarUrl: null } });
+const ghReview = (i) => ({ state: "APPROVED", submittedAt: "2024-02-02T00:00:00Z", author: { login: `r${i}`, name: null, avatarUrl: null } });
+const empty = { repository: { c: { pageInfo: done, nodes: [] } }, rateLimit: { remaining: 5000 } };
+const range = (n) => Array.from({ length: n }, (_, i) => i);
+const repoConfig = { owner: "apache", repo: "opendal" };
+
+test("reads every author of a commit, and rebuilds a history cut short before", async (t) => {
+  const { fetchHistory } = await import(path.join(scripts, "github.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-history-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "history.json");
+  // a cache from before authors were paginated, with a commit cut at ten
+  await fs.writeFile(file, JSON.stringify({ commits: [{ oid: "c1", date: "2024-01-01T00:00:00Z", head: "feat(bindings/swift): add swift", authors: range(10).map((i) => ({ login: `p${i}` })) }] }));
+  github(t, (query, v) => {
+    if (query.includes("history(")) {
+      return { repository: { defaultBranchRef: { target: { history: { pageInfo: done, nodes: [
+        { oid: "c1", committedDate: "2024-01-01T00:00:00Z", messageHeadline: "feat(bindings/swift): add swift", authors: { pageInfo: more("a10"), nodes: range(10).map(user) } },
+      ] } } } } };
+    }
+    assert.match(query, /object\(oid: \$oid\)/);
+    assert.deepEqual([v.oid, v.cursor], ["c1", "a10"]);
+    return { repository: { object: { authors: { pageInfo: done, nodes: [user(10)] } } } };
+  });
+  const commits = await fetchHistory({ token: "t", file, config: repoConfig });
+  assert.equal(commits.length, 1);
+  assert.deepEqual(commits[0].authors.map((a) => a.login), range(11).map((i) => `p${i}`));
+  assert.equal(JSON.parse(await fs.readFile(file, "utf8")).version, 2);
+});
+
+test("reads every review of a pull request, and re-reads a cache cut short before", async (t) => {
+  const { fetchActivity } = await import(path.join(scripts, "github.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-activity-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "activity.json");
+  // a finished refresh from before reviews were paginated: PR #7 is cut at ten
+  await fs.writeFile(file, JSON.stringify({ complete: true, fetchedAt: "2026-06-01T00:00:00Z", prs: { 7: { reviews: range(10).map((i) => ({ who: { login: `r${i}` } })) } }, issues: {}, discussions: {} }));
+  github(t, (query, v) => {
+    if (query.includes("pullRequests(")) {
+      return { repository: { c: { pageInfo: done, nodes: [
+        // last touched long before that refresh, so only a full re-read finds it
+        { number: 7, title: "big change", updatedAt: "2025-01-01T00:00:00Z", mergedAt: "2025-01-01T00:00:00Z", mergeCommit: { oid: "c7" }, author: { login: "a" }, latestReviews: { pageInfo: more("r10"), nodes: range(10).map(ghReview) } },
+      ] } }, rateLimit: { remaining: 5000 } };
+    }
+    if (query.includes("pullRequest(number")) {
+      assert.deepEqual([v.number, v.cursor], [7, "r10"]);
+      return { repository: { pullRequest: { latestReviews: { pageInfo: done, nodes: [ghReview(10)] } } } };
+    }
+    return empty;
+  });
+  const cache = await fetchActivity({ token: "t", file, config: repoConfig });
+  assert.deepEqual(cache.prs[7].reviews.map((r) => r.who.login), range(11).map((i) => `r${i}`));
+  assert.equal(cache.version, 2);
+  assert.equal(cache.complete, true);
+});
+
+test("keeps the last finished activity snapshot when a refresh stops part-way", async (t) => {
+  const { fetchActivity } = await import(path.join(scripts, "github.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-activity-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "activity.json");
+  const before = { version: 2, complete: true, fetchedAt: "2026-01-01T00:00:00Z", prs: { 1: { title: "old", reviews: [] } }, issues: { 2: { title: "an issue" } }, discussions: {} };
+  await fs.writeFile(file, JSON.stringify(before));
+  github(t, (query) => {
+    if (query.includes("pullRequests(")) {
+      return { repository: { c: { pageInfo: more("p1"), nodes: [
+        { number: 3, title: "new", updatedAt: "2026-02-01T00:00:00Z", mergedAt: "2026-02-01T00:00:00Z", mergeCommit: { oid: "c3" }, author: { login: "a" }, latestReviews: { pageInfo: done, nodes: [] } },
+      ] } }, rateLimit: { remaining: 29 } };
+    }
+    throw new Error("the refresh should have stopped");
+  });
+  await fetchActivity({ token: "t", file, config: repoConfig });
+  const after = JSON.parse(await fs.readFile(file, "utf8"));
+  assert.equal(after.complete, true);
+  assert.equal(after.fetchedAt, before.fetchedAt); // the next run starts from the same cut-off
+  assert.deepEqual(Object.keys(after.prs), ["1", "3"]);
+  assert.deepEqual(after.issues, before.issues);
+});
+
+test("publishes pictures only for people with a card", async (t) => {
+  const { avatars } = await import(path.join(scripts, "avatars.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-avatars-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const pictures = path.join(dir, "img");
+  const index = path.join(dir, "avatars.json");
+  await fs.mkdir(pictures);
+  await fs.writeFile(path.join(pictures, "alice.png"), "a");
+  await fs.writeFile(path.join(pictures, "bob.png"), "b"); // bob has since asked to be left out
+  const src = "https://avatars.githubusercontent.com/alice";
+  const key = require("node:crypto").createHash("sha1").update(`${src}?s=160`).digest("hex").slice(0, 12);
+  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png" }, bob: { key: "x", file: "bob.png" } }));
+  github(t, () => { throw new Error("nothing should be downloaded"); });
+
+  const cards = [{ id: "alice", avatar: src }];
+  const result = await avatars(cards, { dir: pictures, index });
+  assert.equal(cards[0].pic, "alice.png");
+  assert.deepEqual(await fs.readdir(pictures), ["alice.png"]);
+  assert.deepEqual(Object.keys(JSON.parse(await fs.readFile(index, "utf8"))), ["alice"]);
+  assert.equal(result.removed, 1);
 });
 
 test("builds the landing page, and a page per contributor, from the data", async () => {

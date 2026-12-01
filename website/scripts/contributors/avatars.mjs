@@ -21,10 +21,12 @@
 // reader: no third-party requests from the page, no cross-origin trouble
 // when a card is drawn on a canvas, and saved images always have their
 // faces. Downloads are kept between builds and only fetched again when the
-// source changes.
+// source changes. `dir` is published as it is, so it holds the pictures of
+// the people with a card and nothing else: anyone left out since the last
+// build (they asked to be) has theirs removed.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SIZE = 160; // the card draws its picture at 84 units, so 168px at 2x
@@ -59,9 +61,17 @@ export async function avatars(cards, { dir, index: indexFile }) {
   await Promise.all(Array.from({ length: 12 }, async () => {
     for (let c; (c = queue.shift()); ) c.pic = await one(c);
   }));
-  writeFileSync(indexFile, JSON.stringify(index));
   for (const c of cards) { if (c.pic === undefined) c.pic = ""; delete c.avatar; }
-  return { fetched, failed };
+
+  const ids = new Set(cards.map((c) => c.id));
+  for (const id of Object.keys(index)) if (!ids.has(id)) delete index[id];
+  writeFileSync(indexFile, JSON.stringify(index));
+  const shown = new Set(cards.map((c) => c.pic).filter(Boolean));
+  let removed = 0;
+  for (const file of readdirSync(dir)) {
+    if (!shown.has(file)) { rmSync(join(dir, file), { force: true, recursive: true }); removed++; }
+  }
+  return { fetched, failed, removed };
 }
 
 function kind(buf) {

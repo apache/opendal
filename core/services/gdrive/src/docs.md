@@ -83,9 +83,14 @@ it will perform. OpenDAL selects the first configured source in this order.
 The `scope` option controls the scope requested in exchanges that accept one.
 It defaults to `https://www.googleapis.com/auth/drive`. For example, use
 `https://www.googleapis.com/auth/drive.readonly` for a read-only deployment.
-Access tokens and refresh tokens retain their existing grants. Service account
-key exchange requires OpenDAL's `reqsign-rustcrypto` feature or a process-wide
-Reqsign crypto provider.
+Access tokens and refresh tokens retain their existing grants.
+
+The `opendal` facade's default features enable RSA signing for service-account
+keys on native targets. Without the facade defaults, native builds can enable
+`opendal/reqsign-rustcrypto` (or `opendal-core/reqsign-rustcrypto` for split-crate
+builds). You can also install a process-wide Reqsign crypto provider that
+supports RSA. WebAssembly builds require such a provider for service-account
+key signing.
 
 ### Shared drives
 

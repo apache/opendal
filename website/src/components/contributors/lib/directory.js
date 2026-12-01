@@ -23,7 +23,7 @@
 // alphabetical order.
 
 import { W, composite, face, ready as markReady } from "./card";
-import { esc, no4, plural, reduced, spa } from "./ui";
+import { esc, fragment, no4, plural, reduced, spa } from "./ui";
 
 // data: { people, shared }; opts: { navigate, base, pictures, logo }.
 // Returns a function that undoes it all.
@@ -191,7 +191,7 @@ export function mount(root, data, opts) {
   });
 
   // back from a card: that person comes first; then the ring spins up
-  const back = location.hash && people.find((p) => p.id === decodeURIComponent(location.hash.slice(1)));
+  const back = location.hash && people.find((p) => p.id === fragment());
   deal(back || null);
   size();
   setPaused(paused);

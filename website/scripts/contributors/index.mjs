@@ -28,8 +28,9 @@
 // nothing to show. A failed fetch never fails the build.
 //
 // OPENDAL_CONTRIBUTORS_STRICT=true is for the deploy of opendal.apache.org:
-// it reads card numbers from gh-pages and stops if it can't read the
-// published state or produce new contributor data.
+// it reads card numbers from gh-pages, and stops if it can't read them, if
+// there is no contributor data at all, or if making the data fails. A failed
+// fetch from GitHub still falls back to the cache.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

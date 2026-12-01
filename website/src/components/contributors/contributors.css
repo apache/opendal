@@ -46,7 +46,12 @@
 /* Infima styles bare elements for prose; this page sets its own */
 .odl-contributors :where(h1, h2, p, ol, ul, dl, dd) { margin: 0; }
 .odl-contributors :where(ol, ul) { padding: 0; list-style: none; }
-.odl-contributors :where(a), .odl-contributors :where(a:hover) { text-decoration: none; }
+.odl-contributors :where(a) { text-decoration: none; }
+/* Infima underlines links on hover with a:hover, which outranks :where();
+   these pages underline only where they say so (the breadcrumb, as on the
+   rest of the site, and the text links under the card) */
+.odl-contributors a:hover { text-decoration: none; }
+.odl-contributors .crumbs a:hover { text-decoration: underline; }
 .odl-contributors :where(code) { padding: 0; border: 0; background: none; font-family: var(--odl-font-mono); font-size: 0.9em; vertical-align: baseline; }
 .odl-contributors :where(button) { font-family: inherit; }
 .odl-contributors h1, .odl-contributors h2 { letter-spacing: var(--odl-tracking-tight); color: var(--odl-fg-strong); }
@@ -252,7 +257,9 @@
 @keyframes contributors-hit-rel { 0%, 55% { background: var(--odl-accent-subtle); box-shadow: inset 3px 0 0 var(--odl-accent); } 100% { box-shadow: inset 3px 0 0 transparent; } }
 
 /* ======================================================== the directory */
-.odl-contributors .intro { position: relative; padding-top: clamp(2rem, 1rem + 3vw, 3.5rem); padding-bottom: clamp(3rem, 2rem + 5vw, 5.5rem); }
+/* the breadcrumb sits where it does on a card page; the hero follows */
+.odl-contributors .intro-crumbs { padding-top: 0; margin-bottom: clamp(1.25rem, 0.5rem + 2vw, 2.5rem); }
+.odl-contributors .intro { position: relative; padding-top: var(--odl-space-5); padding-bottom: clamp(3rem, 2rem + 5vw, 5.5rem); }
 .odl-contributors .intro-inner { position: relative; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: clamp(2rem, 1rem + 4vw, 4.5rem); align-items: center; }
 .odl-contributors .intro-title { margin: var(--odl-space-5) 0 0; font-size: var(--odl-text-display); line-height: var(--odl-leading-tight); font-weight: 700; }
 .odl-contributors .intro-title span { color: var(--odl-accent); }

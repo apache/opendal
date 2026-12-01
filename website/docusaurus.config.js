@@ -254,11 +254,11 @@ const config = {
             position: "right",
           },
           {
-            type: "doc",
-            docId: "community",
-            position: "right",
+            to: "/community/",
             label: "Community",
-            docsPluginId: "community",
+            position: "right",
+            // also active on /community/contributors, which is not a doc
+            activeBasePath: "community",
           },
           {
             to: "/download",

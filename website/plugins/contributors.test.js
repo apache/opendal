@@ -337,7 +337,7 @@ test("keeps the last finished activity snapshot whole when a refresh stops part-
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, "activity.json");
   const issue = { title: "reads fail", at: "2025-12-01T00:00:00Z", state: "OPEN", reason: null, labels: [], who: { login: "reporter", name: null, avatar: null } };
-  const before = { version: 2, complete: true, fetchedAt: "2026-01-01T00:00:00Z", prs: { 1: { title: "old", reviews: [] } }, issues: { 2: issue }, discussions: {} };
+  const before = { version: 2, complete: true, fetchedAt: "2026-01-01T00:00:00Z", fullAt: new Date().toISOString(), prs: { 1: { title: "old", reviews: [] } }, issues: { 2: issue }, discussions: {} };
   await fs.writeFile(file, JSON.stringify(before));
   github(t, (query) => {
     if (query.includes("pullRequests(")) return empty;
@@ -365,7 +365,7 @@ test("publishes pictures only for people with a card", async (t) => {
   await fs.writeFile(path.join(pictures, "bob.png"), "b"); // bob has since asked to be left out
   const src = "https://avatars.githubusercontent.com/alice";
   const key = require("node:crypto").createHash("sha1").update(`${src}?s=160`).digest("hex").slice(0, 12);
-  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png" }, bob: { key: "x", file: "bob.png" } }));
+  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png", at: Date.now() }, bob: { key: "x", file: "bob.png" } }));
   github(t, () => { throw new Error("nothing should be downloaded"); });
 
   const cards = [{ id: "alice", avatar: src }];
@@ -385,6 +385,155 @@ test("a picture that fails to download leaves no picture, whatever the id", asyn
   const result = await avatars(cards, { dir: path.join(dir, "img"), index: path.join(dir, "avatars.json") });
   assert.equal(cards[0].pic, "");
   assert.equal(result.failed, 1);
+});
+
+test("an account's name and picture come from the newest commit or activity", async (t) => {
+  const { config, model } = await load();
+  const { repo, history } = await fixture(t);
+  // alice renamed herself between commits; the cache holds both names
+  const renamed = history.map((c) => ({ ...c, authors: c.authors.map((a) => (a.login === "alice"
+    ? { ...a, uname: c.date < "2024-02-01" ? "Alice Old" : "Alice New", avatar: c.date < "2024-02-01" ? "https://a/old" : "https://a/new" } : a)) }));
+  const byId = (cards) => Object.fromEntries(cards.map((c) => [c.id, c]));
+  assert.equal(byId(model(config, repo, renamed, null).cards).alice.name, "Alice New");
+  assert.equal(byId(model(config, repo, renamed, null).cards).alice.avatar, "https://a/new");
+  const later = { prs: {}, discussions: {}, issues: { 9: { title: "x", at: "2024-05-01T00:00:00Z", state: "OPEN", reason: null, labels: [], who: { login: "alice", name: "Alice Newest", avatar: "https://a/newest" } } } };
+  const alice = byId(model(config, repo, renamed, later).cards).alice;
+  assert.deepEqual([alice.name, alice.avatar], ["Alice Newest", "https://a/newest"]);
+});
+
+// the fixture's four commits, by other authors
+async function authored(t, authors) {
+  const { repo, history } = await fixture(t);
+  return { repo, history: history.map((c, i) => ({ ...c, authors: authors[i] })) };
+}
+
+test("people without an account get ids that no GitHub login can take", async (t) => {
+  const { config, model } = await load();
+  const smith = (login, email) => ({ name: "John Smith", email, login });
+  const { repo, history } = await authored(t, [
+    [{ name: "Crab", email: "c@example.net", login: null }, { name: "🦀", email: "crab@example.net", login: null }],
+    [smith(null, "js3@example.net"), { name: "@someone", email: "s@example.net", login: null }],
+    [smith("jsmith", "js2@example.net")],
+    [smith("john-smith", "js1@example.net")],
+  ]);
+  const { cards } = model(config, repo, history, null);
+  const ids = cards.map((c) => c.id);
+  // two accounts commit as John Smith, so the third, unlinked one stays apart
+  assert.ok(ids.includes("john-smith") && ids.includes("jsmith") && ids.includes("~john-smith"));
+  assert.equal(cards.find((c) => c.id === "john-smith").c, 1);
+  assert.ok(ids.includes("~someone"));
+  assert.ok(ids.some((id) => /^~[0-9a-f]{10}$/.test(id))); // a name with no letters or digits
+  assert.ok(ids.every((id) => id && id !== "~"));
+});
+
+test("people without an account keep the number they had under a bare slug", async (t) => {
+  const { config, model, migrate } = await load();
+  const { repo, history } = await authored(t, [
+    [{ name: "Alice", email: "a@example.net", login: "alice" }],
+    [{ name: "Zhang San", email: "zs@example.net", login: null }],
+    [{ name: "Zhang San", email: "zs@example.net", login: null }],
+    [{ name: "Alice", email: "a@example.net", login: "alice" }],
+  ]);
+  const published = { next: 4, ids: { "zhang-san": 1, alice: 2, bob: 3 } };
+  const { cards, numbers } = model(config, repo, history, null, published);
+  assert.deepEqual(cards.map((c) => [c.no, c.id]), [[1, "~zhang-san"], [2, "alice"]]);
+  assert.deepEqual(numbers, { next: 4, ids: { alice: 2, bob: 3, "~zhang-san": 1 } });
+  // an old id that now belongs to someone in this build stays theirs
+  assert.deepEqual(migrate(published, [["~alice", "alice"]], new Set(["alice", "~alice"])).ids, published.ids);
+});
+
+test("leaving someone out by name drops every id they had from the numbering", async (t) => {
+  const { config, model } = await load();
+  const { repo, history } = await authored(t, [
+    [{ name: "Alice", email: "a@example.net", login: "alice" }],
+    [{ name: "Zhang San", email: "zs@example.net", login: null }],
+    [{ name: "Zhang San", email: "zs@example.net", login: null }],
+    [{ name: "Alice", email: "a@example.net", login: "alice" }],
+  ]);
+  const published = { next: 3, ids: { "zhang-san": 1, alice: 2 } };
+  const { cards, numbers } = model({ ...config, exclude: ["Zhang San"] }, repo, history, null, published);
+  assert.deepEqual(cards.map((c) => c.id), ["alice"]);
+  assert.deepEqual(numbers, { next: 3, ids: { alice: 2 } });
+});
+
+test("reads the whole history again once a week", async (t) => {
+  const { fetchHistory } = await import(path.join(scripts, "github.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-history-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "history.json");
+  const now = new Date().toISOString(), weekAgo = new Date(Date.now() - 8 * 86400e3).toISOString();
+  const unlinked = { oid: "c1", date: "2024-01-01T00:00:00Z", head: "feat: x", authors: [{ name: "Alice", email: "alice@corp.example", login: null }] };
+  // the author has since added that email to GitHub
+  github(t, () => ({ repository: { defaultBranchRef: { target: { history: { pageInfo: done, nodes: [
+    { oid: "c1", committedDate: "2024-01-01T00:00:00Z", messageHeadline: "feat: x", authors: { pageInfo: done, nodes: [{ name: "Alice", email: "alice@corp.example", user: { login: "alice", name: "Alice", avatarUrl: null } }] } },
+  ] } } } } }));
+
+  await fs.writeFile(file, JSON.stringify({ version: 2, fetchedAt: now, fullAt: now, commits: [unlinked] }));
+  assert.equal((await fetchHistory({ token: "t", file, config: repoConfig }))[0].authors[0].login, null); // a day later: incremental
+
+  await fs.writeFile(file, JSON.stringify({ version: 2, fetchedAt: now, fullAt: weekAgo, commits: [unlinked] }));
+  assert.equal((await fetchHistory({ token: "t", file, config: repoConfig }))[0].authors[0].login, "alice");
+  assert.ok(Date.parse(JSON.parse(await fs.readFile(file, "utf8")).fullAt) > Date.parse(weekAgo));
+});
+
+test("reads all activity again once a week, so deleted issues drop out", async (t) => {
+  const { fetchActivity } = await import(path.join(scripts, "github.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-activity-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "activity.json");
+  const spam = { title: "buy now", at: "2026-11-20T00:00:00Z", state: "OPEN", reason: null, labels: [], who: { login: "spammer", name: null, avatar: null } };
+  const day = new Date(Date.now() - 86400e3).toISOString(), weekAgo = new Date(Date.now() - 8 * 86400e3).toISOString();
+  await fs.writeFile(file, JSON.stringify({ version: 2, complete: true, fetchedAt: day, fullAt: weekAgo, prs: {}, issues: { 5: spam }, discussions: {} }));
+  github(t, () => empty); // the issue has been deleted, so GitHub no longer lists it
+  const cache = await fetchActivity({ token: "t", file, config: repoConfig });
+  assert.deepEqual(cache.issues, {});
+  assert.ok(Date.parse(cache.fullAt) > Date.parse(weekAgo));
+});
+
+test("retries a request whose connection drops", async (t) => {
+  const { fetchHistory } = await import(path.join(scripts, "github.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-history-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let calls = 0;
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => {
+    if (calls++ === 0) throw new TypeError("fetch failed");
+    return { ok: true, json: async () => ({ data: { repository: { defaultBranchRef: { target: { history: { pageInfo: done, nodes: [] } } } } } }) };
+  };
+  t.after(() => { globalThis.fetch = real; });
+  assert.deepEqual(await fetchHistory({ token: "t", file: path.join(dir, "history.json"), config: repoConfig }), []);
+  assert.equal(calls, 2);
+});
+
+test("checks pictures again after a week, without downloading unchanged ones", async (t) => {
+  const { avatars } = await import(path.join(scripts, "avatars.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-avatars-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const pictures = path.join(dir, "img"), index = path.join(dir, "avatars.json");
+  await fs.mkdir(pictures);
+  await fs.writeFile(path.join(pictures, "alice.png"), "old");
+  const src = "https://avatars.githubusercontent.com/u/1?v=4";
+  const key = require("node:crypto").createHash("sha1").update(`${src}&s=160`).digest("hex").slice(0, 12);
+  const weekAgo = Date.now() - 8 * 86400e3;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+  let answer;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => answer(init.headers || {});
+  t.after(() => { globalThis.fetch = real; });
+
+  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png", at: weekAgo, etag: '"v1"' } }));
+  answer = (headers) => { assert.equal(headers["If-None-Match"], '"v1"'); return { ok: false, status: 304, headers: new Map() }; };
+  let r = await avatars([{ id: "alice", avatar: src }], { dir: pictures, index });
+  assert.equal(r.fetched, 0);
+  assert.equal(await fs.readFile(path.join(pictures, "alice.png"), "utf8"), "old");
+  assert.ok(JSON.parse(await fs.readFile(index, "utf8")).alice.at > weekAgo);
+
+  await fs.writeFile(index, JSON.stringify({ alice: { key, file: "alice.png", at: weekAgo, etag: '"v1"' } }));
+  answer = () => ({ ok: true, status: 200, headers: new Map([["etag", '"v2"']]), arrayBuffer: async () => png });
+  r = await avatars([{ id: "alice", avatar: src }], { dir: pictures, index });
+  assert.equal(r.fetched, 1);
+  assert.deepEqual(await fs.readFile(path.join(pictures, "alice.png")), png);
+  assert.equal(JSON.parse(await fs.readFile(index, "utf8")).alice.etag, '"v2"');
 });
 
 test("builds the landing page, and a page per contributor, from the data", async () => {

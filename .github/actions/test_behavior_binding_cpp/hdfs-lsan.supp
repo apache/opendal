@@ -17,4 +17,6 @@
 
 # libhdfs keeps the embedded JVM alive after hdfsDisconnect. LeakSanitizer
 # reports HotSpot allocations from VM startup and worker threads at process exit.
+# https://github.com/apache/hadoop/blob/706d88266abcee09ed78fbaa0ad5f74d818ab0e9/hadoop-hdfs-project/hadoop-hdfs-native-client/src/main/native/libhdfs/jni_helper.c#L646-L767
+# https://bugs.openjdk.org/browse/JDK-8298445
 leak:/libjvm.so$

@@ -24,6 +24,7 @@
 
 const path = require("path");
 const fs = require("fs");
+const writeShareImages = require("./contributor-share-images");
 
 // Join path segments under the site's baseUrl, collapsing duplicate slashes.
 function joinUrl(parts) {
@@ -78,6 +79,7 @@ module.exports = function contributorsPlugin(context) {
       const { createData, addRoute } = actions;
       const base = joinUrl([baseUrl, "community", "contributors"]);
       const { index, shared, pages } = routes(content);
+      await writeShareImages(path.join(path.dirname(file), "static"), content?.cards ?? [], content?.releases.length ?? 0);
 
       // The Community document imports this even in builds without a cache.
       await createData("contributors-index.json", JSON.stringify(index));

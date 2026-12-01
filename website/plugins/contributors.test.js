@@ -29,6 +29,7 @@ const scripts = path.join(__dirname, "..", "scripts", "contributors");
 const load = async () => ({
   config: (await import(path.join(scripts, "config.mjs"))).default,
   ...(await import(path.join(scripts, "model.mjs"))),
+  ...(await import(path.join(scripts, "numbers.mjs"))),
 });
 
 test("parses conventional-commit headlines", async () => {
@@ -183,6 +184,52 @@ test("numbers newcomers after everyone numbered before, and never reuses a numbe
   // someone who asked to be left out is no longer listed, and their number is not given again
   assert.deepEqual(number(["alice", "bob", "dave"], previous, ["Carol"]), { next: 5, ids: { alice: 1, bob: 2, dave: 4 } });
   assert.deepEqual(number(["bob", "alice"], undefined), { next: 3, ids: { bob: 1, alice: 2 } });
+  // an id is any name, including ones every object inherits
+  assert.deepEqual(number(["alice", "constructor", "tostring", "hasOwnProperty"], previous), {
+    next: 7, ids: { alice: 1, bob: 2, carol: 3, constructor: 4, tostring: 5, hasOwnProperty: 6 },
+  });
+});
+
+// the live site, offline: `answer(url)` gives { status, body }, or throws
+function site(t, answer) {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const { status, body } = answer(String(url));
+    return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body) };
+  };
+  t.after(() => { globalThis.fetch = real; });
+}
+
+test("numbers from the table on the live site, not from an older cache", async (t) => {
+  const { lastNumbers } = await load();
+  const url = "https://opendal.apache.org/community/contributors/numbers.json";
+  const published = { next: 3, ids: { alice: 1, bob: 2 } };
+  const stale = { next: 2, ids: { alice: 1 } }; // restored from a cache saved before bob was published
+  site(t, () => ({ status: 200, body: JSON.stringify(published) }));
+  assert.deepEqual(await lastNumbers({ url, cached: stale, strict: true }), published);
+});
+
+test("falls back to the cache only when nothing is published or, outside a deploy, the site can't be read", async (t) => {
+  const { lastNumbers } = await load();
+  const url = "https://opendal.apache.org/community/contributors/numbers.json";
+  const cached = { next: 2, ids: { alice: 1 } };
+  let answer;
+  site(t, (u) => answer(u));
+
+  answer = () => ({ status: 404, body: "" }); // not published yet
+  assert.deepEqual(await lastNumbers({ url, cached, strict: true }), cached);
+  assert.equal(await lastNumbers({ url, cached: null, strict: true }), null);
+
+  for (const broken of [
+    () => { throw new Error("connect ETIMEDOUT"); },
+    () => ({ status: 503, body: "" }),
+    () => ({ status: 200, body: "<html>maintenance</html>" }),
+    () => ({ status: 200, body: JSON.stringify({ next: 2, ids: { alice: 5 } }) }),
+  ]) {
+    answer = broken;
+    await assert.rejects(lastNumbers({ url, cached, strict: true }), /a deploy numbers from the published table/);
+    assert.deepEqual(await lastNumbers({ url, cached, strict: false }), cached);
+  }
 });
 
 // GitHub, offline: `answer(query, variables)` gives the `data` of a response
@@ -251,27 +298,27 @@ test("reads every review of a pull request, and re-reads a cache cut short befor
   assert.equal(cache.complete, true);
 });
 
-test("keeps the last finished activity snapshot when a refresh stops part-way", async (t) => {
+test("keeps the last finished activity snapshot whole when a refresh stops part-way", async (t) => {
   const { fetchActivity } = await import(path.join(scripts, "github.mjs"));
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-activity-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, "activity.json");
-  const before = { version: 2, complete: true, fetchedAt: "2026-01-01T00:00:00Z", prs: { 1: { title: "old", reviews: [] } }, issues: { 2: { title: "an issue" } }, discussions: {} };
+  const issue = { title: "reads fail", at: "2025-12-01T00:00:00Z", state: "OPEN", reason: null, labels: [], who: { login: "reporter", name: null, avatar: null } };
+  const before = { version: 2, complete: true, fetchedAt: "2026-01-01T00:00:00Z", prs: { 1: { title: "old", reviews: [] } }, issues: { 2: issue }, discussions: {} };
   await fs.writeFile(file, JSON.stringify(before));
   github(t, (query) => {
-    if (query.includes("pullRequests(")) {
-      return { repository: { c: { pageInfo: more("p1"), nodes: [
-        { number: 3, title: "new", updatedAt: "2026-02-01T00:00:00Z", mergedAt: "2026-02-01T00:00:00Z", mergeCommit: { oid: "c3" }, author: { login: "a" }, latestReviews: { pageInfo: done, nodes: [] } },
+    if (query.includes("pullRequests(")) return empty;
+    if (query.includes("issues(")) {
+      // the reporter's only issue is now a duplicate, then the budget runs out
+      return { repository: { c: { pageInfo: more("i1"), nodes: [
+        { number: 2, title: "reads fail", updatedAt: "2026-02-01T00:00:00Z", createdAt: "2025-12-01T00:00:00Z", state: "CLOSED", stateReason: "DUPLICATE", author: { login: "reporter", name: null, avatarUrl: null }, labels: { nodes: [] } },
       ] } }, rateLimit: { remaining: 29 } };
     }
     throw new Error("the refresh should have stopped");
   });
-  await fetchActivity({ token: "t", file, config: repoConfig });
-  const after = JSON.parse(await fs.readFile(file, "utf8"));
-  assert.equal(after.complete, true);
-  assert.equal(after.fetchedAt, before.fetchedAt); // the next run starts from the same cut-off
-  assert.deepEqual(Object.keys(after.prs), ["1", "3"]);
-  assert.deepEqual(after.issues, before.issues);
+  const used = await fetchActivity({ token: "t", file, config: repoConfig });
+  assert.deepEqual(used, before); // what the page is built from
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), before);
 });
 
 test("publishes pictures only for people with a card", async (t) => {
@@ -294,6 +341,17 @@ test("publishes pictures only for people with a card", async (t) => {
   assert.deepEqual(await fs.readdir(pictures), ["alice.png"]);
   assert.deepEqual(Object.keys(JSON.parse(await fs.readFile(index, "utf8"))), ["alice"]);
   assert.equal(result.removed, 1);
+});
+
+test("a picture that fails to download leaves no picture, whatever the id", async (t) => {
+  const { avatars } = await import(path.join(scripts, "avatars.mjs"));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-avatars-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  github(t, () => { throw new Error("offline"); });
+  const cards = [{ id: "constructor", avatar: "https://avatars.githubusercontent.com/constructor" }];
+  const result = await avatars(cards, { dir: path.join(dir, "img"), index: path.join(dir, "avatars.json") });
+  assert.equal(cards[0].pic, "");
+  assert.equal(result.failed, 1);
 });
 
 test("builds the landing page, and a page per contributor, from the data", async () => {

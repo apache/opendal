@@ -26,6 +26,10 @@
 // and a clone of the repository with its tags. Without a token it rebuilds
 // from whatever is already cached, and without that the page says there is
 // nothing to show. A failed fetch never fails the build.
+//
+// OPENDAL_CONTRIBUTORS_STRICT=true is for the deploy of opendal.apache.org:
+// rather than publish card numbers it can't vouch for (the published table
+// can't be read, or there is no data, or making it failed), it stops.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -34,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import config from "./config.mjs";
 import { fetchActivity, fetchHistory } from "./github.mjs";
 import { model } from "./model.mjs";
+import { lastNumbers } from "./numbers.mjs";
 import { avatars } from "./avatars.mjs";
 
 const WEBSITE = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -68,20 +73,12 @@ function write(file, data) {
   writeFileSync(file, JSON.stringify(data));
 }
 
-// The numbering the page was last published with: the cache's, or, if the
-// cache is gone, the one on the live site. Numbers are only made from scratch
-// when there is neither.
-async function lastNumbers() {
-  const cached = read(files.numbers);
-  if (cached) return cached;
-  try {
-    const res = await fetch(new URL("numbers.json", config.published), { signal: AbortSignal.timeout(15000), headers: { "User-Agent": "opendal-website" } });
-    const live = res.ok ? await res.json() : null;
-    if (live && live.ids && live.next) return live;
-  } catch {
-    // not published yet, or not reachable
-  }
-  return null;
+const strict = process.env.OPENDAL_CONTRIBUTORS_STRICT === "true";
+// for a deploy: stop, rather than publish numbers it can't vouch for
+function stop(why, error) {
+  console.error(`contributors: ${why}; stopping the deploy`);
+  if (error) console.error(error);
+  process.exit(1);
 }
 mkdirSync(CACHE, { recursive: true });
 
@@ -99,12 +96,20 @@ if (t) {
 
 const history = read(files.history);
 if (!history) {
+  if (strict) stop("there is no contributor data");
   console.warn("contributors: nothing cached yet; the page will say there is nothing to show");
   process.exit(0);
 }
+// the last activity snapshot that a refresh finished (github.mjs)
 const activity = read(files.activity);
+let numbers = null;
 try {
-  const data = model(config, REPO, history.commits, activity && activity.complete ? activity : null, await lastNumbers());
+  numbers = await lastNumbers({ url: new URL("numbers.json", config.published), cached: read(files.numbers), strict });
+} catch (e) {
+  stop(e.message);
+}
+try {
+  const data = model(config, REPO, history.commits, activity && activity.complete ? activity : null, numbers);
   const pics = await avatars(data.cards, { dir: PICTURES, index: files.avatars });
   write(files.numbers, data.numbers);
   write(PUBLISHED, data.numbers);
@@ -121,6 +126,7 @@ try {
   console.log(`contributors: ${totals.people} people, ${totals.commits} commits, ${totals.reviews} reviews, ${totals.issues} issues, ${totals.discussions} discussions, ${totals.releases} releases`
     + `${activity && activity.complete ? "" : " (no reviews, issues or discussions yet)"}; ${pics.fetched} pictures fetched${pics.failed ? `, ${pics.failed} failed` : ""}${pics.removed ? `, ${pics.removed} removed` : ""}`);
 } catch (e) {
+  if (strict) stop("building the data failed", e);
   // the rest of the site still builds, with the last data that was made
   console.error("contributors: building the data failed; keeping what was there before");
   console.error(e);

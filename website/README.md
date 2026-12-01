@@ -56,7 +56,7 @@ It needs no special scopes, and a signed-in `gh` works in place of `GITHUB_TOKEN
 
 The rules (which tags are releases, how a commit scope maps to a part of OpenDAL, the titles, and who asked to be left out) are in `scripts/contributors/config.mjs`.
 
-A number, once given, stays with its contributor. The numbering is kept in `.cache/contributors/numbers.json` and published as `/community/contributors/numbers.json`; a build whose cache is gone reads it back from the live site. Someone added to `exclude` loses their card and their picture in the next build, and their number is not given to anyone else.
+A number, once given, stays with its contributor. The numbering is published as `/community/contributors/numbers.json`, and each build numbers newcomers after the table on the live site (the cached copy is only a fallback). The deploy sets `OPENDAL_CONTRIBUTORS_STRICT=true`, so it stops rather than number from an older table when the published one can't be read. Someone added to `exclude` loses their card and their picture in the next build, and their number is not given to anyone else.
 
 ## Dependencies
 

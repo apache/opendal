@@ -26,8 +26,8 @@ export default {
   owner: "apache",
   repo: "opendal",
   github: "https://github.com/apache/opendal",
-  // where the page is published; its numbering is read from there when the
-  // build cache is gone, so numbers never change once given
+  // where the page is published: each build numbers newcomers after the
+  // card numbers published there (numbers.mjs)
   published: "https://opendal.apache.org/community/contributors/",
 
   // People who asked not to have a card: GitHub logins, or the card id of

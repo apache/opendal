@@ -39,7 +39,7 @@ export async function avatars(cards, { dir, index: indexFile }) {
   async function one(c) {
     const src = c.avatar + (c.avatar.includes("?") ? "&" : "?") + `s=${SIZE}`;
     const key = createHash("sha1").update(src).digest("hex").slice(0, 12);
-    const had = index[c.id];
+    const had = Object.hasOwn(index, c.id) ? index[c.id] : null; // ids can be any name, "constructor" too
     if (had && had.key === key && existsSync(join(dir, had.file))) return had.file;
     try {
       const res = await fetch(src, { redirect: "follow", signal: AbortSignal.timeout(15000) });

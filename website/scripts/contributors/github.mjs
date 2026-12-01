@@ -173,20 +173,21 @@ const COLLECTIONS = {
 };
 
 // A refresh reads everything updated since the last one that finished (with
-// two days' overlap). If the API budget runs low part-way, the items it read
-// are kept (each replaces its older copy whole), but the cut-off and the
-// completeness stay those of the last refresh that finished: the page keeps
-// using that snapshot, and the next run starts again from the same cut-off.
+// two days' overlap), into a copy of that snapshot. Only a refresh that
+// finishes replaces it: if the API budget runs low part-way, the copy is
+// dropped, and the page goes on using the last finished snapshot whole,
+// rather than a mix in which some of what changed has been applied.
 export async function fetchActivity({ token, file, config }) {
-  const cache = read(file, {});
-  const current = cache.version === VERSION;
-  const since = current && cache.complete && cache.fetchedAt ? Date.parse(cache.fetchedAt) - 2 * 86400e3 : 0;
+  const last = read(file, null);
+  const current = !!last && last.version === VERSION && last.complete && !!last.fetchedAt;
+  const since = current ? Date.parse(last.fetchedAt) - 2 * 86400e3 : 0;
+  // a snapshot from an older version is read again from the start
+  const next = current ? structuredClone(last) : {};
   const started = new Date().toISOString();
   const repo = { owner: config.owner, name: config.repo };
   const ask = (query, variables) => graphql(token, query, { ...repo, ...variables });
-  let finished = true;
   for (const [key, spec] of Object.entries(COLLECTIONS)) {
-    const store = (cache[key] = cache[key] || {});
+    const store = (next[key] = next[key] || {});
     const query = `query($owner: String!, $name: String!, $cursor: String) {
       repository(owner: $owner, name: $name) { c: ${spec.field} { ${PAGE} nodes { ${spec.node} } } }
       rateLimit { remaining }
@@ -202,16 +203,15 @@ export async function fetchActivity({ token, file, config }) {
         seen++;
       }
       if (older || !page.pageInfo.hasNextPage) break;
-      if (data.rateLimit.remaining < 30) { finished = false; break; }
+      if (data.rateLimit.remaining < 30) {
+        console.warn(`contributors: the API budget ran low; keeping the activity of ${last && last.complete ? last.fetchedAt : "no finished refresh (none yet)"}`);
+        return last;
+      }
       cursor = page.pageInfo.endCursor;
     }
     console.log(`contributors: ${seen} ${key} updated, ${Object.keys(store).length} in all`);
-    if (!finished) {
-      console.warn(`contributors: the API budget ran low; keeping the activity of ${cache.complete ? cache.fetchedAt : "no finished refresh yet"}`);
-      break;
-    }
   }
-  if (finished) Object.assign(cache, { version: VERSION, complete: true, fetchedAt: started });
-  write(file, cache);
-  return cache;
+  Object.assign(next, { version: VERSION, complete: true, fetchedAt: started });
+  write(file, next);
+  return next;
 }

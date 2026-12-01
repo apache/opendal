@@ -22,10 +22,11 @@
 // and in which releases. Project specifics (which tags are releases, how a
 // scope maps to an area, what the titles are) come from config.mjs.
 //
-// `numbers` is the numbering the page was last published with ({ next, ids:
-// { id: no } }); everyone in it keeps their number.
+// `numbers` is the numbering the page was last published with; everyone in
+// it keeps their number (numbers.mjs).
 
 import { execFileSync } from "node:child_process";
+import { number } from "./numbers.mjs";
 
 export function model(P, repo, history, activity, numbers) {
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
@@ -228,25 +229,6 @@ export function title(P, areas, kinds) {
   const polymath = code >= 20 && ranked[0][1] / code < 0.4 && broad >= 4;
   const key = polymath ? "polymath" : ranked[0][0];
   return { key, title: polymath ? P.polymath : P.areas.find((x) => x.key === key).role };
-}
-
-// Numbers, once published, stay. Someone keeps theirs even when something
-// that counts later (a review on a pull request merged today, say) puts their
-// first contribution after someone numbered since; newcomers are numbered
-// after everyone numbered before, in the order they first showed up. The
-// numbering keeps people who are missing from this build, so they come back
-// with their number, but not people who asked to be left out: their logins
-// are not kept, and their numbers are not given again.
-//
-//   ids: everyone in this build, in first-contribution order
-//   previous: { next, ids: { id: no } }, the last numbering published
-export function number(ids, previous, exclude = []) {
-  const out = new Set(exclude.map((x) => x.toLowerCase()));
-  const was = (previous && previous.ids) || {};
-  const kept = Object.fromEntries(Object.entries(was).filter(([id]) => !out.has(id)));
-  let next = Math.max((previous && previous.next) || 1, ...Object.values(was).map((n) => n + 1));
-  for (const id of ids) if (!kept[id]) kept[id] = next++;
-  return { next, ids: kept };
 }
 
 // Everyone not on the exclude list (logins, or card ids for people without

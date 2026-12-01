@@ -64,3 +64,17 @@ impl From<{{ class.name }}> for ocore::options::{{ class.name }} {
     }
 }
 {%- endfor %}
+
+/// The Python name of each core checksum algorithm.
+pub(crate) const CHECKSUM_ALGORITHMS: &[(&str, ocore::ChecksumAlgo)] = &[
+{%- for (name, variant) in checksum_algorithms %}
+    ("{{ name }}", ocore::ChecksumAlgo::{{ variant }}),
+{%- endfor %}
+];
+
+/// The Python name of each core write checksum without a value.
+pub(crate) const WRITE_CHECKSUM_NAMES: &[(&str, ocore::WriteChecksum)] = &[
+{%- for (name, variant) in write_checksum_names %}
+    ("{{ name }}", ocore::WriteChecksum::{{ variant }}),
+{%- endfor %}
+];

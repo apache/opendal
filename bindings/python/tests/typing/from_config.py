@@ -34,7 +34,7 @@ from opendal.config import (
     S3Config,
     TimeoutLayerConfig,
 )
-from opendal.options import ComposeKwargs, ComposeSource
+from opendal.options import ComposeKwargs, ComposeSource, WriteChecksum, WriteKwargs
 
 service = S3Config(scheme="s3", bucket="bucket")
 context = ContextConfig(
@@ -142,3 +142,25 @@ async def async_compose_sources(
     assert_type(result, opendal.types.Metadata)
     await op.compose(["a"], "t", if_not_exists=None, user_metadata=None)
     await op.compose(["a"], "t", concurrent="2")  # type: ignore
+
+
+def write_with_checksum(op: Operator, stored: opendal.types.Metadata) -> None:
+    op.write("page", b"x", checksum="any")
+    op.write("page", b"x", checksum="crc32c")
+    op.write("page", b"x", checksum=("sha256", bytes(32)))
+    op.write("page", b"x", checksum=stored.checksum)
+    kwargs: WriteKwargs = {"checksum": ("crc32c", bytes(4))}
+    op.write("page", b"x", **kwargs)
+    op.open("page", "wb", checksum=("crc64nvme", bytes(8))).close()
+    op.write("page", b"x", checksum="fast")  # type: ignore
+    op.write("page", b"x", checksum=("any", bytes(4)))  # type: ignore
+    op.write("page", b"x", checksum=("crc32c", "e3069283"))  # type: ignore
+    op.write("page", b"x", checksum=["crc32c", bytes(4)])  # type: ignore
+
+
+async def async_write_with_checksum(
+    op: AsyncOperator, checksum: WriteChecksum | None
+) -> None:
+    await op.write("page", b"x", checksum=checksum)
+    await (await op.open("page", "wb", checksum=checksum)).close()
+    await op.write("page", b"x", checksum=("CRC32C", bytes(4)))  # type: ignore

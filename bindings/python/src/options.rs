@@ -19,15 +19,22 @@ use std::path::PathBuf;
 
 use opendal::{self as ocore, BytesRange};
 use pyo3::Borrowed;
+use pyo3::Bound;
 use pyo3::PyAny;
 use pyo3::PyErr;
 use pyo3::PyResult;
+use pyo3::buffer::PyBuffer;
 use pyo3::conversion::FromPyObjectOwned;
 use pyo3::exceptions::PyTypeError;
 use pyo3::exceptions::PyValueError;
 use pyo3::types::PyAnyMethods;
 use pyo3::types::PyDict;
 use pyo3::types::PyDictMethods;
+use pyo3::types::PyString;
+use pyo3::types::PyStringMethods;
+use pyo3::types::PyTuple;
+use pyo3::types::PyTupleMethods;
+use pyo3::types::PyTypeMethods;
 
 mod generated;
 pub use generated::*;
@@ -238,20 +245,63 @@ impl WriteOptions {
     }
 }
 
-const CHECKSUM_ALGORITHMS: &[(&str, ocore::ChecksumAlgo)] = &[
-    ("crc32c", ocore::ChecksumAlgo::Crc32c),
-    ("crc64nvme", ocore::ChecksumAlgo::Crc64Nvme),
-    ("crc64ecma", ocore::ChecksumAlgo::Crc64Ecma),
-    ("md5", ocore::ChecksumAlgo::Md5),
-    ("sha1", ocore::ChecksumAlgo::Sha1),
-    ("sha256", ocore::ChecksumAlgo::Sha256),
-];
-
-pub(crate) fn parse_checksum_algorithm(name: &str) -> PyResult<ocore::ChecksumAlgo> {
+fn parse_checksum_algorithm(name: &str) -> PyResult<ocore::ChecksumAlgo> {
     CHECKSUM_ALGORITHMS
         .iter()
         .find_map(|&(label, algo)| (label == name).then_some(algo))
         .ok_or_else(|| PyValueError::new_err(format!("unknown checksum algorithm {name:?}")))
+}
+
+/// Convert the `checksum` argument of `write()` and `open()`: a name in
+/// `WRITE_CHECKSUM_NAMES`, a checksum algorithm name, or an
+/// `(algorithm, digest)` tuple.
+pub(crate) fn parse_write_checksum(value: &Bound<'_, PyAny>) -> PyResult<ocore::WriteChecksum> {
+    if let Ok(name) = value.cast::<PyString>() {
+        let name = name.to_str()?;
+        if let Some((_, checksum)) = WRITE_CHECKSUM_NAMES.iter().find(|(n, _)| *n == name) {
+            return Ok(checksum.clone());
+        }
+        return parse_checksum_algorithm(name).map(ocore::WriteChecksum::Algo);
+    }
+    if let Ok(tuple) = value.cast::<PyTuple>() {
+        if tuple.len() != 2 {
+            return Err(PyTypeError::new_err(format!(
+                "checksum tuple must have 2 items (algorithm, digest), not {}",
+                tuple.len()
+            )));
+        }
+        let name = tuple.get_item(0)?;
+        let name = name.cast::<PyString>().map_err(|_| {
+            PyTypeError::new_err(format!(
+                "checksum algorithm must be a str, not {}",
+                type_name(&name)
+            ))
+        })?;
+        let algo = parse_checksum_algorithm(name.to_str()?)?;
+        let digest = tuple.get_item(1)?;
+        let digest = PyBuffer::<u8>::get(&digest)
+            .and_then(|buffer| buffer.to_vec(value.py()))
+            .map_err(|_| {
+                PyTypeError::new_err(format!(
+                    "checksum digest must be bytes, not {}",
+                    type_name(&digest)
+                ))
+            })?;
+        return Ok(ocore::WriteChecksum::Expected(ocore::Checksum::new(
+            algo, digest,
+        )));
+    }
+    Err(PyTypeError::new_err(format!(
+        "checksum must be a str or an (algorithm, digest) tuple, not {}",
+        type_name(value)
+    )))
+}
+
+fn type_name(value: &Bound<'_, PyAny>) -> String {
+    value.get_type().name().map_or_else(
+        |_| "an unknown type".to_string(),
+        |name| format!("'{name}'"),
+    )
 }
 
 pub(crate) fn checksum_into_python(checksum: ocore::Checksum) -> Option<(&'static str, Vec<u8>)> {

@@ -33,7 +33,7 @@ use pyo3::types::PyString;
 use pyo3::types::PyTuple;
 use pyo3::types::PyType;
 
-use crate::options::parse_checksum_algorithm;
+use crate::options::parse_write_checksum;
 use crate::runtime::{check_runtime_process, future_into_py, get_runtime};
 use crate::*;
 
@@ -630,9 +630,10 @@ impl Operator {
     ///     `io.TextIOWrapper` to read or write text.
     /// **kwargs
     ///     Additional options for the underlying reader or writer. In write and
-    ///     create modes, `checksum` selects the `ChecksumAlgorithm` the service
-    ///     uses to verify the full object before committing. Omit `checksum` or
-    ///     pass `None` to use the service default.
+    ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
+    ///     `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+    ///     raw digest bytes. Omit `checksum` or pass `None` to use the service
+    ///     default.
     ///
     /// Raises
     /// ------
@@ -644,15 +645,18 @@ impl Operator {
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
-    ///     `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
+    ///     `if_not_exists` in `**kwargs`, or if `checksum` names an unknown
+    ///     algorithm.
+    /// ConfigInvalid
+    ///     If the `checksum` digest has the wrong length for its algorithm.
     /// ConditionNotMatch
     ///     If create mode (`"x"`) targets an existing file, or another write
     ///     condition fails. The failure can surface from `write()`, `flush()`,
     ///     or `close()`.
     /// Unsupported
     ///     If the service does not support the requested read or write options,
-    ///     including the selected checksum algorithm. Append writes cannot request
-    ///     a checksum.
+    ///     including the requested checksum. Append writes cannot request an
+    ///     algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification. The failure can surface from
     ///     `write()`, `flush()`, or `close()`.
@@ -912,24 +916,29 @@ impl Operator {
     /// expires : datetime.timedelta, optional
     ///     How long the file lives after the write commits. It overrides the
     ///     service's default TTL.
-    /// checksum : ChecksumAlgorithm | None, optional
-    ///     The algorithm the service uses to verify the full object before
-    ///     committing. Omit it or pass `None` to use the service default.
+    /// checksum : WriteChecksum | None, optional
+    ///     The checksum verification for this write: `"any"`, a
+    ///     `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+    ///     raw digest bytes. See `WriteChecksum` for each form. Omit it or pass
+    ///     `None` to use the service default.
     ///
     /// Raises
     /// ------
+    /// TypeError
+    ///     If `checksum` is neither a str nor an `(algorithm, digest)` tuple.
     /// ValueError
-    ///     If the checksum name is unrecognized, or if `expires` is negative.
+    ///     If `checksum` names an unknown algorithm, or if `expires` is negative.
     /// ConfigInvalid
-    ///     If `expires` is zero or too large for the service, or if
-    ///     `if_not_changed` holds neither a version nor a non-weak ETag.
+    ///     If `expires` is zero or too large for the service, if
+    ///     `if_not_changed` holds neither a version nor a non-weak ETag, or if
+    ///     the `checksum` digest has the wrong length for its algorithm.
     /// ConditionNotMatch
     ///     If `if_match`, `if_none_match`, `if_version_match`,
     ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
     ///     If the service does not support `append`, `expires`, a requested
-    ///     condition, or the selected checksum algorithm. Append writes cannot
-    ///     request a checksum.
+    ///     condition, or the requested checksum. Append writes cannot request an
+    ///     algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     #[allow(clippy::too_many_arguments)]
@@ -950,7 +959,7 @@ impl Operator {
         if_not_changed = None,
         user_metadata = None,
         expires = None,
-        checksum: "ChecksumAlgorithm | None" = None))]
+        checksum: "WriteChecksum | None" = None))]
     pub fn write(
         &self,
         py: Python<'_>,
@@ -972,7 +981,7 @@ impl Operator {
         if_not_changed: Option<PyRef<'_, Metadata>>,
         user_metadata: Option<HashMap<String, String>>,
         expires: Option<Duration>,
-        checksum: Option<&str>,
+        checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<()> {
         let path = path.to_string_lossy().to_string();
         let bs = py_bytes_like_into_buffer(bs)?;
@@ -993,7 +1002,7 @@ impl Operator {
             if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             user_metadata,
             expires,
-            checksum: checksum.map(parse_checksum_algorithm).transpose()?,
+            checksum: checksum.map(parse_write_checksum).transpose()?,
         };
 
         check_runtime_process()?;
@@ -1990,9 +1999,10 @@ impl AsyncOperator {
     ///     with `str.encode()` and decode reads with `bytes.decode()`.
     /// **kwargs : dict
     ///     Additional options for the underlying reader or writer. In write and
-    ///     create modes, `checksum` selects the `ChecksumAlgorithm` the service
-    ///     uses to verify the full object before committing. Omit `checksum` or
-    ///     pass `None` to use the service default.
+    ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
+    ///     `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+    ///     raw digest bytes. Omit `checksum` or pass `None` to use the service
+    ///     default.
     ///
     /// Raises
     /// ------
@@ -2004,14 +2014,17 @@ impl AsyncOperator {
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
-    ///     `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
+    ///     `if_not_exists` in `**kwargs`, or if `checksum` names an unknown
+    ///     algorithm.
+    /// ConfigInvalid
+    ///     If the `checksum` digest has the wrong length for its algorithm.
     /// ConditionNotMatch
     ///     If create mode (`"x"`) targets an existing file, or another write
     ///     condition fails. The failure can surface from `write()` or `close()`.
     /// Unsupported
     ///     If the service does not support the requested read or write options,
-    ///     including the selected checksum algorithm. Append writes cannot request
-    ///     a checksum.
+    ///     including the requested checksum. Append writes cannot request an
+    ///     algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification. The failure can surface from
     ///     `write()` or `close()`.
@@ -2273,24 +2286,29 @@ impl AsyncOperator {
     /// expires : datetime.timedelta, optional
     ///     How long the file lives after the write commits. It overrides the
     ///     service's default TTL.
-    /// checksum : ChecksumAlgorithm | None, optional
-    ///     The algorithm the service uses to verify the full object before
-    ///     committing. Omit it or pass `None` to use the service default.
+    /// checksum : WriteChecksum | None, optional
+    ///     The checksum verification for this write: `"any"`, a
+    ///     `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+    ///     raw digest bytes. See `WriteChecksum` for each form. Omit it or pass
+    ///     `None` to use the service default.
     ///
     /// Raises
     /// ------
+    /// TypeError
+    ///     If `checksum` is neither a str nor an `(algorithm, digest)` tuple.
     /// ValueError
-    ///     If the checksum name is unrecognized, or if `expires` is negative.
+    ///     If `checksum` names an unknown algorithm, or if `expires` is negative.
     /// ConfigInvalid
-    ///     If `expires` is zero or too large for the service, or if
-    ///     `if_not_changed` holds neither a version nor a non-weak ETag.
+    ///     If `expires` is zero or too large for the service, if
+    ///     `if_not_changed` holds neither a version nor a non-weak ETag, or if
+    ///     the `checksum` digest has the wrong length for its algorithm.
     /// ConditionNotMatch
     ///     If `if_match`, `if_none_match`, `if_version_match`,
     ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
     ///     If the service does not support `append`, `expires`, a requested
-    ///     condition, or the selected checksum algorithm. Append writes cannot
-    ///     request a checksum.
+    ///     condition, or the requested checksum. Append writes cannot request an
+    ///     algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     ///
@@ -2316,7 +2334,7 @@ impl AsyncOperator {
         if_not_changed = None,
         user_metadata = None,
         expires = None,
-        checksum: "ChecksumAlgorithm | None" = None) -> "collections.abc.Awaitable[None]")]
+        checksum: "WriteChecksum | None" = None) -> "collections.abc.Awaitable[None]")]
     pub fn write<'p>(
         &'p self,
         py: Python<'p>,
@@ -2338,7 +2356,7 @@ impl AsyncOperator {
         if_not_changed: Option<PyRef<'_, Metadata>>,
         user_metadata: Option<HashMap<String, String>>,
         expires: Option<Duration>,
-        checksum: Option<&str>,
+        checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let opts = WriteOptions {
             append,
@@ -2357,7 +2375,7 @@ impl AsyncOperator {
             if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             user_metadata,
             expires,
-            checksum: checksum.map(parse_checksum_algorithm).transpose()?,
+            checksum: checksum.map(parse_write_checksum).transpose()?,
         };
         let this = self.core.clone();
         let bs = py_bytes_like_into_buffer(bs)?;

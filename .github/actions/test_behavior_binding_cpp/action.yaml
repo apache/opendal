@@ -77,6 +77,9 @@ runs:
                   -DCMAKE_CXX_STANDARD=20 \
                   ..
                 make -j\$(nproc) opendal_cpp_test
+                if [[ "\$RUNNER_OS" == "Linux" && "\$OPENDAL_TEST" == "hdfs" ]]; then
+                  export LSAN_OPTIONS="\${LSAN_OPTIONS:+\$LSAN_OPTIONS:}suppressions='\$GITHUB_WORKSPACE/.github/actions/test_behavior_binding_cpp/hdfs-lsan.supp'"
+                fi
                 ./opendal_cpp_test --gtest_filter="*BehaviorTest*:*Async*"
               fi
             env:

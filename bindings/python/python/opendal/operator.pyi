@@ -1694,92 +1694,6 @@ class Operator:
         File
             A file-like object.
         """
-    def read(
-        self,
-        /,
-        path: str | PathLike[str],
-        *,
-        version: str | None = None,
-        concurrent: SupportsIndex | None = None,
-        chunk: SupportsIndex | None = None,
-        gap: SupportsIndex | None = None,
-        offset: SupportsIndex | None = None,
-        prefetch: SupportsIndex | None = None,
-        size: SupportsIndex | None = None,
-        limit: SupportsIndex | None = None,
-        if_match: str | None = None,
-        if_none_match: str | None = None,
-        if_version_match: str | None = None,
-        if_version_not_match: str | None = None,
-        if_modified_since: datetime | None = None,
-        if_unmodified_since: datetime | None = None,
-        content_length_hint: SupportsIndex | None = None,
-        content_type: str | None = None,
-        cache_control: str | None = None,
-        content_disposition: str | None = None,
-    ) -> bytes:
-        """
-        Read all or a selected range of bytes from a file.
-
-        A positive `prefetch` cannot be combined with `limit`, `content_type`,
-        `cache_control`, or `content_disposition`. Combining them raises
-        `ValueError`.
-
-        Parameters
-        ----------
-        path : str
-            The path to the file.
-        version : str, optional
-            The version of the file.
-        concurrent : int, optional
-            The number of chunks to read concurrently. Has no effect without
-            `chunk`.
-        chunk : int, optional
-            The size of each chunk.
-        gap : int, optional
-            Has no effect, because `read()` reads a single byte range.
-        offset : int, optional
-            The byte offset to start reading from. Defaults to the start of
-            the file.
-        prefetch : int, optional
-            The number of completed chunks that stop counting against
-            `concurrent` while they wait to be consumed, in a read with `chunk`
-            and a `concurrent` above one.
-        size : int, optional
-            The number of bytes to read from `offset`. Defaults to the rest of
-            the file.
-        limit : int, optional
-            The maximum number of bytes to return from `offset`. The read accepts
-            the end of the file before `limit` bytes. Raises `ConfigInvalid` with
-            a positive `chunk` or a `concurrent` above one.
-        if_match : str, optional
-            The ETag of the file.
-        if_none_match : str, optional
-            The ETag of the file.
-        if_version_match : str, optional
-            Read only when the file has this exact version.
-        if_version_not_match : str, optional
-            Read only when the file does not have this version.
-        if_modified_since : datetime, optional
-            The last modified time of the file.
-        if_unmodified_since : datetime, optional
-            The last modified time of the file.
-        content_length_hint : int, optional
-            The known size of the file. A read with `chunk` and no `size` uses it
-            instead of first stating the file, so a hint below the real size
-            returns fewer bytes.
-        content_type : str, optional
-            The Content-Type response header override, where supported.
-        cache_control : str, optional
-            The Cache-Control response header override, where supported.
-        content_disposition : str, optional
-            The Content-Disposition response header override, where supported.
-
-        Returns
-        -------
-        bytes
-            The contents of the file as bytes.
-        """
     def presign_delete(
         self,
         /,
@@ -1942,6 +1856,92 @@ class Operator:
         -------
         PresignedRequest
             The presigned request.
+        """
+    def read(
+        self,
+        /,
+        path: str | PathLike[str],
+        *,
+        version: str | None = None,
+        concurrent: SupportsIndex | None = None,
+        chunk: SupportsIndex | None = None,
+        gap: SupportsIndex | None = None,
+        offset: SupportsIndex | None = None,
+        prefetch: SupportsIndex | None = None,
+        size: SupportsIndex | None = None,
+        limit: SupportsIndex | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_modified_since: datetime | None = None,
+        if_unmodified_since: datetime | None = None,
+        content_length_hint: SupportsIndex | None = None,
+        content_type: str | None = None,
+        cache_control: str | None = None,
+        content_disposition: str | None = None,
+    ) -> bytes:
+        """
+        Read all or a selected range of bytes from a file.
+
+        A positive `prefetch` cannot be combined with `limit`, `content_type`,
+        `cache_control`, or `content_disposition`. Combining them raises
+        `ValueError`.
+
+        Parameters
+        ----------
+        path : str
+            The path to the file.
+        version : str, optional
+            The version of the file.
+        concurrent : int, optional
+            The number of chunks to read concurrently. Has no effect without
+            `chunk`.
+        chunk : int, optional
+            The size of each chunk.
+        gap : int, optional
+            Has no effect, because `read()` reads a single byte range.
+        offset : int, optional
+            The byte offset to start reading from. Defaults to the start of
+            the file.
+        prefetch : int, optional
+            The number of completed chunks that stop counting against
+            `concurrent` while they wait to be consumed, in a read with `chunk`
+            and a `concurrent` above one.
+        size : int, optional
+            The number of bytes to read from `offset`. Defaults to the rest of
+            the file.
+        limit : int, optional
+            The maximum number of bytes to return from `offset`. The read accepts
+            the end of the file before `limit` bytes. Raises `ConfigInvalid` with
+            a positive `chunk` or a `concurrent` above one.
+        if_match : str, optional
+            The ETag of the file.
+        if_none_match : str, optional
+            The ETag of the file.
+        if_version_match : str, optional
+            Read only when the file has this exact version.
+        if_version_not_match : str, optional
+            Read only when the file does not have this version.
+        if_modified_since : datetime, optional
+            The last modified time of the file.
+        if_unmodified_since : datetime, optional
+            The last modified time of the file.
+        content_length_hint : int, optional
+            The known size of the file. A read with `chunk` and no `size` uses it
+            instead of first stating the file, so a hint below the real size
+            returns fewer bytes.
+        content_type : str, optional
+            The Content-Type response header override, where supported.
+        cache_control : str, optional
+            The Cache-Control response header override, where supported.
+        content_disposition : str, optional
+            The Content-Disposition response header override, where supported.
+
+        Returns
+        -------
+        bytes
+            The contents of the file as bytes.
         """
     def remove_all(self, /, path: str | PathLike[str]) -> None:
         """

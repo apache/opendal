@@ -5008,13 +5008,13 @@ print(json.dumps(docs))
                        content_type=None cache_control=None content_disposition=None";
         for (ty, method, kwargs) in [
             ("Operator", "stat", stat),
+            ("Operator", "presign_stat", presign),
             ("AsyncOperator", "stat", stat),
             ("AsyncOperator", "presign_stat", presign),
         ] {
             let key = (ty.to_string(), method.to_string());
             assert_eq!(methods[&key].join(" "), kwargs, "{ty}.{method}");
         }
-        assert!(!methods.contains_key(&("Operator".to_string(), "presign_stat".to_string())));
     }
 
     /// The `delete` and `presign_delete` keyword arguments and defaults on
@@ -5027,13 +5027,13 @@ print(json.dumps(docs))
                       if_version_match=None if_version_not_match=None if_not_changed=None";
         for (ty, method, kwargs) in [
             ("Operator", "delete", delete),
+            ("Operator", "presign_delete", "version=None"),
             ("AsyncOperator", "delete", delete),
             ("AsyncOperator", "presign_delete", "version=None"),
         ] {
             let key = (ty.to_string(), method.to_string());
             assert_eq!(methods[&key].join(" "), kwargs, "{ty}.{method}");
         }
-        assert!(!methods.contains_key(&("Operator".to_string(), "presign_delete".to_string())));
     }
 
     /// The `read` and `presign_read` keyword arguments and defaults on main
@@ -5053,13 +5053,13 @@ print(json.dumps(docs))
                        cache_control=None content_disposition=None";
         for (ty, method, kwargs) in [
             ("Operator", "read", read),
+            ("Operator", "presign_read", presign),
             ("AsyncOperator", "read", read),
             ("AsyncOperator", "presign_read", presign),
         ] {
             let key = (ty.to_string(), method.to_string());
             assert_eq!(methods[&key].join(" "), kwargs, "{ty}.{method}");
         }
-        assert!(!methods.contains_key(&("Operator".to_string(), "presign_read".to_string())));
     }
 
     /// The `write` and `presign_write` keyword arguments and defaults on
@@ -5079,13 +5079,13 @@ print(json.dumps(docs))
                        if_not_exists=None user_metadata=None";
         for (ty, method, kwargs) in [
             ("Operator", "write", write),
+            ("Operator", "presign_write", presign),
             ("AsyncOperator", "write", write),
             ("AsyncOperator", "presign_write", presign),
         ] {
             let key = (ty.to_string(), method.to_string());
             assert_eq!(methods[&key].join(" "), kwargs, "{ty}.{method}");
         }
-        assert!(!methods.contains_key(&("Operator".to_string(), "presign_write".to_string())));
     }
 
     /// The `copy` keyword arguments and defaults on main (c3dd68eb4), copied
@@ -5510,6 +5510,10 @@ print(json.dumps(docs))
                 "Operator.delete -> DeleteOptions",
                 "Operator.delete_many -> DeleterOptions",
                 "Operator.list -> ListOptions",
+                "Operator.presign_delete -> DeleteOptions",
+                "Operator.presign_read -> ReadOptions",
+                "Operator.presign_stat -> StatOptions",
+                "Operator.presign_write -> WriteOptions",
                 "Operator.read -> ReadOptions",
                 "Operator.rename -> RenameOptions",
                 "Operator.restore -> RestoreOptions",

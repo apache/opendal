@@ -350,10 +350,10 @@ mod tests {
         let mut lister = SftpLister::new(dir, "dir/");
 
         pause_clock_and_cancel_first_readdir(&mut lister, &controlled).await;
-        let cancelled_at = tokio::time::Instant::now();
 
+        // The retry keeps waiting past the deadline that the cancelled call started.
         let retry_finished = Cell::new(false);
-        let ((retry, retry_elapsed), (release_elapsed, retry_waiting)) = tokio::join!(
+        let (retry, retry_waiting) = tokio::join!(
             async {
                 let result = tokio::time::timeout(
                     ABANDONED_REQUEST_TIMEOUT + Duration::from_secs(4),
@@ -361,51 +361,31 @@ mod tests {
                 )
                 .await;
                 retry_finished.set(true);
-                (result, cancelled_at.elapsed())
+                result
             },
             async {
                 tokio::time::sleep(ABANDONED_REQUEST_TIMEOUT + Duration::from_secs(1)).await;
                 let retry_waiting = !retry_finished.get();
-                let release_elapsed = cancelled_at.elapsed();
                 controlled.release.notify_one();
                 tokio::time::resume();
                 tokio::time::timeout(Duration::from_secs(3), controlled.reply_ready.notified())
                     .await
-                    .expect("server must generate the successful reply");
-                (release_elapsed, retry_waiting)
+                    .expect("server must send the reply");
+                retry_waiting
             },
         );
-        assert!(release_elapsed > ABANDONED_REQUEST_TIMEOUT);
-        eprintln!(
-            "retry finished at {retry_elapsed:?}; successful reply released at {release_elapsed:?}; retry still waiting at release: {retry_waiting}"
+        assert!(
+            retry_waiting,
+            "the retry must still wait when the reply arrives"
         );
-        let retry = retry.expect("retry must complete within the probe deadline");
-        if let Err(err) = &retry {
-            eprintln!(
-                "retry reported {:?}, temporary={}: {err}",
-                err.kind(),
-                err.is_temporary()
-            );
-        }
-        let following = tokio::time::timeout(Duration::from_secs(3), oio::List::next(&mut lister))
-            .await
-            .expect("following next must complete");
-        if let Err(err) = &following {
-            eprintln!(
-                "following next reported {:?}, temporary={}: {err}",
-                err.kind(),
-                err.is_temporary()
-            );
-        }
-        let file = retry
-            .expect("active retry must receive the late directory batch")
-            .unwrap();
-        assert!(retry_waiting);
-        assert_eq!(file.path(), "dir/a");
-        assert_eq!(following.unwrap().unwrap().path(), "dir/");
+        let entry = retry.expect("the retry must finish").unwrap().unwrap();
+        assert_eq!(entry.path(), "dir/a");
+        assert_eq!(
+            oio::List::next(&mut lister).await.unwrap().unwrap().path(),
+            "dir/"
+        );
         assert!(oio::List::next(&mut lister).await.unwrap().is_none());
         assert!(oio::List::next(&mut lister).await.unwrap().is_none());
-        eprintln!("retry and following next yielded dir/a, dir/, EOF, EOF");
     }
 
     #[tokio::test]

@@ -31,7 +31,7 @@ use russh::ChannelId;
 use russh::keys::PrivateKey;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
 use russh_sftp::protocol::{
-    Attrs, FileAttributes, FileMode, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
+    Attrs, File, FileAttributes, FileMode, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
     StatusCode, Version,
 };
 use tokio::net::TcpListener;
@@ -52,6 +52,8 @@ pub struct Faults {
     pub fail_write: Option<usize>,
     pub fail_close: bool,
     pub stall_open: bool,
+    /// The delay before the reply to `readdir`, which carries one entry.
+    pub readdir_delay: Option<Duration>,
     pub stall_readdir: bool,
     pub stall_close: bool,
 }
@@ -61,6 +63,8 @@ pub struct ServerState {
     /// The content of the one file that the subsystem stores.
     pub file: Vec<u8>,
     writes: usize,
+    readdirs: usize,
+    connections: usize,
     faults: Faults,
 }
 
@@ -89,6 +93,7 @@ impl TestServer {
         let server_state = state.clone();
         tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
+                server_state.lock().unwrap().connections += 1;
                 let handler = SshSession {
                     channels: HashMap::new(),
                     state: server_state.clone(),
@@ -111,6 +116,11 @@ impl TestServer {
             key_path,
             _key_dir: key_dir,
         }
+    }
+
+    /// Returns how many SSH connections the server has accepted.
+    pub fn connections(&self) -> usize {
+        self.state.lock().unwrap().connections
     }
 
     pub fn core(&self, connect_timeout: Option<Duration>) -> SftpCore {
@@ -243,11 +253,30 @@ impl russh_sftp::server::Handler for MemorySftp {
         })
     }
 
-    async fn readdir(&mut self, _: u32, _: SftpHandle) -> std::result::Result<Name, Self::Error> {
-        if self.state.lock().unwrap().faults.stall_readdir {
+    async fn readdir(&mut self, id: u32, _: SftpHandle) -> std::result::Result<Name, Self::Error> {
+        let (stall, delay, first) = {
+            let mut state = self.state.lock().unwrap();
+            state.readdirs += 1;
+            (
+                state.faults.stall_readdir,
+                state.faults.readdir_delay,
+                state.readdirs == 1,
+            )
+        };
+        if stall {
             std::future::pending::<()>().await;
         }
-        Err(StatusCode::Eof)
+        let Some(delay) = delay.filter(|_| first) else {
+            return Err(StatusCode::Eof);
+        };
+        tokio::time::sleep(delay).await;
+        let mut attrs = FileAttributes::empty();
+        attrs.set_type(FileMode::REG);
+        attrs.size = Some(1);
+        Ok(Name {
+            id,
+            files: vec![File::new("a", attrs)],
+        })
     }
 
     async fn write(

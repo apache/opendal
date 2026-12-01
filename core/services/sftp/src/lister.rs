@@ -16,13 +16,16 @@
 // under the License.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use log::debug;
 use russh_sftp::client::error::Error as SftpClientError;
 use russh_sftp::protocol::File;
 use russh_sftp::protocol::Name;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use super::core::ABANDONED_REQUEST_TIMEOUT;
 use super::core::OpenHandle;
 use super::core::is_eof;
 use super::core::parse_sftp_error;
@@ -36,15 +39,82 @@ use opendal_core::raw::oio;
 use opendal_core::raw::oio::Entry;
 
 pub struct SftpLister {
-    /// `None` once the server has returned the last entry.
-    dir: Option<OpenHandle>,
-    /// A sent `readdir` request. The server moves past its entries when it
-    /// replies, so a call after a cancelled one must wait for this request.
-    pending: Option<JoinHandle<Result<Name, SftpClientError>>>,
+    dir: DirState,
     prefix: String,
     entries: VecDeque<File>,
     /// Whether the listed directory itself has been returned.
     returned_dir: bool,
+}
+
+enum DirState {
+    Idle(OpenHandle),
+    /// A `readdir` request owns the handle until its reply arrives.
+    Reading(PendingReaddir),
+    /// The server returned the last entry, and the handle is closed.
+    Done,
+    /// A `readdir` request did not finish, so entries can be missing.
+    Interrupted,
+}
+
+/// A sent `readdir` request. The server moves past the entries of a batch
+/// when it replies, so a call after a cancelled one waits for the same reply.
+struct PendingReaddir {
+    task: JoinHandle<Option<(OpenHandle, Result<Name, SftpClientError>)>>,
+    /// Starts the deadline of the request when no caller waits for it.
+    abandoned: Arc<Notify>,
+}
+
+impl PendingReaddir {
+    fn send(dir: OpenHandle) -> Self {
+        let abandoned = Arc::new(Notify::new());
+        let deadline = abandoned.clone();
+        let runtime = dir.client().runtime.clone();
+        let task = runtime.spawn(async move {
+            let reply = {
+                let request = dir.client().sftp.readdir(dir.handle().clone());
+                tokio::select! {
+                    reply = request => Some(reply),
+                    _ = async {
+                        deadline.notified().await;
+                        tokio::time::sleep(ABANDONED_REQUEST_TIMEOUT).await;
+                    } => None,
+                }
+            };
+            match reply {
+                Some(reply) => Some((dir, reply)),
+                None => {
+                    // Release the connection that the stalled request holds.
+                    dir.client().retire();
+                    None
+                }
+            }
+        });
+        Self { task, abandoned }
+    }
+}
+
+/// Starts the deadline of a request when the caller stops waiting for it.
+struct AbandonOnDrop<'a>(Option<&'a Notify>);
+
+impl AbandonOnDrop<'_> {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for AbandonOnDrop<'_> {
+    fn drop(&mut self) {
+        if let Some(abandoned) = self.0 {
+            abandoned.notify_one();
+        }
+    }
+}
+
+fn incomplete_listing() -> Error {
+    Error::new(
+        ErrorKind::Unexpected,
+        "sftp readdir did not finish, so the listing can miss entries",
+    )
 }
 
 impl SftpLister {
@@ -52,60 +122,74 @@ impl SftpLister {
         let prefix = if path == "/" { "" } else { path };
 
         SftpLister {
-            dir: Some(dir),
-            pending: None,
+            dir: DirState::Idle(dir),
             prefix: prefix.to_string(),
             entries: VecDeque::new(),
             returned_dir: false,
         }
     }
 
+    /// Returns the `readdir` request to wait for, and sends one if none is pending.
+    fn pending(&mut self) -> Result<Option<&mut PendingReaddir>> {
+        if let DirState::Idle(_) = self.dir
+            && let DirState::Idle(dir) = std::mem::replace(&mut self.dir, DirState::Done)
+        {
+            self.dir = DirState::Reading(PendingReaddir::send(dir));
+        }
+        match &mut self.dir {
+            DirState::Reading(pending) => Ok(Some(pending)),
+            DirState::Idle(_) | DirState::Done => Ok(None),
+            DirState::Interrupted => Err(incomplete_listing()),
+        }
+    }
+
     /// Reads the next batch of entries. Returns `false` at the end of the directory.
     async fn read_batch(&mut self) -> Result<bool> {
-        let Some(dir) = self.dir.as_ref() else {
+        let Some(pending) = self.pending()? else {
             return Ok(false);
         };
-        let pending = self.pending.get_or_insert_with(|| {
-            let conn = dir.connection().clone();
-            let handle = dir.handle().clone();
-            dir.client()
-                .runtime
-                .spawn(async move { conn.sftp.readdir(handle).await })
-        });
-        let result = pending.await.map_err(|err| {
-            Error::new(ErrorKind::Unexpected, "sftp readdir task failed").set_source(err)
-        });
-        self.pending = None;
-        match result? {
+        let abandon = AbandonOnDrop(Some(&pending.abandoned));
+        let outcome = (&mut pending.task).await;
+        abandon.disarm();
+
+        let (dir, reply) = match outcome {
+            Ok(Some(reply)) => reply,
+            Ok(None) => {
+                self.dir = DirState::Interrupted;
+                return Err(incomplete_listing());
+            }
+            Err(err) => {
+                self.dir = DirState::Interrupted;
+                return Err(incomplete_listing().set_source(err));
+            }
+        };
+        match reply {
             Ok(name) => {
+                self.dir = DirState::Idle(dir);
                 self.entries.extend(name.files);
                 Ok(true)
             }
             Err(err) if is_eof(&err) => {
-                if let Some(dir) = self.dir.take()
-                    && let Err(err) = dir.close().await
-                {
+                self.dir = DirState::Done;
+                if let Err(err) = dir.close().await {
                     // All entries have been read, so a failed close loses nothing.
                     debug!("failed to close SFTP directory after listing: {err}");
                 }
                 Ok(false)
             }
-            Err(err) => Err(parse_sftp_error(err)),
+            Err(err) => {
+                self.dir = DirState::Idle(dir);
+                Err(parse_sftp_error(err))
+            }
         }
     }
 }
 
 impl Drop for SftpLister {
     fn drop(&mut self) {
-        // The reply would advance the server's position in the directory.
-        // Nothing reads it now, so the connection state is unknown.
-        if let Some(pending) = self.pending.take()
-            && !pending.is_finished()
-        {
-            pending.abort();
-            if let Some(dir) = &self.dir {
-                dir.client().retire();
-            }
+        // The request keeps the handle until its reply or its deadline.
+        if let DirState::Reading(pending) = &self.dir {
+            pending.abandoned.notify_one();
         }
     }
 }
@@ -185,24 +269,74 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dropping_a_lister_with_a_pending_readdir_retires_the_connection() {
+    async fn retried_next_reads_the_batch_of_a_cancelled_readdir() {
+        let server = TestServer::start(Faults {
+            readdir_delay: Some(Duration::from_millis(300)),
+            ..Default::default()
+        })
+        .await;
+        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let dir = OpenHandle::open_dir(conn, ".".into()).await.unwrap();
+        let mut lister = SftpLister::new(dir, "dir/");
+
+        let result =
+            tokio::time::timeout(Duration::from_millis(50), oio::List::next(&mut lister)).await;
+        assert!(result.is_err(), "the readdir must still be waiting");
+
+        let paths: Vec<String> = [
+            oio::List::next(&mut lister).await.unwrap(),
+            oio::List::next(&mut lister).await.unwrap(),
+            oio::List::next(&mut lister).await.unwrap(),
+        ]
+        .into_iter()
+        .map(|entry| entry.map(|e| e.path().to_string()).unwrap_or_default())
+        .collect();
+        assert_eq!(paths, ["dir/a", "dir/", ""]);
+    }
+
+    #[tokio::test]
+    async fn waiting_next_outlasts_the_abandon_deadline() {
+        let server = TestServer::start(Faults {
+            readdir_delay: Some(ABANDONED_REQUEST_TIMEOUT * 2),
+            ..Default::default()
+        })
+        .await;
+        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let dir = OpenHandle::open_dir(conn, ".".into()).await.unwrap();
+        let mut lister = SftpLister::new(dir, "dir/");
+
+        tokio::time::pause();
+        let entry = oio::List::next(&mut lister).await.unwrap().unwrap();
+        assert_eq!(entry.path(), "dir/a");
+    }
+
+    #[tokio::test]
+    async fn stalled_readdir_releases_the_connection_and_fails_the_listing() {
         let server = TestServer::start(Faults {
             stall_readdir: true,
             ..Default::default()
         })
         .await;
         let conn = Arc::new(server.core(None).connect().await.unwrap());
-        let dir = OpenHandle::open_dir(conn.clone(), ".".into())
-            .await
-            .unwrap();
+        let checkout = Arc::downgrade(&conn);
+        let dir = OpenHandle::open_dir(conn, ".".into()).await.unwrap();
         let mut lister = SftpLister::new(dir, "dir/");
 
-        tokio::time::timeout(Duration::from_millis(100), oio::List::next(&mut lister))
-            .await
-            .unwrap_err();
-        assert!(!conn.is_retired());
-        drop(lister);
-        assert!(conn.is_retired());
+        let result =
+            tokio::time::timeout(Duration::from_millis(50), oio::List::next(&mut lister)).await;
+        assert!(result.is_err(), "the readdir must still be waiting");
+
+        tokio::time::pause();
+        tokio::time::sleep(ABANDONED_REQUEST_TIMEOUT / 2).await;
+        assert!(checkout.upgrade().is_some());
+        tokio::time::sleep(ABANDONED_REQUEST_TIMEOUT).await;
+        assert!(
+            checkout.upgrade().is_none(),
+            "the lister must release the connection"
+        );
+
+        let err = oio::List::next(&mut lister).await.unwrap_err();
+        assert!(err.to_string().contains("can miss entries"), "{err}");
     }
 
     #[test]

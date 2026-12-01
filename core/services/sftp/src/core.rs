@@ -62,9 +62,9 @@ const COPY_DATA: &str = "copy-data";
 /// The only SFTP protocol version that the client implements.
 const SFTP_VERSION: u32 = 3;
 
-/// How long a dropped handle keeps its connection while it waits for the
-/// server to close the handle. After that the connection is retired.
-pub(crate) const CLOSE_ON_DROP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a request that no caller waits for can keep its connection, such
+/// as the close of a dropped handle. After that the connection is retired.
+pub(crate) const ABANDONED_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// SSH server address and login user parsed from the `endpoint` option.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,10 +329,6 @@ impl OpenHandle {
         &self.conn
     }
 
-    pub fn connection(&self) -> &Arc<SftpConnection> {
-        &self.conn
-    }
-
     pub fn handle(&self) -> &SftpHandle {
         self.handle
             .as_ref()
@@ -341,12 +337,14 @@ impl OpenHandle {
 
     pub async fn close(mut self) -> Result<()> {
         let handle = self.handle.take().expect("handle must not be closed twice");
-        self.conn
-            .sftp
-            .close(handle)
-            .await
-            .map(|_| ())
-            .map_err(parse_sftp_error)
+        // The server can still hold the handle if the close fails or nobody
+        // waits for its reply.
+        let pending = RetireOnCancel::new(&self.conn);
+        let result = self.conn.sftp.close(handle).await;
+        if result.is_ok() {
+            pending.disarm();
+        }
+        result.map(|_| ()).map_err(parse_sftp_error)
     }
 }
 
@@ -357,7 +355,7 @@ impl Drop for OpenHandle {
         };
         let conn = self.conn.clone();
         self.conn.runtime.spawn(async move {
-            match tokio::time::timeout(CLOSE_ON_DROP_TIMEOUT, conn.sftp.close(handle)).await {
+            match tokio::time::timeout(ABANDONED_REQUEST_TIMEOUT, conn.sftp.close(handle)).await {
                 Ok(Ok(_)) => {}
                 // The handle can still be open on the server.
                 Ok(Err(err)) => {
@@ -637,10 +635,10 @@ fn shutdown_on_drop(stream: TcpStream) -> Result<(TcpStream, ShutdownOnDrop)> {
 
 /// Expands a leading `~` to the home directory, as the OpenSSH client does.
 pub(crate) fn expand_home(path: &str) -> PathBuf {
+    let is_separator = |c: char| c == '/' || c == std::path::MAIN_SEPARATOR;
     let rest = match path.strip_prefix('~') {
-        Some("") => "",
-        Some(rest) if rest.starts_with('/') || rest.starts_with(std::path::MAIN_SEPARATOR) => {
-            &rest[1..]
+        Some(rest) if rest.is_empty() || rest.starts_with(is_separator) => {
+            rest.trim_start_matches(is_separator)
         }
         _ => return PathBuf::from(path),
     };
@@ -1108,6 +1106,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_close_retires_the_connection_for_the_next_checkout() {
+        let server = TestServer::start(Faults {
+            fail_close: true,
+            ..Default::default()
+        })
+        .await;
+        let core = server.core(None);
+        let conn = Arc::new(core.connect().await.unwrap());
+        let file = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ)
+            .await
+            .unwrap();
+
+        file.close().await.unwrap_err();
+        assert!(conn.is_retired());
+        drop(conn);
+        let _next = core.connect().await.unwrap();
+        assert_eq!(server.connections(), 2);
+    }
+
+    #[tokio::test]
+    async fn cancelled_close_retires_the_connection() {
+        let server = TestServer::start(Faults {
+            stall_close: true,
+            ..Default::default()
+        })
+        .await;
+        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let file = OpenHandle::open(conn.clone(), "file".into(), OpenFlags::READ)
+            .await
+            .unwrap();
+
+        let result = tokio::time::timeout(Duration::from_millis(100), file.close()).await;
+        assert!(result.is_err(), "the close must still be waiting");
+        assert!(conn.is_retired());
+    }
+
+    #[tokio::test]
     async fn dropped_handle_retires_the_connection_when_close_does_not_finish() {
         let server = TestServer::start(Faults {
             stall_close: true,
@@ -1121,9 +1156,9 @@ mod tests {
 
         tokio::time::pause();
         drop(file);
-        tokio::time::sleep(CLOSE_ON_DROP_TIMEOUT / 2).await;
+        tokio::time::sleep(ABANDONED_REQUEST_TIMEOUT / 2).await;
         assert!(!conn.is_retired());
-        tokio::time::sleep(CLOSE_ON_DROP_TIMEOUT).await;
+        tokio::time::sleep(ABANDONED_REQUEST_TIMEOUT).await;
         assert!(conn.is_retired());
     }
 
@@ -1132,6 +1167,9 @@ mod tests {
         let home = std::env::home_dir().unwrap();
         assert_eq!(expand_home("~/.ssh/id"), home.join(".ssh/id"));
         assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("~//.ssh/id"), home.join(".ssh/id"));
+        #[cfg(windows)]
+        assert_eq!(expand_home("~\\\\.ssh\\id"), home.join(".ssh\\id"));
         assert_eq!(expand_home("/keys/id"), PathBuf::from("/keys/id"));
         assert_eq!(expand_home("~alice/id"), PathBuf::from("~alice/id"));
     }

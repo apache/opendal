@@ -232,6 +232,10 @@ fn render_checksum(core: &checksum::CoreChecksum) -> Result<String> {
             _ => None,
         })
         .collect();
+    let algorithm_variant =
+        write_checksum_variant(checksum::WRITE_CHECKSUMS, WriteChecksumForm::Algorithm)?;
+    let digest_variant =
+        write_checksum_variant(checksum::WRITE_CHECKSUMS, WriteChecksumForm::Digest)?;
     let write_strings: Vec<String> = write_names
         .iter()
         .map(|&(name, _)| quoted(name))
@@ -246,9 +250,31 @@ fn render_checksum(core: &checksum::CoreChecksum) -> Result<String> {
         algorithm_ts => algorithms.join(" | "),
         algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
         write_names => Serde(&write_names),
+        algorithm_variant => algorithm_variant,
+        digest_variant => digest_variant,
         algorithm_list => algorithms.join(", "),
         write_list => write_strings.join(", "),
     })?)
+}
+
+/// The core `WriteChecksum` variant that a JS algorithm name or `Checksum`
+/// selects. JS has one string form for names and one object form for digests,
+/// so `table` must give each form to exactly one variant.
+fn write_checksum_variant<'a>(
+    table: &[(&'a str, WriteChecksumForm)],
+    wanted: WriteChecksumForm,
+) -> Result<&'a str> {
+    let variants: Vec<&str> = table
+        .iter()
+        .filter(|&&(_, form)| form == wanted)
+        .map(|&(variant, _)| variant)
+        .collect();
+    match variants[..] {
+        [variant] => Ok(variant),
+        _ => {
+            bail!("Node.js needs one `WriteChecksum` variant of form {wanted:?}, not {variants:?}")
+        }
+    }
 }
 
 /// The TS type of the `checksum` member of `WriteOptions`: the
@@ -2387,8 +2413,7 @@ mod tests {
     #[test]
     fn test_render_checksum() {
         let rendered = render_checksum(&core_checksum()).unwrap();
-        // The names of `CHECKSUM_ALGORITHMS` in `bindings/python/src/options.rs`
-        // on main (8454395e7).
+        // The names that Python's `ChecksumAlgorithm` accepts.
         for (name, variant) in [
             ("crc32c", "Crc32c"),
             ("crc64nvme", "Crc64Nvme"),
@@ -2413,6 +2438,8 @@ mod tests {
                 "    pub value: crate::OwnedBuffer,\n",
             ),
             "        Either::A(name) if name == \"any\" => Ok(opendal::WriteChecksum::Any),\n",
+            "            .map(opendal::WriteChecksum::Algo)\n",
+            "opendal::WriteChecksum::Expected(opendal::Checksum::new(algo, checksum.value.0))",
             "\"checksum must be one of 'any', 'crc32c', 'crc64nvme', 'crc64ecma', 'md5', 'sha1', 'sha256'\"",
             "\"checksum.algorithm must be one of 'crc32c', 'crc64nvme', 'crc64ecma', 'md5', 'sha1', 'sha256'\"",
         ] {
@@ -2425,6 +2452,31 @@ mod tests {
             write_checksum_ts_type(),
             "'any' | Checksum['algorithm'] | Checksum"
         );
+    }
+
+    #[test]
+    fn test_write_checksum_forms_select_one_variant() {
+        use WriteChecksumForm::{Algorithm, Deferred, Digest};
+        assert_eq!(
+            write_checksum_variant(checksum::WRITE_CHECKSUMS, Algorithm).unwrap(),
+            "Algo"
+        );
+        assert_eq!(
+            write_checksum_variant(checksum::WRITE_CHECKSUMS, Digest).unwrap(),
+            "Expected"
+        );
+        // A deferred or doubled form has no single JS conversion.
+        for table in [
+            &[("Algo", Deferred), ("Expected", Digest)][..],
+            &[("Algo", Algorithm), ("Strong", Algorithm)][..],
+        ] {
+            let err = write_checksum_variant(table, Algorithm).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("needs one `WriteChecksum` variant"),
+                "{err}"
+            );
+        }
     }
 
     #[test]

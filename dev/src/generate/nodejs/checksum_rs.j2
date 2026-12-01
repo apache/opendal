@@ -78,7 +78,7 @@ pub(crate) fn write_checksum(
         Either::A(name) if name == "{{ name }}" => Ok(opendal::WriteChecksum::{{ variant }}),
 {%- endfor %}
         Either::A(name) => algorithm(&name)
-            .map(opendal::WriteChecksum::Algo)
+            .map(opendal::WriteChecksum::{{ algorithm_variant }})
             .ok_or_else(|| {
                 napi::Error::new(
                     Status::InvalidArg,
@@ -87,7 +87,7 @@ pub(crate) fn write_checksum(
             }),
         Either::B(checksum) => algorithm(&checksum.{{ fields[0][0] }})
             .map(|algo| {
-                opendal::WriteChecksum::Expected(opendal::Checksum::new(algo, checksum.{{ fields[1][0] }}.0))
+                opendal::WriteChecksum::{{ digest_variant }}(opendal::Checksum::new(algo, checksum.{{ fields[1][0] }}.0))
             })
             .ok_or_else(|| {
                 napi::Error::new(

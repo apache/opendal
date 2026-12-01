@@ -57,7 +57,6 @@ const FROZEN_MEMBERS = [
   ["checksum?: 'any' | Checksum['algorithm'] | Checksum", 'any', 'checksum', 'writeWithChecksum'],
 ]
 
-// The checksum algorithm names that Python's `ChecksumAlgorithm` accepts.
 const CHECKSUM_ALGORITHMS = Object.keys(CHECK_DIGESTS)
 
 const FROZEN_SIGNATURES = [

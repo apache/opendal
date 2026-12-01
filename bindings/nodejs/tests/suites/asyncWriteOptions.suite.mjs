@@ -27,8 +27,12 @@ import { CHECK_DIGESTS, CHECK_INPUT, generateBytes, generateFixedBytes } from '.
 /**
  * @param {import("../../index").Operator} op
  */
-export function run(op) {
+export function run(op, scheme) {
   const capability = op.capability()
+  // Core checks named algorithms and multipart `'any'` writes on these schemes only.
+  const s3Checksums = scheme === 's3' || scheme === 'seaweedfs'
+  // The pinned MinIO fixture lacks CRC64NVME, which `'any'` selects.
+  const minioWithoutCrc64nvme = scheme === 'minio' && process.env.OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME === 'true'
 
   describe.runIf(capability.read && capability.write && capability.stat)('async writeOptions test', () => {
     test.runIf(capability.writeCanMulti)('write with concurrent', async () => {
@@ -287,7 +291,7 @@ export function run(op) {
         await writer.close()
       }
 
-      test('write verifies an expected checksum before commit', async () => {
+      test.runIf(s3Checksums)('write verifies an expected checksum before commit', async () => {
         const path = `random_file_${randomUUID()}`
         let verified = 0
         for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
@@ -321,7 +325,7 @@ export function run(op) {
         await op.delete(path)
       })
 
-      test('write returns the digest of the named algorithm', async () => {
+      test.runIf(s3Checksums)('write returns the digest of the named algorithm', async () => {
         const path = `random_file_${randomUUID()}`
         let verified = 0
         for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
@@ -340,7 +344,7 @@ export function run(op) {
         await op.delete(path)
       })
 
-      test('write with any checksum', async () => {
+      test.runIf(!minioWithoutCrc64nvme)('write with any checksum', async () => {
         const path = `random_file_${randomUUID()}`
         await op.write(path, CHECK_INPUT, { checksum: 'any' })
         expect((await op.read(path)).toString()).toBe(CHECK_INPUT)
@@ -350,7 +354,7 @@ export function run(op) {
         await op.delete(path)
       })
 
-      test.runIf(capability.writeCanMulti)('write parts with any checksum', async () => {
+      test.runIf(s3Checksums && capability.writeCanMulti)('write parts with any checksum', async () => {
         const path = `random_file_${randomUUID()}`
         const part = capability.writeMultiMinSize ?? 5n * 1024n * 1024n
         const content = generateFixedBytes(Number(part) * 2 + 1)

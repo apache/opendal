@@ -23,6 +23,7 @@ from plan import (
     CORE_PR_SMOKE_SETUPS,
     INTEGRATIONS,
     LANGUAGE_BINDING,
+    _filter_binding_cases,
     plan,
     provided_cases,
     validate_nightly_plan,
@@ -147,6 +148,34 @@ class BehaviorTestPlan(unittest.TestCase):
         }])
         for language in ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotnet"]:
             self.assertEqual(result[f"binding_{language}"], [])
+
+    def test_sftp_runs_windows_openssh_only_on_windows(self):
+        result = plan(["core/services/sftp/src/lib.rs"])
+        setups_by_os = {
+            target["os"]: {
+                (case["service"], setup)
+                for case in target["cases"]
+                for setup in case["setups"]
+            }
+            for target in result["core"]
+        }
+        self.assertEqual(
+            setups_by_os,
+            {
+                "ubuntu-latest": {
+                    ("sftp", "sftp"),
+                    ("sftp", "sftp_with_default_root"),
+                },
+                "windows-latest": {("sftp", "windows_openssh")},
+            },
+        )
+
+        windows_only = [
+            {"service": "sftp", "setup": "windows_openssh", "feature": "services-sftp"}
+        ]
+        for language in LANGUAGE_BINDING:
+            with self.subTest(language=language):
+                self.assertEqual(_filter_binding_cases(windows_only, language), [])
 
     def test_core_groups_multiple_setups(self):
         result = plan(["core/services/webdav/src/lib.rs"])

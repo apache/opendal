@@ -57,15 +57,13 @@ selects the set for each target and builds both standard and free-threaded CPyth
 
 | Wheel platform | Architecture | Feature set | Additional services |
 | --- | --- | --- | --- |
-| Linux (manylinux) | x86_64, aarch64 | `services-platform-linux` | Foyer, SFTP |
-| Linux (musllinux) | x86_64, aarch64 | `services-platform-linux` | Foyer, SFTP |
+| Linux (manylinux) | x86_64, aarch64 | `services-platform-linux` | Foyer |
+| Linux (musllinux) | x86_64, aarch64 | `services-platform-linux` | Foyer |
 | Linux (manylinux and musllinux) | ARMv7 (32-bit) | `services-platform-linux-armv7` | None |
-| macOS | x86_64, arm64 | `services-platform-macos` | Foyer, SFTP |
+| macOS | x86_64, arm64 | `services-platform-macos` | Foyer |
 | Windows | x86_64 | `services-platform-windows` | Foyer |
 
-Foyer's Linux dependency `io-uring` lacks prebuilt ARMv7 bindings. SFTP
-requires the OpenSSH `ssh` executable at runtime. Its Rust dependency chain
-supports Unix and fails to build for ARMv7 at the supported Rust version.
+Foyer's Linux dependency `io-uring` lacks prebuilt ARMv7 bindings.
 
 ## Build with additional services
 

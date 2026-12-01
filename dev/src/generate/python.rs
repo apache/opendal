@@ -130,7 +130,7 @@ fn platform_features(workspace_dir: &Path) -> Result<Vec<String>> {
 
 /// Resolve the facade features enabled across the PyPI wheel platforms.
 /// `cargo metadata` only resolves features and never compiles, so services that
-/// build on a subset of the wheel platforms, such as SFTP and Foyer, are still
+/// build on a subset of the wheel platforms, such as Foyer, are still
 /// resolved on every host.
 ///
 /// The enabled services are read from the resolve node of the `opendal` facade

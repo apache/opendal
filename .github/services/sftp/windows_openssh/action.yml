@@ -1,0 +1,44 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: windows_openssh
+description: 'Behavior test for SFTP against the OpenSSH server of Windows'
+
+runs:
+  using: "composite"
+  steps:
+    - name: Create client key
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$HOME/sftp-ci" "$HOME/sftp-root"
+        ssh-keygen -q -t ed25519 -N '' -f "$HOME/sftp-ci/client_key"
+        cp "$HOME/sftp-ci/client_key.pub" "$HOME/sftp-ci/authorized_keys"
+    - name: Setup Sftp
+      shell: pwsh
+      run: ./.github/services/sftp/windows_openssh/setup.ps1
+    - name: Setup
+      shell: bash
+      run: |
+        # OpenSSH for Windows names local paths like /C:/Users/runneradmin.
+        cat << EOF >> $GITHUB_ENV
+        OPENDAL_SFTP_ENDPOINT=ssh://127.0.0.1:2222
+        OPENDAL_SFTP_ROOT=/$(cygpath -m "$HOME/sftp-root")/
+        OPENDAL_SFTP_USER=$USERNAME
+        OPENDAL_SFTP_KEY=$(cygpath -m "$HOME/sftp-ci/client_key")
+        OPENDAL_SFTP_KNOWN_HOSTS_STRATEGY=add
+        EOF

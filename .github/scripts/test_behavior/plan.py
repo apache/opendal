@@ -62,6 +62,11 @@ BINDING_PR_SMOKE_SETUPS = {
     ("s3", "0_silo_s3"),
 }
 
+# Setups that need a Windows runner. Only the Windows core job runs them.
+WINDOWS_SETUPS = {
+    ("sftp", "windows_openssh"),
+}
+
 # Helper crates under core/services/ that are not standalone OpenDAL services.
 SERVICE_HELPER_CRATES = {"azure_common"}
 
@@ -280,6 +285,10 @@ def _filter_binding_cases(
             if (case["service"], case["setup"]) != ("remotestorage", "armadietto")
         ]
 
+    # Binding jobs run on Linux. Drop Windows setups before unique_cases picks
+    # one setup per service.
+    cases = [v for v in cases if (v["service"], v["setup"]) not in WINDOWS_SETUPS]
+
     cases = unique_cases(cases)
 
     # Disable aliyun_drive case for every language due to upstream rate limits.
@@ -460,6 +469,20 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
     cases = provided_cases(mode=resolved_mode)
     hint = calculate_hint(changed_files)
 
+    selected_core_cases = generate_core_cases(cases, hint, mode=resolved_mode)
+    windows_core_cases = group_cases_by_service(
+        [
+            c
+            for c in selected_core_cases
+            if (c["service"], c["setup"]) in WINDOWS_SETUPS
+        ]
+    )
+    selected_core_cases = [
+        c
+        for c in selected_core_cases
+        if (c["service"], c["setup"]) not in WINDOWS_SETUPS
+    ]
+
     if resolved_mode == "nightly-live":
         core_cases = [
             {
@@ -468,12 +491,10 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
                 "setups": [c["setup"]],
                 "label": f"{c['service']} / {c['setup']}",
             }
-            for c in generate_core_cases(cases, hint, mode=resolved_mode)
+            for c in selected_core_cases
         ]
     else:
-        core_cases = group_cases_by_service(
-            generate_core_cases(cases, hint, mode=resolved_mode)
-        )
+        core_cases = group_cases_by_service(selected_core_cases)
 
     jobs: dict[str, Any] = {
         "components": {
@@ -483,7 +504,7 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
         "notes": _pr_coverage_notes(hint, cases) if resolved_mode == "pr" else [],
     }
 
-    if len(core_cases) > 0:
+    if len(core_cases) > 0 or len(windows_core_cases) > 0:
         jobs["components"]["core"] = True
         linux_cases = [v for v in core_cases if v["service"] != "hf3fs"]
         hf3fs_cases = [v for v in core_cases if v["service"] == "hf3fs"]
@@ -495,20 +516,18 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
             # Ubuntu 22.04 leaves standard support in May 2027.
             jobs["core"].append({"os": "ubuntu-22.04", "cases": hf3fs_cases})
 
-        # fs is the only service tested on Windows core runners.
+        # Windows core runners test fs and the setups in WINDOWS_SETUPS.
         if "fs" in [v["service"] for v in core_cases]:
-            jobs["core"].append(
+            windows_core_cases.insert(
+                0,
                 {
-                    "os": "windows-latest",
-                    "cases": [
-                        {
-                            "setups": ["local_fs"],
-                            "service": "fs",
-                            "feature": "services-fs",
-                        }
-                    ],
-                }
+                    "setups": ["local_fs"],
+                    "service": "fs",
+                    "feature": "services-fs",
+                },
             )
+        if windows_core_cases:
+            jobs["core"].append({"os": "windows-latest", "cases": windows_core_cases})
     for language in LANGUAGE_BINDING:
         jobs[f"binding_{language}"] = []
         jobs["components"][f"binding_{language}"] = False

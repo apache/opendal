@@ -24,8 +24,11 @@ mod backend;
 mod config;
 mod core;
 mod deleter;
+mod known_hosts;
 mod lister;
 mod reader;
+#[cfg(test)]
+mod test_server;
 mod writer;
 
 pub use backend::SftpBuilder as Sftp;

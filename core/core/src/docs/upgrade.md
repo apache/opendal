@@ -327,6 +327,28 @@ a service whose operator advertises `write_with_if_not_exists` and keep
 `if_not_exists(true)`. Use a plain 3FS write only if overwriting is acceptable.
 A separate existence check leaves a race between the check and the write.
 
+### SFTP uses a built-in SSH client
+
+The SFTP service no longer runs the system `ssh` executable, so it works
+without an OpenSSH client and builds on Windows. This changes how the service
+finds its settings:
+
+- It does not read `~/.ssh/config`. Set `endpoint`, `user`, and `key`
+  explicitly. The default user comes from the `USER` or `USERNAME`
+  environment variable.
+- `known_hosts_strategy = "accept"` no longer records new host keys. Use
+  `add` to record them. `add` writes host names in plain text and rejects a
+  new host if it cannot record the key.
+- When `key` is set, the service authenticates only with that key. When it is
+  not set, the service tries the SSH agent on Unix, then `~/.ssh/id_rsa`,
+  `~/.ssh/id_ecdsa`, and `~/.ssh/id_ed25519`. User certificates are not
+  supported.
+- `control_directory` is deprecated and has no effect.
+
+For `ProxyJump`, passphrase-protected keys, and Windows, read "Differences
+from the OpenSSH client" in the
+[`Sftp` documentation](https://docs.rs/opendal-service-sftp/latest/opendal_service_sftp/struct.Sftp.html).
+
 ### Redb requires `redb` 5
 
 `RedbBuilder::database` takes an `Arc<redb::Database>`, so the `redb` version OpenDAL builds

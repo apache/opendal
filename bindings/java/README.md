@@ -85,8 +85,7 @@ On musl-based Linux distributions such as Alpine, use the `linux-x86_64-musl` or
 ## Build with additional services
 
 The native JARs on Maven Central use the `opendal` dependency features in the
-binding's [Cargo.toml](https://github.com/apache/opendal/blob/main/bindings/java/Cargo.toml),
-with SFTP enabled on Unix targets.
+binding's [Cargo.toml](https://github.com/apache/opendal/blob/main/bindings/java/Cargo.toml).
 
 Java layers such as `RetryLayer` and `ConcurrentLimitLayer` are built in.
 Exposing a new Rust layer requires Java and JNI binding code.

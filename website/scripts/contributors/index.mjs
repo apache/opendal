@@ -28,8 +28,8 @@
 // nothing to show. A failed fetch never fails the build.
 //
 // OPENDAL_CONTRIBUTORS_STRICT=true is for the deploy of opendal.apache.org:
-// rather than publish card numbers it can't vouch for (the published table
-// can't be read, or there is no data, or making it failed), it stops.
+// it reads card numbers from gh-pages and stops if it can't read the
+// published state or produce new contributor data.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import config from "./config.mjs";
 import { fetchActivity, fetchHistory } from "./github.mjs";
 import { model } from "./model.mjs";
-import { lastNumbers } from "./numbers.mjs";
+import { previewNumbers, publishedNumbers } from "./numbers.mjs";
 import { avatars } from "./avatars.mjs";
 
 const WEBSITE = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -104,7 +104,9 @@ if (!history) {
 const activity = read(files.activity);
 let numbers = null;
 try {
-  numbers = await lastNumbers({ url: new URL("numbers.json", config.published), cached: read(files.numbers), strict });
+  numbers = strict
+    ? publishedNumbers(REPO)
+    : await previewNumbers({ url: new URL("numbers.json", config.published), cached: read(files.numbers) });
 } catch (e) {
   stop(e.message);
 }

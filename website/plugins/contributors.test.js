@@ -23,6 +23,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
+const { pathToFileURL } = require("node:url");
 const contributorsPlugin = require("./contributors-plugin");
 
 const scripts = path.join(__dirname, "..", "scripts", "contributors");
@@ -190,6 +191,39 @@ test("numbers newcomers after everyone numbered before, and never reuses a numbe
   });
 });
 
+test("reads production numbers from the fetched gh-pages tree", async (t) => {
+  const { publishedNumbers } = await load();
+  const { repo } = await fixture(t);
+  const pages = await fs.mkdtemp(path.join(os.tmpdir(), "opendal-gh-pages-"));
+  t.after(() => fs.rm(pages, { recursive: true, force: true }));
+  const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { stdio: "pipe" });
+  const publish = () => {
+    git(pages, "add", "--all");
+    git(pages, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "Publish site");
+  };
+  git(pages, "init", "-q", "-b", "gh-pages");
+  git(pages, "config", "uploadpack.allowFilter", "true");
+  git(repo, "remote", "add", "origin", pathToFileURL(pages).href);
+
+  publish();
+  assert.equal(publishedNumbers(repo), null);
+
+  const dir = path.join(pages, "community", "contributors");
+  const file = path.join(dir, "numbers.json");
+  await fs.mkdir(dir, { recursive: true });
+  const published = { next: 3, ids: { alice: 1, bob: 2 } };
+  await fs.writeFile(file, JSON.stringify(published));
+  publish();
+  assert.deepEqual(publishedNumbers(repo), published);
+
+  await fs.writeFile(file, JSON.stringify({ next: 2, ids: { bob: 2 } }));
+  publish();
+  assert.throws(() => publishedNumbers(repo), /is not a numbering table/);
+
+  git(pages, "update-ref", "-d", "refs/heads/gh-pages");
+  assert.throws(() => publishedNumbers(repo), /couldn't find remote ref refs\/heads\/gh-pages/);
+});
+
 // the live site, offline: `answer(url)` gives { status, body }, or throws
 function site(t, answer) {
   const real = globalThis.fetch;
@@ -200,25 +234,25 @@ function site(t, answer) {
   t.after(() => { globalThis.fetch = real; });
 }
 
-test("numbers from the table on the live site, not from an older cache", async (t) => {
-  const { lastNumbers } = await load();
+test("preview numbers prefer the live table over an older cache", async (t) => {
+  const { previewNumbers } = await load();
   const url = "https://opendal.apache.org/community/contributors/numbers.json";
   const published = { next: 3, ids: { alice: 1, bob: 2 } };
-  const stale = { next: 2, ids: { alice: 1 } }; // restored from a cache saved before bob was published
+  const stale = { next: 2, ids: { alice: 1 } };
   site(t, () => ({ status: 200, body: JSON.stringify(published) }));
-  assert.deepEqual(await lastNumbers({ url, cached: stale, strict: true }), published);
+  assert.deepEqual(await previewNumbers({ url, cached: stale }), published);
 });
 
-test("falls back to the cache only when nothing is published or, outside a deploy, the site can't be read", async (t) => {
-  const { lastNumbers } = await load();
+test("preview numbers fall back to the cache when the site table is absent or unreadable", async (t) => {
+  const { previewNumbers } = await load();
   const url = "https://opendal.apache.org/community/contributors/numbers.json";
   const cached = { next: 2, ids: { alice: 1 } };
   let answer;
   site(t, (u) => answer(u));
 
-  answer = () => ({ status: 404, body: "" }); // not published yet
-  assert.deepEqual(await lastNumbers({ url, cached, strict: true }), cached);
-  assert.equal(await lastNumbers({ url, cached: null, strict: true }), null);
+  answer = () => ({ status: 404, body: "" });
+  assert.deepEqual(await previewNumbers({ url, cached }), cached);
+  assert.equal(await previewNumbers({ url, cached: null }), null);
 
   for (const broken of [
     () => { throw new Error("connect ETIMEDOUT"); },
@@ -227,8 +261,7 @@ test("falls back to the cache only when nothing is published or, outside a deplo
     () => ({ status: 200, body: JSON.stringify({ next: 2, ids: { alice: 5 } }) }),
   ]) {
     answer = broken;
-    await assert.rejects(lastNumbers({ url, cached, strict: true }), /a deploy numbers from the published table/);
-    assert.deepEqual(await lastNumbers({ url, cached, strict: false }), cached);
+    assert.deepEqual(await previewNumbers({ url, cached }), cached);
   }
 });
 

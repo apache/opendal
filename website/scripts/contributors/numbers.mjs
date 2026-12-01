@@ -17,13 +17,11 @@
  * under the License.
  */
 
+import { execFileSync } from "node:child_process";
+
 // Card numbers. A number, once published, stays with its contributor.
-//
-// The numbering is published with the site as
-// /community/contributors/numbers.json ({ next, ids: { id: no } }). Each
-// build numbers newcomers after the last published table, read back from
-// the live site: a build cache may be older than the last deploy (it is
-// saved once a day and never updated), so it is only a fallback.
+// Production reads the latest gh-pages tree: the public site and the daily
+// Actions cache can both be behind a successful deployment.
 
 // Someone keeps their number even when something that counts later (a review
 // on a pull request merged today, say) puts their first contribution after
@@ -48,13 +46,21 @@ export function number(ids, previous, exclude = []) {
 const valid = (t) => !!t && Number.isInteger(t.next) && !!t.ids && typeof t.ids === "object"
   && Object.values(t.ids).every((n) => Number.isInteger(n) && n > 0 && n < t.next);
 
-// The table to number from: the one on the live site; before anything is
-// published there, the cache's. `strict` is for a deploy: if the site has a
-// table that cannot be read, it throws rather than number from an older one.
-// Any other build falls back to the cache.
-export async function lastNumbers({ url, cached, strict }) {
+export function publishedNumbers(repo) {
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git("fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "--refmap=", "origin", "refs/heads/gh-pages");
+  const commit = git("rev-parse", "--verify", "FETCH_HEAD^{commit}").trim();
+  const path = "community/contributors/numbers.json";
+  // An empty tree lookup permits the first deployment. Fetching the branch or
+  // reading an existing file can fail independently and must stop the deploy.
+  if (!git("ls-tree", "--full-tree", commit, "--", path)) return null;
+  const table = JSON.parse(git("show", `${commit}:${path}`));
+  if (!valid(table)) throw new Error(`gh-pages:${path} is not a numbering table`);
+  return table;
+}
+
+export async function previewNumbers({ url, cached }) {
   const fallback = (why) => {
-    if (strict) throw new Error(`${why}; a deploy numbers from the published table`);
     console.warn(`contributors: ${why}; numbering from the cache`);
     return valid(cached) ? cached : null;
   };
@@ -64,7 +70,7 @@ export async function lastNumbers({ url, cached, strict }) {
   } catch (e) {
     return fallback(`could not read ${url} (${e.message})`);
   }
-  if (res.status === 404) return valid(cached) ? cached : null; // nothing published yet
+  if (res.status === 404) return valid(cached) ? cached : null;
   if (!res.ok) return fallback(`${url} answered ${res.status}`);
   let table = null;
   try {

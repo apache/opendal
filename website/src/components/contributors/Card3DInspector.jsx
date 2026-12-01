@@ -143,6 +143,16 @@ export default function Card3DInspector({
       let currentHalfH = 5.4;
       let currentAspect = 1.6;
       let targetZoom = 1.0;
+      let root = null;
+      let state = "entering";
+
+      function getInspectScale() {
+        const vw = stageEl.clientWidth || window.innerWidth;
+        const vh = stageEl.clientHeight || window.innerHeight;
+        const baseWorldW = 2 * 5.4 * currentAspect;
+        const desiredPx = Math.min(vw * (vw < 700 ? 0.88 : 0.54), (vh - 220) * (1000 / 631) * 0.86, 650);
+        return ((desiredPx / vw) * baseWorldW) / CARD_W;
+      }
 
       function resize() {
         const w = stageEl.clientWidth || window.innerWidth;
@@ -155,6 +165,9 @@ export default function Card3DInspector({
         camera.bottom = -currentHalfH;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        if (state === "inspecting" && root) {
+          root.scale.setScalar(getInspectScale());
+        }
       }
       resize();
 
@@ -171,14 +184,6 @@ export default function Card3DInspector({
           y: ndcY * currentHalfH,
           scale: ((rect.width / vw) * worldW) / CARD_W,
         };
-      }
-
-      function getInspectScale() {
-        const vw = stageEl.clientWidth || window.innerWidth;
-        const vh = stageEl.clientHeight || window.innerHeight;
-        const worldW = 2 * currentHalfH * currentAspect;
-        const desiredPx = Math.min(vw * (vw < 700 ? 0.88 : 0.54), (vh - 220) * (1000 / 631) * 0.86, 650);
-        return ((desiredPx / vw) * worldW) / CARD_W;
       }
 
       const initialFinish = getThemeFinish();
@@ -271,11 +276,10 @@ export default function Card3DInspector({
       const { group } = await loadOrBuildCardMesh(THREE, GLTFLoader, materials, glbUrl);
       if (disposed) return;
 
-      const root = new THREE.Group();
+      root = new THREE.Group();
       root.add(group);
       scene.add(root);
 
-      let state = "entering";
       let dragging = false;
       let pointerDownInfo = null;
       let lastPointer = { x: 0, y: 0 };

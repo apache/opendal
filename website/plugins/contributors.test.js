@@ -123,8 +123,233 @@ async function fixture(t) {
     { oid: c2, date: "2024-02-01T00:00:00Z", head: "fix(bindings/python): fix reads (#2)", authors: [{ name: "Bob", email: "123+bob@users.noreply.github.com", login: null }] },
     { oid: c1, date: "2024-01-01T00:00:00Z", head: "feat(services/s3): add s3 (#1)", authors: [alice] },
   ];
-  return { repo, c2, history };
+  return { repo, c2, history, git };
 }
+
+// Run the generator in a checkout with a local gh-pages branch and offline
+// GitHub responses. Each build reads the previous build's published table.
+async function generator(t) {
+  const { repo, history, git } = await fixture(t);
+  const website = path.join(repo, "website");
+  const source = path.join(website, "scripts", "contributors");
+  const cache = path.join(website, ".cache", "contributors");
+  const pages = path.join(repo, "pages");
+  const numbersPath = path.join("community", "contributors", "numbers.json");
+  await fs.cp(scripts, source, { recursive: true });
+  await fs.mkdir(path.join(pages, path.dirname(numbersPath)), { recursive: true });
+  git(["-C", pages, "init", "-q", "-b", "gh-pages"]);
+  git(["-C", pages, "config", "uploadpack.allowFilter", "true"]);
+  git(["remote", "add", "origin", pathToFileURL(pages).href]);
+  function publish() {
+    git(["-C", pages, "add", "--all"]);
+    git(["-C", pages, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "Publish site"]);
+  }
+  publish();
+  async function publishNumbers(table) {
+    await fs.writeFile(path.join(pages, numbersPath), JSON.stringify(table));
+    publish();
+  }
+
+  async function build({ commits, issues = [], exclude = [], refresh = true, deploy = true, strict = true }) {
+    if (refresh) {
+      for (const file of ["history.json", "activity.json"]) {
+        const location = path.join(cache, file);
+        const snapshot = await fs.readFile(location, "utf8").catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+          return null;
+        });
+        if (snapshot) await fs.writeFile(location, JSON.stringify({ ...JSON.parse(snapshot), fullAt: null }));
+      }
+    }
+    const responses = JSON.stringify({ commits, issues });
+    const preload = `
+      import config from ${JSON.stringify(pathToFileURL(path.join(source, "config.mjs")).href)};
+      config.exclude = ${JSON.stringify(exclude)};
+      const { commits, issues } = ${responses};
+      const page = (nodes) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+      globalThis.fetch = async (url, request) => {
+        if (new URL(url).hostname === "avatars.githubusercontent.com") {
+          const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l34AAAAASUVORK5CYII=", "base64");
+          return new Response(png);
+        }
+        if (String(url) === new URL("numbers.json", config.published).href) return new Response(null, { status: 404 });
+        if (url !== "https://api.github.com/graphql") throw new Error("Unexpected URL " + url);
+        const { query } = JSON.parse(request.body);
+        if (query.includes("history(")) {
+          return Response.json({ data: { repository: { defaultBranchRef: { target: { history: page(commits.map((c) => ({
+            oid: c.oid, committedDate: c.date, messageHeadline: c.head, authors: page(c.authors),
+          }))) } } } } });
+        }
+        return Response.json({ data: { repository: { c: page(query.includes("issues(") ? issues : []) }, rateLimit: { remaining: 5000 } } });
+      };
+    `;
+    execFileSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, path.join(source, "index.mjs")], {
+      cwd: website,
+      env: { ...process.env, HOME: repo, GIT_CONFIG_NOSYSTEM: "1", GITHUB_TOKEN: "fixture", OPENDAL_CONTRIBUTORS_STRICT: String(strict) },
+      stdio: "pipe",
+    });
+    const published = await fs.readFile(path.join(cache, "static", numbersPath), "utf8");
+    const numbers = JSON.parse(published);
+    if (deploy) await publishNumbers(numbers);
+    const output = await fs.readFile(path.join(cache, "contributors.json"), "utf8");
+    return { cards: JSON.parse(output).cards, numbers, published: published + output };
+  }
+
+  async function websiteArtifacts() {
+    const plugin = contributorsPlugin({ baseUrl: "/", siteDir: website });
+    const routes = [];
+    const modules = new Map();
+    await plugin.contentLoaded({ content: await plugin.loadContent(), actions: {
+      addRoute: ({ path }) => routes.push(path),
+      async createData(name, json) {
+        modules.set(name, JSON.parse(json));
+        return name;
+      },
+    } });
+    const imageFiles = (dir) => fs.readdir(path.join(cache, "static", "img", dir));
+    return {
+      routes,
+      directory: modules.get("contributors-index.json").people.map(({ id }) => id),
+      avatars: await imageFiles("contributors"),
+      previews: await imageFiles("contributor-cards"),
+    };
+  }
+  return { history, cache, build, publishNumbers, websiteArtifacts };
+}
+
+const unlinkedAuthor = { name: "Jules Porter", email: "jules@private.example", user: null };
+const linkedAuthor = { ...unlinkedAuthor, user: { login: "julesp", name: "JP" } };
+const issueAuthor = {
+  number: 17, title: "A report", updatedAt: "2024-04-01T00:00:00Z", createdAt: "2024-04-01T00:00:00Z",
+  state: "OPEN", author: { login: "jules-porter" }, labels: { nodes: [] },
+};
+
+function withAuthors(history, ...authors) {
+  return history.map((commit, index) => ({ ...commit, authors: authors[index] ? [authors[index]] : [] }));
+}
+
+const cardNumbers = ({ cards }) => Object.fromEntries(cards.map(({ id, no }) => [id, no]));
+
+test("linking the same commit author keeps the published number across builds", async (t) => {
+  const { history, cache, build, publishNumbers } = await generator(t);
+  const initial = await build({ commits: withAuthors(history, unlinkedAuthor) });
+  assert.deepEqual(cardNumbers(initial), { "~jules-porter": 1 });
+
+  const linked = withAuthors(history, linkedAuthor);
+  // A weekly refresh may update history before a deploy from an older table.
+  await publishNumbers({ next: 2, ids: { "~jules-porter": 1 } });
+  const refreshed = await build({ commits: linked, deploy: false });
+  assert.deepEqual(cardNumbers(refreshed), { julesp: 1 });
+  const retried = await build({ commits: linked, refresh: false, deploy: false });
+  assert.deepEqual(cardNumbers(retried), { julesp: 1 });
+
+  // A clean runner only needs the public table written by the new generator.
+  await publishNumbers(initial.numbers);
+  await fs.rm(cache, { recursive: true });
+  const restored = await build({ commits: linked });
+  assert.deepEqual(cardNumbers(restored), { julesp: 1 });
+  assert.deepEqual(restored.numbers.ids, { julesp: 1 });
+  assert.equal(restored.numbers.next, 2);
+  assert.ok(!initial.published.includes(unlinkedAuthor.email));
+  assert.ok(!restored.published.includes(unlinkedAuthor.email));
+
+  // The previously visible card also proves ownership for a new name opt-out.
+  await publishNumbers(initial.numbers);
+  await fs.rm(cache, { recursive: true });
+  for (const refresh of [true, false, true]) {
+    const optedOut = await build({ commits: linked, exclude: [unlinkedAuthor.name], refresh });
+    assert.deepEqual(cardNumbers(optedOut), {});
+    assert.deepEqual(optedOut.numbers.ids, {});
+    assert.equal(optedOut.numbers.next, 2);
+    assert.ok(!optedOut.published.includes(unlinkedAuthor.name));
+    assert.ok(!optedOut.published.includes("julesp"));
+    assert.ok(!optedOut.published.includes(history[0].oid));
+  }
+});
+
+test("a name opt-out follows the same commit to its linked account across builds", async (t) => {
+  const { history, cache, build, websiteArtifacts } = await generator(t);
+  const commits = withAuthors(history, unlinkedAuthor);
+  const initial = await build({ commits });
+  assert.deepEqual(cardNumbers(initial), { "~jules-porter": 1 });
+  assert.ok((await websiteArtifacts()).previews.includes("1.jpg"));
+
+  const namesake = { ...unlinkedAuthor, email: "namesake@private.example", user: { login: "other-jules", name: "J. Porter" } };
+  const exclude = [unlinkedAuthor.name];
+  const optedOut = await build({ commits, exclude });
+  assert.deepEqual(cardNumbers(optedOut), {});
+  const historyFile = path.join(cache, "history.json");
+  const preLinkHistory = await fs.readFile(historyFile);
+  const linked = withAuthors(history, linkedAuthor, namesake);
+  for (const refresh of [true, false, true]) {
+    const result = await build({ commits: linked, exclude, refresh });
+    assert.deepEqual(cardNumbers(result), { "other-jules": 2 });
+    assert.deepEqual(result.numbers.ids, { "other-jules": 2 });
+    assert.equal(result.cards[0].c, 1);
+    assert.ok(!result.published.includes("julesp"));
+    assert.ok(!result.published.includes(unlinkedAuthor.email));
+    assert.ok(!result.published.includes(unlinkedAuthor.name));
+    assert.deepEqual(await websiteArtifacts(), {
+      routes: ["/community/contributors/other-jules"],
+      directory: ["other-jules"],
+      avatars: ["other-jules.png"],
+      previews: ["2.jpg", "index.jpg"],
+    });
+  }
+
+  // A new runner can restore just its pre-link history, without site outputs.
+  await fs.rm(cache, { recursive: true });
+  await fs.mkdir(cache, { recursive: true });
+  await fs.writeFile(historyFile, preLinkHistory);
+  assert.deepEqual(cardNumbers(await build({ commits: linked, exclude })), { "other-jules": 2 });
+
+  // An explicit login works even when the runner has no history cache.
+  await fs.rm(cache, { recursive: true });
+  assert.deepEqual(cardNumbers(await build({ commits: linked, exclude: [linkedAuthor.user.login] })), { "other-jules": 2 });
+});
+
+test("an unlinked author's opt-out preserves a separate account's number", async (t) => {
+  const { history, build } = await generator(t);
+  const commits = withAuthors(history, unlinkedAuthor);
+  const issues = [issueAuthor];
+  const initial = await build({ commits, issues });
+  assert.deepEqual(cardNumbers(initial), { "~jules-porter": 1, "jules-porter": 2 });
+  for (const refresh of [true, false]) {
+    const result = await build({ commits, issues, exclude: [unlinkedAuthor.name], refresh });
+    assert.deepEqual(cardNumbers(result), { "jules-porter": 2 });
+    assert.deepEqual(result.numbers.ids, { "jules-porter": 2 });
+    assert.equal(result.numbers.next, 3);
+  }
+});
+
+test("a vanished account keeps its number when an unlinked namesake first appears", async (t) => {
+  const { history, build } = await generator(t);
+  const earlier = { name: "Earlier", email: "earlier@example.invalid", user: { login: "earlier" } };
+  const initial = await build({ commits: withAuthors(history, null, earlier), issues: [issueAuthor] });
+  assert.deepEqual(cardNumbers(initial), { earlier: 1, "jules-porter": 2 });
+  const commits = withAuthors(history, unlinkedAuthor, earlier);
+  for (const refresh of [true, false]) {
+    const absent = await build({ commits, refresh });
+    assert.deepEqual(cardNumbers(absent), { earlier: 1, "~jules-porter": 3 });
+    assert.deepEqual(absent.numbers.ids, { earlier: 1, "jules-porter": 2, "~jules-porter": 3 });
+  }
+  const returned = await build({ commits, issues: [issueAuthor] });
+  assert.deepEqual(cardNumbers(returned), { earlier: 1, "jules-porter": 2, "~jules-porter": 3 });
+});
+
+test("a restored local bare-slug table can use its original card as ownership evidence", async (t) => {
+  const { history, cache, build } = await generator(t);
+  const commits = withAuthors(history, unlinkedAuthor);
+  const prior = await build({ commits, strict: false, deploy: false });
+  const output = path.join(cache, "contributors.json");
+  const data = JSON.parse(await fs.readFile(output, "utf8"));
+  data.cards = prior.cards.map((card) => ({ ...card, id: "jules-porter" }));
+  await fs.writeFile(output, JSON.stringify(data));
+  await fs.writeFile(path.join(cache, "numbers.json"), JSON.stringify({ next: 2, ids: { "jules-porter": 1 } }));
+  const migrated = await build({ commits, strict: false, deploy: false });
+  assert.deepEqual(cardNumbers(migrated), { "~jules-porter": 1 });
+  assert.deepEqual(migrated.numbers.ids, { "~jules-porter": 1 });
+});
 
 const review = (login, at) => ({ at, state: "APPROVED", who: { login, name: null, avatar: null } });
 
@@ -413,21 +638,20 @@ test("people without an account get ids that no GitHub login can take", async (t
   const { repo, history } = await authored(t, [
     [{ name: "Crab", email: "c@example.net", login: null }, { name: "🦀", email: "crab@example.net", login: null }],
     [smith(null, "js3@example.net"), { name: "@someone", email: "s@example.net", login: null }],
-    [smith("jsmith", "js2@example.net")],
+    [],
     [smith("john-smith", "js1@example.net")],
   ]);
   const { cards } = model(config, repo, history, null);
   const ids = cards.map((c) => c.id);
-  // two accounts commit as John Smith, so the third, unlinked one stays apart
-  assert.ok(ids.includes("john-smith") && ids.includes("jsmith") && ids.includes("~john-smith"));
+  assert.ok(ids.includes("john-smith") && ids.includes("~john-smith"));
   assert.equal(cards.find((c) => c.id === "john-smith").c, 1);
   assert.ok(ids.includes("~someone"));
   assert.ok(ids.some((id) => /^~[0-9a-f]{10}$/.test(id))); // a name with no letters or digits
   assert.ok(ids.every((id) => id && id !== "~"));
 });
 
-test("people without an account keep the number they had under a bare slug", async (t) => {
-  const { config, model, migrate } = await load();
+test("people without an account keep a proven number previously issued under a bare slug", async (t) => {
+  const { config, model } = await load();
   const { repo, history } = await authored(t, [
     [{ name: "Alice", email: "a@example.net", login: "alice" }],
     [{ name: "Zhang San", email: "zs@example.net", login: null }],
@@ -435,11 +659,18 @@ test("people without an account keep the number they had under a bare slug", asy
     [{ name: "Alice", email: "a@example.net", login: "alice" }],
   ]);
   const published = { next: 4, ids: { "zhang-san": 1, alice: 2, bob: 3 } };
-  const { cards, numbers } = model(config, repo, history, null, published);
+  const priorCard = { id: "zhang-san", no: 1, gh: 0, lines: [{ h: history[1].oid.slice(0, 10) }] };
+  const { cards, numbers } = model(config, repo, history, null, published, [priorCard]);
   assert.deepEqual(cards.map((c) => [c.no, c.id]), [[1, "~zhang-san"], [2, "alice"]]);
-  assert.deepEqual(numbers, { next: 4, ids: { alice: 2, bob: 3, "~zhang-san": 1 } });
-  // an old id that now belongs to someone in this build stays theirs
-  assert.deepEqual(migrate(published, [["~alice", "alice"]], new Set(["alice", "~alice"])).ids, published.ids);
+  assert.equal(numbers.next, 4);
+  assert.deepEqual(numbers.ids, { alice: 2, bob: 3, "~zhang-san": 1 });
+  // A live account with the former bare id keeps its own number.
+  const unlinkedAlice = { name: "Alice", email: "different-alice@example.net", login: null };
+  history[1].authors.push(unlinkedAlice);
+  const oldAlice = { ...priorCard, id: "alice", no: 2 };
+  const both = model(config, repo, history, null, published, [oldAlice]);
+  assert.equal(both.numbers.ids.alice, 2);
+  assert.equal(both.numbers.ids["~alice"], 5);
 });
 
 test("leaving someone out by name drops every id they had from the numbering", async (t) => {
@@ -451,7 +682,8 @@ test("leaving someone out by name drops every id they had from the numbering", a
     [{ name: "Alice", email: "a@example.net", login: "alice" }],
   ]);
   const published = { next: 3, ids: { "zhang-san": 1, alice: 2 } };
-  const { cards, numbers } = model({ ...config, exclude: ["Zhang San"] }, repo, history, null, published);
+  const priorCard = { id: "zhang-san", no: 1, gh: 0, lines: [{ h: history[1].oid.slice(0, 10) }] };
+  const { cards, numbers } = model({ ...config, exclude: [history[1].authors[0].name] }, repo, history, null, published, [priorCard]);
   assert.deepEqual(cards.map((c) => c.id), ["alice"]);
   assert.deepEqual(numbers, { next: 3, ids: { alice: 2 } });
 });

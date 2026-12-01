@@ -43,24 +43,28 @@ export function number(ids, previous, exclude = []) {
   return { next, ids: Object.fromEntries(kept) };
 }
 
-// People without a GitHub account were numbered under a bare slug
-// ("zhang-san") before their ids took a "~" ("~zhang-san"). `renamed` pairs
-// each new id with its old one; a number moves across unless the new id has
-// one already or the old id belongs to someone in this build.
-export function migrate(previous, renamed, present) {
-  if (!previous || !previous.ids) return previous;
+// Rebind only ids whose previous owner was identified from their commits.
+// If that account already has a number, keep it and retire the old alias.
+export function migrate(previous, renamed) {
+  if (!previous || !renamed.length) return previous;
   const ids = new Map(Object.entries(previous.ids));
+  renamed.sort(([, a], [, b]) => ids.get(a) - ids.get(b));
   for (const [to, from] of renamed) {
-    if (!ids.has(to) && ids.has(from) && !present.has(from)) {
-      ids.set(to, ids.get(from));
-      ids.delete(from);
-    }
+    if (!ids.has(from) || to === from) continue;
+    if (!ids.has(to)) ids.set(to, ids.get(from));
+    ids.delete(from);
   }
   return { next: previous.next, ids: Object.fromEntries(ids) };
 }
 
-const valid = (t) => !!t && Number.isInteger(t.next) && !!t.ids && typeof t.ids === "object"
-  && Object.values(t.ids).every((n) => Number.isInteger(n) && n > 0 && n < t.next);
+function valid(t) {
+  if (!t || !Number.isInteger(t.next) || !t.ids || typeof t.ids !== "object"
+    || !Object.values(t.ids).every((n) => Number.isInteger(n) && n > 0 && n < t.next)) return false;
+  if (t.unlinkedCommits === undefined) return true;
+  return !!t.unlinkedCommits && typeof t.unlinkedCommits === "object" && !Array.isArray(t.unlinkedCommits)
+    && Object.entries(t.unlinkedCommits).every(([id, oids]) => id.startsWith("~") && Object.hasOwn(t.ids, id)
+      && Array.isArray(oids) && oids.length > 0 && oids.every((oid) => typeof oid === "string" && /^[0-9a-f]{40}$/.test(oid)));
+}
 
 export function publishedNumbers(repo) {
   // LC_ALL=C: git's messages in English whatever the machine's language, for

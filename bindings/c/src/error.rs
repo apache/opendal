@@ -114,7 +114,17 @@ impl opendal_error {
     /// free this error.
     pub fn new(err: core::Error) -> *mut opendal_error {
         let code = opendal_code::from(err.kind());
-        let message = opendal_bytes::new(Buffer::from(err.to_string()));
+        // B2 behavior assertions print these errors. Raw errors can include the
+        // upload URL, object path and provider message.
+        #[cfg(feature = "b2-behavior-diagnostics")]
+        let message = if crate::b2_behavior::enabled() {
+            err.kind().to_string()
+        } else {
+            err.to_string()
+        };
+        #[cfg(not(feature = "b2-behavior-diagnostics"))]
+        let message = err.to_string();
+        let message = opendal_bytes::new(Buffer::from(message));
 
         Box::into_raw(Box::new(opendal_error { code, message }))
     }

@@ -133,9 +133,17 @@ func newOperator() (op *opendal.Operator, closeFunc func(), err error) {
 		opts[strings.ToLower(strings.TrimPrefix(key, prefix))] = value
 	}
 
+	var retryOptions []opendal.RetryOption
+	if scheme.Name() == "b2" {
+		retryOptions = []opendal.RetryOption{
+			opendal.RetryMaxTimes(4),
+			opendal.RetryMinDelay(2 * time.Second),
+			opendal.RetryMaxDelay(8 * time.Second),
+		}
+	}
 	op, err = opendal.NewOperator(scheme, opts,
 		opendal.WithTimeout(time.Minute, 10*time.Second),
-		opendal.WithRetry(),
+		opendal.WithRetry(retryOptions...),
 	)
 	if err != nil {
 		err = fmt.Errorf("create operator must succeed: %s", err)

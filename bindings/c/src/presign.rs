@@ -313,11 +313,30 @@ pub unsafe extern "C" fn opendal_operator_presign_write_with_cancel(
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
 
-    let res = block_on_cancellable(
-        op.handle(),
-        cancel_token,
-        op.deref().presign_write_options(path, duration, opts),
-    );
+    let future = op.deref().presign_write_options(path, duration, opts);
+    #[cfg(feature = "b2-behavior-diagnostics")]
+    if crate::b2_behavior::enabled() && op.deref().info().scheme() == "b2" {
+        let call = crate::b2_behavior::PresignCall::default();
+        let res = block_on_cancellable(op.handle(), cancel_token, call.observe(future));
+        let error = make_presign_result(res, req);
+        if error.is_null() {
+            let request = &**req;
+            let returned = &*request.inner;
+            let token = returned
+                .header_keys
+                .iter()
+                .zip(&returned.header_values)
+                .find(|(key, _)| key.as_bytes().eq_ignore_ascii_case(b"authorization"))
+                .map(|(_, value)| value.as_bytes());
+            call.report(
+                returned.method.as_bytes(),
+                returned.uri.to_str().unwrap_or_default(),
+                token,
+            );
+        }
+        return error;
+    }
+    let res = block_on_cancellable(op.handle(), cancel_token, future);
     make_presign_result(res, req)
 }
 

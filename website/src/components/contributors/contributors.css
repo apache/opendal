@@ -43,7 +43,12 @@
 /* Infima styles bare elements for prose; this page sets its own */
 .odl-contributors :where(h1, h2, p, ol, ul, dl, dd) { margin: 0; }
 .odl-contributors :where(ol, ul) { padding: 0; list-style: none; }
-.odl-contributors :where(a), .odl-contributors :where(a:hover) { text-decoration: none; }
+.odl-contributors :where(a) { text-decoration: none; }
+/* Infima underlines links on hover with a:hover, which outranks :where();
+   these pages underline only where they say so (the breadcrumb, as on the
+   rest of the site, and the text links under the card) */
+.odl-contributors a:hover { text-decoration: none; }
+.odl-contributors .crumbs a:hover { text-decoration: underline; }
 .odl-contributors :where(code) { padding: 0; border: 0; background: none; font-family: var(--odl-font-mono); font-size: 0.9em; vertical-align: baseline; }
 .odl-contributors :where(button) { font-family: inherit; }
 .odl-contributors h1, .odl-contributors h2 { letter-spacing: var(--odl-tracking-tight); color: var(--odl-fg-strong); }

@@ -20,10 +20,12 @@
 // Pictures are served with the site rather than fetched from GitHub by each
 // reader: no third-party requests from the page, no cross-origin trouble
 // when a card is drawn on a canvas, and saved images always have their
-// faces. Downloads are kept between builds and only fetched again when the
-// source changes. `dir` is published as it is, so it holds the pictures of
-// the people with a card and nothing else: anyone left out since the last
-// build (they asked to be) has theirs removed.
+// faces. Downloads are kept between builds, and a picture is fetched again
+// only when its URL changes: GitHub's avatar URLs carry a fingerprint of the
+// picture (`?u=...`), so a new picture comes with a new URL. `dir` is
+// published as it is, so it holds the pictures of the people with a card and
+// nothing else: anyone left out since the last build (they asked to be) has
+// theirs removed.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

@@ -26,9 +26,12 @@
 //   (who started each, and whose answer was accepted).
 //
 // Both are incremental: a re-run reads newest first and stops at what it has
-// already seen, so a daily build costs a few requests. A commit's authors and
-// a pull request's reviews are read to their last page, however many there
-// are.
+// already seen, so a daily build costs a few requests. Once a week both are
+// read again in full, so that what changed without touching an entry's
+// timestamp still shows up: an issue deleted as spam disappears, and a
+// commit whose author has since added its email to GitHub is linked. A
+// commit's authors and a pull request's reviews are read to their last page,
+// however many there are.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -36,6 +39,8 @@ import { dirname } from "node:path";
 // 2: authors and reviews read in full (version 1 kept the first ten); a
 // cache from before is read again from the start
 const VERSION = 2;
+const FULL_EVERY = 7 * 86400e3;
+const due = (fullAt) => !fullAt || Date.now() - Date.parse(fullAt) > FULL_EVERY;
 
 const read = (file, fallback) => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : fallback);
 function write(file, data) {
@@ -45,11 +50,19 @@ function write(file, data) {
 
 async function graphql(token, query, variables) {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const res = await fetch("https://api.github.com/graphql", {
-      method: "POST",
-      headers: { Authorization: `bearer ${token}`, "Content-Type": "application/json", "User-Agent": "opendal-website" },
-      body: JSON.stringify({ query, variables }),
-    });
+    let res;
+    try {
+      res = await fetch("https://api.github.com/graphql", {
+        method: "POST",
+        headers: { Authorization: `bearer ${token}`, "Content-Type": "application/json", "User-Agent": "opendal-website" },
+        body: JSON.stringify({ query, variables }),
+      });
+    } catch (e) {
+      // a dropped connection is worth another try, like a failed response
+      console.error("network:", e.message);
+      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+      continue;
+    }
     if (res.ok) {
       const j = await res.json();
       if (!j.errors) return j.data;
@@ -101,7 +114,8 @@ query($owner: String!, $name: String!, $oid: GitObjectID!, $cursor: String) {
 
 export async function fetchHistory({ token, file, config }) {
   const cache = read(file, null);
-  const kept = cache && cache.version === VERSION ? cache.commits : [];
+  const full = !cache || cache.version !== VERSION || due(cache.fullAt);
+  const kept = full ? [] : cache.commits;
   const known = new Set(kept.map((c) => c.oid));
   const repo = { owner: config.owner, name: config.repo };
   const fresh = [];
@@ -129,7 +143,8 @@ export async function fetchHistory({ token, file, config }) {
     cursor = h.pageInfo.endCursor;
   }
   const commits = fresh.concat(kept);
-  write(file, { version: VERSION, fetchedAt: new Date().toISOString(), commits });
+  const now = new Date().toISOString();
+  write(file, { version: VERSION, fetchedAt: now, fullAt: full ? now : cache.fullAt, commits });
   console.log(`contributors: ${fresh.length} new commits, ${commits.length} in all`);
   return commits;
 }
@@ -173,16 +188,17 @@ const COLLECTIONS = {
 };
 
 // A refresh reads everything updated since the last one that finished (with
-// two days' overlap), into a copy of that snapshot. Only a refresh that
+// two days' overlap), into a copy of that snapshot; once a week, or for a
+// snapshot from an older version, it reads everything into an empty one. Only a refresh that
 // finishes replaces it: if the API budget runs low part-way, the copy is
 // dropped, and the page goes on using the last finished snapshot whole,
 // rather than a mix in which some of what changed has been applied.
 export async function fetchActivity({ token, file, config }) {
   const last = read(file, null);
   const current = !!last && last.version === VERSION && last.complete && !!last.fetchedAt;
-  const since = current ? Date.parse(last.fetchedAt) - 2 * 86400e3 : 0;
-  // a snapshot from an older version is read again from the start
-  const next = current ? structuredClone(last) : {};
+  const full = !current || due(last.fullAt);
+  const since = full ? 0 : Date.parse(last.fetchedAt) - 2 * 86400e3;
+  const next = full ? {} : structuredClone(last);
   const started = new Date().toISOString();
   const repo = { owner: config.owner, name: config.repo };
   const ask = (query, variables) => graphql(token, query, { ...repo, ...variables });
@@ -211,7 +227,7 @@ export async function fetchActivity({ token, file, config }) {
     }
     console.log(`contributors: ${seen} ${key} updated, ${Object.keys(store).length} in all`);
   }
-  Object.assign(next, { version: VERSION, complete: true, fetchedAt: started });
+  Object.assign(next, { version: VERSION, complete: true, fetchedAt: started, fullAt: full ? started : last.fullAt });
   write(file, next);
   return next;
 }

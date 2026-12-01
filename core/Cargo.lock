@@ -7175,6 +7175,7 @@ dependencies = [
  "pretty_assertions",
  "quick-xml",
  "rand 0.10.4",
+ "reqsign",
  "reqsign-core",
  "reqsign-crypto-rustcrypto",
  "serde",
@@ -8308,6 +8309,9 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "reqsign-core",
+ "reqsign-oauth2",
+ "reqsign-onedrive",
  "serde",
  "serde_json",
  "tokio",
@@ -10061,6 +10065,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "reqsign"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "973cb8c06065ae231a314dc288cc0db85eed2bc7ae65b51c85b7548a709a279e"
+dependencies = [
+ "reqsign-azure-storage",
+ "reqsign-core",
+ "reqsign-crypto-rustcrypto",
+ "reqsign-google",
+]
+
+[[package]]
 name = "reqsign-aliyun-drive"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10312,6 +10328,18 @@ dependencies = [
  "reqsign-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "reqsign-onedrive"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "476ceee7a17178ea44e58b504652565f74ce6af4b2d6b37d428bae53d9ef8cc5"
+dependencies = [
+ "http 1.5.0",
+ "jiff 1.0.3",
+ "reqsign-core",
+ "reqsign-oauth2",
 ]
 
 [[package]]

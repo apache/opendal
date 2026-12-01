@@ -18,6 +18,7 @@
 //! Generator for the Node.js binding.
 
 use super::capability::{self, CapabilityField};
+use super::checksum::{self, WriteChecksumForm};
 use super::core_options::{self, OptionKind, OptionsStruct};
 use super::metadata::{self, MetadataKind};
 use super::rustdoc::rewrite_code_spans;
@@ -30,6 +31,7 @@ use std::path::Path;
 
 pub fn generate(workspace_dir: &Path) -> Result<()> {
     generate_capability(workspace_dir)?;
+    generate_checksum(workspace_dir)?;
     generate_metadata(workspace_dir)?;
     generate_options(workspace_dir)
 }
@@ -61,9 +63,9 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
 struct MetadataField {
     /// snake_case accessor name, as in core. napi exposes it in camelCase.
     name: String,
-    /// The core return shape; the template adds `isFile()` and
-    /// `isDirectory()` after `mode`.
-    kind: MetadataKind,
+    /// The core return shape, or `None` for `checksum`. The template adds
+    /// `isFile()` and `isDirectory()` after `mode`.
+    kind: Option<MetadataKind>,
     /// First paragraph of the core accessor doc, unless it does not hold for
     /// the JS form.
     doc: String,
@@ -85,10 +87,10 @@ struct MetadataField {
 /// `generated.d.ts` is derived from this file by `napi build`.
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/metadata.rs");
-    let fields: Vec<MetadataField> = metadata::parse(&source)?
+    let fields: Vec<MetadataField> = metadata::parse_accessors(&source)?
         .into_iter()
         .map(metadata_field)
-        .collect();
+        .collect::<Result<_>>()?;
 
     let mut env = Environment::new();
     env.add_template("metadata_rs", include_str!("nodejs/metadata_rs.j2"))?;
@@ -107,9 +109,27 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
 /// form. It keeps the types the binding exposed before codegen, so existing
 /// code sees no change: booleans are methods like `fs.Stats#isFile()`,
 /// everything else is a nullable getter, timestamps are RFC 3339 strings, and
-/// user metadata is a plain object. The match is exhaustive, so a new shape
-/// in `metadata.rs` fails to compile here until it is mapped.
-fn metadata_field(f: metadata::MetadataField) -> MetadataField {
+/// user metadata is a plain object, and the checksum is a [`generate_checksum`]
+/// object. The match is exhaustive, so a new shape in `metadata.rs` fails to
+/// compile here until it is mapped.
+fn metadata_field(accessor: metadata::MetadataAccessor) -> Result<MetadataField> {
+    if accessor.name == "checksum" && accessor.output == syn::parse_quote!(-> Option<Checksum>) {
+        return Ok(MetadataField {
+            name: accessor.name,
+            kind: None,
+            doc: accessor.doc,
+            note: "Each read returns a new object, so mutating it does not update this `Metadata`."
+                .to_string(),
+            napi: "getter".to_string(),
+            rs_type: "napi::Result<Option<crate::checksum::Checksum>>".to_string(),
+            rs_expr: "self.0\n            .checksum()\n            \
+                      .map(crate::checksum::Checksum::try_from)\n            \
+                      .transpose()"
+                .to_string(),
+        });
+    }
+
+    let f = accessor.into_field()?;
     let name = f.name;
     let mut doc = f.doc;
     let getter = "getter".to_string();
@@ -161,15 +181,115 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
         }
     };
 
-    MetadataField {
+    Ok(MetadataField {
         name,
-        kind: f.kind,
+        kind: Some(f.kind),
         doc,
         note: note.to_string(),
         napi,
         rs_type: rs_type.to_string(),
         rs_expr,
+    })
+}
+
+/// The JS name of each field of core `Checksum`, as `(core, napi)`.
+const CHECKSUM_FIELDS: [(&str, &str); 2] = [("algo", "algorithm"), ("value", "value")];
+
+/// Render `bindings/nodejs/src/checksum.rs` from
+/// `core/core/src/types/checksum.rs`: the JS `Checksum` object with the core
+/// docs, and its conversions by the names in [`checksum::CHECKSUM_ALGORITHMS`]
+/// and [`checksum::WRITE_CHECKSUMS`].
+///
+/// `generated.d.ts` is derived from this file by `napi build`.
+fn generate_checksum(workspace_dir: &Path) -> Result<()> {
+    let core = checksum::parse(&workspace_dir.join("core/core/src/types/checksum.rs"))?;
+    let rendered = render_checksum(&core)?;
+    let output = workspace_dir.join("bindings/nodejs/src/checksum.rs");
+    fs::write(output, format!("{rendered}\n"))?;
+    Ok(())
+}
+
+fn render_checksum(core: &checksum::CoreChecksum) -> Result<String> {
+    let names: Vec<&str> = core.fields.iter().map(|(name, _)| name.as_str()).collect();
+    if names != CHECKSUM_FIELDS.map(|(core, _)| core) {
+        bail!("core `Checksum` has the fields {names:?}; map each one in `CHECKSUM_FIELDS`");
     }
+    let fields: Vec<(&str, &[String])> = CHECKSUM_FIELDS
+        .iter()
+        .zip(&core.fields)
+        .map(|(&(_, napi), (_, doc))| (napi, doc.as_slice()))
+        .collect();
+
+    let quoted = |name: &str| format!("'{name}'");
+    let algorithms: Vec<String> = checksum::CHECKSUM_ALGORITHMS
+        .iter()
+        .map(|&(name, _)| quoted(name))
+        .collect();
+    let write_names: Vec<(&str, &str)> = checksum::WRITE_CHECKSUMS
+        .iter()
+        .filter_map(|&(variant, form)| match form {
+            WriteChecksumForm::Name(name) => Some((name, variant)),
+            _ => None,
+        })
+        .collect();
+    let algorithm_variant =
+        write_checksum_variant(checksum::WRITE_CHECKSUMS, WriteChecksumForm::Algorithm)?;
+    let digest_variant =
+        write_checksum_variant(checksum::WRITE_CHECKSUMS, WriteChecksumForm::Digest)?;
+    let write_strings: Vec<String> = write_names
+        .iter()
+        .map(|&(name, _)| quoted(name))
+        .chain(algorithms.iter().cloned())
+        .collect();
+
+    let mut env = Environment::new();
+    env.add_template("checksum_rs", include_str!("nodejs/checksum_rs.j2"))?;
+    Ok(env.get_template("checksum_rs")?.render(context! {
+        doc => Serde(&core.doc),
+        fields => Serde(&fields),
+        algorithm_ts => algorithms.join(" | "),
+        algorithms => Serde(checksum::CHECKSUM_ALGORITHMS),
+        write_names => Serde(&write_names),
+        algorithm_variant => algorithm_variant,
+        digest_variant => digest_variant,
+        algorithm_list => algorithms.join(", "),
+        write_list => write_strings.join(", "),
+    })?)
+}
+
+/// The core `WriteChecksum` variant that a JS algorithm name or `Checksum`
+/// selects. JS has one string form for names and one object form for digests,
+/// so `table` must give each form to exactly one variant.
+fn write_checksum_variant<'a>(
+    table: &[(&'a str, WriteChecksumForm)],
+    wanted: WriteChecksumForm,
+) -> Result<&'a str> {
+    let variants: Vec<&str> = table
+        .iter()
+        .filter(|&&(_, form)| form == wanted)
+        .map(|&(variant, _)| variant)
+        .collect();
+    match variants[..] {
+        [variant] => Ok(variant),
+        _ => {
+            bail!("Node.js needs one `WriteChecksum` variant of form {wanted:?}, not {variants:?}")
+        }
+    }
+}
+
+/// The TS type of the `checksum` member of `WriteOptions`: the
+/// [`checksum::WRITE_CHECKSUMS`] names, an algorithm name, or a `Checksum`.
+fn write_checksum_ts_type() -> String {
+    let mut forms = Vec::new();
+    for &(_, form) in checksum::WRITE_CHECKSUMS {
+        match form {
+            WriteChecksumForm::Name(name) => forms.push(format!("'{name}'")),
+            WriteChecksumForm::Algorithm => forms.push("Checksum['algorithm']".to_string()),
+            WriteChecksumForm::Digest => forms.push("Checksum".to_string()),
+            WriteChecksumForm::Deferred => {}
+        }
+    }
+    forms.join(" | ")
 }
 
 /// A core options struct that JS exposes, and the module it renders to.
@@ -183,7 +303,8 @@ struct JsOptions {
     /// A core field missing here is not exposed in JS, and the conversion
     /// sets it to its default. Each form carries one core kind (see
     /// [`Js::kind`]), and generation fails when core changes the kind of an
-    /// exposed field, so the JS type never changes silently.
+    /// exposed field, so the JS type never changes silently. A form without a
+    /// kind exposes a field that the core options parser does not mirror.
     fields: &'static [(&'static str, Js)],
     /// Exposed core fields that JS names differently, as `(core, napi)`.
     /// Every other field keeps its core name.
@@ -247,12 +368,16 @@ enum Js {
     /// An `Option<Metadata>` as the JS `Metadata` class, copied when the
     /// options convert from JS.
     Metadata,
+    /// The unmirrored `Option<WriteChecksum>` as a string or a JS `Checksum`
+    /// (see [`write_checksum_ts_type`]).
+    WriteChecksum,
 }
 
 impl Js {
-    /// The core kind that this form carries.
-    const fn kind(self) -> OptionKind {
-        match self {
+    /// The core kind that this form carries, or `None` for a field that the
+    /// core options parser does not mirror.
+    const fn kind(self) -> Option<OptionKind> {
+        Some(match self {
             Js::String => OptionKind::OptionString,
             Js::Bool => OptionKind::Bool,
             Js::U32 | Js::LossyBigInt | Js::UsizeBigInt => OptionKind::OptionUsize,
@@ -263,7 +388,8 @@ impl Js {
             Js::OffsetSize => OptionKind::BytesRange,
             Js::U64BigInt => OptionKind::OptionU64,
             Js::Metadata => OptionKind::OptionMetadata,
-        }
+            Js::WriteChecksum => return None,
+        })
     }
 }
 
@@ -306,6 +432,7 @@ const STAT_OPTIONS: JsOptions = JsOptions {
         ("override_content_disposition", Js::String),
         ("if_version_match", Js::String),
         ("if_version_not_match", Js::String),
+        ("checksum", Js::Bool),
     ],
     renamed: &[],
     docs: &[],
@@ -520,13 +647,15 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         ("if_version_match", Js::String),
         ("if_version_not_match", Js::String),
         ("if_not_changed", Js::Metadata),
+        ("checksum", Js::WriteChecksum),
     ],
     renamed: &[],
     docs: &[],
     // JS writes go through `write()`, `writeSync()`, and the writers that
     // `writer()` and `writerSync()` return. JS has no `if_not_changed` and no
     // reader metadata, the write `chunk` is a `bigint`, and a zero `expires`
-    // fails in the binding before core sees it.
+    // fails in the binding before core sees it. JS has no `Writer::copy_from`
+    // and takes the checksum forms of `write_checksum_ts_type`.
     rewrites: &[
         (
             concat!(
@@ -579,6 +708,41 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         (
             "A zero or\nunrepresentable duration produces",
             "A duration that\nthe service cannot represent produces",
+        ),
+        (
+            concat!(
+                "`WriteChecksum::Any` and `WriteChecksum::Fast` allow verification\n",
+                "at the part or block level. `WriteChecksum::Algo` and\n",
+                "`WriteChecksum::Expected` require full-file verification before\n",
+                "commit. The write result's `Metadata::checksum` carries a verified\n",
+                "full-file checksum when the service produces one.",
+            ),
+            concat!(
+                "`'any'` allows verification at the part or block level. An algorithm\n",
+                "name and a `Checksum` require full-file verification before commit.\n",
+                "`write()` and `writeSync()` return a `Metadata` whose `checksum`\n",
+                "carries a verified full-file checksum when the service produces one.",
+            ),
+        ),
+        (
+            concat!(
+                "\n\nA writer with a checksum reads every copied range from the source and\n",
+                "uploads it again when using `crate::Writer::copy_from`. Each copied\n",
+                "byte costs download and upload bandwidth.",
+            ),
+            "",
+        ),
+        (
+            "Append always rejects\n`Algo` and `Expected`.",
+            "Append always rejects\nan algorithm name and a `Checksum`.",
+        ),
+        (
+            "which may be\na non-temporary an error whose message includes `Unexpected`.",
+            "which may be\na non-temporary error whose message includes `Unexpected`.",
+        ),
+        (
+            "returns a\nnon-temporary an error whose message includes `Unexpected` and",
+            "produces a\nnon-temporary error whose message includes `Unexpected`, and",
         ),
     ],
     path: None,
@@ -724,7 +888,7 @@ struct OptionsField {
     /// unless `ts_type` is set.
     rs_type: &'static str,
     /// TS type of the field when napi-rs cannot derive it, empty otherwise.
-    ts_type: &'static str,
+    ts_type: String,
     /// The core doc comment, one entry per line, followed by the JS note of
     /// the field's kind, if any.
     doc: Vec<String>,
@@ -793,22 +957,32 @@ fn render_options(
         fields.push(OptionsField {
             name: "path".to_string(),
             rs_type: "String",
-            ts_type: "",
+            ts_type: String::new(),
             doc: path.doc.iter().map(|line| line.to_string()).collect(),
         });
     }
     let mut fallible = false;
     for &(name, form) in options.fields {
-        let Some(field) = core.fields.iter().find(|field| field.name == name) else {
-            bail!("core {struct_name} has no field `{name}`");
+        let core_doc = match form.kind() {
+            Some(kind) => {
+                let Some(field) = core.fields.iter().find(|field| field.name == name) else {
+                    bail!("core {struct_name} has no field `{name}`");
+                };
+                if field.kind != kind {
+                    bail!(
+                        "core {struct_name}::{name} is {:?}, but its JS type was chosen for {kind:?}",
+                        field.kind,
+                    );
+                }
+                &field.doc
+            }
+            None => {
+                let Some(field) = core.unmirrored.iter().find(|field| field.name == name) else {
+                    bail!("core {struct_name} has no unmirrored field `{name}`");
+                };
+                &field.doc
+            }
         };
-        if field.kind != form.kind() {
-            bail!(
-                "core {struct_name}::{name} is {:?}, but its JS type was chosen for {:?}",
-                field.kind,
-                form.kind()
-            );
-        }
         let js = js_type(js_name(options, name), form);
         fallible |= js.fallible;
         let members = match form {
@@ -823,7 +997,7 @@ fn render_options(
                      `{name}` in Rust range syntax"
                 ),
                 None => rewrite_doc(
-                    js_doc(&field.doc, options, capabilities),
+                    js_doc(core_doc, options, capabilities),
                     options.rewrites,
                     &mut rewritten,
                 ),
@@ -835,7 +1009,7 @@ fn render_options(
             fields.push(OptionsField {
                 name: member.to_string(),
                 rs_type: js.rs_type,
-                ts_type: js.ts_type,
+                ts_type: js.ts_type.clone(),
                 doc,
             });
         }
@@ -855,13 +1029,10 @@ fn render_options(
     // List every core field instead of ending with `..Default::default()`, so
     // a new core field fails to compile in the binding until this file is
     // regenerated, and the regenerated conversion shows it as unexposed.
+    let exposed = |core: &str| options.fields.iter().find(|&&(name, ..)| name == core);
     let mut conversions = Vec::with_capacity(core.fields.len());
     for field in &core.fields {
-        let exposed = options
-            .fields
-            .iter()
-            .find(|&&(name, ..)| name == field.name);
-        let expr = if let Some(&(name, form)) = exposed {
+        let expr = if let Some(&(name, form)) = exposed(&field.name) {
             js_type(js_name(options, name), form).expr
         } else {
             "Default::default()".to_string()
@@ -870,6 +1041,19 @@ fn render_options(
             name: field.name.clone(),
             expr,
         });
+    }
+    // The fields that the core options parser skips have no default in this
+    // list, so the conversion ends with `..Default::default()` unless JS
+    // exposes each of them.
+    let mut has_unmirrored_fields = false;
+    for field in &core.unmirrored {
+        match exposed(&field.name) {
+            Some(&(name, form)) => conversions.push(OptionsConversion {
+                name: field.name.clone(),
+                expr: js_type(js_name(options, name), form).expr,
+            }),
+            None => has_unmirrored_fields = true,
+        }
     }
 
     let mut env = Environment::new();
@@ -882,7 +1066,7 @@ fn render_options(
         fields => Serde(&fields),
         conversions => Serde(&conversions),
         fallible => fallible,
-        has_unmirrored_fields => core.has_unmirrored_fields,
+        has_unmirrored_fields => has_unmirrored_fields,
     })?)
 }
 
@@ -917,7 +1101,7 @@ struct JsType {
     rs_type: &'static str,
     /// TS type of the napi field when napi-rs cannot derive it, empty
     /// otherwise.
-    ts_type: &'static str,
+    ts_type: String,
     /// Expression that converts the napi field back to the core field.
     expr: String,
     /// Whether `expr` can fail, which makes the conversion a `TryFrom`.
@@ -935,7 +1119,7 @@ struct JsType {
 fn js_type(name: &str, form: Js) -> JsType {
     let infallible = |rs_type, expr| JsType {
         rs_type,
-        ts_type: "",
+        ts_type: String::new(),
         expr,
         fallible: false,
         note: &[],
@@ -946,7 +1130,7 @@ fn js_type(name: &str, form: Js) -> JsType {
         Js::U32 => infallible("Option<u32>", format!("value.{name}.map(|v| v as usize)")),
         Js::Count => JsType {
             rs_type: "Option<f64>",
-            ts_type: "",
+            ts_type: String::new(),
             expr: format!(
                 "value\n                .{name}\n                \
                  .map(|v| crate::validate::parse_count(v, \"{}\", 0))\n                \
@@ -967,7 +1151,7 @@ fn js_type(name: &str, form: Js) -> JsType {
         ),
         Js::Timestamp => JsType {
             rs_type: "Option<String>",
-            ts_type: "",
+            ts_type: String::new(),
             expr: format!(
                 "value\n                .{name}\n                \
                  .map(|v| super::parse_timestamp(&v, \"{}\"))\n                \
@@ -987,7 +1171,7 @@ fn js_type(name: &str, form: Js) -> JsType {
         ),
         Js::Seconds => JsType {
             rs_type: "Option<f64>",
-            ts_type: "",
+            ts_type: String::new(),
             expr: format!(
                 "value\n                .{name}\n                \
                  .map(crate::validate::parse_expires_secs)\n                \
@@ -998,14 +1182,14 @@ fn js_type(name: &str, form: Js) -> JsType {
         },
         Js::OffsetSize => JsType {
             rs_type: "Option<napi::bindgen_prelude::BigInt>",
-            ts_type: "",
+            ts_type: String::new(),
             expr: "super::bytes_range(value.offset, value.size)?".to_string(),
             fallible: true,
             note: &[],
         },
         Js::U64BigInt | Js::UsizeBigInt => JsType {
             rs_type: "Option<napi::bindgen_prelude::BigInt>",
-            ts_type: "",
+            ts_type: String::new(),
             expr: format!(
                 "value\n                .{name}\n                \
                  .map(|v| super::{}(&v, \"{}\"))\n                \
@@ -1022,7 +1206,7 @@ fn js_type(name: &str, form: Js) -> JsType {
         },
         Js::Metadata => JsType {
             rs_type: "Option<super::MetadataArg>",
-            ts_type: "Metadata",
+            ts_type: "Metadata".to_string(),
             expr: format!("value.{name}.map(super::MetadataArg::into_inner)"),
             fallible: false,
             note: &[
@@ -1030,15 +1214,26 @@ fn js_type(name: &str, form: Js) -> JsType {
                 "`stat()` or `statSync()`. Another value fails the operation.",
             ],
         },
+        Js::WriteChecksum => JsType {
+            rs_type: "Option<napi::bindgen_prelude::Either<String, crate::checksum::Checksum>>",
+            ts_type: write_checksum_ts_type(),
+            expr: format!(
+                "value\n                .{name}\n                \
+                 .map(crate::checksum::write_checksum)\n                \
+                 .transpose()?"
+            ),
+            fallible: true,
+            note: &[],
+        },
     }
 }
 
 /// The core doc comment as it reads in JS. napi-rs copies it into
 /// `generated.d.ts`.
 ///
-/// Rustdoc links to code become plain code spans. Reference links to the
-/// conditional operations specification point to its website page. Other
-/// crate reference links keep their label.
+/// Rustdoc links to code become plain code spans. Reference links to a
+/// specification in [`SPECIFICATIONS`] point to its website page. Other crate
+/// reference links keep their label.
 ///
 /// Code spans that name a JS property use its JS name (see [`js_code_span`]).
 /// OpenDAL error kinds appear in the JS error message. JS has no `Option`, so
@@ -1084,6 +1279,8 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
         "Conflict",
         "ConfigInvalid",
         "RangeNotSatisfied",
+        "ChecksumMismatch",
+        "Unexpected",
     ] {
         let reference = format!("`crate::ErrorKind::{kind}`");
         let error = format!("an error whose message includes `{kind}`");
@@ -1107,7 +1304,19 @@ const PERFORMANCE_GUIDE: &str = "Refer to the \
     [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) \
     for more details.";
 
-/// Render the known specification link and keep only the label of other
+/// The specifications that the website publishes, as `(crate path, page)`.
+const SPECIFICATIONS: &[(&str, &str)] = &[
+    (
+        "crate::docs::specs::conditional_operations",
+        "https://opendal.apache.org/docs/specifications/conditional-operations/",
+    ),
+    (
+        "crate::docs::specs::checksum",
+        "https://opendal.apache.org/docs/specifications/checksum/",
+    ),
+];
+
+/// Render the known specification links and keep only the label of other
 /// reference-style links to crate items.
 fn render_crate_reference_links(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
@@ -1118,11 +1327,12 @@ fn render_crate_reference_links(line: &str) -> String {
             break;
         };
         out.push_str(&rest[..open]);
-        if &target[..close] == "crate::docs::specs::conditional_operations" {
+        if let Some(&(_, page)) = SPECIFICATIONS
+            .iter()
+            .find(|&&(path, _)| path == &target[..close])
+        {
             out.push_str(&rest[open..=pos]);
-            out.push_str(
-                "(https://opendal.apache.org/docs/specifications/conditional-operations/)",
-            );
+            out.push_str(&format!("({page})"));
         } else {
             out.push_str(&rest[open + 1..pos]);
         }
@@ -1177,10 +1387,10 @@ mod tests {
     #[test]
     fn test_render_core_metadata() {
         let source = crate::workspace_dir().join("core/core/src/types/metadata.rs");
-        let fields: Vec<MetadataField> = metadata::parse(&source)
+        let fields: Vec<MetadataField> = metadata::parse_accessors(&source)
             .unwrap()
             .into_iter()
-            .map(metadata_field)
+            .map(|accessor| metadata_field(accessor).unwrap())
             .collect();
 
         let mut env = Environment::new();
@@ -1197,6 +1407,16 @@ mod tests {
             "#[napi]\n    pub fn is_directory(&self) -> bool",
             "#[napi]\n    pub fn is_current(&self) -> Option<bool>",
             "#[napi(getter)]\n    pub fn content_language(&self) -> Option<String>",
+            concat!(
+                "    /// Each read returns a new object, so mutating it does not update this `Metadata`.\n",
+                "    #[napi(getter)]\n",
+                "    pub fn checksum(&self) -> napi::Result<Option<crate::checksum::Checksum>> {\n",
+                "        self.0\n",
+                "            .checksum()\n",
+                "            .map(crate::checksum::Checksum::try_from)\n",
+                "            .transpose()\n",
+                "    }\n",
+            ),
         ] {
             assert!(rendered.contains(expected), "missing `{expected}`");
         }
@@ -1857,7 +2077,8 @@ mod tests {
 
     #[test]
     fn test_unexposed_checksum_keeps_core_default() {
-        for options in [&STAT_OPTIONS, &READ_OPTIONS, &READER_OPTIONS] {
+        // JS readers return no metadata, so the read hints have no effect.
+        for options in [&READ_OPTIONS, &READER_OPTIONS] {
             let rendered = render(core_options(options.name), options).unwrap();
             assert!(
                 rendered.contains("            checksum: Default::default(),\n"),
@@ -1890,7 +2111,12 @@ mod tests {
                 "{}: the attribute belongs to another member",
                 options.name
             );
-            assert_eq!(napi.matches("ts_type").count(), 1, "{}", options.name);
+            assert_eq!(
+                napi.matches("ts_type = \"Metadata\"").count(),
+                1,
+                "{}",
+                options.name
+            );
         }
     }
 
@@ -2135,8 +2361,8 @@ mod tests {
     fn test_write_options_conversion() {
         let rendered = render(core_options("WriteOptions"), &WRITE_OPTIONS).unwrap();
         // `concurrent` must be a count, `chunk` drops its sign and high bits,
-        // `expires` is checked as presign checks it, and `checksum` keeps its
-        // default.
+        // `expires` is checked as presign checks it, and `checksum` converts
+        // its JS forms.
         for line in [
             "            append: value.append.unwrap_or_default(),\n",
             concat!(
@@ -2159,10 +2385,151 @@ mod tests {
             "            if_version_match: value.if_version_match,\n",
             "            if_version_not_match: value.if_version_not_match,\n",
             "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
-            "            ..Default::default()\n        })\n",
+            concat!(
+                "            checksum: value\n",
+                "                .checksum\n",
+                "                .map(crate::checksum::write_checksum)\n",
+                "                .transpose()?,\n",
+                "        })\n",
+            ),
         ] {
             assert!(rendered.contains(line), "{line}");
         }
+        assert!(!rendered.contains("..Default::default()"));
+        // napi-rs cannot derive the TS type of the string or `Checksum`.
+        assert!(napi_struct(&rendered).contains(concat!(
+            "    #[napi(ts_type = \"'any' | Checksum['algorithm'] | Checksum\")]\n",
+            "    /// Request native checksum verification for this write.\n",
+        )));
+        assert!(napi_struct(&rendered).ends_with(
+            "    pub checksum: Option<napi::bindgen_prelude::Either<String, crate::checksum::Checksum>>,"
+        ));
+    }
+
+    fn core_checksum() -> checksum::CoreChecksum {
+        checksum::parse(&crate::workspace_dir().join("core/core/src/types/checksum.rs")).unwrap()
+    }
+
+    #[test]
+    fn test_render_checksum() {
+        let rendered = render_checksum(&core_checksum()).unwrap();
+        // The names that Python's `ChecksumAlgorithm` accepts.
+        for (name, variant) in [
+            ("crc32c", "Crc32c"),
+            ("crc64nvme", "Crc64Nvme"),
+            ("crc64ecma", "Crc64Ecma"),
+            ("md5", "Md5"),
+            ("sha1", "Sha1"),
+            ("sha256", "Sha256"),
+        ] {
+            let line = format!("    (\"{name}\", opendal::ChecksumAlgo::{variant}),\n");
+            assert_eq!(rendered.matches(&line).count(), 1, "{line}");
+        }
+        assert_eq!(rendered.matches("opendal::ChecksumAlgo::").count(), 6);
+        for expected in [
+            concat!(
+                "    #[napi(ts_type = \"'crc32c' | 'crc64nvme' | 'crc64ecma' | 'md5' | 'sha1' | 'sha256'\")]\n",
+                "    /// The algorithm that produced `value`.\n",
+                "    pub algorithm: String,\n",
+            ),
+            concat!(
+                "    #[napi(ts_type = \"Buffer\")]\n",
+                "    /// The raw digest bytes.\n",
+                "    pub value: crate::OwnedBuffer,\n",
+            ),
+            "        Either::A(name) if name == \"any\" => Ok(opendal::WriteChecksum::Any),\n",
+            "            .map(opendal::WriteChecksum::Algo)\n",
+            "opendal::WriteChecksum::Expected(opendal::Checksum::new(algo, checksum.value.0))",
+            "\"checksum must be one of 'any', 'crc32c', 'crc64nvme', 'crc64ecma', 'md5', 'sha1', 'sha256'\"",
+            "\"checksum.algorithm must be one of 'crc32c', 'crc64nvme', 'crc64ecma', 'md5', 'sha1', 'sha256'\"",
+        ] {
+            assert!(rendered.contains(expected), "{expected}");
+        }
+        // `Fast` is deferred, and the Rust example of core's doc is dropped.
+        assert!(!rendered.contains("Fast"));
+        assert!(!rendered.contains("use opendal_core"));
+        assert_eq!(
+            write_checksum_ts_type(),
+            "'any' | Checksum['algorithm'] | Checksum"
+        );
+    }
+
+    #[test]
+    fn test_write_checksum_forms_select_one_variant() {
+        use WriteChecksumForm::{Algorithm, Deferred, Digest};
+        assert_eq!(
+            write_checksum_variant(checksum::WRITE_CHECKSUMS, Algorithm).unwrap(),
+            "Algo"
+        );
+        assert_eq!(
+            write_checksum_variant(checksum::WRITE_CHECKSUMS, Digest).unwrap(),
+            "Expected"
+        );
+        // A deferred or doubled form has no single JS conversion.
+        for table in [
+            &[("Algo", Deferred), ("Expected", Digest)][..],
+            &[("Algo", Algorithm), ("Strong", Algorithm)][..],
+        ] {
+            let err = write_checksum_variant(table, Algorithm).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("needs one `WriteChecksum` variant"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_render_checksum_maps_each_core_field() {
+        let mut core = core_checksum();
+        core.fields.push(("encoding".to_string(), vec![]));
+        let err = render_checksum(&core).unwrap_err().to_string();
+        assert!(err.contains("map each one in `CHECKSUM_FIELDS`"), "{err}");
+    }
+
+    #[test]
+    fn test_stat_options_pass_checksum() {
+        let rendered = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
+        assert!(rendered.contains("    pub checksum: Option<bool>,\n}"));
+        assert!(rendered.contains("            checksum: value.checksum.unwrap_or_default(),\n"));
+    }
+
+    #[test]
+    fn test_options_expose_unmirrored_fields_by_name() {
+        // A core field that the options parser stops skipping needs a JS
+        // form for its kind.
+        let mut core = core_options("WriteOptions");
+        core.unmirrored.clear();
+        let err = render(core, &WRITE_OPTIONS).unwrap_err().to_string();
+        assert!(
+            err.contains("WriteOptions has no unmirrored field `checksum`"),
+            "{err}"
+        );
+
+        // An unmirrored field that JS does not expose keeps its default.
+        let mut stat = core_options("StatOptions");
+        let at = stat
+            .fields
+            .iter()
+            .position(|f| f.name == "checksum")
+            .unwrap();
+        let field = stat.fields.remove(at);
+        stat.unmirrored.push(core_options::UnmirroredField {
+            name: field.name,
+            doc: field.doc,
+        });
+        let fields: Vec<(&str, Js)> = STAT_OPTIONS
+            .fields
+            .iter()
+            .copied()
+            .filter(|&(name, _)| name != "checksum")
+            .collect();
+        let options = JsOptions {
+            fields: Box::leak(fields.into_boxed_slice()),
+            ..STAT_OPTIONS
+        };
+        let rendered = render(stat, &options).unwrap();
+        assert!(rendered.contains("            ..Default::default()\n        })\n"));
         assert!(!rendered.contains("checksum"));
     }
 
@@ -2432,10 +2799,12 @@ mod tests {
     #[test]
     fn test_options_docs_use_js_capability_names() {
         let specification_link = "[conditional operation specification](https://opendal.apache.org/docs/specifications/conditional-operations/)";
-        // The web references that core gives `cacheControl` stay as written.
+        // The web references that core gives `cacheControl` and the checksum
+        // members stay as written.
         let web_links = [
             "[MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)",
             "[RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)",
+            "[checksum specification](https://opendal.apache.org/docs/specifications/checksum/)",
         ];
         // Core links each version or condition option to the capability that
         // it requires.
@@ -2506,6 +2875,7 @@ mod tests {
                     ("if_not_exists", "`Capability.writeWithIfNotExists`"),
                     ("content_language", "`Capability.writeWithContentLanguage`"),
                     ("expires", "`Capability.writeWithExpires`"),
+                    ("checksum", "`Capability.writeWithChecksum`"),
                 ][..],
             ),
         ] {
@@ -2566,7 +2936,7 @@ mod tests {
     /// paragraph.
     ///
     /// Rustdoc links keep their code span or text, and the conditional
-    /// operations specification links to its website page. Code spans that
+    /// operations and checksum specifications link to their website pages. Code spans that
     /// name an exposed field (`names`, as core and JS names) or a capability
     /// use the JS name, error kinds are described by message, `Some(0)` and
     /// `None` read as JS, and paragraphs that point to the Rust performance
@@ -2582,6 +2952,12 @@ mod tests {
             .replace_all(
                 &text,
                 "[$1](https://opendal.apache.org/docs/specifications/conditional-operations/)",
+            );
+        let text = Regex::new(r"\[([^\]]*)\]\[crate::docs::specs::checksum\]")
+            .unwrap()
+            .replace_all(
+                &text,
+                "[$1](https://opendal.apache.org/docs/specifications/checksum/)",
             );
         let text = Regex::new(r"\[([^\]]*)\]\[crate::[^\]]*\]")
             .unwrap()
@@ -2603,12 +2979,12 @@ mod tests {
                 }
             });
         let text = Regex::new(
-            r"returns(\s+)`crate::ErrorKind::(NotFound|ConditionNotMatch|Conflict|ConfigInvalid|RangeNotSatisfied)`",
+            r"returns(\s+)`crate::ErrorKind::(NotFound|ConditionNotMatch|Conflict|ConfigInvalid|RangeNotSatisfied|ChecksumMismatch|Unexpected)`",
         )
         .unwrap()
         .replace_all(&text, "produces${1}`crate::ErrorKind::$2`");
         let text = Regex::new(
-            r"`crate::ErrorKind::(Unsupported|NotFound|ConditionNotMatch|Conflict|ConfigInvalid|RangeNotSatisfied)`",
+            r"`crate::ErrorKind::(Unsupported|NotFound|ConditionNotMatch|Conflict|ConfigInvalid|RangeNotSatisfied|ChecksumMismatch|Unexpected)`",
         )
         .unwrap()
         .replace_all(&text, "an error whose message includes `$1`")
@@ -2735,6 +3111,35 @@ mod tests {
                 (
                     "A zero or unrepresentable duration produces",
                     "A duration that the service cannot represent produces",
+                ),
+                (
+                    "`WriteChecksum::Any` and `WriteChecksum::Fast` allow verification at the \
+                     part or block level. `WriteChecksum::Algo` and `WriteChecksum::Expected` \
+                     require full-file verification before commit. The write result's \
+                     `Metadata::checksum` carries a verified full-file checksum when the \
+                     service produces one.",
+                    "`'any'` allows verification at the part or block level. An algorithm name \
+                     and a `Checksum` require full-file verification before commit. `write()` \
+                     and `writeSync()` return a `Metadata` whose `checksum` carries a verified \
+                     full-file checksum when the service produces one.",
+                ),
+                (
+                    "A writer with a checksum reads every copied range from the source and \
+                     uploads it again when using `crate::Writer::copy_from`. Each copied byte \
+                     costs download and upload bandwidth.",
+                    "",
+                ),
+                (
+                    "Append always rejects `Algo` and `Expected`.",
+                    "Append always rejects an algorithm name and a `Checksum`.",
+                ),
+                (
+                    "which may be a non-temporary an error whose message includes `Unexpected`.",
+                    "which may be a non-temporary error whose message includes `Unexpected`.",
+                ),
+                (
+                    "returns a non-temporary an error whose message includes `Unexpected` and",
+                    "produces a non-temporary error whose message includes `Unexpected`, and",
                 ),
             ],
             "CopyOptions" => &[
@@ -2874,7 +3279,18 @@ mod tests {
                             .iter()
                             .find(|&&(field, ..)| js_name(options, field) == member)
                             .unwrap_or_else(|| panic!("`{name}::{member}` has no core field"));
-                        let doc = &core.fields.iter().find(|f| f.name == field).unwrap().doc;
+                        let doc = core
+                            .fields
+                            .iter()
+                            .find(|f| f.name == field)
+                            .map(|f| &f.doc)
+                            .or_else(|| {
+                                core.unmirrored
+                                    .iter()
+                                    .find(|f| f.name == field)
+                                    .map(|f| &f.doc)
+                            })
+                            .unwrap();
                         let mut expected =
                             node_wording(name, expected_js_paragraphs(name, doc, &names));
                         match form {

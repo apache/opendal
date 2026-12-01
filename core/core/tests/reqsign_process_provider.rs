@@ -15,13 +15,13 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#![cfg(feature = "reqsign-rustcrypto")]
+#![cfg(all(feature = "reqsign-default-crypto", feature = "reqsign-service"))]
 
 use std::sync::Arc;
 
 use opendal_core::raw::reqsign_context;
 use opendal_core::reqsign_core::crypto::{self, CryptoProvider};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign::RustCryptoProvider;
 
 #[test]
 fn process_wide_provider_takes_precedence() {

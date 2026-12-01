@@ -104,6 +104,15 @@ export function backbar(root, showAfter, signal) {
 
 export const here = (el, label) => ({ el, label, y: window.scrollY });
 
+// the URL's #fragment, decoded; a malformed one ("#100%") counts as none
+export function fragment() {
+  try {
+    return decodeURIComponent(location.hash.slice(1));
+  } catch {
+    return "";
+  }
+}
+
 // One tab stop for a crowd of small controls (a roving tabindex): Tab lands
 // on one item, the arrow keys move between them, Home and End jump to the
 // ends. `pos(el)` gives [row, column] for a grid; without it the items form

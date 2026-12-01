@@ -45,10 +45,7 @@ func TestMain(m *testing.M) {
 		closeFunc func()
 		err       error
 	)
-	op, closeFunc, err = newOperator(
-		opendal.WithTimeout(time.Minute, 10*time.Second),
-		opendal.WithRetry(),
-	)
+	op, closeFunc, err = newOperator()
 	if err != nil {
 		panic(err)
 	}
@@ -100,7 +97,7 @@ func TestBehavior(t *testing.T) {
 	}
 }
 
-func newOperator(operatorOptions ...opendal.OperatorOption) (op *opendal.Operator, closeFunc func(), err error) {
+func newOperator() (op *opendal.Operator, closeFunc func(), err error) {
 	test := os.Getenv("OPENDAL_TEST")
 	var scheme opendal.Scheme
 	for _, s := range schemes {
@@ -136,7 +133,10 @@ func newOperator(operatorOptions ...opendal.OperatorOption) (op *opendal.Operato
 		opts[strings.ToLower(strings.TrimPrefix(key, prefix))] = value
 	}
 
-	op, err = opendal.NewOperator(scheme, opts, operatorOptions...)
+	op, err = opendal.NewOperator(scheme, opts,
+		opendal.WithTimeout(time.Minute, 10*time.Second),
+		opendal.WithRetry(),
+	)
 	if err != nil {
 		err = fmt.Errorf("create operator must succeed: %s", err)
 	}

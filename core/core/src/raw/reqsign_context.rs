@@ -19,10 +19,12 @@ use reqsign_core::Context;
 
 /// Create a reqsign [`Context`] for a signing service.
 ///
-/// Install a process-wide [`reqsign_core::crypto::CryptoProvider`] with
-/// [`reqsign_core::crypto::install_default`] before building operators. If no
-/// provider is installed when this function runs and `reqsign-rustcrypto` is
-/// enabled, the context binds the RustCrypto provider.
+/// A [`reqsign_core::crypto::CryptoProvider`] installed with
+/// [`reqsign_core::crypto::install_default`] before the operator is built takes
+/// precedence. The context otherwise uses RustCrypto when enabled by a signing
+/// service with the `opendal` facade defaults or by the `reqsign-rustcrypto`
+/// feature. The explicit feature enables all RustCrypto default algorithms for
+/// the target.
 ///
 /// Without a provider, [`Context::crypto_provider`] returns
 /// [`reqsign_core::ErrorKind::ConfigInvalid`]. If that error reaches
@@ -33,16 +35,16 @@ use reqsign_core::Context;
 /// local signing.
 pub fn reqsign_context() -> Context {
     let ctx = Context::new();
-    #[cfg(feature = "reqsign-rustcrypto")]
+    #[cfg(all(feature = "reqsign-default-crypto", feature = "reqsign-service"))]
     let ctx = if reqsign_core::crypto::get_default().is_none() {
-        ctx.with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+        ctx.with_crypto(reqsign::RustCryptoProvider::new())
     } else {
         ctx
     };
     ctx
 }
 
-#[cfg(all(test, feature = "reqsign-rustcrypto"))]
+#[cfg(all(test, feature = "reqsign-default-crypto", feature = "reqsign-service"))]
 mod tests {
     use super::*;
 

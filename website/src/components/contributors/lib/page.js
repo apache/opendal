@@ -24,7 +24,7 @@
 
 import { face, ready as markReady } from "./card";
 import { mount as mountStage } from "./stage";
-import { backbar, behavior, esc, focusOn, here, month, plural, pulse, rove, spa, tooltip } from "./ui";
+import { backbar, behavior, esc, focusOn, fragment, here, month, plural, pulse, rove, spa, tooltip } from "./ui";
 
 // data: { card, shared, first }; opts: { navigate, pictures, logo }.
 // Returns a function that undoes it all.
@@ -275,7 +275,7 @@ export function mount(root, data, opts) {
   })($(".wall"));
 
   // a link to a release (#v0.53.2) opens on it
-  const want = decodeURIComponent(location.hash.slice(1));
+  const want = fragment();
   if (changelog && (relDate.has(want) || want === "next")) requestAnimationFrame(() => { if (!signal.aborted) changelog.show((l) => l.v === want, { whole: true }); });
 
   // other pages of the site, without a full page load

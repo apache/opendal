@@ -29,6 +29,19 @@ export function generateFixedBytes(size) {
   return crypto.randomBytes(size)
 }
 
+// The digest of each checksum algorithm for the ASCII bytes of `CHECK_INPUT`,
+// the check input of the CRC catalogue. CRC-64/XZ is the `crc64ecma` that
+// OSS and COS report.
+export const CHECK_INPUT = '123456789'
+export const CHECK_DIGESTS = {
+  crc32c: 'e3069283',
+  crc64nvme: 'ae8b14860a799888',
+  crc64ecma: '995dc9bbdf1939fa',
+  md5: '25f9e794323b453885f5181f1b624d0b',
+  sha1: 'f7c3bc1d808e04732adf679965ccc34ca7ae3441',
+  sha256: '15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225',
+}
+
 export function loadTestSchemeFromEnv() {
   const scheme = process.env.OPENDAL_TEST
   // Normalize scheme by replacing underscores with hyphens

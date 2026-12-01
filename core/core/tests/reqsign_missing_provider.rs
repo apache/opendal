@@ -15,7 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#![cfg(all(feature = "reqsign", not(feature = "reqsign-rustcrypto")))]
+#![cfg(all(
+    feature = "reqsign",
+    not(all(feature = "reqsign-default-crypto", feature = "reqsign-service"))
+))]
 
 use opendal_core::ErrorKind;
 use opendal_core::raw::new_request_sign_error;

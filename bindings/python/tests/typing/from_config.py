@@ -18,8 +18,10 @@
 # pyright: strict, reportUnnecessaryTypeIgnoreComment=true
 
 from datetime import timedelta
+from pathlib import PurePosixPath
 from typing import assert_type
 
+import opendal
 from opendal import AsyncOperator, Operator
 from opendal.config import (
     ConcurrentLimitLayerConfig,
@@ -32,6 +34,7 @@ from opendal.config import (
     S3Config,
     TimeoutLayerConfig,
 )
+from opendal.options import ComposeKwargs, ComposeSource, WriteChecksum, WriteKwargs
 
 service = S3Config(scheme="s3", bucket="bucket")
 context = ContextConfig(
@@ -111,3 +114,53 @@ async def async_call_with_optional_new_options(
     await op.open("page", "rb", limit=4)  # type: ignore
     await op.delete_many([("b", {"if_none_match": version})], concurrent=None)
     await op.restore("page", version=version, if_not_exists=None)
+
+
+def compose_sources(
+    op: Operator, meta: opendal.types.Metadata | None, version: str | None
+) -> None:
+    source: ComposeSource = {
+        "path": PurePosixPath("b"),
+        "version": version,
+        "if_match": None,
+        "if_not_changed": meta,
+    }
+    kwargs: ComposeKwargs = {"content_type": "text/plain", "if_version_match": version}
+    assert_type(
+        op.compose(["a", PurePosixPath("a"), source], "t", **kwargs),
+        opendal.types.Metadata,
+    )
+    op.compose(["a"], PurePosixPath("t"), if_not_changed=meta, concurrent=None)
+    op.compose([{"version": "v1"}], "t")  # type: ignore
+    op.compose([{"path": "a", "generation": "v1"}], "t")  # type: ignore
+
+
+async def async_compose_sources(
+    op: AsyncOperator, meta: opendal.types.Metadata | None
+) -> None:
+    result = await op.compose(["a", {"path": "b", "if_not_changed": meta}], "t")
+    assert_type(result, opendal.types.Metadata)
+    await op.compose(["a"], "t", if_not_exists=None, user_metadata=None)
+    await op.compose(["a"], "t", concurrent="2")  # type: ignore
+
+
+def write_with_checksum(op: Operator, stored: opendal.types.Metadata) -> None:
+    op.write("page", b"x", checksum="any")
+    op.write("page", b"x", checksum="crc32c")
+    op.write("page", b"x", checksum=("sha256", bytes(32)))
+    op.write("page", b"x", checksum=stored.checksum)
+    kwargs: WriteKwargs = {"checksum": ("crc32c", bytes(4))}
+    op.write("page", b"x", **kwargs)
+    op.open("page", "wb", checksum=("crc64nvme", bytes(8))).close()
+    op.write("page", b"x", checksum="fast")  # type: ignore
+    op.write("page", b"x", checksum=("any", bytes(4)))  # type: ignore
+    op.write("page", b"x", checksum=("crc32c", "e3069283"))  # type: ignore
+    op.write("page", b"x", checksum=["crc32c", bytes(4)])  # type: ignore
+
+
+async def async_write_with_checksum(
+    op: AsyncOperator, checksum: WriteChecksum | None
+) -> None:
+    await op.write("page", b"x", checksum=checksum)
+    await (await op.open("page", "wb", checksum=checksum)).close()
+    await op.write("page", b"x", checksum=("CRC32C", bytes(4)))  # type: ignore

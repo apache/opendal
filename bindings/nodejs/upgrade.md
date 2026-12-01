@@ -14,8 +14,8 @@ such as `class CachedMetadata implements Metadata`, fail to compile (`TS2720`)
 until they declare the new members. The added members also compile against
 v0.49.13, so you can add them before upgrading.
 
-`Metadata` gains `contentLanguage` and `isCurrent()`. Both can return `null`
-when the value is unknown:
+`Metadata` gains `contentLanguage`, `isCurrent()`, and `checksum`. Each can
+return `null` when the value is unknown:
 
 ```diff
  import type { Metadata } from 'opendal'
@@ -28,8 +28,14 @@ when the value is unknown:
 +  isCurrent(): boolean | null {
 +    return null
 +  }
++  get checksum(): null {
++    return null
++  }
  }
 ```
+
+A class that reports checksums declares `get checksum(): Checksum | null`
+instead. `Checksum` is new in v0.50.
 
 `Capability` gains getters for the core capabilities it did not expose before,
 such as `restore`, `deleteWithRecursive`, and `writeWithChecksum`. Declare each
@@ -37,6 +43,63 @@ one with the type from `generated.d.ts`: capability flags are `boolean`, so
 return `false` for an unsupported operation, and the size limits
 `deleteMaxSize`, `copyMultiMaxSize`, and `copyMultiMinSize` are
 `bigint | null`.
+
+### Structural `Operator` implementations
+
+`Operator` gains `compose()` and `composeSync()`. Code that only calls an
+`Operator` it created needs no change.
+
+TypeScript classes and test doubles that implement `Operator` structurally,
+such as `class CustomOperator implements Operator`, fail to compile (`TS2720`)
+until they declare both methods. A wrapper can forward them to the operator it
+wraps:
+
+```diff
+ import type { ComposeOptions, ComposeSource, Metadata, Operator } from 'opendal'
+
+ class CustomOperator implements Operator {
+   constructor(private readonly inner: Operator) {}
+   // ... existing members ...
++  compose(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | null): Promise<Metadata> {
++    return this.inner.compose(sources, to, options)
++  }
++  composeSync(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | null): Metadata {
++    return this.inner.composeSync(sources, to, options)
++  }
+ }
+```
+
+When upgrading from `opendal@0.49.13` to 0.50, wrappers that implement the full
+`Operator` also need to forward `restore()` and `restoreSync()` from #9420.
+
+A test double can instead share a narrower type with the code under test, such
+as `Pick<Operator, 'read' | 'write'>` when that code only calls those methods.
+
+### Structural `BlockingWriter` implementations
+
+`BlockingWriter` gains `abort()`, as `Writer` has. Call it after a failed
+`close()` to release an unfinished upload, such as an S3 multipart upload.
+
+If a stream from `createWriteStream()` fails to commit, it reports the original
+commit error. By default, the stream destroys itself and attempts to abort the
+writer. With `autoDestroy: false`, call `destroy()` on the failed stream to
+trigger the abort attempt.
+
+Classes and test doubles that implement `BlockingWriter` structurally fail to
+compile (`TS2720`) until they declare `abort(): void`. A wrapper can forward it
+to the writer it wraps:
+
+```diff
+ import type { BlockingWriter } from 'opendal'
+
+ class CountingWriter implements BlockingWriter {
+   constructor(private readonly inner: BlockingWriter) {}
+   // ... existing members ...
++  abort(): void {
++    this.inner.abort()
++  }
+ }
+```
 
 # Upgrade to v0.48
 

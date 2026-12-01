@@ -132,8 +132,8 @@ async def test_async_delete_many(async_operator, container):
         await async_operator.write(name, b"batch delete")
     paths = [names[0], Path(names[1]), StringPath(names[2]), f"{prefix}_missing"]
 
-    await async_operator.delete_many(container(paths))
-    await async_operator.delete_many(container(()))
+    assert await async_operator.delete_many(container(paths)) is None
+    assert await async_operator.delete_many(container(())) is None
 
     for name in names:
         with pytest.raises(NotFound):

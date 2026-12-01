@@ -36,7 +36,7 @@ async def test_async_rename_file(service_name, operator, async_operator):
     content = os.urandom(1024)
     await async_operator.write(source_path, content)
     target_path = f"random_file_{str(uuid4())}"
-    await async_operator.rename(source_path, target_path)
+    assert await async_operator.rename(source_path, target_path) is None
     with pytest.raises(NotFound):
         await async_operator.read(source_path)
     assert await async_operator.read(target_path) == content

@@ -271,6 +271,15 @@ def generate_core_cases(
 def _filter_binding_cases(
     cases: list[dict[str, str]], language: str
 ) -> list[dict[str, str]]:
+    # These suites use the operator's write and delete capabilities directly.
+    # RSilo supports writes and the byte ranges exercised by these suites.
+    if language in ("c", "cpp", "go"):
+        cases = [
+            case
+            for case in cases
+            if (case["service"], case["setup"]) != ("remotestorage", "armadietto")
+        ]
+
     cases = unique_cases(cases)
 
     # Disable aliyun_drive case for every language due to upstream rate limits.

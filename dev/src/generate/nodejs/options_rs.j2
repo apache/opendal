@@ -21,7 +21,7 @@
 {%- endfor %}
 #[napi(object)]
 #[derive(Debug, Default)]
-pub struct {{ name }} {
+pub struct {{ js_name }} {
 {%- for f in fields %}
 {%- if not loop.first %}
 {% endif %}
@@ -47,6 +47,20 @@ impl TryFrom<{{ name }}> for opendal::options::{{ name }} {
             ..Default::default()
 {%- endif %}
         })
+    }
+}
+{%- elif path %}
+impl From<{{ js_name }}> for (String, opendal::options::{{ name }}) {
+    fn from(value: {{ js_name }}) -> Self {
+        let options = opendal::options::{{ name }} {
+{%- for c in conversions %}
+            {{ c.name }}: {{ c.expr }},
+{%- endfor %}
+{%- if has_unmirrored_fields %}
+            ..Default::default()
+{%- endif %}
+        };
+        (value.path, options)
     }
 }
 {%- else %}

@@ -134,6 +134,7 @@ class BlockingWriteStream extends Writable {
   constructor(writer, options) {
     super(options)
     this.writer = writer
+    this.closeFailed = false
   }
 
   _write(chunk, encoding, callback) {
@@ -150,8 +151,20 @@ class BlockingWriteStream extends Writable {
       this.writer.close()
       callback()
     } catch (error) {
+      this.closeFailed = true
       callback(error)
     }
+  }
+
+  _destroy(error, callback) {
+    if (this.closeFailed) {
+      try {
+        this.writer.abort()
+      } catch (abortError) {
+        error = error || abortError
+      }
+    }
+    callback(error)
   }
 }
 

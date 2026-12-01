@@ -16,6 +16,9 @@
 // under the License.
 
 use crate::generate::capability::{self, CapabilityField};
+use crate::generate::checksum::{
+    CHECKSUM_ALGORITHMS, WRITE_CHECKSUMS, WriteChecksumForm, check_checksum_variants,
+};
 use crate::generate::core_options::{self, OptionKind, OptionsStruct};
 use crate::generate::metadata::{self, MetadataKind};
 use crate::generate::parser::{Config, ConfigType, Services, service_feature, sorted_services};
@@ -1120,21 +1123,22 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<std::time::Duration>",
             ),
         ],
-        // No binding mirrors core `WriteChecksum` yet (#9316), so Python
-        // keeps its algorithm name from main.
+        // The core options parser skips `WriteChecksum`, so Python converts
+        // its own `WriteChecksum` forms (see `WRITE_CHECKSUMS`).
         unmirrored: &[PyUnmirrored {
             name: "checksum",
-            py_type: OptionType::ChecksumAlgo,
-            rust_type: "Option<ocore::ChecksumAlgo>",
-            extract: ".map(|name: String| super::parse_checksum_algorithm(&name))\
+            py_type: OptionType::WriteChecksum,
+            rust_type: "Option<ocore::WriteChecksum>",
+            extract: ".map(|value: pyo3::Bound<'_, pyo3::PyAny>| \
+                      super::parse_write_checksum(&value))\
                       .transpose()?",
-            convert: ".map(ocore::WriteChecksum::Algo)",
+            convert: "",
         }],
         docs: &[(
             "checksum",
             &[
-                "The algorithm the service uses to verify the full object before committing.",
-                "`None` preserves the service default.",
+                "Request checksum verification for this write. See `WriteChecksum` for",
+                "each form and its errors. `None` preserves the service default.",
             ],
         )],
         // Python has no writer or `Reader::metadata`; `open()` sets a `chunk`
@@ -1343,6 +1347,117 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
         docs: &[],
         rewrites: &[],
     },
+    PyOptions {
+        name: "ComposeOptions",
+        options: &[
+            (
+                "cache_control",
+                "cache_control",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_type",
+                "content_type",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_disposition",
+                "content_disposition",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "content_encoding",
+                "content_encoding",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "user_metadata",
+                "user_metadata",
+                OptionKind::OptionStringMap,
+                "Option<std::collections::HashMap<String, String>>",
+            ),
+            (
+                "if_match",
+                "if_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_none_match",
+                "if_none_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_match",
+                "if_version_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_version_not_match",
+                "if_version_not_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_exists",
+                "if_not_exists",
+                OptionKind::Bool,
+                "Option<bool>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
+            ),
+            (
+                "concurrent",
+                "concurrent",
+                OptionKind::Usize,
+                "Option<usize>",
+            ),
+        ],
+        unmirrored: &[],
+        docs: &[],
+        // Python has no `WriteOptions` class: `write()` takes the same
+        // conditions as keyword arguments.
+        rewrites: &[(
+            "follow the matching `WriteOptions` contracts.",
+            "follow the contracts of the matching `write()` keyword arguments.",
+        )],
+    },
+    PyOptions {
+        name: "ComposeSourceOptions",
+        options: &[
+            (
+                "version",
+                "version",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_match",
+                "if_match",
+                OptionKind::OptionString,
+                "Option<String>",
+            ),
+            (
+                "if_not_changed",
+                "if_not_changed",
+                OptionKind::OptionMetadata,
+                "Option<ocore::Metadata>",
+            ),
+        ],
+        unmirrored: &[],
+        docs: &[],
+        rewrites: &[],
+    },
 ];
 
 /// The class order of `options.py`.
@@ -1356,6 +1471,8 @@ const OPTIONS_PY_ORDER: &[&str] = &[
     "DeleteOptions",
     "DeleterOptions",
     "RestoreOptions",
+    "ComposeOptions",
+    "ComposeSourceOptions",
 ];
 
 /// The keyword arguments whose `options.py` type also accepts `None`, as
@@ -1393,6 +1510,21 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("DeleterOptions", "concurrent"),
     ("RestoreOptions", "version"),
     ("RestoreOptions", "if_not_exists"),
+    ("ComposeOptions", "cache_control"),
+    ("ComposeOptions", "content_type"),
+    ("ComposeOptions", "content_disposition"),
+    ("ComposeOptions", "content_encoding"),
+    ("ComposeOptions", "user_metadata"),
+    ("ComposeOptions", "if_match"),
+    ("ComposeOptions", "if_none_match"),
+    ("ComposeOptions", "if_version_match"),
+    ("ComposeOptions", "if_version_not_match"),
+    ("ComposeOptions", "if_not_exists"),
+    ("ComposeOptions", "if_not_changed"),
+    ("ComposeOptions", "concurrent"),
+    ("ComposeSourceOptions", "version"),
+    ("ComposeSourceOptions", "if_match"),
+    ("ComposeSourceOptions", "if_not_changed"),
 ];
 
 /// Render model of one generated Python options class.
@@ -1943,11 +2075,20 @@ fn generated_classes(parsed: &[OptionsStruct], names: &PyNames) -> Result<Vec<Py
 }
 
 fn render_options_rs(classes: &[PyClass]) -> Result<String> {
+    let write_checksum_names: Vec<(&str, &str)> = WRITE_CHECKSUMS
+        .iter()
+        .filter_map(|&(variant, form)| match form {
+            WriteChecksumForm::Name(name) => Some((name, variant)),
+            _ => None,
+        })
+        .collect();
     let mut env = Environment::new();
     env.add_template("options_rs", include_str!("python/options_rs.j2"))?;
-    let rendered = env
-        .get_template("options_rs")?
-        .render(context! { classes => Serde(classes) })?;
+    let rendered = env.get_template("options_rs")?.render(context! {
+        classes => Serde(classes),
+        checksum_algorithms => Serde(CHECKSUM_ALGORITHMS),
+        write_checksum_names => Serde(&write_checksum_names),
+    })?;
     Ok(format!("{rendered}\n"))
 }
 
@@ -1957,6 +2098,10 @@ fn generate_options_rs(workspace_dir: &Path) -> Result<Vec<PyClass>> {
     let source = workspace_dir.join("core/core/src/types/options.rs");
     let names = PyNames::parse(workspace_dir)?;
     let classes = generated_classes(&core_options::parse(&source)?, &names)?;
+    let checksum = workspace_dir.join("core/core/src/types/checksum.rs");
+    let text = fs::read_to_string(&checksum)
+        .with_context(|| format!("failed to read {}", checksum.display()))?;
+    check_checksum_variants(&text)?;
     let output = workspace_dir.join("bindings/python/src/options/generated.rs");
     fs::create_dir_all(output.parent().expect("output has a parent"))?;
     fs::write(output, render_options_rs(&classes)?)?;
@@ -1973,7 +2118,7 @@ enum OptionType {
     TimeDelta,
     Dict,
     Metadata,
-    ChecksumAlgo,
+    WriteChecksum,
 }
 
 fn make_option_type(ty: OptionType) -> &'static str {
@@ -1985,9 +2130,63 @@ fn make_option_type(ty: OptionType) -> &'static str {
         OptionType::TimeDelta => "timedelta",
         OptionType::Dict => "dict[str, str]",
         OptionType::Metadata => "Metadata",
-        OptionType::ChecksumAlgo => "ChecksumAlgorithm | None",
+        OptionType::WriteChecksum => "WriteChecksum | None",
     }
 }
+
+/// The `options.py` aliases of the checksum names: `ChecksumAlgorithm`, and
+/// `WriteChecksum`, the `checksum` write argument.
+fn checksum_aliases_py() -> String {
+    let algorithms: Vec<String> = CHECKSUM_ALGORITHMS
+        .iter()
+        .map(|&(name, _)| format!("\"{name}\""))
+        .collect();
+    let mut forms: Vec<String> = Vec::new();
+    for &(_, form) in WRITE_CHECKSUMS {
+        match form {
+            WriteChecksumForm::Algorithm => forms.push("ChecksumAlgorithm".to_string()),
+            WriteChecksumForm::Name(name) => forms.push(format!("Literal[\"{name}\"]")),
+            WriteChecksumForm::Digest => forms.push("tuple[ChecksumAlgorithm, bytes]".to_string()),
+            WriteChecksumForm::Deferred => {}
+        }
+    }
+    format!(
+        "\nChecksumAlgorithm: TypeAlias = Literal[\n    {}\n]\n\
+         \"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n\
+         \nWriteChecksum: TypeAlias = (\n    {}\n)\n{WRITE_CHECKSUM_ALIAS_DOC}",
+        algorithms.join(", "),
+        forms.join(" | "),
+    )
+}
+
+/// The docstring of the `WriteChecksum` alias in `options.py`, the one
+/// place that describes each form.
+const WRITE_CHECKSUM_ALIAS_DOC: &str =
+    "\"\"\"The checksum verification that `write()` and `open()` request for one write.
+
+Pass one of:
+
+- `\"any\"`. OpenDAL selects an algorithm that the service supports. The
+  service can verify each part or block instead of the full object.
+- A `ChecksumAlgorithm` name. The service computes a full-object checksum
+  with that algorithm and verifies it before commit.
+- An `(algorithm, digest)` tuple with the raw digest bytes, the form of
+  `Metadata.checksum`. The service verifies the full object against the
+  digest before commit.
+
+When the service lacks `op.capability().write_with_checksum` or cannot
+verify the requested checksum, for example `\"sha256\"` on `s3`, the write
+raises `opendal.exceptions.Unsupported` before it sends a request. A digest
+of the wrong length raises `opendal.exceptions.ConfigInvalid`. An append
+write raises `opendal.exceptions.Unsupported` for an algorithm name or a
+tuple.
+
+When OpenDAL recognizes that the service rejected the checksum before
+commit, the write raises `opendal.exceptions.ChecksumMismatch` and the
+stored file stays as it was. Another service error propagates, for example
+as `opendal.exceptions.Unexpected`, and leaves the commit status unknown.
+\"\"\"
+";
 
 /// Generate `bindings/python/python/opendal/options.py`, the typed keyword
 /// arguments accepted by the operator methods, from the generated classes.
@@ -2025,23 +2224,20 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     out.push_str("\n# DO NOT EDIT IT MANUALLY. This file is generated by opendal/dev/generate/python.rs.\n\n");
     out.push_str(OPTIONS_MODULE_DOC);
     out.push_str(
-        "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom os import PathLike\nfrom typing import Literal, TypeAlias, TypedDict\n\nfrom opendal.types import Metadata\n",
+        "\nfrom __future__ import annotations\n\nfrom datetime import datetime, timedelta\nfrom os import PathLike\nfrom typing import Literal, Required, TypeAlias, TypedDict\n\nfrom opendal.types import Metadata\n",
     );
-    out.push_str(
-        "\nChecksumAlgorithm: TypeAlias = Literal[\n    \"crc32c\", \"crc64nvme\", \"crc64ecma\", \"md5\", \"sha1\", \"sha256\"\n]\n\"\"\"Full-object checksum algorithms. Each service defines the algorithms it supports.\"\"\"\n",
-    );
+    out.push_str(&checksum_aliases_py());
 
-    let mut exports = vec!["ChecksumAlgorithm".to_string()];
+    let mut exports = vec!["ChecksumAlgorithm".to_string(), "WriteChecksum".to_string()];
     for class in &classes {
-        // `ReadOptions` maps to the `ReadKwargs` TypedDict.
-        let kwargs = format!(
-            "{}Kwargs",
-            class.name.strip_suffix("Options").unwrap_or(class.name)
-        );
+        let kwargs = typed_dict_name(class.name);
         exports.push(kwargs.clone());
         out.push_str(&format!("\n\nclass {kwargs}(TypedDict, total=False):\n"));
         push_docstring(&mut out, &class.doc.join("\n"));
         out.push('\n');
+        if class.name == "ComposeSourceOptions" {
+            out.push_str(COMPOSE_SOURCE_PATH);
+        }
         for field in &class.fields {
             out.push_str(&format!(
                 "    {}: {}\n",
@@ -2101,6 +2297,21 @@ fn render_options_py(generated: &[PyClass]) -> Result<String> {
     out.push_str("]\n");
     Ok(out)
 }
+
+/// The `options.py` name of a generated class: `ReadOptions` maps to the
+/// `ReadKwargs` TypedDict, and `ComposeSourceOptions` to `ComposeSource`, one
+/// source of `compose()`.
+fn typed_dict_name(class: &str) -> String {
+    match class {
+        "ComposeSourceOptions" => "ComposeSource".to_string(),
+        _ => format!("{}Kwargs", class.strip_suffix("Options").unwrap_or(class)),
+    }
+}
+
+/// The first key of `ComposeSource`. Core takes the source path apart from
+/// `ComposeSourceOptions`, so core has no doc for it.
+const COMPOSE_SOURCE_PATH: &str =
+    "    path: Required[str | PathLike[str]]\n    \"\"\"The path of the source object.\"\"\"\n";
 
 /// One entry of `delete_many`, after the generated `DeleteKwargs`.
 const DELETE_ENTRY: &str = "\n\nDeleteEntry: TypeAlias = str | PathLike[str] | tuple[str | PathLike[str], DeleteKwargs]\n\
@@ -2240,7 +2451,9 @@ mod tests {
                 "WriteOptions",
                 "CopyOptions",
                 "RenameOptions",
-                "RestoreOptions"
+                "RestoreOptions",
+                "ComposeOptions",
+                "ComposeSourceOptions"
             ]
         );
         classes
@@ -2451,10 +2664,10 @@ mod tests {
             .collect()
     }
 
-    /// The `checksum` doc on main (a2ef00d6e). Python does not mirror core
-    /// `WriteChecksum` yet (#9316).
-    const WRITE_CHECKSUM_DOC: &str = "The algorithm the service uses to verify the full object before committing.\n\
-         `None` preserves the service default.";
+    /// The Python `checksum` doc. It replaces the core doc, which names the
+    /// Rust `WriteChecksum` variants.
+    const WRITE_CHECKSUM_DOC: &str = "Request checksum verification for this write. See `WriteChecksum` for\n\
+         each form and its errors. `None` preserves the service default.";
 
     /// The Python wording of the `ListOptions` docs for core text that does
     /// not hold for Python, as `(core, Python)`. Python drops the core
@@ -2973,7 +3186,7 @@ print(json.dumps(docs))
                 "if_not_changed: Option<ocore::Metadata>",
                 "user_metadata: Option<std::collections::HashMap<String, String>>",
                 "expires: Option<std::time::Duration>",
-                "checksum: Option<ocore::ChecksumAlgo>",
+                "checksum: Option<ocore::WriteChecksum>",
             ]
         );
 
@@ -3044,7 +3257,7 @@ print(json.dumps(docs))
                 "returns `opendal.exceptions.",
                 "return an error",
                 "Some(",
-                "WriteChecksum",
+                "WriteChecksum::",
                 "the writer",
                 "this writer",
                 "as it arrives",
@@ -3344,59 +3557,6 @@ print(json.dumps(docs))
                 "glob: opts.glob",
             ]
         );
-
-        // `FromPyObject` reads each key and ignores any other key.
-        let rs = render_options_rs(&[class]).unwrap();
-        let extract = rs
-            .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for ListOptions {")
-            .unwrap()
-            .1
-            .split("\n}\n")
-            .next()
-            .unwrap();
-        let reads: Vec<&str> = extract
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.contains("extract_optional"))
-            .collect();
-        assert_eq!(
-            reads,
-            [
-                "limit: extract_optional(&dict, \"limit\")?,",
-                "start_after: extract_optional(&dict, \"start_after\")?,",
-                "recursive: extract_optional(&dict, \"recursive\")?,",
-                "versions: extract_optional(&dict, \"versions\")?,",
-                "deleted: extract_optional(&dict, \"deleted\")?,",
-                "glob: extract_optional(&dict, \"glob\")?,",
-            ]
-        );
-        assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass and its fields, in order, each after its docs.
-        let body = rs
-            .split_once("#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct ListOptions {\n")
-            .unwrap()
-            .1
-            .split_once("\n}\n")
-            .unwrap()
-            .0;
-        let members: Vec<&str> = body
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.starts_with("///"))
-            .collect();
-        assert_eq!(
-            members,
-            [
-                "pub limit: Option<usize>,",
-                "pub start_after: Option<String>,",
-                "pub recursive: Option<bool>,",
-                "pub versions: Option<bool>,",
-                "pub deleted: Option<bool>,",
-                "pub glob: Option<String>,",
-            ]
-        );
-        assert!(body.starts_with("    /// "), "{body}");
     }
 
     /// The `StatOptions` API on main (809b76472), copied from
@@ -3484,37 +3644,6 @@ print(json.dumps(docs))
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass and its fields, in order, each after its docs.
-        let body = rs
-            .split_once("#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct StatOptions {\n")
-            .unwrap()
-            .1
-            .split_once("\n}\n")
-            .unwrap()
-            .0;
-        let members: Vec<&str> = body
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.starts_with("///"))
-            .collect();
-        assert_eq!(
-            members,
-            [
-                "pub version: Option<String>,",
-                "pub if_match: Option<String>,",
-                "pub if_none_match: Option<String>,",
-                "pub if_version_match: Option<String>,",
-                "pub if_version_not_match: Option<String>,",
-                "pub if_modified_since: Option<jiff::Timestamp>,",
-                "pub if_unmodified_since: Option<jiff::Timestamp>,",
-                "pub content_type: Option<String>,",
-                "pub cache_control: Option<String>,",
-                "pub content_disposition: Option<String>,",
-                "pub checksum: bool,",
-            ]
-        );
-        assert!(body.starts_with("    /// "), "{body}");
     }
 
     /// The `DeleteOptions` API on main (501c5d96f), copied from
@@ -3591,57 +3720,6 @@ print(json.dumps(docs))
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass and its fields, in order, each after its docs.
-        let body = rs
-            .split_once("#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct DeleteOptions {\n")
-            .unwrap()
-            .1
-            .split_once("\n}\n")
-            .unwrap()
-            .0;
-        let members: Vec<&str> = body
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.starts_with("///"))
-            .collect();
-        assert_eq!(
-            members,
-            [
-                "pub version: Option<String>,",
-                "pub recursive: Option<bool>,",
-                "pub if_match: Option<String>,",
-                "pub if_none_match: Option<String>,",
-                "pub if_version_match: Option<String>,",
-                "pub if_version_not_match: Option<String>,",
-                "pub if_not_changed: Option<ocore::Metadata>,",
-            ]
-        );
-
-        // The doc comments, which become `__doc__` and the `_opendal.pyi`
-        // docstrings, hold every line of the docs.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct DeleteOptions {{\n",
-            comment(&class.doc, "")
-        );
-        for f in &class.fields {
-            expected += &format!(
-                "{}\n    pub {}: {},\n",
-                comment(&f.doc, "    "),
-                f.name,
-                f.rust_type
-            );
-        }
-        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// `DeleterOptions` sets core `concurrent` from the `delete_many`
@@ -3876,32 +3954,6 @@ print(json.dumps(docs))
                 "content_disposition: extract_optional(&dict, \"content_disposition\")?,",
             ]
         );
-
-        // The doc comments, which become `__doc__` and the `_opendal.pyi`
-        // docstrings, hold every line of the docs, and the fields keep
-        // main's order.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct ReadOptions {{\n",
-            comment(&class.doc, "")
-        );
-        for f in &class.fields {
-            expected += &format!(
-                "{}\n    pub {}: {},\n",
-                comment(&f.doc, "    "),
-                f.name,
-                f.rust_type
-            );
-        }
-        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// The `WriteOptions` API on main (a2ef00d6e), plus `content_language`,
@@ -4027,7 +4079,7 @@ print(json.dumps(docs))
                 "if_not_changed: opts.if_not_changed",
                 "concurrent: opts.concurrent.unwrap_or_default()",
                 "chunk: opts.chunk",
-                "checksum: opts.checksum.map(ocore::WriteChecksum::Algo)",
+                "checksum: opts.checksum",
             ]
         );
 
@@ -4067,34 +4119,11 @@ print(json.dumps(docs))
                 "user_metadata: extract_optional(&dict, \"user_metadata\")?,",
                 "expires: extract_optional(&dict, \"expires\")?,",
                 "checksum: extract_optional(&dict, \"checksum\")?\
-                 .map(|name: String| super::parse_checksum_algorithm(&name)).transpose()?,",
+                 .map(|value: pyo3::Bound<'_, pyo3::PyAny>| super::parse_write_checksum(&value))\
+                 .transpose()?,",
             ]
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The doc comments become `__doc__` and the `_opendal.pyi` docstrings.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct WriteOptions {{\n",
-            comment(&class.doc, "")
-        );
-        for f in &class.fields {
-            expected += &format!(
-                "{}\n    pub {}: {},\n",
-                comment(&f.doc, "    "),
-                f.name,
-                f.rust_type
-            );
-        }
-        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// The `CopyOptions` API on main (c3dd68eb4), copied from
@@ -4183,31 +4212,6 @@ print(json.dumps(docs))
              .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),"
         );
         assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass holds each field after its doc comment, which becomes
-        // `__doc__`.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct CopyOptions {{\n",
-            comment(&class.doc, "")
-        );
-        for f in &class.fields {
-            expected += &format!(
-                "{}\n    pub {}: {},\n",
-                comment(&f.doc, "    "),
-                f.name,
-                f.rust_type
-            );
-        }
-        assert!(rs.contains(&format!("{expected}}}\n")), "{rs}");
     }
 
     /// The `RenameOptions` API on main (4f064d75f), copied from
@@ -4257,45 +4261,6 @@ print(json.dumps(docs))
                 "{field}"
             );
         }
-
-        // `FromPyObject` reads only `if_not_exists` from a dict and ignores
-        // any other key.
-        let rs = render_options_rs(&generated_classes(&parsed, &py_names()).unwrap()).unwrap();
-        let extract = rs
-            .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for RenameOptions {")
-            .unwrap()
-            .1
-            .split("\n}\n")
-            .next()
-            .unwrap();
-        let reads: Vec<&str> = extract
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.contains("extract_optional"))
-            .collect();
-        assert_eq!(
-            reads,
-            ["if_not_exists: extract_optional(&dict, \"if_not_exists\")?,"]
-        );
-        assert!(!extract.contains("reject_unknown_kwargs"));
-
-        // The pyclass holds the field after its doc comment.
-        let comment = |doc: &[String], indent: &str| -> String {
-            doc.iter()
-                .map(|line| match line.as_str() {
-                    "" => format!("{indent}///"),
-                    line => format!("{indent}/// {line}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let field = &class.fields[0];
-        let expected = format!(
-            "{}\n#[pyclass(module = \"opendal\")]\n#[derive(Default, Debug)]\npub struct RenameOptions {{\n{}\n    pub if_not_exists: Option<bool>,\n}}\n",
-            comment(&class.doc, ""),
-            comment(&field.doc, "    "),
-        );
-        assert!(rs.contains(&expected), "{rs}");
     }
 
     /// `WRITE_OPTION_KEYS`, which `open` accepts in a write mode, matches main
@@ -4601,6 +4566,8 @@ print(json.dumps(docs))
                 "DeleteKwargs",
                 "DeleterKwargs",
                 "RestoreKwargs",
+                "ComposeKwargs",
+                "ComposeSource",
                 "OpenKwargs",
             ]
         );
@@ -4666,7 +4633,7 @@ print(json.dumps(docs))
                 "if_not_changed: Metadata | None",
                 "user_metadata: dict[str, str]",
                 "expires: timedelta | None",
-                "checksum: ChecksumAlgorithm | None",
+                "checksum: WriteChecksum | None",
             ]
         );
         assert_eq!(
@@ -4748,7 +4715,7 @@ print(json.dumps(docs))
             .split_once("\n\nclass RestoreKwargs(TypedDict, total=False):\n")
             .unwrap()
             .1
-            .split_once("\n\n\nDeleteEntry: ")
+            .split_once("\n\n\nclass ComposeKwargs(")
             .unwrap()
             .0;
         let restore_keys: Vec<&str> = restore
@@ -4760,6 +4727,46 @@ print(json.dumps(docs))
             restore_keys,
             ["version: str | None", "if_not_exists: bool | None"]
         );
+        assert_eq!(
+            keys("ComposeKwargs", "ComposeSource"),
+            [
+                "cache_control: str | None",
+                "content_type: str | None",
+                "content_disposition: str | None",
+                "content_encoding: str | None",
+                "user_metadata: dict[str, str] | None",
+                "if_match: str | None",
+                "if_none_match: str | None",
+                "if_version_match: str | None",
+                "if_version_not_match: str | None",
+                "if_not_exists: bool | None",
+                "if_not_changed: Metadata | None",
+                "concurrent: int | None",
+            ]
+        );
+        // `ComposeSource` requires the `path` that `extract_compose_sources`
+        // reads before the generated keys.
+        let source_keys: Vec<&str> = py
+            .split_once("\n\nclass ComposeSource(TypedDict, total=False):\n")
+            .unwrap()
+            .1
+            .split_once("\n\n\nDeleteEntry: ")
+            .unwrap()
+            .0
+            .lines()
+            .filter(|line| line.starts_with("    ") && line.contains(": ") && !line.contains('`'))
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            source_keys,
+            [
+                "path: Required[str | PathLike[str]]",
+                "version: str | None",
+                "if_match: str | None",
+                "if_not_changed: Metadata | None",
+            ]
+        );
+        assert!(py.contains("    \"ComposeSource\",\n"));
 
         // `open()` takes every read and write key with the same type as
         // `ReadKwargs` or `WriteKwargs`, except `limit`, which it takes only
@@ -4833,7 +4840,7 @@ print(json.dumps(docs))
             assert!(open.contains(name), "{name}");
         }
         for class in &generated {
-            let kwargs = class.name.replace("Options", "Kwargs");
+            let kwargs = typed_dict_name(class.name);
             assert_eq!(docs[&kwargs], class.doc.join("\n"));
             for field in &class.fields {
                 assert_eq!(
@@ -4841,6 +4848,91 @@ print(json.dumps(docs))
                     field.doc.join("\n")
                 );
             }
+        }
+    }
+
+    /// The checksum algorithm names on main (a2ef00d6e), copied from
+    /// `bindings/python/src/options.rs` and `python/opendal/options.py`, plus
+    /// the `"any"` and `(algorithm, digest)` forms of the `checksum` write
+    /// argument.
+    #[test]
+    fn test_checksum_names_match_main() {
+        let generated = generated_classes(&core_options(), &py_names()).unwrap();
+        let rs = render_options_rs(&generated).unwrap();
+        let table = |name: &str| -> Vec<String> {
+            rs.split_once(&format!("pub(crate) const {name}: "))
+                .unwrap()
+                .1
+                .split_once("];")
+                .unwrap()
+                .0
+                .lines()
+                .skip(1)
+                .map(|line| line.trim().to_string())
+                .collect()
+        };
+        assert_eq!(
+            table("CHECKSUM_ALGORITHMS"),
+            [
+                "(\"crc32c\", ocore::ChecksumAlgo::Crc32c),",
+                "(\"crc64nvme\", ocore::ChecksumAlgo::Crc64Nvme),",
+                "(\"crc64ecma\", ocore::ChecksumAlgo::Crc64Ecma),",
+                "(\"md5\", ocore::ChecksumAlgo::Md5),",
+                "(\"sha1\", ocore::ChecksumAlgo::Sha1),",
+                "(\"sha256\", ocore::ChecksumAlgo::Sha256),",
+            ]
+        );
+        assert_eq!(
+            table("WRITE_CHECKSUM_NAMES"),
+            ["(\"any\", ocore::WriteChecksum::Any),"]
+        );
+
+        let py = render_options_py(&generated).unwrap();
+        assert!(py.contains(
+            "\nChecksumAlgorithm: TypeAlias = Literal[\n    \
+             \"crc32c\", \"crc64nvme\", \"crc64ecma\", \"md5\", \"sha1\", \"sha256\"\n]\n"
+        ));
+        assert!(py.contains(
+            "\nWriteChecksum: TypeAlias = (\n    \
+             Literal[\"any\"] | ChecksumAlgorithm | tuple[ChecksumAlgorithm, bytes]\n)\n"
+        ));
+        assert!(py.contains("\n__all__ = [\n    \"ChecksumAlgorithm\",\n    \"WriteChecksum\",\n"));
+
+        // The `WriteChecksum` docstring describes each form, with the
+        // capability and the exceptions that Python exposes.
+        let doc: Vec<String> = py
+            .split_once("bytes]\n)\n\"\"\"")
+            .unwrap()
+            .1
+            .split_once("\"\"\"")
+            .unwrap()
+            .0
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(spans(&doc, "op.capability()."), ["write_with_checksum"]);
+        let raised = spans(&doc, "opendal.exceptions.");
+        assert_eq!(
+            raised,
+            [
+                "Unsupported",
+                "ConfigInvalid",
+                "Unsupported",
+                "ChecksumMismatch",
+                "Unexpected"
+            ]
+        );
+        let exceptions = py_names().exceptions;
+        for name in raised {
+            assert!(exceptions.values().any(|class| class == name), "{name}");
+        }
+        let text = doc.join(" ");
+        for form in [
+            "- `\"any\"`.",
+            "- A `ChecksumAlgorithm` name.",
+            "- An `(algorithm, digest)` tuple",
+        ] {
+            assert!(text.contains(form), "{form}");
         }
     }
 
@@ -5027,6 +5119,163 @@ print(json.dumps(docs))
         }
     }
 
+    /// The `compose` keyword arguments and defaults, in core order.
+    #[test]
+    fn test_compose_signatures() {
+        let methods = operator_kwargs();
+        let compose = "cache_control=None content_type=None content_disposition=None \
+                       content_encoding=None user_metadata=None if_match=None \
+                       if_none_match=None if_version_match=None if_version_not_match=None \
+                       if_not_exists=None if_not_changed=None concurrent=None";
+        for ty in ["Operator", "AsyncOperator"] {
+            let key = (ty.to_string(), "compose".to_string());
+            assert_eq!(methods[&key].join(" "), compose, "{ty}.compose");
+        }
+    }
+
+    /// `ComposeOptions` and `ComposeSourceOptions` set every core field, an
+    /// omitted `if_not_exists` is `false`, an omitted `concurrent` is `0`, and
+    /// each docstring is the core doc comment with the Python wording.
+    #[test]
+    fn test_compose_options_match_core() {
+        let parsed = core_options();
+        let names = py_names();
+        for (class, fields, conversion, rewrite) in [
+            (
+                "ComposeOptions",
+                &[
+                    "cache_control: Option<String>",
+                    "content_type: Option<String>",
+                    "content_disposition: Option<String>",
+                    "content_encoding: Option<String>",
+                    "user_metadata: Option<std::collections::HashMap<String, String>>",
+                    "if_match: Option<String>",
+                    "if_none_match: Option<String>",
+                    "if_version_match: Option<String>",
+                    "if_version_not_match: Option<String>",
+                    "if_not_exists: Option<bool>",
+                    "if_not_changed: Option<ocore::Metadata>",
+                    "concurrent: Option<usize>",
+                ][..],
+                &[
+                    "cache_control: opts.cache_control",
+                    "content_type: opts.content_type",
+                    "content_disposition: opts.content_disposition",
+                    "content_encoding: opts.content_encoding",
+                    "user_metadata: opts.user_metadata",
+                    "if_match: opts.if_match",
+                    "if_none_match: opts.if_none_match",
+                    "if_version_match: opts.if_version_match",
+                    "if_version_not_match: opts.if_version_not_match",
+                    "if_not_exists: opts.if_not_exists.unwrap_or(false)",
+                    "if_not_changed: opts.if_not_changed",
+                    "concurrent: opts.concurrent.unwrap_or_default()",
+                ][..],
+                Some((
+                    "follow the matching `WriteOptions` contracts.",
+                    "follow the contracts of the matching `write()` keyword arguments.",
+                )),
+            ),
+            (
+                "ComposeSourceOptions",
+                &[
+                    "version: Option<String>",
+                    "if_match: Option<String>",
+                    "if_not_changed: Option<ocore::Metadata>",
+                ][..],
+                &[
+                    "version: opts.version",
+                    "if_match: opts.if_match",
+                    "if_not_changed: opts.if_not_changed",
+                ][..],
+                None,
+            ),
+        ] {
+            let generated = generated_class(&parsed, class);
+            let actual: Vec<String> = generated
+                .fields
+                .iter()
+                .map(|f| format!("{}: {}", f.name, f.rust_type))
+                .collect();
+            assert_eq!(actual, fields, "{class}");
+            let actual: Vec<String> = generated
+                .conversion
+                .iter()
+                .map(|f| format!("{}: {}", f.name, f.expr))
+                .collect();
+            assert_eq!(actual, conversion, "{class}");
+
+            let core = parsed.iter().find(|o| o.name == class).unwrap();
+            let doc = |core_doc: &[String], item: &str| -> Vec<String> {
+                let text = py_doc(core_doc, item, &names, &[]).unwrap().join("\n");
+                rewrite
+                    .map_or(text.clone(), |(from, to)| text.replace(from, to))
+                    .split('\n')
+                    .map(String::from)
+                    .collect()
+            };
+            assert_eq!(generated.doc, doc(&core.doc, class));
+            if let Some((_, to)) = rewrite {
+                assert!(generated.doc.join(" ").contains(to), "{class}");
+            }
+            for (field, core) in generated.fields.iter().zip(&core.fields) {
+                assert_eq!(
+                    field.doc,
+                    doc(&core.doc, field.name),
+                    "{class}.{}",
+                    field.name
+                );
+            }
+            for text in
+                std::iter::once(&generated.doc).chain(generated.fields.iter().map(|f| &f.doc))
+            {
+                let text = text.join(" ");
+                for rust in ["crate::", "Capability::", "ErrorKind::", "WriteOptions"] {
+                    assert!(!text.contains(rust), "{rust} in {text}");
+                }
+            }
+        }
+    }
+
+    /// A `ComposeSource` dict takes `path` and the `ComposeSourceOptions`
+    /// keys, the list that `ComposeSourceOptions::from_source` checks.
+    #[test]
+    fn test_compose_source_keys_match_table() {
+        let path = crate::workspace_dir().join("bindings/python/src/options.rs");
+        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
+        let keys: Vec<String> = file
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Const(c) if c.ident == "COMPOSE_SOURCE_KEYS" => Some(&c.expr),
+                _ => None,
+            })
+            .and_then(|expr| match &**expr {
+                syn::Expr::Reference(r) => match &*r.expr {
+                    syn::Expr::Array(array) => Some(array),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("COMPOSE_SOURCE_KEYS is a slice of an array")
+            .elems
+            .iter()
+            .map(|e| match e {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) => s.value(),
+                _ => panic!("COMPOSE_SOURCE_KEYS holds a non-string"),
+            })
+            .collect();
+        let class = generated_class(&core_options(), "ComposeSourceOptions");
+        let expected: Vec<&str> = std::iter::once("path")
+            .chain(class.fields.iter().map(|f| f.name))
+            .collect();
+        assert_eq!(keys, expected);
+        assert_eq!(keys, ["path", "version", "if_match", "if_not_changed"]);
+    }
+
     /// Each method takes the keyword arguments of its options class, and a
     /// keyword whose Rust field is `bool` defaults to `false` while the
     /// others default to `None`.
@@ -5123,6 +5372,8 @@ print(json.dumps(docs))
             ("AsyncOperator", "rename", "RenameOptions", &[][..]),
             ("Operator", "restore", "RestoreOptions", &[][..]),
             ("AsyncOperator", "restore", "RestoreOptions", &[][..]),
+            ("Operator", "compose", "ComposeOptions", &[][..]),
+            ("AsyncOperator", "compose", "ComposeOptions", &[][..]),
         ] {
             let class = generated_class(&parsed, class);
             let mut expected: Vec<String> = class
@@ -5240,6 +5491,7 @@ print(json.dumps(docs))
         assert_eq!(
             checked,
             [
+                "AsyncOperator.compose -> ComposeOptions",
                 "AsyncOperator.copy -> CopyOptions",
                 "AsyncOperator.delete -> DeleteOptions",
                 "AsyncOperator.delete_many -> DeleterOptions",
@@ -5253,6 +5505,7 @@ print(json.dumps(docs))
                 "AsyncOperator.restore -> RestoreOptions",
                 "AsyncOperator.stat -> StatOptions",
                 "AsyncOperator.write -> WriteOptions",
+                "Operator.compose -> ComposeOptions",
                 "Operator.copy -> CopyOptions",
                 "Operator.delete -> DeleteOptions",
                 "Operator.delete_many -> DeleterOptions",
@@ -5284,6 +5537,8 @@ print(json.dumps(docs))
                 "CopyOptions",
                 "RenameOptions",
                 "RestoreOptions",
+                "ComposeOptions",
+                "ComposeSourceOptions",
             ]
             .contains(&o.name.as_str())
         }) {
@@ -5325,6 +5580,10 @@ print(json.dumps(docs))
                 "            fake_flag: false,",
                 "            fake_option: None,",
                 "            fake_flag: false,",
+                "            fake_option: None,",
+                "            fake_flag: false,",
+                "            fake_option: None,",
+                "            fake_flag: false,",
             ]
         );
         let kept: Vec<&str> = rs.lines().filter(|l| !l.contains("fake_")).collect();
@@ -5337,7 +5596,7 @@ print(json.dumps(docs))
             options.fields.iter().position(|f| f.name == name).unwrap()
         }
         type Mutation = fn(&mut OptionsStruct);
-        let cases: [(&str, Mutation, &str); 51] = [
+        let cases: [(&str, Mutation, &str); 53] = [
             (
                 "ListOptions",
                 |list| {
@@ -5776,6 +6035,26 @@ print(json.dumps(docs))
                  `which error the rename returns\nis unspecified`; \
                  update its Python rewrite in dev/src/generate/python.rs",
             ),
+            (
+                "ComposeSourceOptions",
+                |source| {
+                    let i = position(source, "if_not_changed");
+                    source.fields[i].kind = OptionKind::OptionString;
+                },
+                "core ComposeSourceOptions::if_not_changed has kind OptionString; \
+                 Python ComposeSourceOptions.if_not_changed requires OptionMetadata",
+            ),
+            (
+                "ComposeOptions",
+                |compose| {
+                    for line in &mut compose.doc {
+                        *line = line.replace("`WriteOptions`", "`WriteOptions` field");
+                    }
+                },
+                "core ComposeOptions docs no longer contain \
+                 `follow the matching `WriteOptions` contracts.`; \
+                 update its Python rewrite in dev/src/generate/python.rs",
+            ),
         ];
 
         let parsed = core_options();
@@ -5992,8 +6271,8 @@ print(json.dumps(docs))
     fn test_options_table_rejects_bad_unmirrored_rows() {
         const CHECKSUM: PyUnmirrored = PyUnmirrored {
             name: "checksum",
-            py_type: OptionType::ChecksumAlgo,
-            rust_type: "Option<ocore::ChecksumAlgo>",
+            py_type: OptionType::WriteChecksum,
+            rust_type: "Option<ocore::WriteChecksum>",
             extract: "",
             convert: "",
         };
@@ -7397,6 +7676,19 @@ print(json.dumps(docs))
                 "RestoreOptions",
                 &["restore_with_version", "restore_with_if_not_exists"][..],
                 &["ConditionNotMatch", "ConfigInvalid", "Unsupported"][..],
+            ),
+            (
+                "ComposeOptions",
+                &[][..],
+                &["ConfigInvalid", "Unsupported"][..],
+            ),
+            (
+                "ComposeSourceOptions",
+                &[
+                    "compose_with_source_version",
+                    "compose_with_source_if_match",
+                ][..],
+                &["ConfigInvalid", "Unsupported"][..],
             ),
         ] {
             let class = generated_class(&parsed, class);

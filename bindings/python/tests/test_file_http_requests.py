@@ -314,7 +314,15 @@ LEGACY_CHECKSUM_OPTIONS = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
-@pytest.mark.parametrize("options", LEGACY_CHECKSUM_OPTIONS)
+@pytest.mark.parametrize(
+    "options",
+    [
+        *LEGACY_CHECKSUM_OPTIONS,
+        pytest.param(
+            {"checksum": ("crc32c", bytes.fromhex("e3069283"))}, id="expected"
+        ),
+    ],
+)
 async def test_operator_write_and_file_close_preserve_checksum_mismatch(
     crc32c_operator, asynchronous, options
 ):
@@ -387,6 +395,24 @@ def checksum_operator(request_server):
             "ae8b14860a799888",
             id="crc64nvme",
         ),
+        pytest.param(
+            {"checksum": "any"},
+            "x-amz-checksum-crc64nvme",
+            "ae8b14860a799888",
+            id="any",
+        ),
+        pytest.param(
+            {"checksum": ("crc32c", bytes.fromhex("01020304"))},
+            "x-amz-checksum-crc32c",
+            "01020304",
+            id="expected",
+        ),
+        pytest.param(
+            {"checksum": ("crc32c", bytearray.fromhex("01020304"))},
+            "x-amz-checksum-crc32c",
+            "01020304",
+            id="expected-bytearray",
+        ),
     ],
 )
 async def test_write_and_open_forward_checksum(
@@ -417,7 +443,18 @@ async def test_write_and_open_forward_checksum(
     ("checksum", "exception", "message"),
     [
         ("sha512", ValueError, "unknown checksum algorithm"),
-        (("crc32c", b"wrong"), TypeError, "checksum"),
+        ("fast", ValueError, "unknown checksum algorithm"),
+        (("any", bytes(4)), ValueError, "unknown checksum algorithm"),
+        (["crc32c", bytes(4)], TypeError, "checksum must be a str or an"),
+        (("crc32c",), TypeError, "must have 2 items"),
+        (("crc32c", "e3069283"), TypeError, "checksum digest must be bytes"),
+        (("crc32c", [227, 6, 146, 131]), TypeError, "checksum digest must be bytes"),
+        (
+            ("crc32c", b"wrong"),
+            opendal.exceptions.ConfigInvalid,
+            "requires a 4-byte digest, got 5 bytes",
+        ),
+        (("sha256", bytes(32)), opendal.exceptions.Unsupported, "Sha256"),
         ("crc64ecma", opendal.exceptions.Unsupported, "full-object Crc64Ecma"),
         ("md5", opendal.exceptions.Unsupported, "full-object Md5"),
         ("sha1", opendal.exceptions.Unsupported, "full-object Sha1"),

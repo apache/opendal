@@ -43,6 +43,8 @@ import { run as AsyncRenameOptionsTestRun } from './asyncRenameOptions.suite.mjs
 import { run as SyncRenameOptionsTestRun } from './syncRenameOptions.suite.mjs'
 import { run as AsyncRestoreOptionsTestRun } from './asyncRestoreOptions.suite.mjs'
 import { run as SyncRestoreOptionsTestRun } from './syncRestoreOptions.suite.mjs'
+import { run as AsyncComposeTestRun } from './asyncCompose.suite.mjs'
+import { run as SyncComposeTestRun } from './syncCompose.suite.mjs'
 
 export function runner(testName, scheme) {
   if (!scheme) {
@@ -86,13 +88,15 @@ export function runner(testName, scheme) {
     SyncListerTestRun(operator)
     AsyncDeleteOptionsTestRun(operator)
     SyncDeleteOptionsTestRun(operator)
-    AsyncWriteOptionsTestRun(operator)
-    SyncWriteOptionsTestRun(operator)
+    AsyncWriteOptionsTestRun(operator, scheme)
+    SyncWriteOptionsTestRun(operator, scheme)
     AsyncCopyOptionsTestRun(operator)
     SyncCopyOptionsTestRun(operator)
     AsyncRenameOptionsTestRun(operator)
     SyncRenameOptionsTestRun(operator)
     AsyncRestoreOptionsTestRun(operator)
     SyncRestoreOptionsTestRun(operator)
+    AsyncComposeTestRun(operator)
+    SyncComposeTestRun(operator)
   })
 }

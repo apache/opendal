@@ -149,21 +149,25 @@ timestamps before the Unix epoch. Convert a `jiff::Timestamp` directly with
 ## reqsign 0.21 and crypto providers
 
 OpenDAL now uses reqsign 0.21 (`reqsign-core` 4.0). Request signing runs through
-a `reqsign_core::crypto::CryptoProvider`. The new `reqsign-rustcrypto` feature
-binds reqsign's RustCrypto provider to every signing service. The `opendal` crate
-and `object_store_opendal` enable it by default, so default builds keep signing
-requests without code changes. S3 presigning has stricter lifetime limits; see
-below.
+a `reqsign_core::crypto::CryptoProvider`. The `opendal` facade defaults supply
+RustCrypto for the enabled signing services and select the algorithms those
+services use. The `reqsign-rustcrypto` feature enables all of RustCrypto's
+default algorithms for the target. `object_store_opendal` enables this feature
+by default.
 
-If you build with `default-features = false` and use a signing service such as
-S3, Azure Blob, GCS, or OSS, choose one of the following. Otherwise every signed
-request fails with `ErrorKind::ConfigInvalid`.
+If your application uses `opendal::raw::reqsign_context` for its own signing,
+enable `reqsign-rustcrypto` to restore the full RustCrypto provider, or install
+a process-wide provider. For example, facade defaults with only `services-fs`
+supply no RustCrypto provider, and defaults with only `services-s3` supply
+SigV4 HMAC without RSA, P-256, or AES-GCM.
 
-Enable the RustCrypto provider:
+If you use the facade with `default-features = false` or depend directly on
+the split service crates, choose a provider for local signing and credential
+providers that need cryptography. For the facade, enable RustCrypto as follows.
 
 ```toml
 [dependencies]
-opendal = { version = "0.59", default-features = false, features = [
+opendal = { version = "0.60", default-features = false, features = [
   "services-s3",
   "reqsign-rustcrypto",
 ] }
@@ -174,7 +178,7 @@ with `reqsign-crypto-boring`:
 
 ```toml
 [dependencies]
-opendal = { version = "0.59", default-features = false, features = ["services-s3"] }
+opendal = { version = "0.60", default-features = false, features = ["services-s3"] }
 reqsign-crypto-boring = "1.0"
 ```
 
@@ -192,8 +196,32 @@ With `default-features = false`, `auto-register-services` is off, so
 `Operator::from_uri("s3://...")` returns `ErrorKind::Unsupported` until you call
 `opendal::init_default_registry()` or register the service yourself.
 
-A provider installed with `install_default` takes precedence over
-`reqsign-rustcrypto`.
+For split-crate builds, enable `opendal-core/reqsign-rustcrypto` or call
+`opendal_core::reqsign_core::crypto::install_default` before building the
+operator. A provider installed before operator construction takes precedence
+over RustCrypto.
+
+When no provider is available, the result depends on where the operation
+needs cryptography.
+
+- When OpenDAL receives a missing-provider error directly from signing, it
+  returns `ErrorKind::ConfigInvalid`. For example, S3 `presign_read` with
+  static access keys returns this error.
+- A credential provider can need cryptography while loading credentials.
+  Reqsign's credential chain continues after a provider fails. If the chain
+  yields no credential, OpenDAL can report `ErrorKind::Unexpected` with
+  `failed to load signing credential` as the source. For example, this
+  happens with Azure Blob `stat` when the chain contains only a configured
+  client-certificate provider.
+- Azure Blob `presign_read` can forward a supplied SAS without a crypto
+  provider because the SAS already contains a signature.
+
+On `wasm32-unknown-unknown`, Reqsign's RustCrypto provider lacks RSA
+PKCS#1 v1.5 signing with SHA-256. GCS uses this operation to sign URLs
+locally and to create RS256 assertions for OAuth token exchange with a
+service-account key. Run these flows on a native target or install a
+process-wide provider that supports this operation on your Wasm target
+before building the operator.
 
 If you implement reqsign traits such as `ProvideCredential` or `SignRequest`
 against `opendal::reqsign_core`, update them to the `reqsign-core` 4.0 API, and

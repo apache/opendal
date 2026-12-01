@@ -94,3 +94,17 @@ describe('Metadata keeps its historical surface', async () => {
     })
   }
 })
+
+describe('Metadata.checksum', () => {
+  test('is a getter that returns a Checksum or null', async () => {
+    assert.include(declaredMembers(), 'get checksum(): Checksum | null')
+    const descriptor = Object.getOwnPropertyDescriptor(Metadata.prototype, 'checksum')
+    assert.isFunction(descriptor?.get, 'checksum is a getter')
+
+    // Memory reports no checksum.
+    const op = new Operator('memory')
+    assert.isNull((await op.write('file', 'OpenDAL')).checksum)
+    assert.isNull((await op.stat('file', { checksum: true })).checksum)
+    assert.isNull(op.statSync('file', { checksum: true }).checksum)
+  })
+})

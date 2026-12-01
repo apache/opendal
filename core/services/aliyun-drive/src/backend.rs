@@ -105,9 +105,9 @@ impl Builder for AliyunDriveBuilder {
         let root = normalize_root(&self.config.root.clone().unwrap_or_default());
         debug!("backend use root {}", root);
 
-        let sign = match self.config.access_token.clone() {
+        let auth = match self.config.access_token.clone() {
             Some(access_token) if !access_token.is_empty() => {
-                AliyunDriveSign::Access(access_token)
+                AliyunDriveAuth::Access(access_token)
             }
             _ => match (
                 self.config.client_id.clone(),
@@ -116,7 +116,7 @@ impl Builder for AliyunDriveBuilder {
             ) {
                 (Some(client_id), Some(client_secret), Some(refresh_token)) if
                 !client_id.is_empty() && !client_secret.is_empty() && !refresh_token.is_empty() => {
-                    AliyunDriveSign::Refresh(client_id, client_secret, refresh_token, None, 0)
+                    AliyunDriveAuth::Refresh(client_id, client_secret, refresh_token, None, 0)
                 }
                 _ => return Err(Error::new(
                     ErrorKind::ConfigInvalid,
@@ -168,10 +168,10 @@ impl Builder for AliyunDriveBuilder {
                 endpoint: "https://openapi.alipan.com".to_string(),
                 root,
                 drive_type,
-                signer: Arc::new(Mutex::new(AliyunDriveSigner {
+                session: Mutex::new(AliyunDriveSession {
                     drive_id: None,
-                    sign,
-                })),
+                    auth,
+                }),
                 dir_lock: Arc::new(Mutex::new(())),
             }),
         })

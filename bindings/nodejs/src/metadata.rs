@@ -138,4 +138,15 @@ impl Metadata {
                 .collect()
         })
     }
+
+    /// Return this entry's full-file checksum, if available.
+    ///
+    /// Each read returns a new object, so mutating it does not update this `Metadata`.
+    #[napi(getter)]
+    pub fn checksum(&self) -> napi::Result<Option<crate::checksum::Checksum>> {
+        self.0
+            .checksum()
+            .map(crate::checksum::Checksum::try_from)
+            .transpose()
+    }
 }

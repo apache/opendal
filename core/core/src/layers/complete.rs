@@ -848,7 +848,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_writer_copy_from_error_is_terminal() {
+    async fn test_writer_copy_from_error_can_be_aborted() {
         let mut writer = CompleteWriter::new(Box::new(UnsupportedCopyWriter), false);
 
         let err = writer
@@ -859,7 +859,7 @@ mod tests {
         assert!(matches!(writer.state, State::Failed(_)));
 
         writer.abort().await.unwrap();
-        assert!(matches!(writer.state, State::Closed));
+        assert!(writer.close().await.is_err());
     }
 
     #[tokio::test]
@@ -870,7 +870,6 @@ mod tests {
         );
         writer.write(Buffer::from("abc")).await?;
         writer.close().await?;
-        assert!(matches!(writer.state, State::Closed));
 
         // A closed writer accepts no more writes and can't be closed or
         // aborted again.
@@ -895,7 +894,7 @@ mod tests {
         let metadata = writer.close().await?;
         assert!(metadata.is_file());
         assert_eq!(metadata.content_length(), 3);
-        assert!(matches!(writer.state, State::Closed));
+        assert!(writer.close().await.is_err());
         Ok(())
     }
 
@@ -913,7 +912,7 @@ mod tests {
         assert!(matches!(writer.state, State::Failed(_)));
 
         writer.abort().await?;
-        assert!(matches!(writer.state, State::Closed));
+        assert!(writer.close().await.is_err());
         Ok(())
     }
 

@@ -33,7 +33,7 @@ use pyo3::types::PyString;
 use pyo3::types::PyTuple;
 use pyo3::types::PyType;
 
-use crate::options::parse_checksum_algorithm;
+use crate::options::parse_write_checksum;
 use crate::runtime::{check_runtime_process, future_into_py, get_runtime};
 use crate::*;
 
@@ -171,6 +171,38 @@ fn extract_delete_entries(
                 (path, DeleteOptions::from_entry(&opts)?.into())
             } else {
                 (entry.extract::<PathBuf>()?, Default::default())
+            };
+            Ok((path.to_string_lossy().into_owned(), opts))
+        })
+        .collect()
+}
+
+fn extract_compose_sources(
+    sources: &Bound<'_, PyAny>,
+) -> PyResult<Vec<(String, ocore::options::ComposeSourceOptions)>> {
+    // A single source must not become an iterable of characters, components,
+    // or keys.
+    if sources.is_instance_of::<PyString>()
+        || sources.is_instance_of::<PyBytes>()
+        || sources.is_instance_of::<PyDict>()
+        || sources.hasattr("__fspath__")?
+    {
+        return Err(PyTypeError::new_err(
+            "compose requires an iterable of sources, not a single source",
+        ));
+    }
+
+    sources
+        .try_iter()?
+        .map(|source| {
+            let source = source?;
+            let is_source_dict = source.is_exact_instance_of::<PyDict>()
+                || (source.is_instance_of::<PyDict>() && !type_defines_fspath(&source.get_type())?);
+            let (path, opts) = if is_source_dict {
+                let (path, opts) = ComposeSourceOptions::from_source(source.cast::<PyDict>()?)?;
+                (path, opts.into())
+            } else {
+                (source.extract::<PathBuf>()?, Default::default())
             };
             Ok((path.to_string_lossy().into_owned(), opts))
         })
@@ -598,9 +630,10 @@ impl Operator {
     ///     `io.TextIOWrapper` to read or write text.
     /// **kwargs
     ///     Additional options for the underlying reader or writer. In write and
-    ///     create modes, `checksum` selects the `ChecksumAlgorithm` the service
-    ///     uses to verify the full object before committing. Omit `checksum` or
-    ///     pass `None` to use the service default.
+    ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
+    ///     `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+    ///     raw digest bytes. Omit `checksum` or pass `None` to use the service
+    ///     default.
     ///
     /// Raises
     /// ------
@@ -612,15 +645,18 @@ impl Operator {
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
-    ///     `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
+    ///     `if_not_exists` in `**kwargs`, or if `checksum` names an unknown
+    ///     algorithm.
+    /// ConfigInvalid
+    ///     If the `checksum` digest has the wrong length for its algorithm.
     /// ConditionNotMatch
     ///     If create mode (`"x"`) targets an existing file, or another write
     ///     condition fails. The failure can surface from `write()`, `flush()`,
     ///     or `close()`.
     /// Unsupported
     ///     If the service does not support the requested read or write options,
-    ///     including the selected checksum algorithm. Append writes cannot request
-    ///     a checksum.
+    ///     including the requested checksum. Append writes cannot request an
+    ///     algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification. The failure can surface from
     ///     `write()`, `flush()`, or `close()`.
@@ -880,24 +916,29 @@ impl Operator {
     /// expires : datetime.timedelta, optional
     ///     How long the file lives after the write commits. It overrides the
     ///     service's default TTL.
-    /// checksum : ChecksumAlgorithm | None, optional
-    ///     The algorithm the service uses to verify the full object before
-    ///     committing. Omit it or pass `None` to use the service default.
+    /// checksum : WriteChecksum | None, optional
+    ///     The checksum verification for this write: `"any"`, a
+    ///     `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+    ///     raw digest bytes. See `WriteChecksum` for each form. Omit it or pass
+    ///     `None` to use the service default.
     ///
     /// Raises
     /// ------
+    /// TypeError
+    ///     If `checksum` is neither a str nor an `(algorithm, digest)` tuple.
     /// ValueError
-    ///     If the checksum name is unrecognized, or if `expires` is negative.
+    ///     If `checksum` names an unknown algorithm, or if `expires` is negative.
     /// ConfigInvalid
-    ///     If `expires` is zero or too large for the service, or if
-    ///     `if_not_changed` holds neither a version nor a non-weak ETag.
+    ///     If `expires` is zero or too large for the service, if
+    ///     `if_not_changed` holds neither a version nor a non-weak ETag, or if
+    ///     the `checksum` digest has the wrong length for its algorithm.
     /// ConditionNotMatch
     ///     If `if_match`, `if_none_match`, `if_version_match`,
     ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
     ///     If the service does not support `append`, `expires`, a requested
-    ///     condition, or the selected checksum algorithm. Append writes cannot
-    ///     request a checksum.
+    ///     condition, or the requested checksum. Append writes cannot request an
+    ///     algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     #[allow(clippy::too_many_arguments)]
@@ -918,7 +959,7 @@ impl Operator {
         if_not_changed = None,
         user_metadata = None,
         expires = None,
-        checksum: "ChecksumAlgorithm | None" = None))]
+        checksum: "WriteChecksum | None" = None))]
     pub fn write(
         &self,
         py: Python<'_>,
@@ -940,7 +981,7 @@ impl Operator {
         if_not_changed: Option<PyRef<'_, Metadata>>,
         user_metadata: Option<HashMap<String, String>>,
         expires: Option<Duration>,
-        checksum: Option<&str>,
+        checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<()> {
         let path = path.to_string_lossy().to_string();
         let bs = py_bytes_like_into_buffer(bs)?;
@@ -961,7 +1002,7 @@ impl Operator {
             if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             user_metadata,
             expires,
-            checksum: checksum.map(parse_checksum_algorithm).transpose()?,
+            checksum: checksum.map(parse_write_checksum).transpose()?,
         };
 
         check_runtime_process()?;
@@ -1150,6 +1191,185 @@ impl Operator {
         py.detach(move || this.copy_options(&source, &target, opts.into()))
             .map(|_| ())
             .map_err(format_pyerr)
+    }
+
+    /// Compose complete source objects into `target` in iteration order.
+    ///
+    /// `sources` must not be empty, and `target` must not be one of the
+    /// sources. Composition preserves every source object. It does not read
+    /// source bytes through the client when the service supports native
+    /// composition.
+    ///
+    /// Notes
+    /// -----
+    /// This method collects `sources` and converts each source before
+    /// composition starts. A single path or `ComposeSource` is not accepted.
+    ///
+    /// Parameters
+    /// ----------
+    /// sources : Iterable[str | PathLike[str] | ComposeSource]
+    ///     The source objects, in order. A `ComposeSource` dict holds a
+    ///     `path` and the options of that source, such as
+    ///     `{"path": path, "version": version}`, and raises `TypeError` for
+    ///     an unknown key.
+    /// target : str
+    ///     The path of the composed object.
+    /// cache_control : str, optional
+    ///     The Cache-Control metadata of the target.
+    /// content_type : str, optional
+    ///     The Content-Type metadata of the target.
+    /// content_disposition : str, optional
+    ///     The Content-Disposition metadata of the target.
+    /// content_encoding : str, optional
+    ///     The Content-Encoding metadata of the target.
+    /// user_metadata : dict, optional
+    ///     The user metadata of the target.
+    /// if_match : str, optional
+    ///     Compose only when the target has this ETag.
+    /// if_none_match : str, optional
+    ///     Compose only when the target does not have this ETag.
+    /// if_version_match : str, optional
+    ///     Compose only when the target has this version.
+    /// if_version_not_match : str, optional
+    ///     Compose only when the target does not have this version.
+    /// if_not_exists : bool, optional
+    ///     Compose only when no target exists.
+    /// if_not_changed : Metadata, optional
+    ///     Compose only when the target still has the version or ETag that
+    ///     this `Metadata` from `stat()` or `list()` recorded.
+    /// concurrent : int, optional
+    ///     The maximum number of backend composition tasks. Defaults to 1.
+    ///
+    /// Returns
+    /// -------
+    /// Metadata
+    ///     The metadata of the composed object.
+    ///
+    /// Raises
+    /// ------
+    /// Unsupported
+    ///     If the service does not support compose or an option that is set.
+    /// ConfigInvalid
+    ///     If `sources` is empty, or if an `if_not_changed` has neither a
+    ///     version nor a non-weak ETag.
+    /// ConditionNotMatch
+    ///     If a target condition is false, or if an `if_not_changed`
+    ///     conflicts with an explicit condition.
+    /// IsSameFile
+    ///     If `target` is one of the sources.
+    /// IsADirectory
+    ///     If `target` or a source is a directory path.
+    ///
+    /// Examples
+    /// --------
+    /// The examples keep scratch objects under a unique prefix. In `finally`,
+    /// they delete the listed version of each scratch object, so neither a
+    /// failure nor a versioned bucket leaves scratch data behind.
+    ///
+    /// Upload parts in parallel, then compose them into one object:
+    ///
+    /// .. code-block:: python
+    ///
+    ///     from concurrent.futures import ThreadPoolExecutor
+    ///     from uuid import uuid4
+    ///
+    ///     scratch = f"upload/{uuid4()}/"
+    ///     parts = [f"{scratch}{i:05}" for i in range(len(chunks))]
+    ///     try:
+    ///         with ThreadPoolExecutor() as pool:
+    ///             list(pool.map(op.write, parts, chunks))
+    ///         op.compose(parts, "data.bin")
+    ///     finally:
+    ///         listed = [e for e in op.list(scratch) if e.metadata.is_file]
+    ///         op.delete_many([(e.path, {"version": e.metadata.version}) for e in listed])
+    ///
+    /// Compact small objects. `if_not_changed` composes the version that
+    /// `list()` returned, and `version` deletes only that version, so a newer
+    /// write to a source survives:
+    ///
+    /// .. code-block:: python
+    ///
+    ///     entries = [e for e in op.list("logs/day/") if e.metadata.is_file]
+    ///     op.compose(
+    ///         [{"path": e.path, "if_not_changed": e.metadata} for e in entries],
+    ///         "logs/day.log",
+    ///     )
+    ///     op.delete_many([(e.path, {"version": e.metadata.version}) for e in entries])
+    ///
+    /// Append to an object. `target` cannot be a source, so compose a copy of
+    /// the current version with the new bytes. `if_version_match` raises
+    /// `ConditionNotMatch` if another writer changed the object first. It
+    /// needs a version, because `None` composes without a condition:
+    ///
+    /// .. code-block:: python
+    ///
+    ///     from uuid import uuid4
+    ///
+    ///     version = op.stat("log").version
+    ///     if version is None:
+    ///         raise ValueError("append needs a service that reports versions")
+    ///     scratch = f"tmp/{uuid4()}/"
+    ///     try:
+    ///         op.write(f"{scratch}tail", chunk)
+    ///         op.copy("log", f"{scratch}head", source_version=version)
+    ///         sources = [f"{scratch}head", f"{scratch}tail"]
+    ///         version = op.compose(sources, "log", if_version_match=version).version
+    ///     finally:
+    ///         listed = [e for e in op.list(scratch) if e.metadata.is_file]
+    ///         op.delete_many([(e.path, {"version": e.metadata.version}) for e in listed])
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (sources: "collections.abc.Iterable[str | PathLike[str] | ComposeSource]", target, *,
+        cache_control=None,
+        content_type=None,
+        content_disposition=None,
+        content_encoding=None,
+        user_metadata=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_exists=None,
+        if_not_changed=None,
+        concurrent=None))]
+    pub fn compose(
+        &self,
+        py: Python<'_>,
+        sources: &Bound<'_, PyAny>,
+        target: PathBuf,
+        cache_control: Option<String>,
+        content_type: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        user_metadata: Option<HashMap<String, String>>,
+        if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_exists: Option<bool>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
+        concurrent: Option<usize>,
+    ) -> PyResult<Metadata> {
+        let sources = extract_compose_sources(sources)?;
+        let target = target.to_string_lossy().to_string();
+        let opts = ComposeOptions {
+            cache_control,
+            content_type,
+            content_disposition,
+            content_encoding,
+            user_metadata,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_exists,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+            concurrent,
+        };
+        check_runtime_process()?;
+        let this = self.core.clone();
+        py.detach(move || this.compose_options(sources, &target, opts.into()))
+            .map_err(format_pyerr)
+            .map(Metadata::new)
     }
 
     /// Rename (move) a file from one path to another.
@@ -1779,9 +1999,10 @@ impl AsyncOperator {
     ///     with `str.encode()` and decode reads with `bytes.decode()`.
     /// **kwargs : dict
     ///     Additional options for the underlying reader or writer. In write and
-    ///     create modes, `checksum` selects the `ChecksumAlgorithm` the service
-    ///     uses to verify the full object before committing. Omit `checksum` or
-    ///     pass `None` to use the service default.
+    ///     create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
+    ///     `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+    ///     raw digest bytes. Omit `checksum` or pass `None` to use the service
+    ///     default.
     ///
     /// Raises
     /// ------
@@ -1793,14 +2014,17 @@ impl AsyncOperator {
     /// ValueError
     ///     If the mode is invalid or unsupported, including text (`"t"`) and
     ///     update (`"+"`) modes, or if the mode conflicts with `append` or
-    ///     `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
+    ///     `if_not_exists` in `**kwargs`, or if `checksum` names an unknown
+    ///     algorithm.
+    /// ConfigInvalid
+    ///     If the `checksum` digest has the wrong length for its algorithm.
     /// ConditionNotMatch
     ///     If create mode (`"x"`) targets an existing file, or another write
     ///     condition fails. The failure can surface from `write()` or `close()`.
     /// Unsupported
     ///     If the service does not support the requested read or write options,
-    ///     including the selected checksum algorithm. Append writes cannot request
-    ///     a checksum.
+    ///     including the requested checksum. Append writes cannot request an
+    ///     algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification. The failure can surface from
     ///     `write()` or `close()`.
@@ -2062,24 +2286,29 @@ impl AsyncOperator {
     /// expires : datetime.timedelta, optional
     ///     How long the file lives after the write commits. It overrides the
     ///     service's default TTL.
-    /// checksum : ChecksumAlgorithm | None, optional
-    ///     The algorithm the service uses to verify the full object before
-    ///     committing. Omit it or pass `None` to use the service default.
+    /// checksum : WriteChecksum | None, optional
+    ///     The checksum verification for this write: `"any"`, a
+    ///     `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+    ///     raw digest bytes. See `WriteChecksum` for each form. Omit it or pass
+    ///     `None` to use the service default.
     ///
     /// Raises
     /// ------
+    /// TypeError
+    ///     If `checksum` is neither a str nor an `(algorithm, digest)` tuple.
     /// ValueError
-    ///     If the checksum name is unrecognized, or if `expires` is negative.
+    ///     If `checksum` names an unknown algorithm, or if `expires` is negative.
     /// ConfigInvalid
-    ///     If `expires` is zero or too large for the service, or if
-    ///     `if_not_changed` holds neither a version nor a non-weak ETag.
+    ///     If `expires` is zero or too large for the service, if
+    ///     `if_not_changed` holds neither a version nor a non-weak ETag, or if
+    ///     the `checksum` digest has the wrong length for its algorithm.
     /// ConditionNotMatch
     ///     If `if_match`, `if_none_match`, `if_version_match`,
     ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
     ///     If the service does not support `append`, `expires`, a requested
-    ///     condition, or the selected checksum algorithm. Append writes cannot
-    ///     request a checksum.
+    ///     condition, or the requested checksum. Append writes cannot request an
+    ///     algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     ///
@@ -2105,7 +2334,7 @@ impl AsyncOperator {
         if_not_changed = None,
         user_metadata = None,
         expires = None,
-        checksum: "ChecksumAlgorithm | None" = None) -> "collections.abc.Awaitable[None]")]
+        checksum: "WriteChecksum | None" = None) -> "collections.abc.Awaitable[None]")]
     pub fn write<'p>(
         &'p self,
         py: Python<'p>,
@@ -2127,7 +2356,7 @@ impl AsyncOperator {
         if_not_changed: Option<PyRef<'_, Metadata>>,
         user_metadata: Option<HashMap<String, String>>,
         expires: Option<Duration>,
-        checksum: Option<&str>,
+        checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let opts = WriteOptions {
             append,
@@ -2146,7 +2375,7 @@ impl AsyncOperator {
             if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             user_metadata,
             expires,
-            checksum: checksum.map(parse_checksum_algorithm).transpose()?,
+            checksum: checksum.map(parse_write_checksum).transpose()?,
         };
         let this = self.core.clone();
         let bs = py_bytes_like_into_buffer(bs)?;
@@ -2154,8 +2383,8 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.write_options(&path, bs, opts.into())
                 .await
-                .map(|_| ())
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2348,8 +2577,131 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.copy_options(&source, &target, opts)
                 .await
-                .map(|_| ())
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
+        })
+    }
+
+    /// Compose complete source objects into `target` in iteration order.
+    ///
+    /// `sources` must not be empty, and `target` must not be one of the
+    /// sources. Composition preserves every source object. It does not read
+    /// source bytes through the client when the service supports native
+    /// composition.
+    ///
+    /// Notes
+    /// -----
+    /// This method collects `sources` and converts each source before
+    /// composition starts. A single path or `ComposeSource` is not accepted.
+    ///
+    /// Parameters
+    /// ----------
+    /// sources : Iterable[str | PathLike[str] | ComposeSource]
+    ///     The source objects, in order. A `ComposeSource` dict holds a
+    ///     `path` and the options of that source, such as
+    ///     `{"path": path, "version": version}`, and raises `TypeError` for
+    ///     an unknown key.
+    /// target : str
+    ///     The path of the composed object.
+    /// cache_control : str, optional
+    ///     The Cache-Control metadata of the target.
+    /// content_type : str, optional
+    ///     The Content-Type metadata of the target.
+    /// content_disposition : str, optional
+    ///     The Content-Disposition metadata of the target.
+    /// content_encoding : str, optional
+    ///     The Content-Encoding metadata of the target.
+    /// user_metadata : dict, optional
+    ///     The user metadata of the target.
+    /// if_match : str, optional
+    ///     Compose only when the target has this ETag.
+    /// if_none_match : str, optional
+    ///     Compose only when the target does not have this ETag.
+    /// if_version_match : str, optional
+    ///     Compose only when the target has this version.
+    /// if_version_not_match : str, optional
+    ///     Compose only when the target does not have this version.
+    /// if_not_exists : bool, optional
+    ///     Compose only when no target exists.
+    /// if_not_changed : Metadata, optional
+    ///     Compose only when the target still has the version or ETag that
+    ///     this `Metadata` from `stat()` or `list()` recorded.
+    /// concurrent : int, optional
+    ///     The maximum number of backend composition tasks. Defaults to 1.
+    ///
+    /// Returns
+    /// -------
+    /// Awaitable[Metadata]
+    ///     An awaitable that returns the metadata of the composed object.
+    ///
+    /// Raises
+    /// ------
+    /// Unsupported
+    ///     If the service does not support compose or an option that is set.
+    /// ConfigInvalid
+    ///     If `sources` is empty, or if an `if_not_changed` has neither a
+    ///     version nor a non-weak ETag.
+    /// ConditionNotMatch
+    ///     If a target condition is false, or if an `if_not_changed`
+    ///     conflicts with an explicit condition.
+    /// IsSameFile
+    ///     If `target` is one of the sources.
+    /// IsADirectory
+    ///     If `target` or a source is a directory path.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (sources: "collections.abc.Iterable[str | PathLike[str] | ComposeSource]", target, *,
+        cache_control=None,
+        content_type=None,
+        content_disposition=None,
+        content_encoding=None,
+        user_metadata=None,
+        if_match=None,
+        if_none_match=None,
+        if_version_match=None,
+        if_version_not_match=None,
+        if_not_exists=None,
+        if_not_changed=None,
+        concurrent=None) -> "collections.abc.Awaitable[Metadata]")]
+    pub fn compose<'p>(
+        &'p self,
+        py: Python<'p>,
+        sources: &Bound<'_, PyAny>,
+        target: PathBuf,
+        cache_control: Option<String>,
+        content_type: Option<String>,
+        content_disposition: Option<String>,
+        content_encoding: Option<String>,
+        user_metadata: Option<HashMap<String, String>>,
+        if_match: Option<String>,
+        if_none_match: Option<String>,
+        if_version_match: Option<String>,
+        if_version_not_match: Option<String>,
+        if_not_exists: Option<bool>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
+        concurrent: Option<usize>,
+    ) -> PyResult<Bound<'p, PyAny>> {
+        let sources = extract_compose_sources(sources)?;
+        let target = target.to_string_lossy().to_string();
+        let opts = ComposeOptions {
+            cache_control,
+            content_type,
+            content_disposition,
+            content_encoding,
+            user_metadata,
+            if_match,
+            if_none_match,
+            if_version_match,
+            if_version_not_match,
+            if_not_exists,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+            concurrent,
+        };
+        let this = self.core.clone();
+        future_into_py(py, async move {
+            this.compose_options(sources, &target, opts.into())
+                .await
                 .map_err(format_pyerr)
+                .map(Metadata::new)
         })
     }
 
@@ -2386,7 +2738,8 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.rename_options(&source, &target, opts)
                 .await
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2409,7 +2762,8 @@ impl AsyncOperator {
             this.delete_with(&path)
                 .recursive(true)
                 .await
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2427,7 +2781,10 @@ impl AsyncOperator {
     #[pyo3(signature = () -> "collections.abc.Awaitable[None]")]
     pub fn check<'p>(&'p self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
-        future_into_py(py, async move { this.check().await.map_err(format_pyerr) })
+        future_into_py(py, async move {
+            this.check().await.map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
+        })
     }
 
     /// Create a directory at the given path.
@@ -2451,7 +2808,8 @@ impl AsyncOperator {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
         future_into_py(py, async move {
-            this.create_dir(&path).await.map_err(format_pyerr)
+            this.create_dir(&path).await.map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2523,7 +2881,8 @@ impl AsyncOperator {
         future_into_py(py, async move {
             this.delete_options(&path, opts.into())
                 .await
-                .map_err(format_pyerr)
+                .map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 
@@ -2566,14 +2925,15 @@ impl AsyncOperator {
         let this = self.core.clone();
         future_into_py(py, async move {
             if paths.is_empty() {
-                return Ok(());
+                return Ok(Python::attach(|py| py.None()));
             }
             let mut deleter = this
                 .deleter_options(opts.into())
                 .await
                 .map_err(format_pyerr)?;
             deleter.delete_iter(paths).await.map_err(format_pyerr)?;
-            deleter.close().await.map_err(format_pyerr)
+            deleter.close().await.map_err(format_pyerr)?;
+            Ok(Python::attach(|py| py.None()))
         })
     }
 

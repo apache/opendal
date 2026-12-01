@@ -249,14 +249,21 @@ mod tests {
     #[cfg(any(feature = "rustls", feature = "native-tls"))]
     #[test]
     fn test_default_transport_succeeds() {
-        let transport = ReqwestTransport::default();
-        assert_eq!(format!("{:?}", transport), "ReqwestTransport");
+        let _ = ReqwestTransport::default();
     }
 
     #[test]
-    fn test_from_reqwest_client() {
-        let client = reqwest::Client::new();
+    fn debug_omits_default_header_values() {
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "x-api-key",
+            http::HeaderValue::from_static("private-test-value"),
+        );
+        let client = reqwest::Client::builder()
+            .default_headers(headers)
+            .build()
+            .unwrap();
         let transport = ReqwestTransport::from(client);
-        assert_eq!(format!("{:?}", transport), "ReqwestTransport");
+        assert!(!format!("{transport:?}").contains("private-test-value"));
     }
 }

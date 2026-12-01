@@ -20,17 +20,18 @@ use std::fmt::Debug;
 use http::Request;
 use http::Response;
 use http::header;
-use http::request;
 use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_core::{Buffer, Result};
+use reqsign_cloudflare::{Credential, RequestSigner, StaticCredentialProvider};
+use reqsign_core::{Context, Signer};
 use serde_json::json;
 
 use crate::model::CfKvMetadata;
 
 #[derive(Clone)]
 pub struct CloudflareKvCore {
-    pub api_token: String,
+    pub signer: Signer<Credential>,
     pub account_id: String,
     pub namespace_id: String,
     pub expiration_ttl: Option<Duration>,
@@ -51,13 +52,28 @@ impl Debug for CloudflareKvCore {
 }
 
 impl CloudflareKvCore {
-    #[inline]
-    async fn send(&self, ctx: &OperationContext, req: Request<Buffer>) -> Result<Response<Buffer>> {
-        ctx.http_transport().send(req).await
+    pub(super) fn new_signer(api_token: impl Into<String>) -> Signer<Credential> {
+        Signer::new(
+            Context::new(),
+            StaticCredentialProvider::new(api_token),
+            RequestSigner,
+        )
     }
 
-    fn sign(&self, req: request::Builder) -> request::Builder {
-        req.header(header::AUTHORIZATION, &self.api_token)
+    async fn send(&self, ctx: &OperationContext, req: Request<Buffer>) -> Result<Response<Buffer>> {
+        let (mut parts, body) = req.into_parts();
+        self.signer.sign(&mut parts, None).await.map_err(|err| {
+            if err.kind() == reqsign_core::ErrorKind::ConfigInvalid {
+                // Token validation used to fail while building the Authorization header.
+                return Error::new(ErrorKind::Unexpected, "building http request")
+                    .with_operation("http::Request::build")
+                    .set_source(err);
+            }
+            new_request_sign_error(err.into())
+        })?;
+        ctx.http_transport()
+            .send(Request::from_parts(parts, body))
+            .await
     }
 
     fn url_prefix(&self) -> String {
@@ -77,10 +93,7 @@ impl CloudflareKvCore {
             percent_encode_path(path)
         );
 
-        let req = Request::get(url);
-        let req = self.sign(req);
-
-        let req = req
+        let req = Request::get(url)
             .extension(Operation::Stat)
             .extension(ServiceOperation("GetMetadata"))
             .body(Buffer::new())
@@ -91,11 +104,7 @@ impl CloudflareKvCore {
 
     pub async fn get(&self, ctx: &OperationContext, path: &str) -> Result<Response<Buffer>> {
         let url = format!("{}/values/{}", self.url_prefix(), percent_encode_path(path));
-        let req = Request::get(url);
-
-        let req = self.sign(req);
-
-        let req = req
+        let req = Request::get(url)
             .extension(Operation::Read)
             .extension(ServiceOperation("GetValue"))
             .body(Buffer::new())
@@ -113,9 +122,7 @@ impl CloudflareKvCore {
     ) -> Result<Response<Buffer>> {
         let url = format!("{}/values/{}", self.url_prefix(), percent_encode_path(path));
 
-        let req = Request::put(url);
-        let req = self.sign(req);
-        let req = req
+        let req = Request::put(url)
             .extension(Operation::Write)
             .extension(ServiceOperation("WriteValue"));
 
@@ -144,11 +151,8 @@ impl CloudflareKvCore {
     ) -> Result<Response<Buffer>> {
         let url = format!("{}/bulk/delete", self.url_prefix());
 
-        let req = Request::post(&url);
-
-        let req = self.sign(req);
         let req_body = &json!(paths);
-        let req = req
+        let req = Request::post(&url)
             .extension(Operation::Delete)
             .extension(ServiceOperation("BulkDelete"))
             .header(header::CONTENT_TYPE, "application/json")
@@ -175,10 +179,7 @@ impl CloudflareKvCore {
         url = url.push("limit", &limit.unwrap_or(1000).to_string());
         url = url.push("prefix", &percent_encode_path(prefix));
 
-        let req = Request::get(url.finish());
-
-        let req = self.sign(req);
-        let req = req
+        let req = Request::get(url.finish())
             .extension(Operation::List)
             .extension(ServiceOperation("ListKeys"))
             .body(Buffer::new())
@@ -288,7 +289,7 @@ mod tests {
 
     fn test_core(api_token: &str) -> CloudflareKvCore {
         CloudflareKvCore {
-            api_token: api_token.to_string(),
+            signer: CloudflareKvCore::new_signer(api_token),
             account_id: "acc123".to_string(),
             namespace_id: "ns456".to_string(),
             expiration_ttl: None,
@@ -300,7 +301,7 @@ mod tests {
     #[test]
     fn core_debug_redacts_api_token() {
         let sentinel = "cfkv-sentinel-secret-token";
-        let core = test_core(&format!("Bearer {sentinel}"));
+        let core = test_core(sentinel);
         let debug = format!("{core:?}");
         assert!(!debug.contains(sentinel));
         assert!(debug.contains("acc123"));
@@ -316,7 +317,7 @@ mod tests {
                     uri: captured_uri.clone(),
                 },
             ));
-            let core = test_core("Bearer token");
+            let core = test_core("test-token");
 
             let resp = core
                 .list(&ctx, "dir", Some(10), Some("a+b=c&d=e".to_string()))

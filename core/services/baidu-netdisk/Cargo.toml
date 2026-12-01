@@ -15,13 +15,31 @@
 # specific language governing permissions and limitations
 # under the License.
 
-name: monoiofs
-description: 'Behavior test for monoiofs'
+[package]
+description = "Apache OpenDAL Baidu Netdisk service implementation"
+name = "opendal-service-baidu-netdisk"
+readme = "README.md"
 
-runs:
-  using: "composite"
-  steps:
-    - name: Setup
-      shell: bash
-      run: |
-        echo "OPENDAL_MONOIOFS_ROOT=${{ runner.temp }}/" >> $GITHUB_ENV
+authors = { workspace = true }
+edition = { workspace = true }
+homepage = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+rust-version = { workspace = true }
+version = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+bytes = { workspace = true }
+form_urlencoded = "1"
+hex = "0.4"
+http = { workspace = true }
+md-5 = "0.11"
+opendal-core = { path = "../../core", version = "0.59.5", default-features = false, features = [
+  "reqsign",
+] }
+reqsign-baidu-netdisk = "1.0.0"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }

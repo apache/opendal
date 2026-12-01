@@ -98,10 +98,10 @@ mod tests {
     use futures::stream;
     use http::{Request, Response, StatusCode};
     use opendal_core::raw::oio::List;
-    use opendal_core::{Buffer, Capability, HttpBody, HttpTransport, HttpTransporter};
+    use opendal_core::{Buffer, Builder, HttpBody, HttpTransport, HttpTransporter};
 
     use super::*;
-    use crate::VERCEL_BLOB_SCHEME;
+    use crate::VercelBlob;
 
     #[derive(Clone)]
     struct ScriptedListTransport {
@@ -142,18 +142,10 @@ mod tests {
         }
     }
 
-    fn make_lister(
-        path: &str,
-        transport: ScriptedListTransport,
-    ) -> oio::PageLister<VercelBlobLister> {
-        let core = Arc::new(VercelBlobCore {
-            info: ServiceInfo::new(VERCEL_BLOB_SCHEME, "/", ""),
-            capability: Capability::default(),
-            root: "/".to_string(),
-            token: "test-token".to_string(),
-        });
+    fn make_lister(path: &str, transport: ScriptedListTransport) -> impl List {
+        let backend = VercelBlob::default().token("test-token").build().unwrap();
         let ctx = OperationContext::new().with_http_transport(HttpTransporter::new(transport));
-        oio::PageLister::new(VercelBlobLister::new(core, ctx, path, None))
+        backend.list(&ctx, path, OpList::default()).unwrap()
     }
 
     fn blob_json(pathname: &str, size: u64) -> String {

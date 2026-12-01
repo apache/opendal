@@ -46,13 +46,18 @@ behavior explicitly:
   implementation. Wrap it in `HttpTransporter` and place it in the operator's
   `OperationContext`.
 
-For example, the following dependencies compose S3, retry, and the reqwest HTTP
-transport without the `opendal` facade:
+The following dependencies compose S3, retry, and the reqwest HTTP transport.
+For OpenDAL versions using Reqsign 0.21, enable `reqsign-rustcrypto` on
+`opendal-core` to sign S3 requests with RustCrypto.
 
 ```shell
-cargo add opendal-core opendal-service-s3 opendal-layer-retry
-cargo add opendal-http-transport-reqwest
+cargo add opendal-core --features reqsign-rustcrypto
+cargo add opendal-service-s3 opendal-layer-retry opendal-http-transport-reqwest
 ```
+
+To choose your own crypto provider, omit `reqsign-rustcrypto` and call
+`opendal_core::reqsign_core::crypto::install_default(provider)` once before
+building operators.
 
 ```rust,ignore
 use opendal_core::HttpTransporter;

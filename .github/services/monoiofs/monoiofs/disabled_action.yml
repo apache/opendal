@@ -15,13 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import opendal
+# The C++ behavior job reports a leak in monoio's io_uring driver.
+# See https://github.com/apache/opendal/issues/9392.
+name: monoiofs
+description: 'Behavior test for monoiofs'
 
-
-def test_stat_capability_fields_exist():
-    op = opendal.Operator("memory")
-    cap = op.capability()
-
-    assert isinstance(cap.stat_with_if_modified_since, bool)
-    assert isinstance(cap.stat_with_if_unmodified_since, bool)
-    assert isinstance(cap.stat_with_version, bool)
+runs:
+  using: "composite"
+  steps:
+    - name: Setup
+      shell: bash
+      run: |
+        echo "OPENDAL_MONOIOFS_ROOT=${{ runner.temp }}/" >> $GITHUB_ENV

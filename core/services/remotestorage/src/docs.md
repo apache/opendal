@@ -5,8 +5,8 @@ Depending on its configuration and the backing system, this service can expose:
 - [ ] ~~create_dir~~
 - [x] stat
 - [x] read
-- [ ] ~~write~~
-- [ ] ~~delete~~
+- [x] write
+- [x] delete
 - [x] list
 - [ ] ~~copy~~
 - [ ] ~~rename~~
@@ -21,10 +21,12 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 storage, specified as the IETF draft
 [draft-dejong-remotestorage](https://datatracker.ietf.org/doc/draft-dejong-remotestorage/).
 The service reads folder descriptions in the format introduced in draft -02.
-It is tested against RSilo (draft -27) and armadietto (draft -22).
+It is tested against RSilo (draft -27) and, for stat, read and list only,
+armadietto (draft -22).
 
-- **Scope.** The service supports stat, read and list. It does not write or
-  delete documents.
+- **Scope.** The service supports stat, read, list, write and delete. A write
+  uploads the whole document in one PUT. The protocol has no copy, rename or
+  append.
 - **Authorization.** The service sends `token` as an OAuth bearer token. It
   does not perform WebFinger discovery or the OAuth flow; obtain the storage
   root URL and a token first, then pass them as `endpoint` and `token`.
@@ -33,8 +35,19 @@ It is tested against RSilo (draft -27) and armadietto (draft -22).
   `PermissionDenied`. Set `origin` to that application's origin, for example
   `https://app.example.com`, to send it as the `Origin` header.
 - **Folders.** A folder exists only while it contains at least one document.
-  Stat on an empty folder returns `NotFound`, and empty folders are not
-  listed. The service cannot create folders.
+  Writing a document creates its parent folders, and deleting the last
+  document removes them. Stat on an empty folder returns `NotFound`, empty
+  folders are not listed, and the service cannot create folders. Deleting a
+  folder path succeeds without sending a request.
+- **Name conflicts.** A document and a folder cannot share a name, so writing
+  `a` when `a/` holds documents, or `a/b` when `a` is a document, fails. The
+  server answers `409`, which the service reports as `Conflict`.
+- **Empty documents.** Writing an empty document works, but the service does
+  not advertise `write_can_empty`: OpenDAL would then simulate `create_dir`
+  by writing an empty document at the folder path, which servers reject.
+- **Content type.** Writes send `content_type`, or
+  `application/octet-stream` when it is unset. remoteStorage apps rely on the
+  content type to read documents, so set it explicitly.
 - **Ranged reads.** Range support is optional in remoteStorage, so ranged
   and suffix reads depend on the server supporting the `Range` header. When a
   server ignores it and returns the whole document, the read fails with
@@ -51,6 +64,12 @@ It is tested against RSilo (draft -27) and armadietto (draft -22).
   It also returns percent-encoded folder names in listings
   ([armadietto#173](https://github.com/remotestorage/armadietto/issues/173)).
   The current modular armadietto server is not affected.
+- **armadietto modular server.** The `2026-08-29-20-39` release exits when
+  a client disconnects while a document is streaming
+  ([armadietto#182](https://github.com/remotestorage/armadietto/issues/182)),
+  which happens when OpenDAL abandons a response, for example after a ranged
+  read that the server answered in full. It also appends `; charset=utf-8` to
+  some content types, such as `application/json`.
 
 ## Configuration
 

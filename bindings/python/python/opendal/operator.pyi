@@ -26,7 +26,7 @@ from .capability import Capability
 from .config import ContextConfig, LayerConfig, ServiceConfig
 from .file import AsyncFile, File
 from .layers import Layer
-from .options import ChecksumAlgorithm, DeleteEntry, OpenKwargs
+from .options import ComposeSource, DeleteEntry, OpenKwargs, WriteChecksum
 from .services import Scheme
 from .types import Entry, Metadata, PresignedRequest
 
@@ -85,6 +85,93 @@ class AsyncOperator:
         ------
         Exception
             If the operator is not able to work correctly.
+        """
+    def compose(
+        self,
+        /,
+        sources: collections.abc.Iterable[str | PathLike[str] | ComposeSource],
+        target: str | PathLike[str],
+        *,
+        cache_control: str | None = None,
+        content_type: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        user_metadata: dict[str, str] | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_exists: bool | None = None,
+        if_not_changed: Metadata | None = None,
+        concurrent: SupportsIndex | None = None,
+    ) -> collections.abc.Awaitable[Metadata]:
+        """
+        Compose complete source objects into `target` in iteration order.
+
+        `sources` must not be empty, and `target` must not be one of the
+        sources. Composition preserves every source object. It does not read
+        source bytes through the client when the service supports native
+        composition.
+
+        Notes
+        -----
+        This method collects `sources` and converts each source before
+        composition starts. A single path or `ComposeSource` is not accepted.
+
+        Parameters
+        ----------
+        sources : Iterable[str | PathLike[str] | ComposeSource]
+            The source objects, in order. A `ComposeSource` dict holds a
+            `path` and the options of that source, such as
+            `{"path": path, "version": version}`, and raises `TypeError` for
+            an unknown key.
+        target : str
+            The path of the composed object.
+        cache_control : str, optional
+            The Cache-Control metadata of the target.
+        content_type : str, optional
+            The Content-Type metadata of the target.
+        content_disposition : str, optional
+            The Content-Disposition metadata of the target.
+        content_encoding : str, optional
+            The Content-Encoding metadata of the target.
+        user_metadata : dict, optional
+            The user metadata of the target.
+        if_match : str, optional
+            Compose only when the target has this ETag.
+        if_none_match : str, optional
+            Compose only when the target does not have this ETag.
+        if_version_match : str, optional
+            Compose only when the target has this version.
+        if_version_not_match : str, optional
+            Compose only when the target does not have this version.
+        if_not_exists : bool, optional
+            Compose only when no target exists.
+        if_not_changed : Metadata, optional
+            Compose only when the target still has the version or ETag that
+            this `Metadata` from `stat()` or `list()` recorded.
+        concurrent : int, optional
+            The maximum number of backend composition tasks. Defaults to 1.
+
+        Returns
+        -------
+        Awaitable[Metadata]
+            An awaitable that returns the metadata of the composed object.
+
+        Raises
+        ------
+        Unsupported
+            If the service does not support compose or an option that is set.
+        ConfigInvalid
+            If `sources` is empty, or if an `if_not_changed` has neither a
+            version nor a non-weak ETag.
+        ConditionNotMatch
+            If a target condition is false, or if an `if_not_changed`
+            conflicts with an explicit condition.
+        IsSameFile
+            If `target` is one of the sources.
+        IsADirectory
+            If `target` or a source is a directory path.
         """
     def copy(
         self,
@@ -432,9 +519,10 @@ class AsyncOperator:
             with `str.encode()` and decode reads with `bytes.decode()`.
         **kwargs : dict
             Additional options for the underlying reader or writer. In write and
-            create modes, `checksum` selects the `ChecksumAlgorithm` the service
-            uses to verify the full object before committing. Omit `checksum` or
-            pass `None` to use the service default.
+            create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
+            `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+            raw digest bytes. Omit `checksum` or pass `None` to use the service
+            default.
 
         Raises
         ------
@@ -446,14 +534,17 @@ class AsyncOperator:
         ValueError
             If the mode is invalid or unsupported, including text (`"t"`) and
             update (`"+"`) modes, or if the mode conflicts with `append` or
-            `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
+            `if_not_exists` in `**kwargs`, or if `checksum` names an unknown
+            algorithm.
+        ConfigInvalid
+            If the `checksum` digest has the wrong length for its algorithm.
         ConditionNotMatch
             If create mode (`"x"`) targets an existing file, or another write
             condition fails. The failure can surface from `write()` or `close()`.
         Unsupported
             If the service does not support the requested read or write options,
-            including the selected checksum algorithm. Append writes cannot request
-            a checksum.
+            including the requested checksum. Append writes cannot request an
+            algorithm name or a tuple.
         ChecksumMismatch
             If the checksum fails verification. The failure can surface from
             `write()` or `close()`.
@@ -930,7 +1021,7 @@ class AsyncOperator:
         if_not_changed: Metadata | None = None,
         user_metadata: dict[str, str] | None = None,
         expires: timedelta | None = None,
-        checksum: ChecksumAlgorithm | None = None,
+        checksum: WriteChecksum | None = None,
     ) -> collections.abc.Awaitable[None]:
         """
         Write bytes to a file at the given path.
@@ -980,24 +1071,29 @@ class AsyncOperator:
         expires : datetime.timedelta, optional
             How long the file lives after the write commits. It overrides the
             service's default TTL.
-        checksum : ChecksumAlgorithm | None, optional
-            The algorithm the service uses to verify the full object before
-            committing. Omit it or pass `None` to use the service default.
+        checksum : WriteChecksum | None, optional
+            The checksum verification for this write: `"any"`, a
+            `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+            raw digest bytes. See `WriteChecksum` for each form. Omit it or pass
+            `None` to use the service default.
 
         Raises
         ------
+        TypeError
+            If `checksum` is neither a str nor an `(algorithm, digest)` tuple.
         ValueError
-            If the checksum name is unrecognized, or if `expires` is negative.
+            If `checksum` names an unknown algorithm, or if `expires` is negative.
         ConfigInvalid
-            If `expires` is zero or too large for the service, or if
-            `if_not_changed` holds neither a version nor a non-weak ETag.
+            If `expires` is zero or too large for the service, if
+            `if_not_changed` holds neither a version nor a non-weak ETag, or if
+            the `checksum` digest has the wrong length for its algorithm.
         ConditionNotMatch
             If `if_match`, `if_none_match`, `if_version_match`,
             `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
         Unsupported
             If the service does not support `append`, `expires`, a requested
-            condition, or the selected checksum algorithm. Append writes cannot
-            request a checksum.
+            condition, or the requested checksum. Append writes cannot request an
+            algorithm name or a tuple.
         ChecksumMismatch
             If the checksum fails verification.
 
@@ -1055,6 +1151,179 @@ class Operator:
         ------
         Exception
             If the operator is not able to work correctly.
+        """
+    def compose(
+        self,
+        /,
+        sources: collections.abc.Iterable[str | PathLike[str] | ComposeSource],
+        target: str | PathLike[str],
+        *,
+        cache_control: str | None = None,
+        content_type: str | None = None,
+        content_disposition: str | None = None,
+        content_encoding: str | None = None,
+        user_metadata: dict[str, str] | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_version_match: str | None = None,
+        if_version_not_match: str | None = None,
+        if_not_exists: bool | None = None,
+        if_not_changed: Metadata | None = None,
+        concurrent: SupportsIndex | None = None,
+    ) -> Metadata:
+        """
+        Compose complete source objects into `target` in iteration order.
+
+        `sources` must not be empty, and `target` must not be one of the
+        sources. Composition preserves every source object. It does not read
+        source bytes through the client when the service supports native
+        composition.
+
+        Notes
+        -----
+        This method collects `sources` and converts each source before
+        composition starts. A single path or `ComposeSource` is not accepted.
+
+        Parameters
+        ----------
+        sources : Iterable[str | PathLike[str] | ComposeSource]
+            The source objects, in order. A `ComposeSource` dict holds a
+            `path` and the options of that source, such as
+            `{"path": path, "version": version}`, and raises `TypeError` for
+            an unknown key.
+        target : str
+            The path of the composed object.
+        cache_control : str, optional
+            The Cache-Control metadata of the target.
+        content_type : str, optional
+            The Content-Type metadata of the target.
+        content_disposition : str, optional
+            The Content-Disposition metadata of the target.
+        content_encoding : str, optional
+            The Content-Encoding metadata of the target.
+        user_metadata : dict, optional
+            The user metadata of the target.
+        if_match : str, optional
+            Compose only when the target has this ETag.
+        if_none_match : str, optional
+            Compose only when the target does not have this ETag.
+        if_version_match : str, optional
+            Compose only when the target has this version.
+        if_version_not_match : str, optional
+            Compose only when the target does not have this version.
+        if_not_exists : bool, optional
+            Compose only when no target exists.
+        if_not_changed : Metadata, optional
+            Compose only when the target still has the version or ETag that
+            this `Metadata` from `stat()` or `list()` recorded.
+        concurrent : int, optional
+            The maximum number of backend composition tasks. Defaults to 1.
+
+        Returns
+        -------
+        Metadata
+            The metadata of the composed object.
+
+        Raises
+        ------
+        Unsupported
+            If the service does not support compose or an option that is set.
+        ConfigInvalid
+            If `sources` is empty, or if an `if_not_changed` has neither a
+            version nor a non-weak ETag.
+        ConditionNotMatch
+            If a target condition is false, or if an `if_not_changed`
+            conflicts with an explicit condition.
+        IsSameFile
+            If `target` is one of the sources.
+        IsADirectory
+            If `target` or a source is a directory path.
+
+        Examples
+        --------
+        The examples keep scratch objects under a unique prefix. In `finally`,
+        they delete the listed version of each scratch object, so neither a
+        failure nor a versioned bucket leaves scratch data behind.
+
+        Upload parts in parallel, then compose them into one object:
+
+        .. code-block:: python
+
+            from concurrent.futures import ThreadPoolExecutor
+            from uuid import uuid4
+
+            scratch = f"upload/{uuid4()}/"
+            parts = [f"{scratch}{i:05}" for i in range(len(chunks))]
+            try:
+                with ThreadPoolExecutor() as pool:
+                    list(pool.map(op.write, parts, chunks))
+                op.compose(parts, "data.bin")
+            finally:
+                listed = [
+                    e for e in op.list(scratch) if e.metadata.is_file
+                ]
+                op.delete_many(
+                    [
+                        (e.path, {"version": e.metadata.version})
+                        for e in listed
+                    ]
+                )
+
+        Compact small objects. `if_not_changed` composes the version that
+        `list()` returned, and `version` deletes only that version, so a newer
+        write to a source survives:
+
+        .. code-block:: python
+
+            entries = [
+                e for e in op.list("logs/day/") if e.metadata.is_file
+            ]
+            op.compose(
+                [
+                    {"path": e.path, "if_not_changed": e.metadata}
+                    for e in entries
+                ],
+                "logs/day.log",
+            )
+            op.delete_many(
+                [
+                    (e.path, {"version": e.metadata.version})
+                    for e in entries
+                ]
+            )
+
+        Append to an object. `target` cannot be a source, so compose a copy of
+        the current version with the new bytes. `if_version_match` raises
+        `ConditionNotMatch` if another writer changed the object first. It
+        needs a version, because `None` composes without a condition:
+
+        .. code-block:: python
+
+            from uuid import uuid4
+
+            version = op.stat("log").version
+            if version is None:
+                raise ValueError(
+                    "append needs a service that reports versions"
+                )
+            scratch = f"tmp/{uuid4()}/"
+            try:
+                op.write(f"{scratch}tail", chunk)
+                op.copy("log", f"{scratch}head", source_version=version)
+                sources = [f"{scratch}head", f"{scratch}tail"]
+                version = op.compose(
+                    sources, "log", if_version_match=version
+                ).version
+            finally:
+                listed = [
+                    e for e in op.list(scratch) if e.metadata.is_file
+                ]
+                op.delete_many(
+                    [
+                        (e.path, {"version": e.metadata.version})
+                        for e in listed
+                    ]
+                )
         """
     def copy(
         self,
@@ -1378,9 +1647,10 @@ class Operator:
             `io.TextIOWrapper` to read or write text.
         **kwargs
             Additional options for the underlying reader or writer. In write and
-            create modes, `checksum` selects the `ChecksumAlgorithm` the service
-            uses to verify the full object before committing. Omit `checksum` or
-            pass `None` to use the service default.
+            create modes, `checksum` takes a `WriteChecksum`: `"any"`, a
+            `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+            raw digest bytes. Omit `checksum` or pass `None` to use the service
+            default.
 
         Raises
         ------
@@ -1392,15 +1662,18 @@ class Operator:
         ValueError
             If the mode is invalid or unsupported, including text (`"t"`) and
             update (`"+"`) modes, or if the mode conflicts with `append` or
-            `if_not_exists` in `**kwargs`, or if the checksum name is unrecognized.
+            `if_not_exists` in `**kwargs`, or if `checksum` names an unknown
+            algorithm.
+        ConfigInvalid
+            If the `checksum` digest has the wrong length for its algorithm.
         ConditionNotMatch
             If create mode (`"x"`) targets an existing file, or another write
             condition fails. The failure can surface from `write()`, `flush()`,
             or `close()`.
         Unsupported
             If the service does not support the requested read or write options,
-            including the selected checksum algorithm. Append writes cannot request
-            a checksum.
+            including the requested checksum. Append writes cannot request an
+            algorithm name or a tuple.
         ChecksumMismatch
             If the checksum fails verification. The failure can surface from
             `write()`, `flush()`, or `close()`.
@@ -1698,7 +1971,7 @@ class Operator:
         if_not_changed: Metadata | None = None,
         user_metadata: dict[str, str] | None = None,
         expires: timedelta | None = None,
-        checksum: ChecksumAlgorithm | None = None,
+        checksum: WriteChecksum | None = None,
     ) -> None:
         """
         Write bytes to a file at the given path.
@@ -1748,24 +2021,29 @@ class Operator:
         expires : datetime.timedelta, optional
             How long the file lives after the write commits. It overrides the
             service's default TTL.
-        checksum : ChecksumAlgorithm | None, optional
-            The algorithm the service uses to verify the full object before
-            committing. Omit it or pass `None` to use the service default.
+        checksum : WriteChecksum | None, optional
+            The checksum verification for this write: `"any"`, a
+            `ChecksumAlgorithm` name, or an `(algorithm, digest)` tuple with the
+            raw digest bytes. See `WriteChecksum` for each form. Omit it or pass
+            `None` to use the service default.
 
         Raises
         ------
+        TypeError
+            If `checksum` is neither a str nor an `(algorithm, digest)` tuple.
         ValueError
-            If the checksum name is unrecognized, or if `expires` is negative.
+            If `checksum` names an unknown algorithm, or if `expires` is negative.
         ConfigInvalid
-            If `expires` is zero or too large for the service, or if
-            `if_not_changed` holds neither a version nor a non-weak ETag.
+            If `expires` is zero or too large for the service, if
+            `if_not_changed` holds neither a version nor a non-weak ETag, or if
+            the `checksum` digest has the wrong length for its algorithm.
         ConditionNotMatch
             If `if_match`, `if_none_match`, `if_version_match`,
             `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
         Unsupported
             If the service does not support `append`, `expires`, a requested
-            condition, or the selected checksum algorithm. Append writes cannot
-            request a checksum.
+            condition, or the requested checksum. Append writes cannot request an
+            algorithm name or a tuple.
         ChecksumMismatch
             If the checksum fails verification.
         """

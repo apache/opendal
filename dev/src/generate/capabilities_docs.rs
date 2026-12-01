@@ -1157,7 +1157,9 @@ mod tests {
 
         let out = extract_all(&workspace, &services).expect("all service capabilities must parse");
         assert_eq!(out.services.len(), services.len());
-        assert!(out.fields.len() >= 96);
+        let core_fields =
+            capability::parse(&workspace.join("core/core/src/types/capability.rs")).unwrap();
+        assert_eq!(out.fields.len(), core_fields.len());
         for f in &out.fields {
             assert!(
                 !f.doc.contains("::"),

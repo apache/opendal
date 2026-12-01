@@ -42,8 +42,8 @@ pub fn new_request_credential_error(err: anyhow::Error) -> Error {
 
 /// Wrap a signing failure, preserving reqsign's retryability when available.
 ///
-/// A failure caused by a missing reqsign `CryptoProvider` returns
-/// [`ErrorKind::ConfigInvalid`], as described by
+/// When `err` is the missing-provider error from reqsign, return
+/// [`ErrorKind::ConfigInvalid`] with the remedies described by
 /// [`new_crypto_provider_missing_error`].
 pub fn new_request_sign_error(err: anyhow::Error) -> Error {
     #[cfg(feature = "reqsign")]
@@ -66,18 +66,15 @@ pub fn new_request_sign_error(err: anyhow::Error) -> Error {
 /// Return a [`ErrorKind::ConfigInvalid`] error when a reqsign failure is caused
 /// by a missing `CryptoProvider`.
 ///
-/// This function returns `Some` only when the `reqsign-rustcrypto` feature is
-/// disabled, no process-wide provider is installed, and `err` is the error
-/// reqsign returns from `Context::crypto_provider` in that state. The error
-/// message names both remedies. Every other error, including other reqsign
-/// `ConfigInvalid` failures, returns `None`.
+/// This function returns `Some` when no provider is available to a new OpenDAL
+/// signing context and `err` matches the missing-provider error from
+/// `Context::crypto_provider`. It returns `None` for other errors.
 #[cfg(feature = "reqsign")]
 pub fn new_crypto_provider_missing_error(err: &reqsign_core::Error) -> Option<Error> {
-    if cfg!(feature = "reqsign-rustcrypto") || err.kind() != reqsign_core::ErrorKind::ConfigInvalid
-    {
+    if err.kind() != reqsign_core::ErrorKind::ConfigInvalid {
         return None;
     }
-    let missing = reqsign_core::Context::new().crypto_provider().err()?;
+    let missing = crate::raw::reqsign_context().crypto_provider().err()?;
     if err.to_string() != missing.to_string() {
         return None;
     }

@@ -83,6 +83,18 @@ pub struct OptionsStruct {
     pub fields: Vec<OptionField>,
     /// Whether parsing skipped a field that bindings do not mirror yet.
     pub has_unmirrored_fields: bool,
+    /// The skipped fields, in declaration order. A binding can expose one
+    /// with its own conversion.
+    pub unmirrored: Vec<UnmirroredField>,
+}
+
+/// A field of a core options struct whose type bindings do not mirror.
+#[derive(Debug, Clone)]
+pub struct UnmirroredField {
+    /// Field name in snake_case, exactly as written in core.
+    pub name: String,
+    /// Doc comment of the field, one entry per line (see [`doc_lines`]).
+    pub doc: Vec<String>,
 }
 
 /// Parse every public `*Options` struct out of the given core source file.
@@ -113,7 +125,7 @@ fn parse_struct(struct_: &ItemStruct) -> Result<OptionsStruct> {
     };
 
     let mut fields = Vec::with_capacity(named.named.len());
-    let mut has_unmirrored_fields = false;
+    let mut unmirrored = Vec::new();
     for field in &named.named {
         let field_name = field
             .ident
@@ -121,7 +133,10 @@ fn parse_struct(struct_: &ItemStruct) -> Result<OptionsStruct> {
             .expect("named field always has an ident")
             .to_string();
         if NOT_MIRRORED.contains(&(name.as_str(), field_name.as_str())) {
-            has_unmirrored_fields = true;
+            unmirrored.push(UnmirroredField {
+                name: field_name,
+                doc: doc_lines(&field.attrs),
+            });
             continue;
         }
         let Some(kind) = classify(&field.ty) else {
@@ -141,7 +156,8 @@ fn parse_struct(struct_: &ItemStruct) -> Result<OptionsStruct> {
         doc: doc_lines(&struct_.attrs),
         name,
         fields,
-        has_unmirrored_fields,
+        has_unmirrored_fields: !unmirrored.is_empty(),
+        unmirrored,
     })
 }
 
@@ -304,6 +320,11 @@ mod tests {
             let options = structs.iter().find(|options| options.name == name).unwrap();
             assert_eq!(options.has_unmirrored_fields, expected, "{name}");
         }
+        let write = structs.iter().find(|o| o.name == "WriteOptions").unwrap();
+        let unmirrored: Vec<&str> = write.unmirrored.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(unmirrored, ["checksum"]);
+        assert!(!write.unmirrored[0].doc.is_empty());
+        assert!(!write.fields.iter().any(|f| f.name == "checksum"));
 
         let without_checksum = syn::parse_quote! { pub struct WriteOptions { pub append: bool } };
         assert!(

@@ -43,6 +43,8 @@ const FROZEN_MEMBERS = [
   ['overrideContentDisposition?: string', 'attachment', 'override_content_disposition', null],
   ['ifVersionMatch?: string', '7', 'if_version_match', 'statWithIfVersionMatch'],
   ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'statWithIfVersionNotMatch'],
+  // A hint: a service without checksum metadata ignores it.
+  ['checksum?: boolean', true, 'checksum', null],
 ]
 
 const FROZEN_SIGNATURES = [
@@ -79,7 +81,7 @@ describe('StatOptions keeps its historical surface', () => {
   }
 
   for (const [member, value, coreOption, capability] of FROZEN_MEMBERS) {
-    const [, field] = member.match(/^(\w+)\?: string$/)
+    const [, field] = member.match(/^(\w+)\?: /)
     const options = { [field]: value }
 
     test(member, async () => {

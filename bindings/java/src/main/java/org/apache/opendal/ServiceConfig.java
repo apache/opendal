@@ -688,6 +688,44 @@ public interface ServiceConfig {
     }
 
     /**
+     * Configuration for service baidu-netdisk.
+     */
+    @Builder
+    @Data
+    @ToString(exclude = "accessToken")
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    class BaiduNetdisk implements ServiceConfig {
+        /**
+         * <p>Required access token for the Baidu Netdisk Open Platform.</p>
+         */
+        public final @NonNull String accessToken;
+        /**
+         * <p>Required absolute root inside <code>/apps/&lt;application name&gt;/</code>.</p>
+         */
+        public final @NonNull String root;
+
+        public static class BaiduNetdiskBuilder {
+            @Override
+            public String toString() {
+                return "BaiduNetdiskBuilder";
+            }
+        }
+
+        @Override
+        public String scheme() {
+            return "baidu-netdisk";
+        }
+
+        @Override
+        public Map<String, String> configMap() {
+            final HashMap<String, String> map = new HashMap<>();
+            map.put("access_token", accessToken);
+            map.put("root", root);
+            return map;
+        }
+    }
+
+    /**
      * Configuration for service cacache.
      */
     @Builder
@@ -5952,16 +5990,35 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(exclude = {"password", "token", "tempUrlKey"})
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Swift implements ServiceConfig {
+        /**
+         * <p>The Keystone v3 identity URL, including the <code>/v3</code> path.</p>
+         */
+        public final String authUrl;
         /**
          * <p>The container for Swift.</p>
          */
         public final String container;
         /**
          * <p>The endpoint for Swift.</p>
+         * <p>With Keystone authentication, omitting it selects the public
+         * object-store endpoint from the service catalog.</p>
          */
         public final String endpoint;
+        /**
+         * <p>The Keystone v3 password.</p>
+         */
+        public final String password;
+        /**
+         * <p>The Keystone project domain name. Defaults to <code>Default</code>.</p>
+         */
+        public final String projectDomainName;
+        /**
+         * <p>The Keystone project name for project-scoped authentication.</p>
+         */
+        public final String projectName;
         /**
          * <p>The root for Swift.</p>
          */
@@ -5981,9 +6038,24 @@ public interface ServiceConfig {
          */
         public final String tempUrlKey;
         /**
-         * <p>The token for Swift.</p>
+         * <p>A pre-issued Swift token. Used with an explicit Swift endpoint.</p>
          */
         public final String token;
+        /**
+         * <p>The Keystone user domain name. Defaults to <code>Default</code>.</p>
+         */
+        public final String userDomainName;
+        /**
+         * <p>The Keystone v3 username.</p>
+         */
+        public final String username;
+
+        public static class SwiftBuilder {
+            @Override
+            public String toString() {
+                return "SwiftBuilder";
+            }
+        }
 
         @Override
         public String scheme() {
@@ -5993,11 +6065,23 @@ public interface ServiceConfig {
         @Override
         public Map<String, String> configMap() {
             final HashMap<String, String> map = new HashMap<>();
+            if (authUrl != null) {
+                map.put("auth_url", authUrl);
+            }
             if (container != null) {
                 map.put("container", container);
             }
             if (endpoint != null) {
                 map.put("endpoint", endpoint);
+            }
+            if (password != null) {
+                map.put("password", password);
+            }
+            if (projectDomainName != null) {
+                map.put("project_domain_name", projectDomainName);
+            }
+            if (projectName != null) {
+                map.put("project_name", projectName);
             }
             if (root != null) {
                 map.put("root", root);
@@ -6010,6 +6094,12 @@ public interface ServiceConfig {
             }
             if (token != null) {
                 map.put("token", token);
+            }
+            if (userDomainName != null) {
+                map.put("user_domain_name", userDomainName);
+            }
+            if (username != null) {
+                map.put("username", username);
             }
             return map;
         }

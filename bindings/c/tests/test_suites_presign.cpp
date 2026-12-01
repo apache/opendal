@@ -633,13 +633,18 @@ void test_presign_write(opendal_test_context* ctx)
     }
 
     CURLcode res = curl_easy_perform(curl);
-    if (res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
-        OPENDAL_ASSERT_EQ(CURLE_OK, res, "CURL perform should succeed");
-    }
+    long response_code = 0;
+    CURLcode info_res = curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
 
     presign_cleanup_curl(curl, chunk);
     opendal_presigned_request_free(req);
+
+    OPENDAL_ASSERT_EQ(CURLE_OK, res, "CURL perform should succeed");
+    OPENDAL_ASSERT_EQ(CURLE_OK, info_res, "Retrieving response code should succeed");
+    char status_message[96];
+    snprintf(status_message, sizeof(status_message),
+        "Presigned upload returned HTTP %ld (expected 2xx)", response_code);
+    OPENDAL_ASSERT(response_code >= 200 && response_code < 300, status_message);
 
     opendal_metadata* meta = NULL;
     error = opendal_operator_stat(ctx->config->operator_instance, path, &meta);

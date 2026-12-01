@@ -25,8 +25,10 @@ use super::REMOTESTORAGE_SCHEME;
 use super::config::RemoteStorageConfig;
 use super::core::RemoteStorageCore;
 use super::core::parse_error;
+use super::deleter::RemoteStorageDeleter;
 use super::lister::RemoteStorageLister;
 use super::reader::RemoteStorageReader;
+use super::writer::RemoteStorageWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -170,6 +172,16 @@ impl Builder for RemoteStorageBuilder {
             // only; servers ignore If-Match on GET.
             read_with_if_none_match: true,
 
+            write: true,
+            // Servers accept empty documents, but `write_can_empty` would make
+            // the simulate layer fake `create_dir` by writing an empty object
+            // at a folder path, which remoteStorage servers reject: folders
+            // exist only while they contain documents.
+            write_can_empty: false,
+            write_with_content_type: true,
+
+            delete: true,
+
             list: true,
 
             shared: true,
@@ -197,9 +209,9 @@ pub struct RemoteStorageBackend {
 
 impl Service for RemoteStorageBackend {
     type Reader = oio::StreamReader<RemoteStorageReader>;
-    type Writer = ();
+    type Writer = oio::OneShotWriter<RemoteStorageWriter>;
     type Lister = oio::PageLister<RemoteStorageLister>;
-    type Deleter = ();
+    type Deleter = oio::OneShotDeleter<RemoteStorageDeleter>;
     type Copier = ();
     type Composer = ();
 
@@ -258,18 +270,20 @@ impl Service for RemoteStorageBackend {
         )))
     }
 
-    fn write(&self, _ctx: &OperationContext, _path: &str, _args: OpWrite) -> Result<Self::Writer> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+    fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        Ok(oio::OneShotWriter::new(RemoteStorageWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
-    fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+    fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
+        Ok(oio::OneShotDeleter::new(RemoteStorageDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {

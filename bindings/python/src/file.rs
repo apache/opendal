@@ -917,7 +917,8 @@ impl AsyncFile {
                 w.close().await.map_err(format_pyerr)?;
             }
             *state = AsyncFileState::Closed;
-            Ok(())
+            drop(state);
+            Ok(Python::attach(|py| py.None()))
         })
     }
 

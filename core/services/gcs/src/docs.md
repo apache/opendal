@@ -80,7 +80,13 @@ Notes:
 
 - When a Service Account key is provided, it will be used to create access tokens (VM metadata will not be used).
 - Explicit Service Account key, in json or path, always take precedence over ADC-defined key paths.
-- Due to [limitation in GCS](https://cloud.google.com/storage/docs/authentication/signatures#signing-process), a private key is required to create Pre-signed URL. Currently, OpenDAL only supports Service Account key.
+
+Locally signed URLs and RS256 assertions for OAuth token exchange use the
+service-account private key with RSA PKCS#1 v1.5 and SHA-256. Reqsign
+0.21's RustCrypto provider lacks this operation on `wasm32-unknown-unknown`
+even with `reqsign-rustcrypto` enabled. To use a service-account key for
+these flows, run them on a native target or install a process-wide provider
+that supports this operation on your Wasm target before building the operator.
 
 ## Example
 

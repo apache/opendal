@@ -25,7 +25,7 @@ runs:
       shell: bash
       working-directory: fixtures/remotestorage
       run: docker compose -f docker-compose-rsilo.yml up -d --wait
-    - name: Seed read-only fixtures
+    - name: Configure test credentials
       shell: bash
       working-directory: fixtures/remotestorage
       run: |
@@ -33,10 +33,8 @@ runs:
         token=$(docker compose -f docker-compose-rsilo.yml exec -T rsilo \
           bun src/scripts/dev-token.ts alice '*:rw' </dev/null | tail -1)
         echo "::add-mask::$token"
-        ./seed.sh http://127.0.0.1:8787/storage/alice "$token" /opendal/
         cat << EOF >> $GITHUB_ENV
         OPENDAL_REMOTESTORAGE_ENDPOINT=http://127.0.0.1:8787/storage/alice
         OPENDAL_REMOTESTORAGE_TOKEN=$token
         OPENDAL_REMOTESTORAGE_ROOT=/opendal/
-        OPENDAL_DISABLE_RANDOM_ROOT=true
         EOF

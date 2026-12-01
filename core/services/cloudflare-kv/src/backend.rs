@@ -105,15 +105,18 @@ impl Builder for CloudflareKvBuilder {
                 .map(signed_duration_to_duration)
                 .transpose()?,
         };
-        let api_token = match &self.config.api_token {
-            Some(api_token) => format_authorization_by_bearer(api_token)?,
-            None => {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "api_token is required",
-                ));
-            }
+        let Some(api_token) = self.config.api_token else {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "api_token is required",
+            ));
         };
+        if api_token.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "can't build authorization header with empty token",
+            ));
+        }
 
         let Some(account_id) = self.config.account_id.clone() else {
             return Err(Error::new(
@@ -149,7 +152,7 @@ impl Builder for CloudflareKvBuilder {
 
         Ok(CloudflareKvBackend {
             core: Arc::new(CloudflareKvCore {
-                api_token,
+                signer: CloudflareKvCore::new_signer(api_token),
                 account_id,
                 namespace_id,
                 expiration_ttl: default_ttl,
@@ -550,7 +553,7 @@ mod tests {
     fn test_backend() -> CloudflareKvBackend {
         CloudflareKvBackend {
             core: Arc::new(CloudflareKvCore {
-                api_token: "Bearer test-token".to_string(),
+                signer: CloudflareKvCore::new_signer("test-token"),
                 account_id: "acc123".to_string(),
                 namespace_id: "ns456".to_string(),
                 expiration_ttl: None,

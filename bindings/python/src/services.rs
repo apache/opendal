@@ -43,6 +43,8 @@ pub enum Scheme {
     B2,
     #[cfg(feature = "services-b2-s3")]
     B2S3,
+    #[cfg(feature = "services-baidu-netdisk")]
+    BaiduNetdisk,
     #[cfg(feature = "services-cacache")]
     Cacache,
     #[cfg(feature = "services-ceph-rgw")]
@@ -243,6 +245,8 @@ impl_enum_to_str!(
         B2 => "b2",
         #[cfg(feature = "services-b2-s3")]
         B2S3 => "b2-s3",
+        #[cfg(feature = "services-baidu-netdisk")]
+        BaiduNetdisk => "baidu-netdisk",
         #[cfg(feature = "services-cacache")]
         Cacache => "cacache",
         #[cfg(feature = "services-ceph-rgw")]

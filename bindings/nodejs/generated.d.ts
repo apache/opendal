@@ -69,6 +69,9 @@ export declare class BlockingWriter {
    *
    * Close this writer.
    *
+   * A failed close can leave an unfinished upload, such as an S3 multipart
+   * upload. Call `abort()` to release it.
+   *
    * ### Example
    *
    * ```javascript
@@ -78,6 +81,27 @@ export declare class BlockingWriter {
    * ```
    */
   close(): void
+  /**
+   * Abort an unfinished write and release resources held by the service.
+   *
+   * Once abort starts, `write()` and `close()` fail, even if abort fails. A
+   * failed abort can be retried. Services that write directly to the
+   * destination may leave partial data.
+   *
+   * ### Example
+   *
+   * ```javascript
+   * const writer = op.writerSync("path/to/file");
+   * try {
+   *   writer.write(Buffer.from("hello world"));
+   *   writer.close();
+   * } catch (error) {
+   *   writer.abort();
+   *   throw error;
+   * }
+   * ```
+   */
+  abort(): void
 }
 
 /**
@@ -485,6 +509,12 @@ export declare class Metadata {
    * Each read returns a new object, so mutating it does not update this `Metadata`.
    */
   get userMetadata(): Record<string, string> | null
+  /**
+   * Return this entry's full-file checksum, if available.
+   *
+   * Each read returns a new object, so mutating it does not update this `Metadata`.
+   */
+  get checksum(): Checksum | null
 }
 
 export declare class Operator {
@@ -642,6 +672,11 @@ export declare class Operator {
    * await op.write("path/to/file", "hello world");
    * // or
    * await op.write("path/to/file", Buffer.from("hello world"), { contentType: "text/plain" });
+   * // or, when the service supports it, verify a trusted digest before the write commits.
+   * // A mismatch fails with `ChecksumMismatch` and keeps the stored file.
+   * await op.write("path/to/file", "123456789", {
+   *   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
+   * });
    * ```
    */
   write(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Promise<Metadata>
@@ -667,6 +702,11 @@ export declare class Operator {
    * op.writeSync("path/to/file", "hello world");
    * // or
    * op.writeSync("path/to/file", Buffer.from("hello world"), { contentType: "text/plain" });
+   * // or, when the service supports it, verify a trusted digest before the write commits.
+   * // A mismatch fails with `ChecksumMismatch` and keeps the stored file.
+   * op.writeSync("path/to/file", "123456789", {
+   *   checksum: { algorithm: "crc32c", value: Buffer.from("e3069283", "hex") },
+   * });
    * ```
    */
   writeSync(path: string, content: Buffer | string, options?: WriteOptions | undefined | null): Metadata
@@ -690,6 +730,95 @@ export declare class Operator {
    * ```
    */
   copySync(from: string, to: string, options?: CopyOptions | undefined | null): void
+  /**
+   * Compose complete source objects into `to` in array order, and return the
+   * metadata of `to`.
+   *
+   * Composition preserves every source object. It does not read source bytes
+   * through the client when the service supports native composition. The
+   * service must advertise `Capability.compose`, as `gcs` does. Otherwise
+   * the operation fails with an error whose message includes `Unsupported`.
+   *
+   * An empty `sources` fails with an error whose message includes
+   * `ConfigInvalid`. A `to` that is also a source fails with an error whose
+   * message includes `IsSameFile`.
+   *
+   * ### Example
+   * ```javascript
+   * import { randomUUID } from "node:crypto";
+   *
+   * const chunks = ["first part, ", "second part, ", "last part"];
+   * // One prefix per upload, so concurrent uploads never share a part.
+   * const prefix = `upload/${randomUUID()}`;
+   * const parts = chunks.map((_, i) => `${prefix}/part-${i}`);
+   * const writes = chunks.map((chunk, i) => op.write(parts[i], chunk));
+   * try {
+   *   await Promise.all(writes);
+   *   const metadata = await op.compose(parts, "upload/result", { contentType: "text/plain" });
+   *   console.log(metadata.contentLength); // 34n
+   * } finally {
+   *   // Delete each written part version, so a versioned bucket keeps no copy.
+   *   for (const [i, write] of writes.entries()) {
+   *     const part = await write.catch(() => null);
+   *     if (part) await op.delete(parts[i], { version: part.version ?? undefined });
+   *   }
+   * }
+   * ```
+   *
+   * Compose existing files, using the source version that `stat()` returned,
+   * and only when no file exists at `to`:
+   *
+   * ```javascript
+   * const header = await op.stat("reports/header.csv");
+   * await op.compose([{ path: "reports/header.csv", ifNotChanged: header }, "reports/rows.csv"], "reports/full.csv", {
+   *   ifNotExists: true,
+   * });
+   * ```
+   */
+  compose(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | undefined | null): Promise<Metadata>
+  /**
+   * Compose complete source objects into `to` in array order synchronously,
+   * and return the metadata of `to`.
+   *
+   * Composition preserves every source object. It does not read source bytes
+   * through the client when the service supports native composition. The
+   * service must advertise `Capability.compose`, as `gcs` does. Otherwise
+   * the operation fails with an error whose message includes `Unsupported`.
+   *
+   * An empty `sources` fails with an error whose message includes
+   * `ConfigInvalid`. A `to` that is also a source fails with an error whose
+   * message includes `IsSameFile`.
+   *
+   * ### Example
+   * ```javascript
+   * import { randomUUID } from "node:crypto";
+   *
+   * const chunks = ["first part, ", "second part, ", "last part"];
+   * // One prefix per upload, so concurrent uploads never share a part.
+   * const prefix = `upload/${randomUUID()}`;
+   * const parts = chunks.map((_, i) => `${prefix}/part-${i}`);
+   * const written = [];
+   * try {
+   *   for (const [i, chunk] of chunks.entries()) written.push(op.writeSync(parts[i], chunk));
+   *   const metadata = op.composeSync(parts, "upload/result", { contentType: "text/plain" });
+   *   console.log(metadata.contentLength); // 34n
+   * } finally {
+   *   // Delete each written part version, so a versioned bucket keeps no copy.
+   *   for (const [i, part] of written.entries()) op.deleteSync(parts[i], { version: part.version ?? undefined });
+   * }
+   * ```
+   *
+   * Compose existing files, using the source version that `statSync()`
+   * returned, and only when no file exists at `to`:
+   *
+   * ```javascript
+   * const header = op.statSync("reports/header.csv");
+   * op.composeSync([{ path: "reports/header.csv", ifNotChanged: header }, "reports/rows.csv"], "reports/full.csv", {
+   *   ifNotExists: true,
+   * });
+   * ```
+   */
+  composeSync(sources: Array<string | ComposeSource>, to: string, options?: ComposeOptions | undefined | null): Metadata
   /**
    * Rename file according to given `from` and `to` path.
    *
@@ -1250,6 +1379,9 @@ export declare class Writer {
   /**
    * Close this writer.
    *
+   * A failed close can leave an unfinished upload, such as an S3 multipart
+   * upload. Call `abort()` to release it.
+   *
    * ### Example
    * ```javascript
    * const writer = await op.writer("path/to/file");
@@ -1261,10 +1393,126 @@ export declare class Writer {
   /**
    * Abort an unfinished write and release resources held by the service.
    *
-   * A successful abort ends the writer. Services that write directly to the
+   * Once abort starts, `write()` and `close()` fail, even if abort fails. A
+   * failed abort can be retried. Services that write directly to the
    * destination may leave partial data.
    */
   abort(): Promise<void>
+}
+
+/**
+ * A full-file checksum: one algorithm and its raw digest bytes.
+ *
+ * `value` holds the raw digest in the byte order the algorithm defines (for
+ * CRCs, big-endian), not a hex or base64 string. Services encode the value
+ * as their wire format requires.
+ */
+export interface Checksum {
+  /** The algorithm that produced `value`. */
+  algorithm: 'crc32c' | 'crc64nvme' | 'crc64ecma' | 'md5' | 'sha1' | 'sha256'
+  /** The raw digest bytes. */
+  value: Buffer
+}
+
+/**
+ * Options for composing complete source objects into one destination object.
+ *
+ * Metadata fields apply only to the destination. Conditions check the
+ * destination object and follow the matching `WriteOptions` contracts.
+ */
+export interface ComposeOptions {
+  /** Sets Cache-Control metadata on the destination object. */
+  cacheControl?: string
+  /** Sets Content-Type metadata on the destination object. */
+  contentType?: string
+  /** Sets Content-Disposition metadata on the destination object. */
+  contentDisposition?: string
+  /** Sets Content-Encoding metadata on the destination object. */
+  contentEncoding?: string
+  /** Sets user metadata on the destination object. */
+  userMetadata?: Record<string, string>
+  /** Compose only when the destination has this exact ETag. */
+  ifMatch?: string
+  /** Compose only when the destination does not have this ETag. */
+  ifNoneMatch?: string
+  /** Compose only when the destination has this exact version. */
+  ifVersionMatch?: string
+  /** Compose only when the destination does not have this version. */
+  ifVersionNotMatch?: string
+  /** Compose only when no destination object exists. */
+  ifNotExists?: boolean
+  /**
+   * Compose only when the destination still has this metadata identity.
+   *
+   * OpenDAL derives a version match when the service supports version
+   * conditions and the metadata contains a version. Otherwise it uses a
+   * non-weak ETag if present. The operation returns
+   * an error whose message includes `Unsupported` when the service does not support the
+   * derived primitive condition, and an error whose message includes `ConfigInvalid`
+   * when the metadata contains neither a version nor a non-weak ETag.
+   *
+   * Pass a `Metadata` that this binding returned, such as the result of
+   * `stat()` or `statSync()`. Another value fails the operation.
+   */
+  ifNotChanged?: Metadata
+  /**
+   * Maximum number of independent backend composition tasks.
+   *
+   * The default value is `1`. Services that use one atomic request may
+   * ignore values greater than `1`.
+   *
+   * The value must be an integer between 0 and 4294967295.
+   */
+  concurrent?: number
+}
+
+/**
+ * One complete source object of `compose()` and `composeSync()`, with its
+ * options.
+ *
+ * These options select or constrain the source object. They do not apply to
+ * the destination object.
+ */
+export interface ComposeSource {
+  /**
+   * The path of the source object.
+   *
+   * A string in the sources array is the same as an object with only this
+   * `path`.
+   */
+  path: string
+  /**
+   * Compose this version of the source object.
+   *
+   * This selects which stored version the composition reads; it is not a
+   * condition on the destination object.
+   *
+   * Check `Capability.composeWithSourceVersion` before using
+   * this option.
+   */
+  version?: string
+  /**
+   * Compose only when the selected source has this exact ETag.
+   *
+   * The operation returns an error whose message includes `Unsupported` when the
+   * service does not advertise
+   * `Capability.composeWithSourceIfMatch`.
+   */
+  ifMatch?: string
+  /**
+   * Compose only when the selected source retains this metadata identity.
+   *
+   * OpenDAL selects the metadata version when the service supports source
+   * versions. Otherwise it uses a non-weak ETag if present. The operation
+   * returns an error whose message includes `Unsupported` when the service does not
+   * support the derived source option, and
+   * an error whose message includes `ConfigInvalid` when the metadata contains neither
+   * a version nor a non-weak ETag.
+   *
+   * Pass a `Metadata` that this binding returned, such as the result of
+   * `stat()` or `statSync()`. Another value fails the operation.
+   */
+  ifNotChanged?: Metadata
 }
 
 /**
@@ -2287,6 +2535,15 @@ export interface StatOptions {
    * `Capability.statWithIfVersionNotMatch`.
    */
   ifVersionNotMatch?: string
+  /**
+   * Request full-file checksum metadata when the service can provide it.
+   *
+   * This hint defaults to `false`. Services can ignore it or return checksum
+   * metadata by default. OpenDAL does not read object data to obtain it.
+   *
+   * See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
+   */
+  checksum?: boolean
 }
 
 /**
@@ -2625,4 +2882,33 @@ export interface WriteOptions {
    * `stat()` or `statSync()`. Another value fails the operation.
    */
   ifNotChanged?: Metadata
+  /**
+   * Request native checksum verification for this write.
+   *
+   * `'any'` allows verification at the part or block level. An algorithm
+   * name and a `Checksum` require full-file verification before commit.
+   * `write()` and `writeSync()` return a `Metadata` whose `checksum`
+   * carries a verified full-file checksum when the service produces one.
+   *
+   * Returns an error whose message includes `Unsupported` before I/O if the service
+   * lacks `Capability.writeWithChecksum` or cannot fulfill the
+   * requested intent, algorithm, or write mode. Append always rejects
+   * an algorithm name and a `Checksum`. An expected digest of the wrong length produces
+   * an error whose message includes `ConfigInvalid`.
+   *
+   * A checksum rejection before commit leaves previously committed data
+   * intact, including earlier successful append blocks. A rejected
+   * whole-file creation leaves the key absent. OpenDAL produces
+   * an error whose message includes `ChecksumMismatch` for a recognized pre-commit
+   * checksum rejection. If OpenDAL cannot identify the rejection in the
+   * service response, it propagates the service error, which may be
+   * a non-temporary error whose message includes `Unexpected`.
+   *
+   * Failure to confirm a required checksum after commit produces a
+   * non-temporary error whose message includes `Unexpected`, and new data may already
+   * be visible. `Unexpected` alone leaves the commit status unknown.
+   *
+   * See the [checksum specification](https://opendal.apache.org/docs/specifications/checksum/).
+   */
+  checksum?: 'any' | Checksum['algorithm'] | Checksum
 }

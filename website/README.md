@@ -52,7 +52,7 @@ Run `pnpm test` to check image paths in API HTML, independent package versions, 
 GITHUB_TOKEN=<token> pnpm contributors
 ```
 
-It needs no special scopes, and a signed-in `gh` works in place of `GITHUB_TOKEN`. The data, and the pictures that are served with the site, go in `.cache/contributors/`; later runs fetch only what changed. Without the data the landing page is still built and says it has none. CI runs this step with the workflow's own token before `pnpm build`.
+It needs no special scopes, and a signed-in `gh` works in place of `GITHUB_TOKEN`. The data, and the pictures that are served with the site, go in `.cache/contributors/`; later runs fetch only what changed, and everything again once a week. Without the data the landing page is still built and says it has none. CI runs this step with the workflow's own token before `pnpm build`.
 
 The rules (which tags are releases, how a commit scope maps to a part of OpenDAL, the titles, and who asked to be left out) are in `scripts/contributors/config.mjs`.
 

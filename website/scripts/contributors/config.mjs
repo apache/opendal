@@ -26,13 +26,15 @@ export default {
   owner: "apache",
   repo: "opendal",
   github: "https://github.com/apache/opendal",
-  // where the page is published: each build numbers newcomers after the
-  // card numbers published there (numbers.mjs)
+  // where the page is published: builds other than the deploy number
+  // newcomers after the table there (the deploy reads it from gh-pages; see
+  // numbers.mjs)
   published: "https://opendal.apache.org/community/contributors/",
 
-  // People who asked not to have a card: GitHub logins, or the card id of
-  // someone without an account. They are left out entirely, pictures
-  // included; everyone else keeps their number (see number() in model.mjs).
+  // People who asked not to have a card: GitHub logins; for someone without
+  // an account, their card id ("~zhang-san") or their name. They are left out
+  // entirely, pictures included; everyone else keeps their number
+  // (numbers.mjs).
   exclude: [],
 
   // Final releases of the core line. Release candidates are not releases,

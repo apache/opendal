@@ -43,11 +43,29 @@ export function number(ids, previous, exclude = []) {
   return { next, ids: Object.fromEntries(kept) };
 }
 
+// People without a GitHub account were numbered under a bare slug
+// ("zhang-san") before their ids took a "~" ("~zhang-san"). `renamed` pairs
+// each new id with its old one; a number moves across unless the new id has
+// one already or the old id belongs to someone in this build.
+export function migrate(previous, renamed, present) {
+  if (!previous || !previous.ids) return previous;
+  const ids = new Map(Object.entries(previous.ids));
+  for (const [to, from] of renamed) {
+    if (!ids.has(to) && ids.has(from) && !present.has(from)) {
+      ids.set(to, ids.get(from));
+      ids.delete(from);
+    }
+  }
+  return { next: previous.next, ids: Object.fromEntries(ids) };
+}
+
 const valid = (t) => !!t && Number.isInteger(t.next) && !!t.ids && typeof t.ids === "object"
   && Object.values(t.ids).every((n) => Number.isInteger(n) && n > 0 && n < t.next);
 
 export function publishedNumbers(repo) {
-  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // LC_ALL=C: git's messages in English whatever the machine's language, for
+  // the deploy log and the tests that read them
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } });
   git("fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "--refmap=", "origin", "refs/heads/gh-pages");
   const commit = git("rev-parse", "--verify", "FETCH_HEAD^{commit}").trim();
   const path = "community/contributors/numbers.json";

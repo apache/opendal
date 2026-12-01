@@ -25,6 +25,7 @@ import React, { useEffect, useRef } from "react";
 import Layout from "@theme/Layout";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
+import Breadcrumb from "../ui/Breadcrumb";
 import { mount } from "./lib/directory";
 import { Chevron, Credits, Pause, REPO, Shuffle } from "./parts";
 import { plural } from "./text";
@@ -53,6 +54,9 @@ export default function ContributorsIndex({ data, shared }) {
       <main className="odl-contributors" ref={root}>
         <header className="intro">
           <div className="grid-wash odl-grid-bg" aria-hidden="true" />
+          <div className="odl-container">
+            <Breadcrumb aria-label="Breadcrumb" className="crumbs intro-crumbs" rootLabel="Community" rootHref="/community/" items={[{ label: "Contributors" }]} />
+          </div>
           <div className="odl-container intro-inner">
             <div>
               <span className="odl-eyebrow">Apache OpenDAL™ — Contributors</span>

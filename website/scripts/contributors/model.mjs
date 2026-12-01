@@ -26,7 +26,8 @@
 // it keeps their number (numbers.mjs).
 
 import { execFileSync } from "node:child_process";
-import { number } from "./numbers.mjs";
+import { createHash } from "node:crypto";
+import { migrate, number } from "./numbers.mjs";
 
 export function model(P, repo, history, activity, numbers) {
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
@@ -50,7 +51,9 @@ export function model(P, repo, history, activity, numbers) {
   // -------------------------------------------------------------- identities
   // GitHub ties most authors to an account. For the rest: a noreply address
   // names its account; a name only one account also commits under is that
-  // account's; anyone else is kept, by name, without an account.
+  // account's; anyone else is kept, by name, without an account. Their card
+  // ids start with "~", which no GitHub login can, so the two never meet;
+  // `legacy` is the id they had before that (a bare slug).
   const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
   const known = new Map();
@@ -69,8 +72,11 @@ export function model(P, repo, history, activity, numbers) {
     if (noreply) return { login: noreply[1], linked: true };
     const same = known.get(norm(a.name));
     if (same && same.size === 1) return { login: [...same][0], linked: true };
-    const name = a.name.includes("@") ? a.name.split("@")[0] : a.name.trim();
-    return { login: name, id: slug(name), linked: false };
+    const was = a.name.includes("@") ? a.name.split("@")[0] : a.name.trim(); // how the id was made before
+    const name = was.trim() || a.name.trim();
+    // a name with no letters or digits in it still needs an id of its own
+    const base = slug(name) || createHash("sha1").update(name).digest("hex").slice(0, 10);
+    return { login: name, id: `~${base}`, legacy: slug(was), linked: false };
   }
 
   // ------------------------------------------------------------------ people
@@ -82,6 +88,12 @@ export function model(P, repo, history, activity, numbers) {
     let p = people.get(id);
     if (!p) people.set(id, (p = { id, login, linked, name: null, names: new Map(), avatar: null, first: [Infinity, Infinity, 0], commits: [], acts: [] }));
     return p;
+  };
+  // An account's name and picture, from the newest thing that carries them:
+  // caches are filled over time, so older entries hold older profiles.
+  const profile = (p, t, name, avatar) => {
+    if (name && !(t < p.nameAt)) Object.assign(p, { name, nameAt: t });
+    if (avatar && !(t < p.avatarAt)) Object.assign(p, { avatar, avatarAt: t });
   };
   const before = (x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
   for (const c of commits) {
@@ -96,9 +108,9 @@ export function model(P, repo, history, activity, numbers) {
       if (seen.has(id)) return;
       seen.add(id);
       const p = person(id, r.login, r.linked);
+      if (r.legacy !== undefined) p.legacy = r.legacy;
       if (r.linked && !p.linked) Object.assign(p, { linked: true, login: r.login });
-      if (r.linked && a.uname) p.name = a.uname;
-      if (r.linked && a.avatar) p.avatar = a.avatar;
+      if (r.linked) profile(p, when, a.uname, a.avatar);
       if (a.name) p.names.set(a.name, (p.names.get(a.name) || 0) + 1);
       if (before([when, o, pos], p.first) < 0) p.first = [when, o, pos];
       p.commits.push({ o, oid: c.oid, when, rel: releaseOf.get(c.oid) || null, ...msg, area: P.area(msg.type, msg.scope, msg.subject) });
@@ -118,8 +130,7 @@ export function model(P, repo, history, activity, numbers) {
       if (!a || !a.login || P.bots.test(a.login)) return;
       const p = person(a.login.toLowerCase(), a.login, true);
       if (!p.linked) Object.assign(p, { linked: true, login: a.login });
-      if (a.name && !p.name) p.name = a.name;
-      if (a.avatar && !p.avatar) p.avatar = a.avatar;
+      profile(p, act.d, a.name, a.avatar);
       p.acts.push(act);
       if (before([act.d, Infinity, 0], p.first) < 0) p.first = [act.d, Infinity, 0];
     };
@@ -137,10 +148,16 @@ export function model(P, repo, history, activity, numbers) {
     }
   }
 
-  // people who asked to be left out are left out before anyone is numbered
-  const arrivals = keep([...people.values()], P.exclude)
-    .sort((a, b) => before(a.first, b.first));
-  const numbered = number(arrivals.map((p) => p.id), numbers, P.exclude);
+  // People who asked to be left out are left out before anyone is numbered,
+  // and every id they went by leaves the numbering with them.
+  const everyone = [...people.values()];
+  const arrivals = keep(everyone, P.exclude).sort((a, b) => before(a.first, b.first));
+  const stays = new Set(arrivals);
+  const gone = everyone.filter((p) => !stays.has(p)).flatMap((p) => [p.id, p.legacy]).filter(Boolean);
+  // people without an account keep the number they had under a bare slug
+  const present = new Set(arrivals.map((p) => p.id));
+  const renamed = arrivals.filter((p) => p.legacy).map((p) => [p.id, p.legacy]);
+  const numbered = number(arrivals.map((p) => p.id), migrate(numbers, renamed, present), [...(P.exclude || []), ...gone]);
   const cards = arrivals
     .map((p) => {
       p.commits.sort((a, b) => b.o - a.o);
@@ -231,11 +248,12 @@ export function title(P, areas, kinds) {
   return { key, title: polymath ? P.polymath : P.areas.find((x) => x.key === key).role };
 }
 
-// Everyone not on the exclude list (logins, or card ids for people without
-// an account).
+// Everyone not on the exclude list: GitHub logins, or, for people without an
+// account, their card id ("~zhang-san"), its old form ("zhang-san"), or their
+// name.
 export function keep(cards, exclude = []) {
   const out = new Set(exclude.map((x) => x.toLowerCase()));
-  return cards.filter((c) => !out.has(c.id) && !out.has(c.login.toLowerCase()));
+  return cards.filter((c) => !out.has(c.id) && !out.has(c.login.toLowerCase()) && !(c.legacy && out.has(c.legacy)));
 }
 
 // A conventional-commit headline: "type(scope)!: subject (#123)".

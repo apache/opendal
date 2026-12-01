@@ -104,15 +104,27 @@ if (!history) {
 // the last activity snapshot that a refresh finished (github.mjs)
 const activity = read(files.activity);
 let numbers = null;
+let cachedCards;
 try {
-  numbers = strict
-    ? publishedNumbers(REPO)
-    : await previewNumbers({ url: new URL("numbers.json", config.published), cached: read(files.numbers) });
+  if (strict) {
+    numbers = publishedNumbers(REPO);
+  } else {
+    const cached = read(files.numbers);
+    numbers = await previewNumbers({ url: new URL("numbers.json", config.published), cached });
+    if (numbers && numbers === cached && !numbers.unlinkedCommits) {
+      try {
+        const cards = read(files.out)?.cards;
+        if (Array.isArray(cards)) cachedCards = cards;
+      } catch {
+        // A damaged local output leaves its old numbers reserved.
+      }
+    }
+  }
 } catch (e) {
   stop(e.message);
 }
 try {
-  const data = model(config, REPO, history.commits, activity && activity.complete ? activity : null, numbers);
+  const data = model(config, REPO, history.commits, activity && activity.complete ? activity : null, numbers, cachedCards);
   const pics = await avatars(data.cards, { dir: PICTURES, index: files.avatars });
   write(files.numbers, data.numbers);
   write(PUBLISHED, data.numbers);

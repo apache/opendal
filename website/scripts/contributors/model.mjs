@@ -29,7 +29,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { migrate, number } from "./numbers.mjs";
 
-export function model(P, repo, history, activity, numbers) {
+export function model(P, repo, history, activity, numbers, cachedCards = []) {
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
 
   // ---------------------------------------------------------------- releases
@@ -49,44 +49,40 @@ export function model(P, repo, history, activity, numbers) {
   const commits = history.filter((c) => order.has(c.oid));
 
   // -------------------------------------------------------------- identities
-  // GitHub ties most authors to an account. For the rest: a noreply address
-  // names its account; a name only one account also commits under is that
-  // account's; anyone else is kept, by name, without an account. Their card
-  // ids start with "~", which no GitHub login can, so the two never meet;
-  // `legacy` is the id they had before that (a bare slug).
-  const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
-  const known = new Map();
-  for (const c of commits) for (const a of c.authors) {
-    if (!a.login || P.bots.test(a.login)) continue;
-    for (const k of [a.login, a.name, a.uname]) if (k) {
-      const key = norm(k);
-      if (!known.has(key)) known.set(key, new Set());
-      known.get(key).add(a.login);
-    }
-  }
-  function who(a) {
-    if (a.login) return P.bots.test(a.login) ? null : { login: a.login, linked: true };
+  // Link an author through GitHub's attribution or a GitHub noreply address.
+  // A name shared with another author is insufficient to link their accounts.
+  function unlinked(a) {
     if (!a.name || P.bots.test(a.name) || P.junkName.test(a.name.trim()) || P.junkEmail.test(a.email || "")) return null;
-    const noreply = (a.email || "").match(/^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i);
-    if (noreply) return { login: noreply[1], linked: true };
-    const same = known.get(norm(a.name));
-    if (same && same.size === 1) return { login: [...same][0], linked: true };
-    const was = a.name.includes("@") ? a.name.split("@")[0] : a.name.trim(); // how the id was made before
-    const name = was.trim() || a.name.trim();
-    // a name with no letters or digits in it still needs an id of its own
-    const base = slug(name) || createHash("sha1").update(name).digest("hex").slice(0, 10);
-    return { login: name, id: `~${base}`, legacy: slug(was), linked: false };
+    const name = a.name.split("@")[0].trim() || a.name.trim();
+    const slug = name.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+    // A name with no letters or digits still needs an id of its own.
+    const base = slug || createHash("sha1").update(name).digest("hex").slice(0, 10);
+    return { name, id: `~${base}` };
   }
 
   // ------------------------------------------------------------------ people
   // Everyone is ordered by their first contribution of any kind: a commit, a
   // review, an issue, a discussion. Ties go to commit order, then to the
   // order of authors on the commit.
+  const authorsAtCommit = new Map();
+  const unlinkedCommits = new Map(Object.entries(numbers?.unlinkedCommits || {}));
+  if (cachedCards.length) {
+    // Old local tables can be paired with the cards from the same build.
+    const byPrefix = new Map();
+    for (const oid of order.keys()) {
+      const prefix = oid.slice(0, 10);
+      byPrefix.set(prefix, byPrefix.has(prefix) ? null : oid);
+    }
+    for (const card of cachedCards) {
+      if (card.gh !== 0 || numbers.ids[card.id] !== card.no || !Array.isArray(card.lines)) continue;
+      const oids = card.lines.map(({ h }) => byPrefix.get(h));
+      if (oids.length && oids.every(Boolean)) unlinkedCommits.set(card.id, oids);
+    }
+  }
   const people = new Map();
   const person = (id, login, linked) => {
     let p = people.get(id);
-    if (!p) people.set(id, (p = { id, login, linked, name: null, names: new Map(), avatar: null, first: [Infinity, Infinity, 0], commits: [], acts: [] }));
+    if (!p) people.set(id, (p = { id, login, linked, name: null, names: new Map(), former: new Set(), avatar: null, first: [Infinity, Infinity, 0], commits: [], acts: [] }));
     return p;
   };
   // An account's name and picture, from the newest thing that carries them:
@@ -102,15 +98,29 @@ export function model(P, repo, history, activity, numbers) {
     const when = Math.floor(Date.parse(c.date) / 1000);
     const seen = new Set();
     c.authors.forEach((a, pos) => {
-      const r = who(a);
-      if (!r) return;
-      const id = r.id || r.login.toLowerCase();
-      if (seen.has(id)) return;
+      const noreply = (a.email || "").match(/^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i);
+      const original = unlinked(a);
+      const account = a.login || (original && noreply?.[1]);
+      const login = account || original?.name;
+      const id = account ? account.toLowerCase() : original?.id;
+      const p = id && !P.bots.test(login) ? person(id, login, !!account) : null;
+      if (original && !noreply) {
+        const key = `${c.oid}:${original.id}`;
+        authorsAtCommit.set(key, !authorsAtCommit.has(key) && p ? { id, name: original.name } : null);
+        if (p && a.wasUnlinked) {
+          p.former.add(original.name.toLowerCase());
+          p.former.add(original.id);
+          // Tables from before commit anchors can still use a transition
+          // observed in the history cache for an old unlinked id.
+          if (!numbers?.unlinkedCommits && !cachedCards.length && Object.hasOwn(numbers?.ids || {}, original.id)) {
+            if (!unlinkedCommits.has(original.id)) unlinkedCommits.set(original.id, []);
+            unlinkedCommits.get(original.id).push(c.oid);
+          }
+        }
+      }
+      if (!p || seen.has(id)) return;
       seen.add(id);
-      const p = person(id, r.login, r.linked);
-      if (r.legacy !== undefined) p.legacy = r.legacy;
-      if (r.linked && !p.linked) Object.assign(p, { linked: true, login: r.login });
-      if (r.linked) profile(p, when, a.uname, a.avatar);
+      if (p.linked) profile(p, when, a.uname, a.avatar);
       if (a.name) p.names.set(a.name, (p.names.get(a.name) || 0) + 1);
       if (before([when, o, pos], p.first) < 0) p.first = [when, o, pos];
       p.commits.push({ o, oid: c.oid, when, rel: releaseOf.get(c.oid) || null, ...msg, area: P.area(msg.type, msg.scope, msg.subject) });
@@ -148,16 +158,45 @@ export function model(P, repo, history, activity, numbers) {
     }
   }
 
-  // People who asked to be left out are left out before anyone is numbered,
-  // and every id they went by leaves the numbering with them.
+  // Only the current author of a commit credited to the old card can claim
+  // its number. Without that evidence a bare id can be a GitHub account
+  // whose last contribution disappeared, so its number stays reserved.
+  const renamed = [];
+  for (const [from, oids] of unlinkedCommits) {
+    // A legacy table without commit anchors cannot distinguish who held an
+    // id that is still in use. A published anchor can prove a ~id was held
+    // by a prior author even if a new unlinked namesake now uses that id.
+    if (people.has(from) && !Object.hasOwn(numbers?.unlinkedCommits || {}, from)) continue;
+    const originalId = from.startsWith("~") ? from : `~${from}`;
+    const authors = oids.map((oid) => authorsAtCommit.get(`${oid}:${originalId}`));
+    const to = authors[0]?.id;
+    if (!to || to === from || !authors.every((a) => a?.id === to)) continue;
+    const p = people.get(to);
+    for (const { name } of authors) p.former.add(name.toLowerCase());
+    p.former.add(originalId);
+    p.former.add(from);
+    renamed.push([to, from]);
+  }
+
+  // Drop the opted-out card and any old id with the same proven owner.
   const everyone = [...people.values()];
   const arrivals = keep(everyone, P.exclude).sort((a, b) => before(a.first, b.first));
-  const stays = new Set(arrivals);
-  const gone = everyone.filter((p) => !stays.has(p)).flatMap((p) => [p.id, p.legacy]).filter(Boolean);
-  // people without an account keep the number they had under a bare slug
-  const present = new Set(arrivals.map((p) => p.id));
-  const renamed = arrivals.filter((p) => p.legacy).map((p) => [p.id, p.legacy]);
-  const numbered = number(arrivals.map((p) => p.id), migrate(numbers, renamed, present), [...(P.exclude || []), ...gone]);
+  const stays = new Set(arrivals.map((p) => p.id));
+  const gone = everyone.filter((p) => !stays.has(p.id)).map((p) => p.id);
+  for (const [to, from] of renamed) if (!stays.has(to)) gone.push(from);
+  const numbered = number([...stays], migrate(numbers, renamed), [...(P.exclude || []), ...gone]);
+  // These commits are already shown on the unlinked cards. Keep their ids
+  // in the published table so a clean runner can prove a later account link.
+  const unlinkedCards = arrivals.filter((p) => !p.linked);
+  if (unlinkedCards.length || numbers?.unlinkedCommits) {
+    const anchors = new Map(Object.entries(numbers?.unlinkedCommits || {})
+      .filter(([id]) => Object.hasOwn(numbered.ids, id) && !people.has(id)));
+    for (const p of unlinkedCards) {
+      const oids = p.commits.map((c) => c.oid);
+      if (oids.every((oid) => authorsAtCommit.get(`${oid}:${p.id}`))) anchors.set(p.id, oids);
+    }
+    numbered.unlinkedCommits = Object.fromEntries(anchors);
+  }
   const cards = arrivals
     .map((p) => {
       p.commits.sort((a, b) => b.o - a.o);
@@ -248,12 +287,12 @@ export function title(P, areas, kinds) {
   return { key, title: polymath ? P.polymath : P.areas.find((x) => x.key === key).role };
 }
 
-// Everyone not on the exclude list: GitHub logins, or, for people without an
-// account, their card id ("~zhang-san"), its old form ("zhang-san"), or their
-// name.
+// Match logins, unlinked names and ids, and the former names and ids of
+// authors whose commits have since been linked to an account.
 export function keep(cards, exclude = []) {
   const out = new Set(exclude.map((x) => x.toLowerCase()));
-  return cards.filter((c) => !out.has(c.id) && !out.has(c.login.toLowerCase()) && !(c.legacy && out.has(c.legacy)));
+  return cards.filter((c) => !out.has(c.id) && !out.has(c.login.toLowerCase())
+    && !(c.former && [...c.former].some((entry) => out.has(entry))));
 }
 
 // A conventional-commit headline: "type(scope)!: subject (#123)".

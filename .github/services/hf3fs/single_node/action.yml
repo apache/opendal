@@ -68,3 +68,13 @@ runs:
       shell: bash
       working-directory: core
       run: cargo test --locked -p opendal-service-hf3fs --test real_service -- --ignored
+    # Temporary diagnostic for apache/opendal#9488, scoped to the scheduled fixture.
+    - name: Enable delete-stream diagnostics
+      if: github.event_name == 'schedule'
+      shell: bash
+      run: |
+        if command -v strace >/dev/null || sudo apt-get install -y --no-install-recommends strace; then
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=python3 $GITHUB_WORKSPACE/.github/services/hf3fs/single_node/trace_delete_stream.py" >> "$GITHUB_ENV"
+        else
+          echo "::warning::strace unavailable for HF3FS delete-stream diagnostics"
+        fi

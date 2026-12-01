@@ -15,8 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::collections::HashMap;
 use std::fmt::Debug;
 
+use opendal_core::Error;
+use opendal_core::ErrorKind;
+use opendal_core::raw::ConfigDeserializer;
 use opendal_core::raw::SignedDuration;
 use serde::Deserialize;
 use serde::Serialize;
@@ -36,7 +40,7 @@ pub struct SftpConfig {
     pub user: Option<String>,
     /// key of this backend
     pub key: Option<String>,
-    /// Password for SSH password authentication. Mutually exclusive with `key`.
+    /// Password for SSH password authentication, including an empty string. Mutually exclusive with `key`.
     pub password: Option<String>,
     /// known_hosts_strategy of this backend
     pub known_hosts_strategy: Option<String>,
@@ -85,6 +89,21 @@ impl opendal_core::Configurator for SftpConfig {
         }
 
         Self::from_iter(map)
+    }
+
+    fn from_iter(iter: impl IntoIterator<Item = (String, String)>) -> opendal_core::Result<Self> {
+        let options: HashMap<_, _> = iter.into_iter().collect();
+        // The shared deserializer treats empty optional strings as unset.
+        let has_empty_password = options
+            .iter()
+            .any(|(key, value)| key.eq_ignore_ascii_case("password") && value.is_empty());
+        let mut config = Self::deserialize(ConfigDeserializer::new(options)).map_err(|err| {
+            Error::new(ErrorKind::ConfigInvalid, "failed to deserialize config").set_source(err)
+        })?;
+        if has_empty_password {
+            config.password = Some(String::new());
+        }
+        Ok(config)
     }
 
     fn into_builder(self) -> Self::Builder {
@@ -247,6 +266,47 @@ mod tests {
         for debug in [config_debug, builder_debug, service_debug] {
             assert!(!debug.contains(marker), "{debug}");
             assert!(debug.contains("/data"), "{debug}");
+        }
+    }
+
+    #[test]
+    fn from_iter_preserves_password_presence_and_contents() {
+        for password in [None, Some(""), Some(" \t "), Some(" padded password ")] {
+            let options = [("root".to_owned(), String::new())]
+                .into_iter()
+                .chain(password.map(|value| ("PASSWORD".to_owned(), value.to_owned())));
+            let config = SftpConfig::from_iter(options).unwrap();
+            assert_eq!(config.password.as_deref(), password);
+            assert_eq!(config.root, None);
+        }
+    }
+
+    #[test]
+    fn string_options_reject_combining_key_and_empty_password() {
+        use opendal_core::{ErrorKind, Operator, OperatorRegistry};
+
+        crate::register_sftp_service(OperatorRegistry::get());
+        let endpoint = ("endpoint", "fixture@fixture.invalid");
+        let key = ("key", "sftp-test-key-path-marker");
+        let uri = "sftp://fixture@fixture.invalid";
+        assert!(
+            Operator::via_iter("sftp", [endpoint, key].map(|(k, v)| (k.into(), v.into()))).is_ok()
+        );
+        assert!(Operator::from_uri((uri, [key])).is_ok());
+
+        let empty_password = ("password", "");
+        let iter_options = [endpoint, key, empty_password].map(|(k, v)| (k.into(), v.into()));
+        let query_uri = format!("{uri}?password=");
+        let query_password = "query-value";
+        let overridden_uri = format!("{uri}?password={query_password}");
+        for result in [
+            Operator::via_iter("sftp", iter_options),
+            Operator::from_uri((query_uri, [key])),
+            Operator::from_uri((overridden_uri, [key, empty_password])),
+        ] {
+            let error = result.expect_err("key and explicit empty password must conflict");
+            assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+            assert!(error.to_string().contains("key and password"));
         }
     }
 

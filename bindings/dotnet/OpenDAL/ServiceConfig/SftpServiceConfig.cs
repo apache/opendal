@@ -59,7 +59,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? KnownHostsStrategy { get; init; }
         /// <summary>
-        /// Password for SSH password authentication. Mutually exclusive with `key`.
+        /// Password for SSH password authentication, including an empty string. Mutually exclusive with `key`.
         /// </summary>
         public string? Password { get; init; }
         /// <summary>

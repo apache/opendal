@@ -44,11 +44,13 @@ subsecond values such as `500ms`. Set either limit to `0s` to disable it.
 The service logs in as `user`, which defaults to the `USER` or `USERNAME`
 environment variable.
 
-Set `password` to use only SSH password authentication. The service applies
-`known_hosts_strategy` before sending the password. A server refusal returns
-permanent `ErrorKind::PermissionDenied`. Setting both `key` and `password`
-returns `ErrorKind::ConfigInvalid` when building the service. Supply a password
-through the `password` option when configuring the service with a URI.
+Set `password` to use only SSH password authentication. The builder and string
+options preserve the supplied string, including an empty string and whitespace.
+The service applies `known_hosts_strategy` before sending the password. A
+server refusal returns permanent `ErrorKind::PermissionDenied`. Setting both
+`key` and `password` returns `ErrorKind::ConfigInvalid` when building the
+service. Supply a password through the `password` option when configuring the
+service with a URI.
 
 With `password` unset, the service tries public keys in this order:
 

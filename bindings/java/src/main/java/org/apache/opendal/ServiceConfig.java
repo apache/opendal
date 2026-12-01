@@ -5518,7 +5518,7 @@ public interface ServiceConfig {
          */
         public final String knownHostsStrategy;
         /**
-         * <p>Password for SSH password authentication. Mutually exclusive with <code>key</code>.</p>
+         * <p>Password for SSH password authentication, including an empty string. Mutually exclusive with <code>key</code>.</p>
          */
         public final String password;
         /**

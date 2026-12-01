@@ -132,6 +132,7 @@ impl SftpBuilder {
 
     /// Sets the password for SSH password authentication.
     ///
+    /// The service uses the supplied string verbatim, including an empty string.
     /// Setting both a password and a private key returns [`ErrorKind::ConfigInvalid`]
     /// when building the service.
     pub fn password(mut self, password: &str) -> Self {

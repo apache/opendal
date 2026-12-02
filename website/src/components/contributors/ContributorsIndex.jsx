@@ -136,7 +136,7 @@ export default function ContributorsIndex() {
           <Shuffle /> Draw a card
         </button>
       </div>
-      <ContributorRack releaseCount={directory.releaseCount} releaseSpan={directory.releaseSpan} deck={deck} index={index} select={select} drawing={!!draw} remember={remember} inspectSignal={inspectSignal} />
+      <ContributorRack releaseCount={directory.releaseCount} releaseSpan={directory.releaseSpan} deck={deck} index={index} select={select} drawing={!!draw} remember={remember} inspectSignal={inspectSignal} onConsumeInspect={() => setInspectSignal(null)} />
       <details className={styles.about}>
         <summary>About these cards</summary>
         <Credits shared={directory} />

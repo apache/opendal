@@ -24,7 +24,7 @@ import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
 import Card3DInspector from "./Card3DInspector";
 import { W, H } from "./lib/card";
 import { getThemeFinish } from "./lib/card3d-tiers";
-import { prebuildCardFront, prewarmCard3DEngine } from "./lib/card3d-engine";
+import { isWebGLUnavailable, prebuildCardFront, prewarmCard3DEngine } from "./lib/card3d-engine";
 import { drawRackFrontInto, loadImageAsset } from "./lib/card3d-textures";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
@@ -88,7 +88,7 @@ function pose(distance, cardWidth, pitch, narrow, no, smallSlot) {
   };
 }
 
-export default function ContributorRack({ releaseCount, releaseSpan, deck, index, select, drawing, remember, inspectSignal }) {
+export default function ContributorRack({ releaseCount, releaseSpan, deck, index, select, drawing, remember, inspectSignal, onConsumeInspect }) {
   const history = useHistory();
   const profiles = useBaseUrl("/community/contributors/");
   const pictures = useBaseUrl("/img/contributors/");
@@ -100,6 +100,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
   const sweep = useRef(null);
   const flow = useRef(null);
   const dragged = useRef(false);
+  const lastInspectStamp = useRef(0);
   const [width, setWidth] = useState(900);
   const [inspected, setInspected] = useState(null);
   const [visualReadyId, setVisualReadyId] = useState(null);
@@ -278,11 +279,25 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
     return () => window.clearTimeout(timer);
   }, [current, drawing, inspected, glbUrl, logo, featherWatermarkUrl, releaseCount, pictures, releaseSpan]);
 
-  useEffect(() => {
-    if (!inspectSignal || !deck[inspectSignal.index]) return;
+  function openCard(person) {
+    if (isWebGLUnavailable()) {
+      const target = `${profiles}${encodeURIComponent(person.id)}/`;
+      remember();
+      history.push(target);
+      return;
+    }
     setVisualReadyId(null);
-    setInspected(deck[inspectSignal.index]);
-  }, [inspectSignal, deck]);
+    setInspected(person);
+  }
+
+  useEffect(() => {
+    if (!inspectSignal || inspectSignal.stamp === lastInspectStamp.current) return;
+    const target = deck[inspectSignal.index];
+    if (!target) return;
+    lastInspectStamp.current = inspectSignal.stamp;
+    onConsumeInspect?.();
+    openCard(target);
+  }, [inspectSignal, deck, onConsumeInspect]);
 
   return (
     <>
@@ -327,8 +342,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
                 if (drawing) return;
                 stopFlow();
                 if (!open) { select(position); return; }
-                setVisualReadyId(null);
-                setInspected(person);
+                openCard(person);
               }}>
               {printed ? (
                 <CardFace person={person} releaseCount={releaseCount} logo={logo} pictures={pictures} />

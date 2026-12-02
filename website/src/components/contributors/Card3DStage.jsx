@@ -21,17 +21,23 @@
 // - Shares the persistent pre-warmed Three.js engine + Blender rounded GLB mesh
 // - Supports subtle hover parallax tilt, quick click/tap 180-deg flip, and free 360-deg drag
 // - Never hijacks vertical page scrolling (no wheel listener; touch-action: pan-y)
+// - Gracefully falls back to OpenDAL's original 2D/CSS CardSurface when WebGL is unavailable
 
 import React, { useEffect, useRef, useState } from "react";
 import useBaseUrl from "@docusaurus/useBaseUrl";
+import CardSurface from "./CardSurface";
+import { face, ready as markReady } from "./lib/card";
+import { mount as mountLegacyStage } from "./lib/stage";
 import { getThemeFinish } from "./lib/card3d-tiers";
 import { CARD_W } from "./lib/card3d-mesh";
-import { getOrCreateCard3DEngine } from "./lib/card3d-engine";
+import { getOrCreateCard3DEngine, isWebGLUnavailable } from "./lib/card3d-engine";
 import { loadImageAsset } from "./lib/card3d-textures";
 import "./card3d-stage.css";
 
 export default function Card3DStage({
   card,
+  releases,
+  first,
   releaseCount,
   releaseSpan,
   pictures,
@@ -43,15 +49,20 @@ export default function Card3DStage({
   const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
 
   const canvasHostRef = useRef(null);
+  const fallbackStageRef = useRef(null);
+  const fallbackBtnRef = useRef(null);
+  const fallbackHintRef = useRef(null);
   const flipRef = useRef(null);
   const onSaveReadyRef = useRef(onSaveReady);
   onSaveReadyRef.current = onSaveReady;
 
   const [flipped, setFlipped] = useState(false);
   const [isTouch, setIsTouch] = useState(false);
+  const [fallback2d, setFallback2d] = useState(() => isWebGLUnavailable());
 
+  // 3D WebGL path
   useEffect(() => {
-    if (typeof window === "undefined") return undefined;
+    if (typeof window === "undefined" || fallback2d) return undefined;
     setIsTouch(window.matchMedia("(hover: none)").matches);
 
     const hostEl = canvasHostRef.current;
@@ -70,7 +81,11 @@ export default function Card3DStage({
         getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }),
         loadImageAsset(card.pic ? pictures + card.pic : ""),
       ]);
-      if (disposed || !engine) return;
+      if (disposed) return;
+      if (!engine) {
+        setFallback2d(true);
+        return;
+      }
 
       const { THREE, scene, camera, renderer, root, uniforms, invMat } = engine;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -89,8 +104,8 @@ export default function Card3DStage({
         const h = hostEl.clientHeight || 390;
         const worldW = 2 * HALF_H * currentAspect;
         const worldH = 2 * HALF_H;
-        const targetW = (w * 0.88 / w) * worldW;
-        const targetH = (h * 0.84 / h) * worldH;
+        const targetW = ((w * 0.88) / w) * worldW;
+        const targetH = ((h * 0.84) / h) * worldH;
         return Math.min(targetW / CARD_W, targetH / 6.31);
       }
 
@@ -316,7 +331,62 @@ export default function Card3DStage({
         hostEl.removeChild(rendererDom);
       }
     };
-  }, [card, glbUrl, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
+  }, [fallback2d, card, glbUrl, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
+
+  // Graceful 2D/CSS fallback when WebGL is unavailable (e.g. --disable-webgl)
+  useEffect(() => {
+    if (typeof window === "undefined" || !fallback2d) return undefined;
+    const btn = fallbackBtnRef.current;
+    const stageWrap = fallbackStageRef.current;
+    const hintEl = fallbackHintRef.current;
+    if (!btn || !stageWrap) return undefined;
+
+    let aborted = false;
+    const env = { releases: releases || [], releaseCount, first, face: null };
+    const stage = mountLegacyStage(btn, { card, env, hint: hintEl, pointerArea: stageWrap });
+    const pic = card.pic ? pictures + card.pic : "";
+    const ready = Promise.all([
+      markReady(logo),
+      face(pic).then((f) => {
+        env.face = f;
+      }),
+    ]).then(() => {
+      if (!aborted) stage.redraw();
+    });
+
+    if (HTMLCanvasElement.prototype.toBlob) {
+      onSaveReadyRef.current?.(async () => {
+        await ready;
+        stage.save(`opendal-card-${card.id}.png`);
+      });
+    }
+
+    return () => {
+      aborted = true;
+      onSaveReadyRef.current?.(null);
+      stage.destroy();
+    };
+  }, [fallback2d, card, releases, releaseCount, first, pictures, logo]);
+
+  if (fallback2d) {
+    return (
+      <div className="stage odl-c3d-inline-stage" ref={fallbackStageRef}>
+        <button
+          ref={fallbackBtnRef}
+          className="card3d"
+          type="button"
+          aria-label={`${card.name}'s contributor card. Turn it over`}
+          aria-pressed="false"
+          aria-describedby={describedBy}
+        >
+          <CardSurface twoSided />
+        </button>
+        <div className="stage-foot">
+          <p className="stage-hint" ref={fallbackHintRef} aria-live="polite" />
+        </div>
+      </div>
+    );
+  }
 
   const hint = isTouch
     ? flipped

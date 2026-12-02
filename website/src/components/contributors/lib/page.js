@@ -44,7 +44,7 @@ export function mount(root, data, opts) {
 
   // ------------------------------------------------------------ the card
   const display = $(".stage");
-  const cardBtn = $(".card3d");
+  const cardBtn = $(".stage:not(.odl-c3d-inline-stage) .card3d");
   let stage = null;
   if (display && cardBtn) {
     display.hidden = false;

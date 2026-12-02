@@ -112,6 +112,8 @@ export default function ContributorPage({ data, shared }) {
             </header>
             <Card3DStage
               card={card3dData}
+              releases={shared.releases}
+              first={first}
               releaseCount={shared.releases?.length || 0}
               releaseSpan={releaseSpan}
               pictures={pictures}

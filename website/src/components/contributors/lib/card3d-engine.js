@@ -29,7 +29,12 @@ import { buildThreeTextures, loadImageAsset } from "./card3d-textures";
 
 const MAX_TEXTURE_CACHE = 4;
 let enginePromise = null;
+let webglUnavailable = false;
 const textureCache = new Map();
+
+export function isWebGLUnavailable() {
+  return webglUnavailable;
+}
 
 function makeDummyTexture(THREE) {
   const data = new Uint8Array([0, 0, 0, 0]);
@@ -39,7 +44,7 @@ function makeDummyTexture(THREE) {
 }
 
 export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
-  if (typeof window === "undefined") return Promise.resolve(null);
+  if (typeof window === "undefined" || webglUnavailable) return Promise.resolve(null);
   if (enginePromise) return enginePromise;
 
   enginePromise = (async () => {
@@ -54,12 +59,18 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
     camera.position.set(0, 0, 22);
     camera.lookAt(0, 0, 0);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: false,
-      powerPreference: "high-performance",
-    });
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: false,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      webglUnavailable = true;
+      return null;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -158,9 +169,10 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
         return bundle;
       },
     };
-  })().catch((err) => {
+  })().catch(() => {
+    webglUnavailable = true;
     enginePromise = null;
-    throw err;
+    return null;
   });
 
   return enginePromise;

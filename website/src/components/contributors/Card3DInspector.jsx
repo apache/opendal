@@ -75,14 +75,19 @@ export default function Card3DInspector({
   const glbUrl = useBaseUrl("/models/opendal-card.glb");
   const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
 
+  const overlayRef = useRef(null);
   const stageRef = useRef(null);
   const closeRef = useRef(null);
   const saveRef = useRef(null);
+  const openerRef = useRef(null);
+  const restoreFocusRef = useRef(true);
   const copyTimerRef = useRef(0);
   const onVisualReadyRef = useRef(onVisualReady);
   const onClosedRef = useRef(onClosed);
+  const onOpenProfileRef = useRef(onOpenProfile);
   onVisualReadyRef.current = onVisualReady;
   onClosedRef.current = onClosed;
+  onOpenProfileRef.current = onOpenProfile;
 
   const [phase, setPhase] = useState("preparing");
   const [copied, setCopied] = useState(false);
@@ -108,6 +113,61 @@ export default function Card3DInspector({
 
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
 
+  // Accessible modal dialog focus management:
+  // - Captures opener element on mount & immediately moves focus into the dialog (both motion modes)
+  // - Traps Tab / Shift+Tab inside the dialog and handles Escape even during preparing
+  // - Restores focus cleanly to the opener when dismissed (unless navigating to the profile page)
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    restoreFocusRef.current = true;
+    stageRef.current?.focus({ preventScroll: true });
+
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (closeRef.current) closeRef.current();
+        else onClosedRef.current?.();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const overlayEl = overlayRef.current;
+      if (!overlayEl) return;
+      const focusables = [
+        ...overlayEl.querySelectorAll('[tabindex]:not([tabindex="-1"]), button:not([disabled]), a[href]'),
+      ].filter((el) => el.offsetParent !== null);
+      if (!focusables.length) {
+        e.preventDefault();
+        stageRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !overlayEl.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !overlayEl.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      if (!restoreFocusRef.current) return;
+      const opener = openerRef.current;
+      if (opener && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      } else {
+        document.querySelector("a[data-open]")?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
     const stageEl = stageRef.current;
@@ -127,7 +187,17 @@ export default function Card3DInspector({
         getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }),
         loadImageAsset(card.pic ? pictures + card.pic : ""),
       ]);
-      if (disposed || !engine) return;
+      if (disposed) return;
+      if (!engine) {
+        // WebGL unavailable (e.g. --disable-webgl): navigate directly to the profile page where 2D fallback runs
+        if (onOpenProfileRef.current) {
+          restoreFocusRef.current = false;
+          onOpenProfileRef.current();
+        } else {
+          onClosedRef.current?.();
+        }
+        return;
+      }
 
       const { THREE, scene, camera, renderer, root, uniforms, dummyTex, invMat } = engine;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -274,6 +344,7 @@ export default function Card3DInspector({
         state = "inspecting";
         setPhase("inspecting");
         ensureBackReady();
+        stageEl.focus({ preventScroll: true });
       } else {
         root.position.set(startPose.x, startPose.y, 0);
         root.scale.setScalar(startPose.scale);
@@ -311,7 +382,7 @@ export default function Card3DInspector({
       if (!reduced) setPhase("entering");
 
       function closeToRack() {
-        if (state !== "inspecting") return;
+        if (state === "leaving") return;
         dragging = false;
         targetZoom = 1.0;
         resize();
@@ -419,10 +490,7 @@ export default function Card3DInspector({
         "keydown",
         (e) => {
           const k = e.key.toLowerCase();
-          if (k === "escape") {
-            e.preventDefault();
-            closeToRack();
-          } else if (k === "arrowleft") {
+          if (k === "arrowleft") {
             e.preventDefault();
             ensureBackReady();
             targetY -= 0.16;
@@ -545,6 +613,7 @@ export default function Card3DInspector({
 
   return createPortal(
     <div
+      ref={overlayRef}
       className="odl-c3d-overlay"
       data-state={phase}
       role="dialog"
@@ -587,6 +656,7 @@ export default function Card3DInspector({
               e.stopPropagation();
               if (onOpenProfile) {
                 e.preventDefault();
+                restoreFocusRef.current = false;
                 onOpenProfile();
               }
             }}

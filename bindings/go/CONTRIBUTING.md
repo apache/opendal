@@ -11,28 +11,44 @@ Install Go 1.26 or newer and the Rust toolchain and linker required by
 
 Build the matching C shared library. The guide uses the always-available memory service.
 
-```sh
+In Bash on Linux, run these commands. On macOS, use `libopendal_c.dylib` in
+the library path.
+
+```bash
 cargo build --locked --manifest-path bindings/c/Cargo.toml
 export OPENDAL_C_LIB_PATH="$PWD/bindings/c/target/debug/libopendal_c.so"
 cd bindings/go/examples/guide
 CGO_ENABLED=0 go run -tags opendal_external_lib .
 ```
 
-Use `libopendal_c.dylib` on macOS or `opendal_c.dll` on Windows. To enable a
-specific service in a custom library, add its Cargo feature, for example
-`--features opendal/services-s3`. Pass the service name to `NewOperator`.
+On Windows, run these commands in PowerShell with the MSVC build tools available.
+
+```powershell
+cargo build --locked --manifest-path bindings/c/Cargo.toml
+$env:OPENDAL_C_LIB_PATH = (Resolve-Path 'bindings/c/target/debug/opendal_c.dll').Path
+$env:CGO_ENABLED = '0'
+Set-Location bindings/go/examples/guide
+go run -tags opendal_external_lib .
+```
+
+To enable a specific service in a custom library, add its Cargo feature,
+for example `--features opendal/services-s3`. Pass the service name to `NewOperator`.
 
 ### Behavior tests
 
 The in-tree Makefile builds the matching native library for `OPENDAL_TEST` and
-runs Go behavior tests with `opendal_external_lib`. Use a temporary directory
-for the local filesystem fixture.
+runs Go behavior tests with `opendal_external_lib`. Run the following in Bash
+on Linux or macOS with a temporary directory for the local filesystem fixture.
 
-```sh
+```bash
 export OPENDAL_TEST=fs
 export OPENDAL_FS_ROOT="$(mktemp -d)/"
 CGO_ENABLED=0 make -C bindings/go tests
 ```
+
+On Windows, the [Go behavior workflow](../../.github/workflows/test_behavior_binding_go.yml)
+uses Git Bash with `make` and the MSVC toolchain. In that environment, set
+`OPENDAL_FS_ROOT` to an absolute Windows path to a temporary directory.
 
 With `fs` selected, this target also runs the Go binding's unit and FFI tests.
 For other services, configure the test fixture using the corresponding
@@ -41,9 +57,9 @@ For other services, configure the test fixture using the corresponding
 ### Benchmarks
 
 Set up the [local Silo S3 fixture](../../.github/services/s3/0_silo_s3/action.yml)
-and export its `OPENDAL_S3_*` settings in your shell. Use a dedicated test bucket.
+and export its `OPENDAL_S3_*` settings in Bash. Use a dedicated test bucket.
 
-```sh
+```bash
 CGO_ENABLED=0 OPENDAL_TEST=s3 make -C bindings/go bench
 ```
 

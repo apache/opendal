@@ -14,12 +14,22 @@ metadata, and deletes it. The memory service needs no credentials.
 To run it from this checkout, build the C library and use the in-tree example
 module. [Run the guide from source](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide)
 
-Once v0.2.0 and its companions are available, you can put the program in your
-own Go module and run it on a [bundled platform](./01-overview.md#platforms).
+Once v0.2.0 and its companions are available, save the example below as
+`main.go` in your Go module on a [bundled platform](./01-overview.md#platforms).
 
-```shell
+In Bash on Linux or macOS, run these commands.
+
+```bash
 go get github.com/apache/opendal/bindings/go@v0.2.0
 CGO_ENABLED=0 go run .
+```
+
+In PowerShell on Windows, set the environment variable before running Go.
+
+```powershell
+go get github.com/apache/opendal/bindings/go@v0.2.0
+$env:CGO_ENABLED = '0'
+go run .
 ```
 
 ```go file=bindings/go/examples/guide/getting_started.go region=quickstart

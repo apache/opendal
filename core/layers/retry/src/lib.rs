@@ -284,8 +284,9 @@ impl<I: RetryInterceptor> RetryLayer<I> {
 
     /// Set jitter of current backoff.
     ///
-    /// If jitter is enabled, ExponentialBackoff will add a random jitter in `[0, min_delay)
-    /// to current delay.
+    /// If jitter is enabled, each retry adds a random delay between zero and
+    /// its current base delay. A zero base delay gets no jitter. Jitter applies
+    /// after the `max_delay` cap, so a wait can exceed `max_delay`.
     pub fn with_jitter(mut self) -> Self {
         self.policy.builder = self.policy.builder.with_jitter();
         self
@@ -302,6 +303,13 @@ impl<I: RetryInterceptor> RetryLayer<I> {
     }
 
     /// Set min_delay of current backoff.
+    ///
+    /// The first retry uses `min_delay` as its base delay, even if `min_delay`
+    /// is above `max_delay`. Each later retry multiplies the previous base
+    /// delay by `factor`, up to the cap in [`RetryLayer::with_max_delay`].
+    ///
+    /// A zero `min_delay` keeps every base delay at zero, so no retry waits,
+    /// even with jitter.
     pub fn with_min_delay(mut self, min_delay: Duration) -> Self {
         self.policy.builder = self.policy.builder.with_min_delay(min_delay);
         self
@@ -309,7 +317,13 @@ impl<I: RetryInterceptor> RetryLayer<I> {
 
     /// Set max_delay of current backoff.
     ///
-    /// Delay will not increase if current delay is larger than max_delay.
+    /// From the second retry on, `max_delay` caps the base delay before jitter.
+    /// The cap does not apply to the first retry, which uses `min_delay`.
+    ///
+    /// - If `min_delay` is above `max_delay`, the first retry waits `min_delay`
+    ///   and later retries wait `max_delay`, plus any jitter.
+    /// - A zero `max_delay` makes every retry after the first wait zero, even
+    ///   with jitter.
     pub fn with_max_delay(mut self, max_delay: Duration) -> Self {
         self.policy.builder = self.policy.builder.with_max_delay(max_delay);
         self

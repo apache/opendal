@@ -36,31 +36,17 @@ impl RemoteStorageDeleter {
 }
 
 impl oio::OneShotDelete for RemoteStorageDeleter {
-    async fn delete_once(&self, path: String, args: OpDelete) -> Result<()> {
+    async fn delete_once(&self, path: String, _args: OpDelete) -> Result<()> {
         // A folder disappears once its last document is deleted, and servers
         // reject DELETE on a folder path, so there is nothing to delete.
         if path.ends_with('/') {
-            if args.if_match().is_some() {
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "remoteStorage cannot apply a condition to a folder",
-                ));
-            }
             return Ok(());
         }
 
-        let resp = self.core.delete(&self.ctx, &path, &args).await?;
+        let resp = self.core.delete(&self.ctx, &path).await?;
 
         match resp.status() {
-            status if status.is_success() => Ok(()),
-            // Some servers, such as armadietto, answer 404 instead of 412
-            // when the document is missing; an `if_match` on a missing
-            // document is an unmet condition, not a successful delete.
-            StatusCode::NOT_FOUND if args.if_match().is_some() => Err(Error::new(
-                ErrorKind::ConditionNotMatch,
-                "delete precondition requires an existing document",
-            )),
-            StatusCode::NOT_FOUND => Ok(()),
+            status if status.is_success() || status == StatusCode::NOT_FOUND => Ok(()),
             _ => Err(parse_error(ServiceOperation("Delete"), resp)),
         }
     }
@@ -111,30 +97,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_folder_paths_and_conditional_missing_document() -> Result<()> {
+    async fn delete_on_folder_path_sends_no_request() -> Result<()> {
         let paths = Arc::new(Mutex::new(Vec::new()));
-        let op = operator(paths.clone())?;
-        op.delete("docs/").await?;
-
-        // A folder has no stored document for a condition to check.
-        let err = op
-            .delete_with("docs/")
-            .if_match("\"etag\"")
-            .await
-            .expect_err("conditional folder delete must fail");
-        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        operator(paths.clone())?.delete("docs/").await?;
 
         assert!(paths.lock().unwrap().is_empty());
-
-        // armadietto answers an `if_match` delete of a missing document with
-        // 404; the condition is unmet, so the delete must not succeed.
-        let err = op
-            .delete_with("docs/missing.txt")
-            .if_match("\"etag\"")
-            .await
-            .expect_err("conditional delete of a missing document must fail");
-        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
-        assert_eq!(*paths.lock().unwrap(), ["/alice/docs/missing.txt"]);
         Ok(())
     }
 }

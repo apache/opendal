@@ -134,17 +134,10 @@ impl RemoteStorageCore {
         body: Buffer,
     ) -> Result<Response<Buffer>> {
         let content_type = args.content_type().unwrap_or("application/octet-stream");
-        let mut req = self
+        let req = self
             .with_credentials(Request::put(self.url(path)))
             .header(header::CONTENT_TYPE, content_type)
-            .header(header::CONTENT_LENGTH, body.len());
-        if let Some(if_match) = args.if_match() {
-            req = req.header(header::IF_MATCH, if_match);
-        }
-        if args.if_not_exists() {
-            req = req.header(header::IF_NONE_MATCH, "*");
-        }
-        let req = req
+            .header(header::CONTENT_LENGTH, body.len())
             .extension(Operation::Write)
             .extension(ServiceOperation("Put"))
             .body(body)
@@ -152,17 +145,9 @@ impl RemoteStorageCore {
         ctx.http_transport().send(req).await
     }
 
-    pub async fn delete(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-        args: &OpDelete,
-    ) -> Result<Response<Buffer>> {
-        let mut req = self.with_credentials(Request::delete(self.url(path)));
-        if let Some(if_match) = args.if_match() {
-            req = req.header(header::IF_MATCH, if_match);
-        }
-        let req = req
+    pub async fn delete(&self, ctx: &OperationContext, path: &str) -> Result<Response<Buffer>> {
+        let req = self
+            .with_credentials(Request::delete(self.url(path)))
             .extension(Operation::Delete)
             .extension(ServiceOperation("Delete"))
             .body(Buffer::new())

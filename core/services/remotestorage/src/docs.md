@@ -54,16 +54,16 @@ armadietto (draft -22).
   `Unexpected` instead of downloading the document. RSilo and 5apps support
   ranges; armadietto does not, so read whole documents there.
 - **Conditional requests.** Reads support `if_none_match`; the specification
-  defines no conditional GET for `If-Match`. Writes support `if_match` and
-  `if_not_exists`, and deletes support `if_match`. The server evaluates each
-  condition with the mutation and the service reports a failed condition as
-  `ConditionNotMatch`. On a missing document, an `if_match` write or delete
-  returns `ConditionNotMatch`, and an `if_not_exists` write creates the
-  document. A write with both `if_match` and `if_not_exists` can never
-  succeed; the server rejects it with `ConditionNotMatch`. Writes do not
-  support `if_none_match` with an ETag, because the specification defines
-  only `If-None-Match: *` for PUT. A conditional delete of a folder path
-  returns `Unsupported`.
+  defines no conditional GET for `If-Match`. The service does not advertise
+  conditional writes or deletes, so `if_match` and `if_not_exists` on a write
+  and `if_match` on a delete return `Unsupported`. The specification defines
+  `If-Match` and `If-None-Match: *` for them, but common servers check the
+  condition before an unconditional write or delete, so a concurrent change
+  between the check and the mutation can be overwritten or deleted. 5apps
+  checks every condition this way. armadietto modular checks `if_not_exists`
+  writes and all deletes this way, and enforces `if_match` writes only through
+  its S3 backend. RSilo enforces write conditions atomically only on local and
+  Cloudflare R2 storage, and delete conditions only on local storage.
 - **Last modified.** Servers on drafts before -11 do not report a
   last-modified time.
 - **armadietto classic server.** The legacy monolithic armadietto server

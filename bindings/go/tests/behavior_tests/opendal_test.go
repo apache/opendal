@@ -102,7 +102,7 @@ func newOperator() (op *opendal.Operator, closeFunc func(), err error) {
 	if scheme == "" {
 		return nil, nil, fmt.Errorf("OPENDAL_TEST must select a service")
 	}
-	prefix := fmt.Sprintf("OPENDAL_%s_", strings.ToUpper(strings.ReplaceAll(scheme, "_", "-")))
+	prefix := fmt.Sprintf("OPENDAL_%s_", strings.ToUpper(strings.ReplaceAll(scheme, "-", "_")))
 
 	opts := opendal.OperatorOptions{}
 	for _, env := range os.Environ() {

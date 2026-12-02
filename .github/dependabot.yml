@@ -249,6 +249,9 @@ updates:
   # Go binding
   - package-ecosystem: "gomod"
     directory: "/bindings/go"
+    ignore:
+      # Companion versions are pinned by the Go release pipeline.
+      - dependency-name: "opendal.apache.org/go/artifacts/*"
     open-pull-requests-limit: 1
     schedule:
       interval: "quarterly"

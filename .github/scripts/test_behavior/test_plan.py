@@ -132,7 +132,8 @@ class BehaviorTestPlan(unittest.TestCase):
                 ("minio", "services-minio"),
             },
         )
-        self.assertTrue({"minio", "r2"}.isdisjoint(go_services))
+        self.assertTrue({"minio", "tos"}.issubset(go_services))
+        self.assertNotIn("r2", go_services)
         self.assertIn("minio", ruby_services)
         self.assertNotIn("r2", ruby_services)
 
@@ -231,6 +232,17 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertFalse(result["components"]["binding_java"])
         go_oses = {target["os"] for target in result["binding_go"]}
         self.assertEqual(go_oses, {"ubuntu-latest", "windows-latest", "macos-latest"})
+
+    def test_go_behavior_action_triggers_the_local_smoke_set(self):
+        result = plan([".github/actions/test_behavior_binding_go/action.yaml"])
+        self.assertTrue(result["components"]["binding_go"])
+        linux = next(
+            target for target in result["binding_go"] if target["os"] == "ubuntu-latest"
+        )
+        self.assertEqual(
+            {(case["service"], case["setup"]) for case in linux["cases"]},
+            BINDING_PR_SMOKE_SETUPS,
+        )
 
     def test_dependency_union_combines_core_and_service_and_binding(self):
         result = plan([

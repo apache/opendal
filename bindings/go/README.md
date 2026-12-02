@@ -5,10 +5,8 @@
 
 opendal-go is a **Native** Go binding for Apache OpenDAL. It is built on top of `opendal-c` without CGO enabled, using [purego](https://github.com/ebitengine/purego) directly (no `libffi` required).
 
-We release the OpenDAL Go binding independently of the
-[`opendal` crate](https://crates.io/crates/opendal) (Rust core). For updates
-and compatibility, use the Go binding version instead of the `opendal` crate
-version.
+The Go binding uses its own version number. Use that version for Go API
+compatibility and a matching C library for the native ABI.
 
 ## Useful Links
 
@@ -19,15 +17,28 @@ version.
 
 ## Installation
 
-```bash
-go get github.com/apache/opendal/bindings/go@latest
+Use Go 1.26 or newer. The examples use the API planned for Go binding v0.2.0.
+To run them from a source checkout, build the matching C library and
+[run the guide from source](CONTRIBUTING.md#run-the-guide).
+
+Once v0.2.0 and its companions are published, add the binding to your Go module.
+
+```sh
+go get github.com/apache/opendal/bindings/go@v0.2.0
 ```
 
-Each service is a separate companion module that embeds a prebuilt `opendal-c` shared library. The companion module must match the `opendal-c` ABI expected by your `bindings/go` version (when using unreleased `main` with the pointer/output-parameter C ABI, build the companion service library from source as shown in [CONTRIBUTING.md](CONTRIBUTING.md) until a matching `opendal-go-services` release is published):
+On a bundled target, a Go build with `CGO_ENABLED=0` embeds the native library
+for that platform. The first operator loads it automatically.
+See the [Go platform and native library requirements](https://opendal.apache.org/docs/bindings/go#platforms)
+and the [first companion release](https://github.com/apache/opendal/issues/9507).
 
-```bash
-go get github.com/apache/opendal-go-services/memory
-```
+### Use your own native library
+
+Set `OPENDAL_C_LIB_PATH` to the matching shared library before constructing the
+first operator. That path takes priority over a bundled library. Build with
+`-tags opendal_external_lib` to omit the embedded payload and its decompressor.
+Without a path or a bundle, the system dynamic loader searches for the library
+by name. Restart the process to change the library or retry a failed load.
 
 ## Quickstart
 
@@ -39,12 +50,11 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/apache/opendal-go-services/memory"
 	opendal "github.com/apache/opendal/bindings/go"
 )
 
 func main() {
-	op, err := opendal.NewOperator(memory.Scheme, opendal.OperatorOptions{})
+	op, err := opendal.NewOperator("memory", nil)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -85,7 +85,7 @@ const BINDINGS: &[Binding] = &[
         id: "go",
         label: "Go",
         language: "go",
-        cargo: None,
+        cargo: Some("bindings/c/Cargo.toml"),
     },
     Binding {
         id: "c",
@@ -162,10 +162,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     // Resolve, per binding, the set of schemes it enables.
     let support: Vec<Option<HashSet<String>>> = BINDINGS
         .iter()
-        .map(|b| match b.cargo {
-            None => Ok(None),
-            Some(rel) => supported_schemes(&workspace_dir, rel).map(Some),
-        })
+        .map(|binding| supported_schemes(&workspace_dir, binding))
         .collect::<Result<_>>()?;
 
     let mut service_docs = Vec::with_capacity(services.len());
@@ -203,18 +200,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 
         let mut examples = Vec::new();
         for (binding, support) in BINDINGS.iter().zip(support.iter()) {
-            let enabled = match support {
-                // Go needs a published opendal-go-services package for each scheme.
-                None if binding.id == "go" => {
-                    let s3_preset = scheme != "s3"
-                        && service.source_dir == workspace_dir.join("core/services/s3/src");
-                    !s3_preset
-                        && !matches!(scheme.as_str(), "hdfs-native" | "hf3fs" | "remotestorage")
-                }
-                None => true,
-                Some(set) => set.contains(&scheme),
-            };
-            if !enabled {
+            if support.as_ref().is_some_and(|set| !set.contains(&scheme)) {
                 continue;
             }
             let (minimal, full) = render_examples(binding.id, &scheme, &required, &grouped);
@@ -270,17 +256,37 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 /// `features` list (Java), so a textual scan over non-comment text covers both
 /// layouts and naturally skips `# "services-foo"` lines that are turned off.
 /// Feature names are kebab-case and map directly to a scheme once the
-/// `services-` prefix is stripped. The C manifest also contains service bundles
-/// for Go companions, which are excluded from C service examples.
-fn supported_schemes(workspace: &Path, cargo_rel: &str) -> Result<HashSet<String>> {
+/// `services-` prefix is stripped. Go examples use the service set shared by
+/// all Go companions. The C service examples exclude those companion features.
+fn supported_schemes(workspace: &Path, binding: &Binding) -> Result<Option<HashSet<String>>> {
+    let Some(cargo_rel) = binding.cargo else {
+        return Ok(None);
+    };
     let path = workspace.join(cargo_rel);
     let mut content =
         fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
 
-    if cargo_rel == "bindings/c/Cargo.toml" {
+    if matches!(binding.id, "c" | "go") {
         let mut manifest = content
             .parse::<DocumentMut>()
             .with_context(|| format!("failed to parse {}", path.display()))?;
+        if binding.id == "go" {
+            let common = manifest
+                .get("features")
+                .and_then(|features| features.get("services-go-common"))
+                .and_then(Item::as_array)
+                .context("bindings/c/Cargo.toml is missing the services-go-common feature array")?;
+            let mut schemes = HashSet::from(["memory".to_string()]);
+            for feature in common {
+                if let Some(scheme) = feature
+                    .as_str()
+                    .and_then(|feature| feature.strip_prefix("opendal/services-"))
+                {
+                    schemes.insert(scheme.to_string());
+                }
+            }
+            return Ok(Some(schemes));
+        }
         if let Some(features) = manifest.get_mut("features").and_then(Item::as_table_mut) {
             features.retain(|name, _| !name.starts_with("services-go-"));
         }
@@ -297,7 +303,7 @@ fn supported_schemes(workspace: &Path, cargo_rel: &str) -> Result<HashSet<String
             set.insert(cap[1].to_string());
         }
     }
-    Ok(set)
+    Ok(Some(set))
 }
 
 /// A single config field reduced to what the renderers need.
@@ -513,18 +519,15 @@ fn render_examples(
             comment: "// ",
             assign: |f| format!("config.put(\"{}\", {});", f.name, string_literal(value_of(f))),
         },
-        "go" => {
-            let package = scheme.replace('-', "_");
-            Syntax {
-                open: format!(
-                    "import (\n	\"github.com/apache/opendal-go-services/{package}\"\n	opendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator({package}.Scheme, opendal.OperatorOptions{{\n",
-                ),
-                close: "})".to_string(),
-                indent: "	",
-                comment: "// ",
-                assign: |f| format!("\"{}\": {},", f.name, string_literal(value_of(f))),
-            }
-        }
+        "go" => Syntax {
+            open: format!(
+                "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"{scheme}\", opendal.OperatorOptions{{\n",
+            ),
+            close: "})".to_string(),
+            indent: "	",
+            comment: "// ",
+            assign: |f| format!("\"{}\": {},", f.name, string_literal(value_of(f))),
+        },
         "c" => Syntax {
             open: "#include \"opendal.h\"\n\nopendal_operator_options *options = opendal_operator_options_new();\n".to_string(),
             close: format!(
@@ -574,12 +577,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn go_examples_use_companion_package_name() {
+    fn go_examples_use_the_scheme_string() {
         let (minimal, full) = render_examples("go", "aliyun-drive", &[], &[]);
 
         for example in [minimal, full] {
-            assert!(example.contains("\"github.com/apache/opendal-go-services/aliyun_drive\""));
-            assert!(example.contains("opendal.NewOperator(aliyun_drive.Scheme,"));
+            assert_eq!(
+                example,
+                "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"aliyun-drive\", opendal.OperatorOptions{\n})"
+            );
         }
     }
 

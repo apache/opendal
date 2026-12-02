@@ -207,9 +207,6 @@ def calculate_hint(changed_files: list[str]) -> Hint:
             hint.binding_smoke.add("c")
             hint.binding_smoke.add("go")
 
-        if p.startswith(".github/scripts/test_go_binding/"):
-            hint.binding_smoke.add("go")
-
         # Integrations.
         for integration in INTEGRATIONS:
             if p.startswith(f"integrations/{integration}/"):
@@ -326,18 +323,6 @@ def _filter_binding_cases(
                 "hdfs",
                 "hdfs_native",
                 "rocksdb",
-            ]
-        ]
-
-    if language == "go":
-        cases = [
-            v
-            for v in cases
-            if v["service"]
-            not in [
-                # opendal-go-services does not provide these services yet.
-                "tos",
-                "minio",
             ]
         ]
 

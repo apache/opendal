@@ -37,7 +37,6 @@ on:
       - "bindings/go/**"
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_go.yml"
-      - ".github/scripts/test_go_binding/matrix.yaml"
   workflow_call:
   workflow_dispatch:
 
@@ -61,6 +60,7 @@ jobs:
         with:
           version: "v2.12.2"
           working-directory: bindings/go
+          args: --build-tags=opendal_external_lib
 
   check_generated:
     runs-on: ubuntu-latest
@@ -91,21 +91,6 @@ jobs:
       - name: Check diff
         run: git diff --exit-code
 
-  run_examples:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: bindings/go/go.mod
-          cache-dependency-path: bindings/go/examples/guide/go.sum
-      # The example backs the snippet shown in the website guide. We compile it
-      # against the in-repo binding so a breaking API change fails CI here.
-      # The smoke job builds a matching libopendal_c for runtime tests.
-      - name: Build guide example
-        working-directory: bindings/go/examples/guide
-        run: go build ./...
-
   smoke:
     runs-on: ubuntu-latest
     steps:
@@ -117,13 +102,20 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: bindings/go/go.mod
-          cache-dependency-path: bindings/go/go.sum
-      - name: Build OpenDAL C library (fs)
-        working-directory: bindings/c
-        run: cargo build --features opendal/services-fs
-      - name: Run Go FFI smoke tests against built C library
-        working-directory: bindings/go
+          cache-dependency-path: |
+            bindings/go/go.sum
+            bindings/go/examples/guide/go.sum
+            bindings/go/tests/behavior_tests/go.sum
+      - name: Run Go tests with the local FS fixture
         env:
           CGO_ENABLED: "0"
-          OPENDAL_C_LIB_PATH: "../c/target/debug/libopendal_c.so"
-        run: go test -v .
+          OPENDAL_TEST: fs
+        run: |
+          export OPENDAL_FS_ROOT="$(mktemp -d "$RUNNER_TEMP/opendal-go.XXXXXX")/"
+          make -C bindings/go tests
+      - name: Run the getting-started guide
+        working-directory: bindings/go/examples/guide
+        env:
+          CGO_ENABLED: "0"
+          OPENDAL_C_LIB_PATH: ${{ github.workspace }}/bindings/c/target/debug/libopendal_c.so
+        run: go run -tags opendal_external_lib .

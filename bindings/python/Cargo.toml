@@ -106,6 +106,7 @@ services-all = [
   'services-postgresql',
   'services-redb',
   'services-redis',
+  'services-remotestorage',
   'services-seafile',
   'services-sftp',
   'services-sled',

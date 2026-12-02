@@ -135,6 +135,7 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-goosefs",
   "services-b2",
   "services-baidu-netdisk",
+  "services-remotestorage",
   "services-seafile",
   "services-upyun",
   "services-yandex-disk",

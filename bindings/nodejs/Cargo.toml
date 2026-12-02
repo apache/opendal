@@ -41,6 +41,7 @@ default = [
   "services-obs",
   "services-oss",
   "services-r2",
+  "services-remotestorage",
   "services-akamai",
   "services-ceph-rgw",
   "services-garage",

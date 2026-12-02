@@ -331,7 +331,7 @@ class BehaviorTestPlan(unittest.TestCase):
                 }
                 self.assertNotIn("ftp", binding_services)
 
-    def test_nightly_local_keeps_remotestorage_for_bindings_that_enable_it(self):
+    def test_nightly_local_schedules_remotestorage_setup_per_binding(self):
         result = plan([], mode="nightly-local")
         core_setups = {
             setup
@@ -354,7 +354,9 @@ class BehaviorTestPlan(unittest.TestCase):
             {
                 ("c", "rsilo"),
                 ("cpp", "rsilo"),
+                ("dotnet", "armadietto"),
                 ("go", "rsilo"),
+                ("java", "rsilo"),
                 ("nodejs", "armadietto"),
                 ("python", "armadietto"),
             },

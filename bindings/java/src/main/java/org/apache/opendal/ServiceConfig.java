@@ -4773,6 +4773,67 @@ public interface ServiceConfig {
     }
 
     /**
+     * Configuration for service remotestorage.
+     */
+    @Builder
+    @Data
+    @ToString(exclude = "token")
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    class Remotestorage implements ServiceConfig {
+        /**
+         * <p>Storage root URL of the user's account, as published in the
+         * <code>href</code> of the user's WebFinger <code>remotestorage</code> link.</p>
+         * <p>For example: <code>https://storage.example.com/alice</code></p>
+         * <p>This field is required.</p>
+         */
+        public final @NonNull String endpoint;
+        /**
+         * <p>Origin of the application the token was granted to, sent as the
+         * <code>Origin</code> header on every request.</p>
+         * <p>Set this when the server binds tokens to the origin of the
+         * application's <code>redirect_uri</code>, as armadietto does. For example:
+         * <code>https://app.example.com</code></p>
+         */
+        public final String origin;
+        /**
+         * <p>Root path inside the storage, for example <code>/documents/</code>.</p>
+         */
+        public final String root;
+        /**
+         * <p>OAuth bearer token granted by the user's storage server.</p>
+         */
+        public final String token;
+
+        public static class RemotestorageBuilder {
+            @Override
+            public String toString() {
+                return "RemotestorageBuilder";
+            }
+        }
+
+        @Override
+        public String scheme() {
+            return "remotestorage";
+        }
+
+        @Override
+        public Map<String, String> configMap() {
+            final HashMap<String, String> map = new HashMap<>();
+            map.put("endpoint", endpoint);
+            if (origin != null) {
+                map.put("origin", origin);
+            }
+            if (root != null) {
+                map.put("root", root);
+            }
+            if (token != null) {
+                map.put("token", token);
+            }
+            return map;
+        }
+    }
+
+    /**
      * Configuration for service rustfs.
      */
     @Builder

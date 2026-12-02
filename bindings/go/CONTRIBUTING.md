@@ -4,33 +4,52 @@ This document covers building and testing the Go binding from source. For user-f
 
 ## Run Tests
 
-### Behavior Tests
+Install Go 1.26 or newer and the Rust toolchain and linker required by
+[the C binding](../c/README.md). Run these commands from the repository root.
 
-```bash
-cd tests/behavior_tests
-# Test a specific backend
-export OPENDAL_TEST=memory
-# Run all tests
-CGO_ENABLED=0 go test -v -run TestBehavior
-# Run specific test
-CGO_ENABLED=0 go test -v -run TestBehavior/Write
-# Run synchronously
-CGO_ENABLED=0 GOMAXPROCS=1 go test -v -run TestBehavior
+### Run the guide
+
+Build the matching C shared library. The guide uses the always-available memory service.
+
+```sh
+cargo build --locked --manifest-path bindings/c/Cargo.toml
+export OPENDAL_C_LIB_PATH="$PWD/bindings/c/target/debug/libopendal_c.so"
+cd bindings/go/examples/guide
+CGO_ENABLED=0 go run -tags opendal_external_lib .
 ```
 
-### Benchmark
+Use `libopendal_c.dylib` on macOS or `opendal_c.dll` on Windows. To enable a
+specific service in a custom library, add its Cargo feature, for example
+`--features opendal/services-s3`. Pass the service name to `NewOperator`.
 
-```bash
-cd tests/behavior_tests
-# Benchmark a specific backend
-export OPENDAL_TEST=memory
+### Behavior tests
 
-go test -bench .
+The in-tree Makefile builds the matching native library for `OPENDAL_TEST` and
+runs Go behavior tests with `opendal_external_lib`. Use a temporary directory
+for the local filesystem fixture.
+
+```sh
+export OPENDAL_TEST=fs
+export OPENDAL_FS_ROOT="$(mktemp -d)/"
+CGO_ENABLED=0 make -C bindings/go tests
+```
+
+With `fs` selected, this target also runs the Go binding's unit and FFI tests.
+For other services, configure the test fixture using the corresponding
+[behavior test action](../../.github/services/).
+
+### Benchmarks
+
+Set up the [local Silo S3 fixture](../../.github/services/s3/0_silo_s3/action.yml)
+and export its `OPENDAL_S3_*` settings in your shell. Use a dedicated test bucket.
+
+```sh
+CGO_ENABLED=0 OPENDAL_TEST=s3 make -C bindings/go bench
 ```
 
 <details>
   <summary>
-  A benchmark between OpenDAL Go binding and aws-sdk-go on Silo S3 compatible storage
+  Historical benchmark results for OpenDAL and aws-sdk-go on Silo S3
   </summary>
 
 ```
@@ -199,60 +218,4 @@ Read/4MiB      388.00 ± 0%   15.50 ± 3%  -96.01% (p=0.002 n=6)
 Read/16MiB     397.50 ± 0%   16.00 ± 6%  -95.97% (p=0.002 n=6)
 geomean         343.6        12.40       -96.39%
 ```
-</details>
-
-## Development
-
-The guide is based on Linux and Windows. For other platforms, please adjust the commands accordingly.
-
-To develop the Go binding, you need to have the following dependencies installed:
-
-- zstd
-- Rust toolchain
-- Go
-
-We use `go workspace` to manage and build the dependencies. To set up the workspace, run the following commands:
-
-<details>
-  <summary>
-  For Linux, macOS and Windows (MSVC)
-  </summary>
-
-<br/>
-
-```bash
-mkdir opendal_workspace
-cd opendal_workspace
-git clone --depth 1 git@github.com:apache/opendal.git
-git clone --depth 1 git@github.com:apache/opendal-go-services.git
-
-go work init
-go work use ./opendal/bindings/go
-go work use ./opendal/bindings/go/tests/behavior_tests
-
-cp opendal/bindings/go/Makefile .
-
-cd -
-```
-
-To build and run tests, run the following commands:
-
-```bash
-cd opendal_workspace
-
-# specify the backend to test
-export OPENDAL_TEST=fs
-export OPENDAL_FS_ROOT=/tmp/opendal
-
-make tests
-
-cd -
-```
-
-To run the benchmarks, you can use the following command:
-
-```bash
-make bench
-```
-
 </details>

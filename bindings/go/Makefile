@@ -17,12 +17,7 @@
 
 .PHONY: tests bench check-env build-native check-abi-symbols
 
-# Behavior CI copies this Makefile to the parent of its OpenDAL checkout.
-ifneq ($(wildcard opendal/bindings/c/Cargo.toml),)
-    BINDINGS_DIR := $(abspath opendal/bindings)
-else
-    BINDINGS_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
-endif
+BINDINGS_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 
 SERVICE := $(OPENDAL_TEST)
 NATIVE_FEATURES := opendal/services-$(subst _,-,$(SERVICE))
@@ -48,7 +43,7 @@ build-native: check-env
 
 tests: build-native
 ifeq ($(SERVICE),fs)
-	cd "$(BINDINGS_DIR)/go" && OPENDAL_C_LIB_PATH="$(LIB_PATH)" go test -tags opendal_external_lib -v .
+	cd "$(BINDINGS_DIR)/go" && OPENDAL_C_LIB_PATH="$(LIB_PATH)" go test -tags opendal_external_lib -v ./...
 endif
 	cd "$(BINDINGS_DIR)/go/tests/behavior_tests" && OPENDAL_C_LIB_PATH="$(LIB_PATH)" go test -tags opendal_external_lib -v -run TestBehavior
 

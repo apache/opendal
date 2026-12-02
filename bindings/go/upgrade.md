@@ -17,12 +17,14 @@ op, err := opendal.NewOperator("memory", nil)
 uriOp, err := opendal.NewOperatorFromURI("memory:///my_root/", nil)
 ```
 
-Before the first companion release, set `OPENDAL_C_LIB_PATH` to a compatible
-native library, or make it available to the system dynamic loader. After
-companion modules ship, supported default builds embed a native library.
-Use the `opendal_external_lib` build tag to omit it. Set the library override
-before constructing the first operator and restart the process to change it
-or retry a failed load.
+When building from this checkout, build the matching native library and set
+`OPENDAL_C_LIB_PATH` to its path or install it for the system dynamic loader.
+Once v0.2.0 and the first platform companion modules ship, default builds on
+supported targets embed the library. A custom library can take priority through
+`OPENDAL_C_LIB_PATH`. Add the `opendal_external_lib` build tag to omit the bundle.
+The first operator initializes the library for the process. Restart the process
+to change the library or retry a failed load.
+See the [source build instructions](CONTRIBUTING.md#run-the-guide).
 
 #### `opendal_capability` layout
 

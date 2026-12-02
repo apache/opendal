@@ -155,7 +155,7 @@ void main() {
   float w = holoWave(uv);
   vec3 foilSpec = metalSpectrum(w * 0.82 + noise(uv * 5.2) * 0.12, uTierMode);
 
-  float sweepPhase = (uv.x * 0.84 + uv.y * 0.36 + uView.x * 1.75 + uView.y * 0.85) * 6.28318;
+  float sweepPhase = (uv.x * 0.84 + uv.y * 0.36 + 0.34 + uView.x * 1.75 + uView.y * 0.85) * 6.28318;
   float broadSweep = pow(max(0.0, sin(sweepPhase)), 7.0);
   float sharpSweep = pow(max(0.0, sin(sweepPhase + 0.18)), 16.0);
 

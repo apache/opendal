@@ -17,21 +17,53 @@
  * under the License.
  */
 
-// Persistent pre-warmed Three.js engine singleton for 60/120fps 2D->3D transitions:
-// - Preloads Three.js, GLTFLoader, opendal-card.glb, and static SVGs during idle time
-// - Keeps ONE persistent WebGLRenderer + compiled ShaderMaterials across inspections
-// - Maintains a small LRU cache of generated card texture bundles
+// Persistent Three.js engine singleton shared by directory static cards & inline 3D profile stage:
+// - Lazily loads Three.js, GLTFLoader, opendal-card.glb, and static SVGs once per session
+// - Keeps ONE persistent WebGLRenderer + compiled ShaderMaterials across routes
+// - Renders pixel-identical offscreen static front snapshots for /community/contributors/
+// - Maintains bounded LRU caches of GPU texture bundles and static front bitmaps
 
 import { getThemeFinish } from "./card3d-tiers";
-import { loadOrBuildCardMesh } from "./card3d-mesh";
+import { CARD_W, CARD_H, loadOrBuildCardMesh } from "./card3d-mesh";
 import { CARD_VERTEX, FRONT_FRAGMENT, BACK_FRAGMENT, EDGE_FRAGMENT } from "./card3d-shaders";
 import { buildThreeTextures, loadImageAsset } from "./card3d-textures";
 
 const MAX_TEXTURE_CACHE = 4;
+const MAX_STATIC_FRONT_CACHE = 12;
+const STATIC_SNAP_W = 1200;
+const STATIC_SNAP_H = Math.round(STATIC_SNAP_W * (CARD_H / CARD_W));
+
 let enginePromise = null;
 let webglUnavailable = false;
 let webglProbed = false;
 const textureCache = new Map();
+const staticFrontCache = new Map();
+
+function staticFrontKey(cardId, finishId, hasAvatar) {
+  return `${cardId}|${finishId}|${hasAvatar ? "av" : "no"}`;
+}
+
+export function getCachedStaticFront(cardId, finishId, hasAvatar) {
+  const key = staticFrontKey(cardId, finishId, hasAvatar);
+  if (!staticFrontCache.has(key)) return null;
+  const hit = staticFrontCache.get(key);
+  staticFrontCache.delete(key);
+  staticFrontCache.set(key, hit);
+  return hit;
+}
+
+export function blitStaticFront(targetCanvas, snapshot) {
+  if (!targetCanvas || !snapshot) return false;
+  if (targetCanvas.width !== snapshot.width || targetCanvas.height !== snapshot.height) {
+    targetCanvas.width = snapshot.width;
+    targetCanvas.height = snapshot.height;
+  }
+  const ctx = targetCanvas.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+  ctx.drawImage(snapshot, 0, 0);
+  return true;
+}
 
 export function isWebGLUnavailable() {
   if (webglUnavailable) return true;
@@ -151,7 +183,30 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
 
     const staticAssets = { brandMark, featherWatermark };
 
-    return {
+    function applyFinishUniforms(nextFinish, bundle, includeBack = false) {
+      uniforms.tBase.value = bundle.tBase;
+      uniforms.tTopo.value = bundle.tTopo;
+      uniforms.tInk.value = bundle.tInk;
+      uniforms.tMask.value = bundle.tMask;
+      if (includeBack) {
+        bundle.ensureBackTextures(uniforms);
+        uniforms.tBackBase.value = bundle.tBackBase;
+        uniforms.tBackInk.value = bundle.tBackInk;
+        uniforms.tBackMask.value = bundle.tBackMask;
+      }
+      uniforms.uFoil.value = nextFinish.defaults.foil;
+      uniforms.uSparkle.value = nextFinish.defaults.sparkle;
+      uniforms.uDepth.value = nextFinish.defaults.depth;
+      uniforms.uBgDepth.value = nextFinish.defaults.bgDepth;
+      uniforms.uTierMode.value = nextFinish.shaderMode;
+      uniforms.uEdgeBase.value.setRGB(...nextFinish.palette.edgeBase);
+      uniforms.uEdgeAccent.value.setRGB(...nextFinish.palette.edgeAccent);
+      uniforms.uLineGlow.value.setRGB(...nextFinish.palette.lineGlow);
+      uniforms.uSparkleA.value.setRGB(...nextFinish.palette.sparkleA);
+      uniforms.uSparkleB.value.setRGB(...nextFinish.palette.sparkleB);
+    }
+
+    const engine = {
       THREE,
       scene,
       camera,
@@ -161,6 +216,7 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
       dummyTex,
       staticAssets,
       invMat: new THREE.Matrix4(),
+      applyFinishUniforms,
       getTextureBundle(card, nextFinish, releaseCount, avatarImg, releaseSpan) {
         const key = `${card.id}|${nextFinish.id}|${avatarImg ? "av" : "no"}`;
         if (textureCache.has(key)) {
@@ -186,7 +242,88 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
         }
         return bundle;
       },
+      renderStaticFrontInto(targetCanvas, card, nextFinish, releaseCount, avatarImg, releaseSpan = []) {
+        const hasAvatar = Boolean(avatarImg);
+        const cached = getCachedStaticFront(card.id, nextFinish.id, hasAvatar);
+        if (cached) {
+          return blitStaticFront(targetCanvas, cached);
+        }
+        // Never interrupt a live mounted 3D profile stage
+        if (renderer.domElement.isConnected) return false;
+
+        const bundle = engine.getTextureBundle(card, nextFinish, releaseCount, avatarImg, releaseSpan);
+        const prevDpr = renderer.getPixelRatio();
+        const prevW = Math.max(1, Math.round(renderer.domElement.width / prevDpr));
+        const prevH = Math.max(1, Math.round(renderer.domElement.height / prevDpr));
+        const prevCam = {
+          left: camera.left,
+          right: camera.right,
+          top: camera.top,
+          bottom: camera.bottom,
+        };
+        const prevPos = root.position.clone();
+        const prevRot = root.rotation.clone();
+        const prevScale = root.scale.clone();
+        const prevView = uniforms.uView.value.clone();
+        const prevTime = uniforms.uTime.value;
+
+        try {
+          const pad = 1.004;
+          camera.left = -CARD_W * 0.5 * pad;
+          camera.right = CARD_W * 0.5 * pad;
+          camera.top = CARD_H * 0.5 * pad;
+          camera.bottom = -CARD_H * 0.5 * pad;
+          camera.updateProjectionMatrix();
+
+          renderer.setPixelRatio(1);
+          renderer.setSize(STATIC_SNAP_W, STATIC_SNAP_H, false);
+
+          root.position.set(0, 0, 0);
+          root.rotation.set(0, 0, 0);
+          root.scale.setScalar(1);
+          root.updateMatrixWorld(true);
+
+          applyFinishUniforms(nextFinish, bundle, false);
+          uniforms.uView.value.set(0, 0, 1);
+          uniforms.uTime.value = 0;
+
+          renderer.render(scene, camera);
+
+          const snap = document.createElement("canvas");
+          snap.width = STATIC_SNAP_W;
+          snap.height = STATIC_SNAP_H;
+          snap.getContext("2d").drawImage(renderer.domElement, 0, 0, STATIC_SNAP_W, STATIC_SNAP_H);
+
+          const key = staticFrontKey(card.id, nextFinish.id, hasAvatar);
+          staticFrontCache.set(key, snap);
+          while (staticFrontCache.size > MAX_STATIC_FRONT_CACHE) {
+            const oldestKey = staticFrontCache.keys().next().value;
+            const oldest = staticFrontCache.get(oldestKey);
+            staticFrontCache.delete(oldestKey);
+            if (oldest) {
+              oldest.width = 0;
+              oldest.height = 0;
+            }
+          }
+          return blitStaticFront(targetCanvas, snap);
+        } finally {
+          camera.left = prevCam.left;
+          camera.right = prevCam.right;
+          camera.top = prevCam.top;
+          camera.bottom = prevCam.bottom;
+          camera.updateProjectionMatrix();
+          root.position.copy(prevPos);
+          root.rotation.copy(prevRot);
+          root.scale.copy(prevScale);
+          uniforms.uView.value.copy(prevView);
+          uniforms.uTime.value = prevTime;
+          renderer.setPixelRatio(prevDpr);
+          renderer.setSize(prevW, prevH, false);
+        }
+      },
     };
+
+    return engine;
   })().catch(() => {
     webglUnavailable = true;
     enginePromise = null;
@@ -194,37 +331,4 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
   });
 
   return enginePromise;
-}
-
-export function prewarmCard3DEngine(opts) {
-  if (typeof window === "undefined" || enginePromise) return;
-  const run = () => {
-    getOrCreateCard3DEngine(opts).catch(() => {});
-  };
-  if (typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(run, { timeout: 1200 });
-  } else {
-    window.setTimeout(run, 180);
-  }
-}
-
-export async function prebuildCardFront(opts, card, releaseCount, pictures, releaseSpan) {
-  if (typeof window === "undefined" || !card) return;
-  try {
-    const engine = await getOrCreateCard3DEngine(opts);
-    if (!engine) return;
-    const avatarImg = await loadImageAsset(card.pic ? pictures + card.pic : "");
-    const finish = getThemeFinish();
-    const bundle = engine.getTextureBundle(card, finish, releaseCount, avatarImg, releaseSpan);
-    // Pre-upload front textures to GPU so the first click has zero upload stall
-    if (engine.renderer && bundle.tBase && !bundle._gpuUploaded) {
-      engine.renderer.initTexture(bundle.tBase);
-      engine.renderer.initTexture(bundle.tTopo);
-      engine.renderer.initTexture(bundle.tInk);
-      engine.renderer.initTexture(bundle.tMask);
-      bundle._gpuUploaded = true;
-    }
-  } catch {
-    // Non-fatal background prebuild
-  }
 }

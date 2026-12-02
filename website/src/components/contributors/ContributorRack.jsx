@@ -23,6 +23,12 @@ import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
 import { W, H } from "./lib/card";
 import { getThemeFinish } from "./lib/card3d-tiers";
+import {
+  blitStaticFront,
+  getCachedStaticFront,
+  getOrCreateCard3DEngine,
+  isWebGLUnavailable,
+} from "./lib/card3d-engine";
 import { drawRackFrontInto, loadImageAsset } from "./lib/card3d-textures";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
@@ -30,31 +36,107 @@ import styles from "./directory.module.css";
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function CardFace({ person, pictures, logo, releaseCount }) {
+function CardFace({ person, pictures, logo, glbUrl, featherWatermarkUrl, releaseCount }) {
   const canvasRef = useRef(null);
   const [painted, setPainted] = useState(false);
 
   useEffect(() => {
     let active = true;
-    let assetsCache = null;
+    let rafId = 0;
+    let state = null;
+
     const renderFace = () => {
-      if (!active || !canvasRef.current || !assetsCache) return;
-      drawRackFrontInto(canvasRef.current, person, getThemeFinish(), releaseCount, assetsCache, 1.25);
+      if (!active || !canvasRef.current || !state) return;
+      const finish = getThemeFinish();
+      if (state.engine) {
+        const rendered = state.engine.renderStaticFrontInto(
+          canvasRef.current,
+          person,
+          finish,
+          releaseCount,
+          state.avatar
+        );
+        if (rendered) {
+          setPainted(true);
+          return;
+        }
+        // Retry once next frame if previous profile route's 3D stage is still unmounting
+        rafId = requestAnimationFrame(() => {
+          if (!active || !canvasRef.current || !state) return;
+          const retryFinish = getThemeFinish();
+          if (
+            state.engine?.renderStaticFrontInto(
+              canvasRef.current,
+              person,
+              retryFinish,
+              releaseCount,
+              state.avatar
+            )
+          ) {
+            setPainted(true);
+            return;
+          }
+          drawRackFrontInto(
+            canvasRef.current,
+            person,
+            retryFinish,
+            releaseCount,
+            { brandMark: state.brandMark, avatar: state.avatar },
+            1.25
+          );
+          setPainted(true);
+        });
+        return;
+      }
+      drawRackFrontInto(
+        canvasRef.current,
+        person,
+        finish,
+        releaseCount,
+        { brandMark: state.brandMark, avatar: state.avatar },
+        1.25
+      );
       setPainted(true);
     };
+
+    // Instant synchronous cache hit when revisiting a card in the same theme
+    const cached = getCachedStaticFront(person.id, getThemeFinish().id, Boolean(person.pic));
+    if (cached && canvasRef.current) {
+      blitStaticFront(canvasRef.current, cached);
+      setPainted(true);
+    }
+
     const timer = setTimeout(async () => {
-      const [brandMark, avatar] = await Promise.all([
-        loadImageAsset(logo),
+      const wantWebGL = !isWebGLUnavailable();
+      const [engine, avatar, brandMark] = await Promise.all([
+        wantWebGL ? getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) : Promise.resolve(null),
         loadImageAsset(person.pic ? pictures + person.pic : ""),
+        wantWebGL ? Promise.resolve(null) : loadImageAsset(logo),
       ]);
       if (!active) return;
-      assetsCache = { brandMark, avatar };
+      const fallbackBrand = engine ? engine.staticAssets.brandMark : brandMark || (await loadImageAsset(logo));
+      if (!active) return;
+      state = { engine, avatar, brandMark: fallbackBrand };
       renderFace();
-    }, 60);
-    const themeObs = new MutationObserver(renderFace);
+    }, cached ? 0 : 60);
+
+    const themeObs = new MutationObserver(() => {
+      const nextCached = getCachedStaticFront(person.id, getThemeFinish().id, Boolean(person.pic));
+      if (nextCached && canvasRef.current) {
+        blitStaticFront(canvasRef.current, nextCached);
+        setPainted(true);
+        return;
+      }
+      renderFace();
+    });
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => { active = false; clearTimeout(timer); themeObs.disconnect(); };
-  }, [person, pictures, logo, releaseCount]);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      cancelAnimationFrame(rafId);
+      themeObs.disconnect();
+    };
+  }, [person, pictures, logo, glbUrl, featherWatermarkUrl, releaseCount]);
 
   return (
     <span className={"card3d " + styles.face}>
@@ -102,6 +184,8 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
   const profiles = useBaseUrl("/community/contributors/");
   const pictures = useBaseUrl("/img/contributors/");
   const logo = useBaseUrl("/img/logo_dark.svg");
+  const glbUrl = useBaseUrl("/models/opendal-card.glb");
+  const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
   const rack = useRef(null);
   const pointer = useRef(null);
   const sweep = useRef(null);
@@ -317,7 +401,14 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
                 history.push(event.currentTarget.pathname);
               }}>
               {printed ? (
-                <CardFace person={person} releaseCount={releaseCount} logo={logo} pictures={pictures} />
+                <CardFace
+                  person={person}
+                  releaseCount={releaseCount}
+                  logo={logo}
+                  pictures={pictures}
+                  glbUrl={glbUrl}
+                  featherWatermarkUrl={featherWatermarkUrl}
+                />
               ) : (
                 <span className={styles.spine} aria-hidden="true">
                   {person.pic ? <img src={pictures + person.pic} alt="" draggable="false" /> : <b>{[...person.name][0]}</b>}

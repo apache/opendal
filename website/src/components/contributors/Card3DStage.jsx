@@ -17,21 +17,27 @@
  * under the License.
  */
 
-// Profile page contributor card stage (/community/contributors/<id>):
-// - Renders the resting hero card inline at OpenDAL's canonical 33rem proportion with subtle hover tilt
-// - Prewarms the persistent Three.js engine + card textures in idle for instant zero-stall pick-up
-// - Clicking (or pressing Enter/Space) picks the card up along a cushioned Cubic Bezier arc into
-//   the full-viewport 3D metallic inspector (zero clipping at any angle, 360-deg drag, scroll zoom)
+// Direct inline 3D metallic contributor card stage for /community/contributors/<id>:
+// - Immediately interactive on page load (no extra click to enter 3D):
+//   hover for subtle parallax, drag freely 360 deg, click/tap or Enter/Space to flip 180 deg
+// - Shows an instant 2D metallic poster canvas while Three.js + GLB load asynchronously
+// - Bounding-envelope scaling guarantees zero corner clipping at any 3D rotation angle
+// - Never hijacks vertical page scrolling (no wheel listener; touch-action: pan-y)
 // - Gracefully falls back to OpenDAL's original 2D/CSS CardSurface when WebGL is unavailable
 
 import React, { useEffect, useRef, useState } from "react";
 import useBaseUrl from "@docusaurus/useBaseUrl";
-import Card3DInspector from "./Card3DInspector";
 import CardSurface from "./CardSurface";
 import { face, ready as markReady } from "./lib/card";
 import { mount as mountLegacyStage } from "./lib/stage";
 import { getThemeFinish } from "./lib/card3d-tiers";
-import { isWebGLUnavailable } from "./lib/card3d-engine";
+import { CARD_W } from "./lib/card3d-mesh";
+import {
+  blitStaticFront,
+  getCachedStaticFront,
+  getOrCreateCard3DEngine,
+  isWebGLUnavailable,
+} from "./lib/card3d-engine";
 import {
   drawRackFrontInto,
   exportBothFacesPng,
@@ -50,24 +56,23 @@ export default function Card3DStage({
   describedBy,
   onSaveReady,
 }) {
+  const glbUrl = useBaseUrl("/models/opendal-card.glb");
   const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
 
-  const slotBtnRef = useRef(null);
-  const previewCanvasRef = useRef(null);
-  const hoverTiltRef = useRef({ rx: 0, ry: 0 });
-  const pickupTiltRef = useRef({ rx: 0, ry: 0 });
+  const canvasHostRef = useRef(null);
+  const posterCanvasRef = useRef(null);
   const fallbackStageRef = useRef(null);
   const fallbackBtnRef = useRef(null);
   const fallbackHintRef = useRef(null);
   const onSaveReadyRef = useRef(onSaveReady);
   onSaveReadyRef.current = onSaveReady;
 
+  const [flipped, setFlipped] = useState(false);
   const [isTouch, setIsTouch] = useState(false);
-  const [inspecting, setInspecting] = useState(false);
-  const [drawnOut, setDrawnOut] = useState(false);
+  const [webglReady, setWebglReady] = useState(false);
   const [fallback2d, setFallback2d] = useState(() => isWebGLUnavailable());
 
-  // Resting hero preview canvas (strictly defers Three.js / GLB loading until the visitor picks up the card)
+  // Instant 2D poster paint + live direct-3D WebGL mount
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
     if (isWebGLUnavailable()) {
@@ -77,36 +82,54 @@ export default function Card3DStage({
     if (fallback2d) return undefined;
     setIsTouch(window.matchMedia("(hover: none)").matches);
 
-    let active = true;
-    let assetsCache = null;
+    const hostEl = canvasHostRef.current;
+    if (!hostEl) return undefined;
 
-    const paintPreview = () => {
-      if (!active || !previewCanvasRef.current || !assetsCache) return;
+    let disposed = false;
+    let rafId = 0;
+    let rendererDom = null;
+    let resizeObserver = null;
+    let themeObserver = null;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+
+    // 1. Paint instant poster (reuse exact cached WebGL snapshot from directory if present) & wire Save image
+    let posterAssets = null;
+    const paintPoster = () => {
+      if (disposed || !posterCanvasRef.current) return;
+      const finish = getThemeFinish();
+      const cachedSnap = getCachedStaticFront(card.id, finish.id, Boolean(card.pic));
+      if (cachedSnap) {
+        blitStaticFront(posterCanvasRef.current, cachedSnap);
+        return;
+      }
+      if (!posterAssets) return;
       drawRackFrontInto(
-        previewCanvasRef.current,
+        posterCanvasRef.current,
         card,
-        getThemeFinish(),
+        finish,
         releaseCount,
-        assetsCache,
+        posterAssets,
         1.5
       );
     };
+    paintPoster();
 
     Promise.all([
       loadImageAsset(logo),
       loadImageAsset(featherWatermarkUrl),
       loadImageAsset(card.pic ? pictures + card.pic : ""),
     ]).then(([brandMark, featherWatermark, avatar]) => {
-      if (!active) return;
-      assetsCache = { brandMark, featherWatermark, avatar };
-      paintPreview();
+      if (disposed) return;
+      posterAssets = { brandMark, featherWatermark, avatar };
+      paintPoster();
       if (HTMLCanvasElement.prototype.toBlob) {
         onSaveReadyRef.current?.(() =>
           exportBothFacesPng(
             card,
             getThemeFinish(),
             releaseCount,
-            assetsCache,
+            posterAssets,
             releaseSpan,
             `opendal-card-${card.id}.png`
           )
@@ -114,59 +137,258 @@ export default function Card3DStage({
       }
     });
 
-    const themeObs = new MutationObserver(paintPreview);
-    themeObs.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
+    // 2. Mount live interactive 3D WebGL model directly into the inline stage
+    (async () => {
+      const [engine, avatar] = await Promise.all([
+        getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }),
+        loadImageAsset(card.pic ? pictures + card.pic : ""),
+      ]);
+      if (disposed) return;
+      if (!engine) {
+        setFallback2d(true);
+        return;
+      }
+
+      const { THREE, scene, camera, renderer, root, uniforms, invMat } = engine;
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+      rendererDom = renderer.domElement;
+      if (rendererDom.parentNode !== hostEl) {
+        hostEl.appendChild(rendererDom);
+      }
+
+      const HALF_H = 5.4;
+      const MAX_TILT_X = 0.56;
+      // Worst-case 3D projected vertical & horizontal bounds across all rotY in [0, 2*PI] and |rotX| <= MAX_TILT_X
+      const MAX_PROJ_H = CARD_W * Math.sin(MAX_TILT_X) + 6.31 * Math.cos(MAX_TILT_X) + 0.35;
+      const MAX_PROJ_W = CARD_W + 0.35;
+      let currentAspect = 1000 / 840;
+
+      function computeInlineScale() {
+        const worldW = 2 * HALF_H * currentAspect;
+        const worldH = 2 * HALF_H;
+        return Math.min((worldW * 0.9) / MAX_PROJ_W, (worldH * 0.9) / MAX_PROJ_H);
+      }
+
+      function resize() {
+        const w = hostEl.clientWidth || 640;
+        const h = hostEl.clientHeight || 540;
+        currentAspect = w / h;
+        camera.left = -HALF_H * currentAspect;
+        camera.right = HALF_H * currentAspect;
+        camera.top = HALF_H;
+        camera.bottom = -HALF_H;
+        camera.updateProjectionMatrix();
+        const dpr = renderer.getPixelRatio();
+        const targetW = Math.floor(w * dpr);
+        const targetH = Math.floor(h * dpr);
+        if (renderer.domElement.width !== targetW || renderer.domElement.height !== targetH) {
+          renderer.setSize(w, h, false);
+        }
+        root.scale.setScalar(computeInlineScale());
+      }
+
+      function applyCurrentThemeFinish() {
+        const finish = getThemeFinish();
+        const bundle = engine.getTextureBundle(card, finish, releaseCount, avatar, releaseSpan);
+        engine.applyFinishUniforms(finish, bundle, true);
+        onSaveReadyRef.current?.(() => bundle.saveBothFacesPng(`opendal-card-${card.id}.png`));
+      }
+
+      root.position.set(0, 0, 0);
+      root.rotation.set(0, 0, 0);
+      resize();
+      applyCurrentThemeFinish();
+
+      // Render Frame 0 before hiding the 2D poster canvas (zero blank flash!)
+      root.updateMatrixWorld(true);
+      uniforms.uView.value
+        .copy(camera.position)
+        .applyMatrix4(invMat.copy(root.matrixWorld).invert())
+        .normalize();
+      uniforms.uTime.value = 0;
+      renderer.render(scene, camera);
+      setWebglReady(true);
+
+      themeObserver = new MutationObserver(() => {
+        paintPoster();
+        applyCurrentThemeFinish();
+      });
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+
+      let dragging = false;
+      let pointerDownInfo = null;
+      let lastPointer = { x: 0, y: 0 };
+      let baseRotY = 0;
+      let baseRotX = 0;
+      let hoverX = 0;
+      let hoverY = 0;
+      let rotX = 0;
+      let rotY = 0;
+      let isBackSide = false;
+      let lastTime = performance.now();
+      let elapsed = 0;
+
+      function syncSideFlag(angleY) {
+        const nowBack = Math.cos(angleY) < 0;
+        if (nowBack !== isBackSide) {
+          isBackSide = nowBack;
+          setFlipped(nowBack);
+        }
+      }
+
+      function flipCard() {
+        const currentHalfTurns = Math.round(baseRotY / Math.PI);
+        baseRotY = (currentHalfTurns + 1) * Math.PI;
+        baseRotX = 0;
+        syncSideFlag(baseRotY);
+      }
+
+      hostEl.addEventListener(
+        "pointerdown",
+        (e) => {
+          if (e.button !== 0) return;
+          dragging = true;
+          hoverX = 0;
+          hoverY = 0;
+          pointerDownInfo = { x: e.clientX, y: e.clientY, maxDist: 0, time: performance.now() };
+          lastPointer = { x: e.clientX, y: e.clientY };
+          try {
+            hostEl.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic pointer events
+          }
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "pointermove",
+        (e) => {
+          if (dragging) {
+            const dx = e.clientX - lastPointer.x;
+            const dy = e.clientY - lastPointer.y;
+            if (pointerDownInfo) {
+              const dist = Math.hypot(e.clientX - pointerDownInfo.x, e.clientY - pointerDownInfo.y);
+              if (dist > pointerDownInfo.maxDist) pointerDownInfo.maxDist = dist;
+            }
+            baseRotY += dx * 0.0092;
+            baseRotX = THREE.MathUtils.clamp(baseRotX + dy * 0.006, -MAX_TILT_X, MAX_TILT_X);
+            lastPointer = { x: e.clientX, y: e.clientY };
+            syncSideFlag(baseRotY);
+            return;
+          }
+          if (!finePointer || reduced) return;
+          const r = hostEl.getBoundingClientRect();
+          if (!r.width || !r.height) return;
+          const nx = THREE.MathUtils.clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1, 1);
+          const ny = THREE.MathUtils.clamp(((e.clientY - r.top) / r.height) * 2 - 1, -1, 1);
+          hoverY = nx * 0.22;
+          hoverX = ny * 0.16;
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "pointerup",
+        () => {
+          if (!dragging) return;
+          dragging = false;
+          const info = pointerDownInfo;
+          pointerDownInfo = null;
+          if (info && info.maxDist <= 6 && performance.now() - info.time < 420) {
+            flipCard();
+          }
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "pointercancel",
+        () => {
+          dragging = false;
+          pointerDownInfo = null;
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "pointerleave",
+        () => {
+          if (!dragging) {
+            hoverX = 0;
+            hoverY = 0;
+          }
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "keydown",
+        (e) => {
+          if (e.key === " " || e.key === "Enter") {
+            e.preventDefault();
+            flipCard();
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            baseRotY -= 0.2;
+            syncSideFlag(baseRotY);
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            baseRotY += 0.2;
+            syncSideFlag(baseRotY);
+          }
+        },
+        { signal }
+      );
+
+      resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(hostEl);
+
+      function frame(now) {
+        if (disposed) return;
+        const dt = Math.min((now - lastTime) / 1000, 0.05) || 0.016;
+        lastTime = now;
+        if (!document.hidden) elapsed += dt;
+
+        const targetX = THREE.MathUtils.clamp(baseRotX + hoverX, -MAX_TILT_X, MAX_TILT_X);
+        const targetY = baseRotY + hoverY;
+        const ease = reduced ? 1 : 1 - Math.exp(-dt * 9.5);
+        rotX += (targetX - rotX) * ease;
+        rotY += (targetY - rotY) * ease;
+        root.rotation.set(rotX, rotY, 0);
+
+        root.updateMatrixWorld(true);
+        uniforms.uView.value
+          .copy(camera.position)
+          .applyMatrix4(invMat.copy(root.matrixWorld).invert())
+          .normalize();
+        uniforms.uTime.value = reduced ? 0 : elapsed;
+
+        renderer.render(scene, camera);
+        rafId = requestAnimationFrame(frame);
+      }
+
+      rafId = requestAnimationFrame(frame);
+    })();
 
     return () => {
-      active = false;
-      themeObs.disconnect();
+      disposed = true;
+      setWebglReady(false);
+      listeners.abort();
+      cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      themeObserver?.disconnect();
       onSaveReadyRef.current?.(null);
+      if (rendererDom && rendererDom.parentNode === hostEl) {
+        hostEl.removeChild(rendererDom);
+      }
     };
-  }, [fallback2d, card, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
-
-  // Subtle hover parallax tilt on the resting hero card
-  useEffect(() => {
-    if (typeof window === "undefined" || fallback2d) return undefined;
-    const btn = slotBtnRef.current;
-    if (!btn) return undefined;
-    const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!finePointer || reduced) return undefined;
-
-    const onMove = (e) => {
-      const r = btn.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      const nx = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
-      const ny = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
-      const rxDeg = -ny * 5.5;
-      const ryDeg = nx * 7;
-      hoverTiltRef.current = {
-        rx: (rxDeg * Math.PI) / 180,
-        ry: (ryDeg * Math.PI) / 180,
-      };
-      btn.style.setProperty("--rx", `${rxDeg.toFixed(2)}deg`);
-      btn.style.setProperty("--ry", `${ryDeg.toFixed(2)}deg`);
-      btn.style.setProperty("--mx", `${((nx + 1) * 50).toFixed(1)}%`);
-      btn.style.setProperty("--my", `${((ny + 1) * 50).toFixed(1)}%`);
-    };
-    const onLeave = () => {
-      hoverTiltRef.current = { rx: 0, ry: 0 };
-      btn.style.setProperty("--rx", "0deg");
-      btn.style.setProperty("--ry", "0deg");
-      btn.style.setProperty("--mx", "50%");
-      btn.style.setProperty("--my", "50%");
-    };
-
-    btn.addEventListener("pointermove", onMove);
-    btn.addEventListener("pointerleave", onLeave);
-    return () => {
-      btn.removeEventListener("pointermove", onMove);
-      btn.removeEventListener("pointerleave", onLeave);
-    };
-  }, [fallback2d]);
+  }, [fallback2d, card, glbUrl, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
 
   // Graceful 2D/CSS fallback when WebGL is unavailable (e.g. --disable-webgl)
   useEffect(() => {
@@ -223,71 +445,39 @@ export default function Card3DStage({
     );
   }
 
-  const pickUpCard = () => {
-    if (isWebGLUnavailable()) {
-      setFallback2d(true);
-      return;
-    }
-    pickupTiltRef.current = { ...hoverTiltRef.current };
-    hoverTiltRef.current = { rx: 0, ry: 0 };
-    if (slotBtnRef.current) {
-      slotBtnRef.current.style.setProperty("--rx", "0deg");
-      slotBtnRef.current.style.setProperty("--ry", "0deg");
-    }
-    setDrawnOut(false);
-    setInspecting(true);
-  };
-
   const hint = isTouch
-    ? "Tap the card to pick it up in 3D"
-    : "Click the card to pick it up in 3D";
+    ? flipped
+      ? "Tap to flip back · Drag to rotate 360°"
+      : "Tap to turn over · Drag to rotate 360°"
+    : flipped
+      ? "Click to turn back · Drag to rotate 360°"
+      : "Click to turn over · Drag to rotate 360°";
 
   return (
     <div className="stage odl-c3d-inline-stage">
-      <button
-        ref={slotBtnRef}
-        type="button"
-        className="odl-c3d-slot-btn"
-        data-drawn-out={drawnOut ? "true" : undefined}
-        aria-label={`Pick up ${card.name}'s 3D contributor card`}
-        aria-haspopup="dialog"
-        aria-expanded={inspecting}
+      <div
+        ref={canvasHostRef}
+        className="odl-c3d-inline-host"
+        data-ready={webglReady ? "true" : undefined}
+        role="button"
+        tabIndex={0}
+        aria-label={`${card.name}'s 3D contributor card. Drag to rotate 360 degrees, click or press Enter to flip.`}
+        aria-pressed={flipped}
         aria-describedby={describedBy}
-        onClick={pickUpCard}
       >
-        <span className="odl-c3d-slot-body">
-          <canvas ref={previewCanvasRef} className="odl-c3d-slot-canvas" aria-hidden="true" />
-          <span className="odl-c3d-slot-sheen" aria-hidden="true" />
-        </span>
-      </button>
+        {!webglReady && (
+          <canvas
+            ref={posterCanvasRef}
+            className="odl-c3d-poster"
+            aria-hidden="true"
+          />
+        )}
+      </div>
       <div className="stage-foot">
         <p className="stage-hint" aria-live="polite">
           {hint}
         </p>
       </div>
-      {inspecting && (
-        <Card3DInspector
-          card={card}
-          releaseCount={releaseCount}
-          releaseSpan={releaseSpan}
-          pictures={pictures}
-          logo={logo}
-          returnFocusEl={slotBtnRef.current}
-          initialTilt={pickupTiltRef.current}
-          getSlotRect={() => slotBtnRef.current?.getBoundingClientRect() ?? null}
-          onVisualReady={() => setDrawnOut(true)}
-          onLanded={() => setDrawnOut(false)}
-          onWebGLUnavailable={() => {
-            setDrawnOut(false);
-            setInspecting(false);
-            setFallback2d(true);
-          }}
-          onClosed={() => {
-            setDrawnOut(false);
-            setInspecting(false);
-          }}
-        />
-      )}
     </div>
   );
 }

@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
@@ -55,6 +55,7 @@ export default function ContributorsIndex() {
   const [searchIndex, setSearchIndex] = useState(null);
   const [draw, setDraw] = useState(null);
   const [inspectSignal, setInspectSignal] = useState(null);
+  const drawBtnRef = useRef(null);
 
   useIsomorphicLayoutEffect(() => {
     const visit = window.history.state?.contributorsDirectory ?? profileOrigin;
@@ -94,7 +95,7 @@ export default function ContributorsIndex() {
     const finish = () => {
       const targetIndex = draw.to;
       setDraw(null);
-      setInspectSignal({ index: targetIndex, stamp: Date.now() });
+      setInspectSignal({ index: targetIndex, stamp: Date.now(), opener: drawBtnRef.current });
     };
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       select(draw.to);
@@ -132,7 +133,7 @@ export default function ContributorsIndex() {
           <input type="search" aria-label="Find a contributor" placeholder="Name, handle or area" value={query}
             onChange={(event) => changeQuery(event.target.value)} autoComplete="off" spellCheck="false" />
         </label>
-        <button type="button" className={styles.draw} disabled={!deck.length || !!draw} onClick={drawCard}>
+        <button ref={drawBtnRef} type="button" className={styles.draw} disabled={!deck.length || !!draw} onClick={drawCard}>
           <Shuffle /> Draw a card
         </button>
       </div>

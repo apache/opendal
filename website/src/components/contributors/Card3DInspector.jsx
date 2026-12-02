@@ -68,6 +68,7 @@ export default function Card3DInspector({
   pictures,
   logo,
   profileHref,
+  returnFocusEl,
   onVisualReady,
   onClosed,
   onOpenProfile,
@@ -80,11 +81,13 @@ export default function Card3DInspector({
   const closeRef = useRef(null);
   const saveRef = useRef(null);
   const openerRef = useRef(null);
+  const returnFocusElRef = useRef(returnFocusEl);
   const restoreFocusRef = useRef(true);
   const copyTimerRef = useRef(0);
   const onVisualReadyRef = useRef(onVisualReady);
   const onClosedRef = useRef(onClosed);
   const onOpenProfileRef = useRef(onOpenProfile);
+  returnFocusElRef.current = returnFocusEl;
   onVisualReadyRef.current = onVisualReady;
   onClosedRef.current = onClosed;
   onOpenProfileRef.current = onOpenProfile;
@@ -119,7 +122,19 @@ export default function Card3DInspector({
   // - Restores focus cleanly to the opener when dismissed (unless navigating to the profile page)
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
-    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const isUsableFocusTarget = (el) =>
+      el instanceof HTMLElement &&
+      el.isConnected &&
+      el !== document.body &&
+      el !== document.documentElement &&
+      !el.hasAttribute("disabled");
+
+    const active = document.activeElement;
+    openerRef.current = isUsableFocusTarget(returnFocusElRef.current)
+      ? returnFocusElRef.current
+      : isUsableFocusTarget(active)
+        ? active
+        : null;
     restoreFocusRef.current = true;
     stageRef.current?.focus({ preventScroll: true });
 
@@ -143,13 +158,13 @@ export default function Card3DInspector({
       }
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
+      const currentActive = document.activeElement;
       if (e.shiftKey) {
-        if (active === first || !overlayEl.contains(active)) {
+        if (currentActive === first || !overlayEl.contains(currentActive)) {
           e.preventDefault();
           last.focus();
         }
-      } else if (active === last || !overlayEl.contains(active)) {
+      } else if (currentActive === last || !overlayEl.contains(currentActive)) {
         e.preventDefault();
         first.focus();
       }
@@ -159,11 +174,19 @@ export default function Card3DInspector({
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       if (!restoreFocusRef.current) return;
-      const opener = openerRef.current;
-      if (opener && opener.isConnected) {
-        opener.focus({ preventScroll: true });
-      } else {
-        document.querySelector("a[data-open]")?.focus({ preventScroll: true });
+      const restore = () => {
+        const preferred = returnFocusElRef.current;
+        const opener = openerRef.current;
+        const target = isUsableFocusTarget(preferred)
+          ? preferred
+          : isUsableFocusTarget(opener)
+            ? opener
+            : document.querySelector("a[data-open]");
+        target?.focus({ preventScroll: true });
+      };
+      restore();
+      if (document.activeElement === document.body) {
+        requestAnimationFrame(restore);
       }
     };
   }, []);

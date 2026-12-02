@@ -101,6 +101,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
   const flow = useRef(null);
   const dragged = useRef(false);
   const lastInspectStamp = useRef(0);
+  const returnFocusRef = useRef(null);
   const [width, setWidth] = useState(900);
   const [inspected, setInspected] = useState(null);
   const [visualReadyId, setVisualReadyId] = useState(null);
@@ -279,13 +280,14 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
     return () => window.clearTimeout(timer);
   }, [current, drawing, inspected, glbUrl, logo, featherWatermarkUrl, releaseCount, pictures, releaseSpan]);
 
-  function openCard(person) {
+  function openCard(person, openerEl = null) {
     if (isWebGLUnavailable()) {
       const target = `${profiles}${encodeURIComponent(person.id)}/`;
       remember();
       history.push(target);
       return;
     }
+    returnFocusRef.current = openerEl instanceof HTMLElement ? openerEl : null;
     setVisualReadyId(null);
     setInspected(person);
   }
@@ -296,7 +298,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
     if (!target) return;
     lastInspectStamp.current = inspectSignal.stamp;
     onConsumeInspect?.();
-    openCard(target);
+    openCard(target, inspectSignal.opener || null);
   }, [inspectSignal, deck, onConsumeInspect]);
 
   return (
@@ -342,7 +344,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
                 if (drawing) return;
                 stopFlow();
                 if (!open) { select(position); return; }
-                openCard(person);
+                openCard(person, event.currentTarget);
               }}>
               {printed ? (
                 <CardFace person={person} releaseCount={releaseCount} logo={logo} pictures={pictures} />
@@ -373,6 +375,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
           pictures={pictures}
           logo={logo}
           profileHref={`${profiles}${encodeURIComponent(inspected.id)}/`}
+          returnFocusEl={returnFocusRef.current}
           getSlotRect={() => {
             const el = rack.current?.querySelector(`[data-id="${CSS.escape(inspected.id)}"]`) || rack.current?.querySelector("[data-open]");
             return el ? el.getBoundingClientRect() : null;

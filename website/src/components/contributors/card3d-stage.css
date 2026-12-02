@@ -17,57 +17,117 @@
  * under the License.
  */
 
-/* Inline 3D metallic contributor card stage on /community/contributors/<id>.
-   The transparent WebGL host keeps extra vertical headroom so no corner is ever
-   clipped at extreme 3D tilt/spin angles, while negative block margins preserve
-   OpenDAL's canonical spacing between the heading, card, and action buttons. */
-
-.odl-contributors .card-heading,
-.odl-contributors .acts {
-  z-index: 2;
-}
+/* Profile page hero card slot (/community/contributors/<id>):
+   Resting card sits at OpenDAL's canonical 33rem proportion; clicking picks it up
+   along a cushioned Cubic Bezier arc into the full-viewport 3D WebGL inspector. */
 
 .odl-c3d-inline-stage {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-block: clamp(1rem, 2.2vw, 1.75rem) var(--odl-space-4, 16px);
+  padding-block: clamp(1.4rem, 3vw, 2.25rem) var(--odl-space-5, 20px);
+  perspective: 1200px;
 }
 
-.odl-c3d-inline-host {
+.odl-c3d-slot-btn {
+  --rx: 0deg;
+  --ry: 0deg;
+  --mx: 50%;
+  --my: 50%;
   position: relative;
-  z-index: 1;
-  width: min(44rem, 100%);
-  aspect-ratio: 1000 / 840;
-  margin-block: clamp(-4.2rem, -5.8vw, -2.1rem) clamp(-3.8rem, -5.2vw, -1.8rem);
-  cursor: grab;
-  outline: none;
-  touch-action: pan-y;
+  display: block;
+  width: min(33rem, 100%);
+  aspect-ratio: 1000 / 631;
+  padding: 0;
+  border: 0;
+  border-radius: 3.2% / 5.07%;
+  background: transparent;
+  cursor: pointer;
+  transform-style: preserve-3d;
   -webkit-tap-highlight-color: transparent;
-  contain: layout style size;
 }
 
-.odl-c3d-inline-host:active {
-  cursor: grabbing;
-}
-
-.odl-c3d-inline-host:focus-visible {
-  border-radius: 14px;
+.odl-c3d-slot-btn:focus-visible {
+  outline: none;
   box-shadow: 0 0 0 2px var(--odl-bg), 0 0 0 4px var(--odl-accent);
 }
 
-.odl-c3d-inline-host canvas {
+.odl-c3d-slot-body {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
-  will-change: transform;
+  border-radius: inherit;
+  overflow: hidden;
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  box-shadow:
+    0 22px 48px -18px rgba(10, 13, 17, 0.36),
+    0 4px 12px -4px rgba(10, 13, 17, 0.16);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 120ms ease;
+}
+
+[data-theme="dark"] .odl-c3d-slot-body {
+  box-shadow:
+    0 26px 56px -16px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.odl-c3d-slot-btn:hover .odl-c3d-slot-body {
+  box-shadow:
+    0 30px 64px -18px rgba(10, 13, 17, 0.44),
+    0 6px 16px -4px rgba(10, 13, 17, 0.2);
+}
+
+[data-theme="dark"] .odl-c3d-slot-btn:hover .odl-c3d-slot-body {
+  box-shadow:
+    0 32px 68px -14px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(133, 169, 255, 0.22);
+}
+
+.odl-c3d-slot-btn:active .odl-c3d-slot-body {
+  transform: scale(0.992) rotateX(var(--rx)) rotateY(var(--ry));
+}
+
+.odl-c3d-slot-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.odl-c3d-slot-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--mx) var(--my),
+    rgba(255, 255, 255, 0.2) 0%,
+    rgba(255, 255, 255, 0) 52%
+  );
+  transition: opacity 240ms ease;
+}
+
+.odl-c3d-slot-btn:hover .odl-c3d-slot-sheen {
+  opacity: 1;
+}
+
+/* Vacated slot while the 3D card is picked up in the full-viewport inspector */
+.odl-c3d-slot-btn[data-drawn-out="true"] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--odl-border-strong, #313b46) 65%, transparent);
+  background: color-mix(in srgb, var(--odl-surface, #11161c) 24%, transparent);
+}
+
+.odl-c3d-slot-btn[data-drawn-out="true"] .odl-c3d-slot-body {
+  opacity: 0;
+  box-shadow: none;
 }
 
 .odl-c3d-inline-stage .stage-foot {
-  position: relative;
-  z-index: 2;
-  margin-top: var(--odl-space-1, 4px);
+  margin-top: var(--odl-space-4, 16px);
 }
 
 .odl-c3d-inline-stage .stage-hint {
@@ -78,9 +138,8 @@
   text-align: center;
 }
 
-@media (max-width: 640px) {
-  .odl-c3d-inline-host {
-    aspect-ratio: 1000 / 960;
-    margin-block: -2.4rem -2rem;
+@media (prefers-reduced-motion: reduce) {
+  .odl-c3d-slot-body {
+    transform: none !important;
   }
 }

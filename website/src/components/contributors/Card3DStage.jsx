@@ -17,21 +17,30 @@
  * under the License.
  */
 
-// Inline 3D metallic contributor card stage for /community/contributors/<id>:
-// - Shares the persistent pre-warmed Three.js engine + Blender rounded GLB mesh
-// - Supports subtle hover parallax tilt, quick click/tap 180-deg flip, and free 360-deg drag
-// - Never hijacks vertical page scrolling (no wheel listener; touch-action: pan-y)
+// Profile page contributor card stage (/community/contributors/<id>):
+// - Renders the resting hero card inline at OpenDAL's canonical 33rem proportion with subtle hover tilt
+// - Prewarms the persistent Three.js engine + card textures in idle for instant zero-stall pick-up
+// - Clicking (or pressing Enter/Space) picks the card up along a cushioned Cubic Bezier arc into
+//   the full-viewport 3D metallic inspector (zero clipping at any angle, 360-deg drag, scroll zoom)
 // - Gracefully falls back to OpenDAL's original 2D/CSS CardSurface when WebGL is unavailable
 
 import React, { useEffect, useRef, useState } from "react";
 import useBaseUrl from "@docusaurus/useBaseUrl";
+import Card3DInspector from "./Card3DInspector";
 import CardSurface from "./CardSurface";
 import { face, ready as markReady } from "./lib/card";
 import { mount as mountLegacyStage } from "./lib/stage";
 import { getThemeFinish } from "./lib/card3d-tiers";
-import { CARD_W } from "./lib/card3d-mesh";
-import { getOrCreateCard3DEngine, isWebGLUnavailable } from "./lib/card3d-engine";
-import { loadImageAsset } from "./lib/card3d-textures";
+import {
+  getOrCreateCard3DEngine,
+  isWebGLUnavailable,
+  prebuildCardFront,
+} from "./lib/card3d-engine";
+import {
+  drawRackFrontInto,
+  exportBothFacesPng,
+  loadImageAsset,
+} from "./lib/card3d-textures";
 import "./card3d-stage.css";
 
 export default function Card3DStage({
@@ -48,290 +57,120 @@ export default function Card3DStage({
   const glbUrl = useBaseUrl("/models/opendal-card.glb");
   const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
 
-  const canvasHostRef = useRef(null);
+  const slotBtnRef = useRef(null);
+  const previewCanvasRef = useRef(null);
   const fallbackStageRef = useRef(null);
   const fallbackBtnRef = useRef(null);
   const fallbackHintRef = useRef(null);
-  const flipRef = useRef(null);
   const onSaveReadyRef = useRef(onSaveReady);
   onSaveReadyRef.current = onSaveReady;
 
-  const [flipped, setFlipped] = useState(false);
   const [isTouch, setIsTouch] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const [drawnOut, setDrawnOut] = useState(false);
   const [fallback2d, setFallback2d] = useState(() => isWebGLUnavailable());
 
-  // 3D WebGL path
+  // Resting hero preview canvas + idle 3D engine/texture prewarm
   useEffect(() => {
     if (typeof window === "undefined" || fallback2d) return undefined;
     setIsTouch(window.matchMedia("(hover: none)").matches);
 
-    const hostEl = canvasHostRef.current;
-    if (!hostEl) return undefined;
+    let active = true;
+    let assetsCache = null;
 
-    let disposed = false;
-    let rafId = 0;
-    let rendererDom = null;
-    let resizeObserver = null;
-    let themeObserver = null;
-    const listeners = new AbortController();
-    const { signal } = listeners;
+    const paintPreview = () => {
+      if (!active || !previewCanvasRef.current || !assetsCache) return;
+      drawRackFrontInto(
+        previewCanvasRef.current,
+        card,
+        getThemeFinish(),
+        releaseCount,
+        assetsCache,
+        1.5
+      );
+    };
 
-    (async () => {
-      const [engine, avatar] = await Promise.all([
-        getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }),
-        loadImageAsset(card.pic ? pictures + card.pic : ""),
-      ]);
-      if (disposed) return;
+    Promise.all([
+      loadImageAsset(logo),
+      loadImageAsset(featherWatermarkUrl),
+      loadImageAsset(card.pic ? pictures + card.pic : ""),
+    ]).then(([brandMark, featherWatermark, avatar]) => {
+      if (!active) return;
+      assetsCache = { brandMark, featherWatermark, avatar };
+      paintPreview();
+      if (HTMLCanvasElement.prototype.toBlob) {
+        onSaveReadyRef.current?.(() =>
+          exportBothFacesPng(
+            card,
+            getThemeFinish(),
+            releaseCount,
+            assetsCache,
+            releaseSpan,
+            `opendal-card-${card.id}.png`
+          )
+        );
+      }
+    });
+
+    const themeObs = new MutationObserver(paintPreview);
+    themeObs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+
+    // Silently prewarm WebGL engine & pre-upload this card's front textures so pick-up has 0ms stall
+    const prewarmTimer = window.setTimeout(async () => {
+      const opts = { glbUrl, logo, featherWatermarkUrl };
+      const engine = await getOrCreateCard3DEngine(opts);
+      if (!active) return;
       if (!engine) {
         setFallback2d(true);
         return;
       }
-
-      const { THREE, scene, camera, renderer, root, uniforms, invMat } = engine;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-
-      rendererDom = renderer.domElement;
-      if (rendererDom.parentNode !== hostEl) {
-        hostEl.appendChild(rendererDom);
-      }
-
-      const HALF_H = 5.4;
-      const MAX_TILT_X = 0.52;
-      // Worst-case 3D projected vertical & horizontal bounds over all rotY in [0, 2*PI] and |rotX| <= MAX_TILT_X
-      const MAX_PROJ_H = CARD_W * Math.sin(MAX_TILT_X) + 6.31 * Math.cos(MAX_TILT_X) + 0.2;
-      const MAX_PROJ_W = CARD_W + 0.2;
-      let currentAspect = 1000 / 840;
-
-      function computeInlineScale() {
-        const worldW = 2 * HALF_H * currentAspect;
-        const worldH = 2 * HALF_H;
-        return Math.min((worldW * 0.92) / MAX_PROJ_W, (worldH * 0.92) / MAX_PROJ_H);
-      }
-
-      function resize() {
-        const w = hostEl.clientWidth || 640;
-        const h = hostEl.clientHeight || 540;
-        currentAspect = w / h;
-        camera.left = -HALF_H * currentAspect;
-        camera.right = HALF_H * currentAspect;
-        camera.top = HALF_H;
-        camera.bottom = -HALF_H;
-        camera.updateProjectionMatrix();
-        const dpr = renderer.getPixelRatio();
-        const targetW = Math.floor(w * dpr);
-        const targetH = Math.floor(h * dpr);
-        if (renderer.domElement.width !== targetW || renderer.domElement.height !== targetH) {
-          renderer.setSize(w, h, false);
-        }
-        root.scale.setScalar(computeInlineScale());
-      }
-
-      function applyCurrentThemeFinish() {
-        const finish = getThemeFinish();
-        const bundle = engine.getTextureBundle(card, finish, releaseCount, avatar, releaseSpan);
-        bundle.ensureBackTextures(uniforms);
-        onSaveReadyRef.current?.(() => bundle.saveBothFacesPng(`opendal-card-${card.id}.png`));
-        uniforms.tBase.value = bundle.tBase;
-        uniforms.tTopo.value = bundle.tTopo;
-        uniforms.tInk.value = bundle.tInk;
-        uniforms.tMask.value = bundle.tMask;
-        uniforms.tBackBase.value = bundle.tBackBase;
-        uniforms.tBackInk.value = bundle.tBackInk;
-        uniforms.tBackMask.value = bundle.tBackMask;
-        uniforms.uFoil.value = finish.defaults.foil;
-        uniforms.uSparkle.value = finish.defaults.sparkle;
-        uniforms.uDepth.value = finish.defaults.depth;
-        uniforms.uBgDepth.value = finish.defaults.bgDepth;
-        uniforms.uTierMode.value = finish.shaderMode;
-        uniforms.uEdgeBase.value.setRGB(...finish.palette.edgeBase);
-        uniforms.uEdgeAccent.value.setRGB(...finish.palette.edgeAccent);
-        uniforms.uLineGlow.value.setRGB(...finish.palette.lineGlow);
-        uniforms.uSparkleA.value.setRGB(...finish.palette.sparkleA);
-        uniforms.uSparkleB.value.setRGB(...finish.palette.sparkleB);
-      }
-
-      root.position.set(0, 0, 0);
-      root.rotation.set(0, 0, 0);
-      resize();
-      applyCurrentThemeFinish();
-
-      themeObserver = new MutationObserver(applyCurrentThemeFinish);
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["data-theme"],
-      });
-
-      let dragging = false;
-      let pointerDownInfo = null;
-      let lastPointer = { x: 0, y: 0 };
-      let baseRotY = 0;
-      let baseRotX = 0;
-      let hoverX = 0;
-      let hoverY = 0;
-      let rotX = 0;
-      let rotY = 0;
-      let isBackSide = false;
-      let lastTime = performance.now();
-      let elapsed = 0;
-
-      function syncSideFlag(angleY) {
-        const cosY = Math.cos(angleY);
-        const nowBack = cosY < 0;
-        if (nowBack !== isBackSide) {
-          isBackSide = nowBack;
-          setFlipped(nowBack);
-        }
-      }
-
-      function flipCard() {
-        const currentHalfTurns = Math.round(baseRotY / Math.PI);
-        baseRotY = (currentHalfTurns + 1) * Math.PI;
-        baseRotX = 0;
-        syncSideFlag(baseRotY);
-      }
-      flipRef.current = flipCard;
-
-      hostEl.addEventListener(
-        "pointerdown",
-        (e) => {
-          if (e.button !== 0) return;
-          dragging = true;
-          hoverX = 0;
-          hoverY = 0;
-          pointerDownInfo = { x: e.clientX, y: e.clientY, maxDist: 0, time: performance.now() };
-          lastPointer = { x: e.clientX, y: e.clientY };
-          try {
-            hostEl.setPointerCapture(e.pointerId);
-          } catch {
-            // Ignore synthetic pointer events
-          }
-        },
-        { signal }
-      );
-
-      hostEl.addEventListener(
-        "pointermove",
-        (e) => {
-          if (dragging) {
-            const dx = e.clientX - lastPointer.x;
-            const dy = e.clientY - lastPointer.y;
-            if (pointerDownInfo) {
-              const dist = Math.hypot(e.clientX - pointerDownInfo.x, e.clientY - pointerDownInfo.y);
-              if (dist > pointerDownInfo.maxDist) pointerDownInfo.maxDist = dist;
-            }
-            baseRotY += dx * 0.0092;
-            baseRotX = THREE.MathUtils.clamp(baseRotX + dy * 0.006, -MAX_TILT_X, MAX_TILT_X);
-            lastPointer = { x: e.clientX, y: e.clientY };
-            syncSideFlag(baseRotY);
-            return;
-          }
-          if (!finePointer || reduced) return;
-          const r = hostEl.getBoundingClientRect();
-          if (!r.width || !r.height) return;
-          const nx = THREE.MathUtils.clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1, 1);
-          const ny = THREE.MathUtils.clamp(((e.clientY - r.top) / r.height) * 2 - 1, -1, 1);
-          hoverY = nx * 0.22;
-          hoverX = ny * 0.16;
-        },
-        { signal }
-      );
-
-      hostEl.addEventListener(
-        "pointerup",
-        () => {
-          if (!dragging) return;
-          dragging = false;
-          const info = pointerDownInfo;
-          pointerDownInfo = null;
-          if (info && info.maxDist <= 6 && performance.now() - info.time < 420) {
-            flipCard();
-          }
-        },
-        { signal }
-      );
-
-      hostEl.addEventListener(
-        "pointercancel",
-        () => {
-          dragging = false;
-          pointerDownInfo = null;
-        },
-        { signal }
-      );
-
-      hostEl.addEventListener(
-        "pointerleave",
-        () => {
-          if (!dragging) {
-            hoverX = 0;
-            hoverY = 0;
-          }
-        },
-        { signal }
-      );
-
-      hostEl.addEventListener(
-        "keydown",
-        (e) => {
-          if (e.key === " " || e.key === "Enter") {
-            e.preventDefault();
-            flipCard();
-          } else if (e.key === "ArrowLeft") {
-            e.preventDefault();
-            baseRotY -= 0.2;
-            syncSideFlag(baseRotY);
-          } else if (e.key === "ArrowRight") {
-            e.preventDefault();
-            baseRotY += 0.2;
-            syncSideFlag(baseRotY);
-          }
-        },
-        { signal }
-      );
-
-      resizeObserver = new ResizeObserver(resize);
-      resizeObserver.observe(hostEl);
-
-      function frame(now) {
-        if (disposed) return;
-        const dt = Math.min((now - lastTime) / 1000, 0.05) || 0.016;
-        lastTime = now;
-        if (!document.hidden) elapsed += dt;
-
-        const targetX = THREE.MathUtils.clamp(baseRotX + hoverX, -MAX_TILT_X, MAX_TILT_X);
-        const targetY = baseRotY + hoverY;
-        const ease = reduced ? 1 : 1 - Math.exp(-dt * 9.5);
-        rotX += (targetX - rotX) * ease;
-        rotY += (targetY - rotY) * ease;
-        root.rotation.set(rotX, rotY, 0);
-
-        root.updateMatrixWorld(true);
-        uniforms.uView.value
-          .copy(camera.position)
-          .applyMatrix4(invMat.copy(root.matrixWorld).invert())
-          .normalize();
-        uniforms.uTime.value = reduced ? 0 : elapsed;
-
-        renderer.render(scene, camera);
-        rafId = requestAnimationFrame(frame);
-      }
-
-      rafId = requestAnimationFrame(frame);
-    })();
+      prebuildCardFront(opts, card, releaseCount, pictures, releaseSpan);
+    }, 80);
 
     return () => {
-      disposed = true;
-      listeners.abort();
-      cancelAnimationFrame(rafId);
-      resizeObserver?.disconnect();
-      themeObserver?.disconnect();
+      active = false;
+      window.clearTimeout(prewarmTimer);
+      themeObs.disconnect();
       onSaveReadyRef.current?.(null);
-      if (rendererDom && rendererDom.parentNode === hostEl) {
-        hostEl.removeChild(rendererDom);
-      }
     };
   }, [fallback2d, card, glbUrl, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
+
+  // Subtle hover parallax tilt on the resting hero card
+  useEffect(() => {
+    if (typeof window === "undefined" || fallback2d) return undefined;
+    const btn = slotBtnRef.current;
+    if (!btn) return undefined;
+    const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!finePointer || reduced) return undefined;
+
+    const onMove = (e) => {
+      const r = btn.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const nx = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
+      const ny = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
+      btn.style.setProperty("--rx", `${(-ny * 5.5).toFixed(2)}deg`);
+      btn.style.setProperty("--ry", `${(nx * 7).toFixed(2)}deg`);
+      btn.style.setProperty("--mx", `${((nx + 1) * 50).toFixed(1)}%`);
+      btn.style.setProperty("--my", `${((ny + 1) * 50).toFixed(1)}%`);
+    };
+    const onLeave = () => {
+      btn.style.setProperty("--rx", "0deg");
+      btn.style.setProperty("--ry", "0deg");
+      btn.style.setProperty("--mx", "50%");
+      btn.style.setProperty("--my", "50%");
+    };
+
+    btn.addEventListener("pointermove", onMove);
+    btn.addEventListener("pointerleave", onLeave);
+    return () => {
+      btn.removeEventListener("pointermove", onMove);
+      btn.removeEventListener("pointerleave", onLeave);
+    };
+  }, [fallback2d]);
 
   // Graceful 2D/CSS fallback when WebGL is unavailable (e.g. --disable-webgl)
   useEffect(() => {
@@ -388,30 +227,67 @@ export default function Card3DStage({
     );
   }
 
+  const pickUpCard = () => {
+    if (isWebGLUnavailable()) {
+      setFallback2d(true);
+      return;
+    }
+    if (slotBtnRef.current) {
+      slotBtnRef.current.style.setProperty("--rx", "0deg");
+      slotBtnRef.current.style.setProperty("--ry", "0deg");
+    }
+    setDrawnOut(false);
+    setInspecting(true);
+  };
+
   const hint = isTouch
-    ? flipped
-      ? "Tap to flip back · Drag to rotate"
-      : "Tap to turn over · Drag to rotate"
-    : flipped
-      ? "Click to turn back · Drag to rotate 360°"
-      : "Click to turn over · Drag to rotate 360°";
+    ? "Tap the card to pick it up in 3D"
+    : "Click the card to pick it up in 3D";
 
   return (
     <div className="stage odl-c3d-inline-stage">
-      <div
-        ref={canvasHostRef}
-        className="odl-c3d-inline-host"
-        role="button"
-        tabIndex={0}
-        aria-label={`${card.name}'s 3D contributor card. Click to flip, drag to rotate.`}
-        aria-pressed={flipped}
+      <button
+        ref={slotBtnRef}
+        type="button"
+        className="odl-c3d-slot-btn"
+        data-drawn-out={drawnOut ? "true" : undefined}
+        aria-label={`Pick up ${card.name}'s 3D contributor card`}
+        aria-haspopup="dialog"
+        aria-expanded={inspecting}
         aria-describedby={describedBy}
-      />
+        onClick={pickUpCard}
+      >
+        <span className="odl-c3d-slot-body">
+          <canvas ref={previewCanvasRef} className="odl-c3d-slot-canvas" aria-hidden="true" />
+          <span className="odl-c3d-slot-sheen" aria-hidden="true" />
+        </span>
+      </button>
       <div className="stage-foot">
         <p className="stage-hint" aria-live="polite">
           {hint}
         </p>
       </div>
+      {inspecting && (
+        <Card3DInspector
+          card={card}
+          releaseCount={releaseCount}
+          releaseSpan={releaseSpan}
+          pictures={pictures}
+          logo={logo}
+          returnFocusEl={slotBtnRef.current}
+          getSlotRect={() => slotBtnRef.current?.getBoundingClientRect() ?? null}
+          onVisualReady={() => setDrawnOut(true)}
+          onWebGLUnavailable={() => {
+            setDrawnOut(false);
+            setInspecting(false);
+            setFallback2d(true);
+          }}
+          onClosed={() => {
+            setDrawnOut(false);
+            setInspecting(false);
+          }}
+        />
+      )}
     </div>
   );
 }

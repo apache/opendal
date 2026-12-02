@@ -74,7 +74,7 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 
 			// Empty FFI context: any method that crosses into FFI on a
 			// pre-cancelled context panics instead of passing silently.
-			op := &Operator{ctx: context.Background(), inner: newTestOperatorHandle()}
+			op := &Operator{ffi: &bindings{}, inner: newTestOperatorHandle()}
 
 			operatorChecks := map[string]func() error{
 				"Check":        func() error { return op.Check(ctx) },
@@ -115,7 +115,7 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 				assertCanceledError(t, name, fn(), tc.want)
 			}
 
-			r := &Reader{inner: newTestReaderHandle(), ctx: context.Background()}
+			r := &Reader{inner: newTestReaderHandle(), ffi: &bindings{}}
 			if n, err := r.ReadContext(ctx, make([]byte, 4)); n != 0 {
 				t.Fatalf("Reader.ReadContext n = %d, want 0", n)
 			} else {
@@ -133,8 +133,9 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 			}
 
 			wFreed := 0
-			wCtx := context.WithValue(context.Background(), ffiWriterFree.sym, func(*opendalWriter) { wFreed++ })
-			w := &Writer{inner: newTestWriterHandle(), ctx: wCtx}
+			wCtx := &bindings{}
+			wCtx.cWriterFree = func(*opendalWriter) { wFreed++ }
+			w := &Writer{inner: newTestWriterHandle(), ffi: wCtx}
 			if n, err := w.WriteContext(ctx, []byte("x")); n != 0 {
 				t.Fatalf("Writer.WriteContext n = %d, want 0", n)
 			} else {
@@ -149,13 +150,13 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 				t.Fatalf("Writer.Close on pre-cancelled context freed handle %d times, want 1", wFreed)
 			}
 
-			l := &Lister{inner: newTestListerHandle(), ctx: context.Background()}
+			l := &Lister{inner: newTestListerHandle(), ffi: &bindings{}}
 			if l.Next(ctx) {
 				t.Fatal("Lister.Next = true on pre-cancelled context, want false")
 			}
 			assertCanceledError(t, "Lister.Next", l.Error(), tc.want)
 
-			c := &Copier{inner: newTestCopierHandle(), ctx: context.Background()}
+			c := &Copier{inner: newTestCopierHandle(), ffi: &bindings{}}
 			if size, ok, err := c.Next(ctx); size != 0 || ok {
 				t.Fatalf("Copier.Next = (%d, %v, %v), want (0, false, canceled)", size, ok, err)
 			} else {
@@ -164,8 +165,9 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 			assertCanceledError(t, "Copier.Abort", c.Abort(ctx), tc.want)
 
 			dFreed := 0
-			dCtx := context.WithValue(context.Background(), ffiDeleterFree.sym, func(*opendalDeleter) { dFreed++ })
-			d := &Deleter{inner: newTestDeleterHandle(), ctx: dCtx}
+			dCtx := &bindings{}
+			dCtx.cDeleterFree = func(*opendalDeleter) { dFreed++ }
+			d := &Deleter{inner: newTestDeleterHandle(), ffi: dCtx}
 			assertCanceledError(t, "Deleter.Delete", d.Delete(ctx, "a.txt"), tc.want)
 			assertCanceledError(t, "Deleter.Flush", d.Flush(ctx), tc.want)
 			assertCanceledError(t, "Deleter.Close", d.Close(ctx), tc.want)
@@ -181,7 +183,7 @@ func TestWithCancelTokenFastPathSkipsTokenAllocation(t *testing.T) {
 	// for nil or non-cancellable contexts.
 	for _, callCtx := range []context.Context{nil, context.Background(), context.TODO()} {
 		called := false
-		err := withCancelToken(context.Background(), callCtx, func(token *opendalCancelToken) error {
+		err := withCancelToken(nil, callCtx, func(token *opendalCancelToken) error {
 			called = true
 			if token != nil {
 				t.Fatalf("expected nil cancel token for non-cancellable context, got %p", token)
@@ -202,17 +204,17 @@ func TestMidFlightCancellationWaitsForAfterFuncBeforeFree(t *testing.T) {
 	cancelFinished := atomic.Bool{}
 	freed := atomic.Int32{}
 
-	ffiCtx := context.Background()
-	ffiCtx = context.WithValue(ffiCtx, ffiCancelTokenNew.sym, func() *opendalCancelToken { return tok })
-	ffiCtx = context.WithValue(ffiCtx, ffiCancelTokenCancel.sym, func(got *opendalCancelToken) {
+	ffi := &bindings{cErrorFree: func(*opendalError) {}}
+	ffi.cCancelTokenNew = func() *opendalCancelToken { return tok }
+	ffi.cCancelTokenCancel = func(got *opendalCancelToken) {
 		if got != tok {
 			t.Errorf("cancel received %p, want %p", got, tok)
 		}
 		close(cancelEntered)
 		<-allowCancelReturn
 		cancelFinished.Store(true)
-	})
-	ffiCtx = context.WithValue(ffiCtx, ffiCancelTokenFree.sym, func(got *opendalCancelToken) {
+	}
+	ffi.cCancelTokenFree = func(got *opendalCancelToken) {
 		if got != tok {
 			t.Errorf("free received %p, want %p", got, tok)
 		}
@@ -220,17 +222,17 @@ func TestMidFlightCancellationWaitsForAfterFuncBeforeFree(t *testing.T) {
 			t.Error("opendal_cancel_token_free ran before opendal_cancel_token_cancel returned")
 		}
 		freed.Add(1)
-	})
-	ffiCtx = context.WithValue(ffiCtx, ffiOperatorCheck.sym, func(_ *opendalOperator, got *opendalCancelToken) error {
+	}
+	ffi.cOperatorCheck = func(_ *opendalOperator, got *opendalCancelToken) *opendalError {
 		if got != tok {
 			t.Errorf("check received %p, want %p", got, tok)
 		}
 		close(inFlight)
 		<-cancelEntered
-		return &Error{code: CodeCancelled, message: "operation cancelled"}
-	})
+		return &opendalError{code: int32(CodeCancelled)}
+	}
 
-	op := &Operator{ctx: ffiCtx, inner: newTestOperatorHandle()}
+	op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 	callCtx, cancel := context.WithCancel(context.Background())
 
 	errCh := make(chan error, 1)
@@ -259,14 +261,14 @@ func TestMidFlightCancellationWaitsForAfterFuncBeforeFree(t *testing.T) {
 
 	// Verify mid-flight deadline expiration maps OPENDAL_CANCELLED to context.DeadlineExceeded.
 	deadlineHit := make(chan struct{})
-	ffiCtx = context.WithValue(ffiCtx, ffiCancelTokenCancel.sym, func(got *opendalCancelToken) {
+	ffi.cCancelTokenCancel = func(got *opendalCancelToken) {
 		close(deadlineHit)
-	})
-	ffiCtx = context.WithValue(ffiCtx, ffiOperatorCheck.sym, func(_ *opendalOperator, _ *opendalCancelToken) error {
+	}
+	ffi.cOperatorCheck = func(_ *opendalOperator, _ *opendalCancelToken) *opendalError {
 		<-deadlineHit
-		return &Error{code: CodeCancelled, message: "operation cancelled"}
-	})
-	opDeadline := &Operator{ctx: ffiCtx, inner: newTestOperatorHandle()}
+		return &opendalError{code: int32(CodeCancelled)}
+	}
+	opDeadline := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 	defer timeoutCancel()
 	assertCanceledError(t, "mid-flight Check(timeout)", opDeadline.Check(timeoutCtx), context.DeadlineExceeded)
@@ -287,15 +289,15 @@ func TestWithCancelTokenRaceStress(t *testing.T) {
 	var mu sync.Mutex
 	tokens := map[*opendalCancelToken]*fakeToken{}
 
-	ffiCtx := context.Background()
-	ffiCtx = context.WithValue(ffiCtx, ffiCancelTokenNew.sym, func() *opendalCancelToken {
+	ffi := &bindings{cErrorFree: func(*opendalError) {}}
+	ffi.cCancelTokenNew = func() *opendalCancelToken {
 		ptr := newTestCancelTokenHandle()
 		mu.Lock()
 		tokens[ptr] = &fakeToken{}
 		mu.Unlock()
 		return ptr
-	})
-	ffiCtx = context.WithValue(ffiCtx, ffiCancelTokenCancel.sym, func(ptr *opendalCancelToken) {
+	}
+	ffi.cCancelTokenCancel = func(ptr *opendalCancelToken) {
 		mu.Lock()
 		ft := tokens[ptr]
 		mu.Unlock()
@@ -305,8 +307,8 @@ func TestWithCancelTokenRaceStress(t *testing.T) {
 		}
 		ft.cancel = true
 		ft.mu.Unlock()
-	})
-	ffiCtx = context.WithValue(ffiCtx, ffiCancelTokenFree.sym, func(ptr *opendalCancelToken) {
+	}
+	ffi.cCancelTokenFree = func(ptr *opendalCancelToken) {
 		mu.Lock()
 		ft := tokens[ptr]
 		mu.Unlock()
@@ -316,7 +318,7 @@ func TestWithCancelTokenRaceStress(t *testing.T) {
 		}
 		ft.freed = true
 		ft.mu.Unlock()
-	})
+	}
 
 	const workers = 64
 	const iters = 50
@@ -328,7 +330,7 @@ func TestWithCancelTokenRaceStress(t *testing.T) {
 			for i := 0; i < iters; i++ {
 				ctx, cancel := context.WithCancel(context.Background())
 				go cancel()
-				_ = withCancelToken(ffiCtx, ctx, func(tok *opendalCancelToken) error {
+				_ = withCancelToken(ffi, ctx, func(tok *opendalCancelToken) error {
 					mu.Lock()
 					ft := tokens[tok]
 					mu.Unlock()
@@ -356,28 +358,28 @@ func TestWithCancelTokenRaceStress(t *testing.T) {
 }
 
 func TestLiveCCancelTokenLifecycleAndContextOperations(t *testing.T) {
-	libPath := findLocalCLibrary(t)
+	requireLocalCLibrary(t)
 
-	op, err := NewOperator(localTestScheme{name: "memory", path: libPath}, OperatorOptions{})
+	op, err := NewOperator("memory", OperatorOptions{})
 	if err != nil {
 		t.Fatalf("NewOperator(memory): %v", err)
 	}
 	defer op.Close()
 
 	// 1. Verify raw C cancel token lifecycle symbols directly.
-	tok := ffiCancelTokenNew.symbol(op.ctx)()
+	tok := op.ffi.cCancelTokenNew()
 	if tok == nil {
 		t.Fatal("opendal_cancel_token_new returned nil")
 	}
-	if ffiCancelTokenIsCancelled.symbol(op.ctx)(tok) {
+	if op.ffi.cCancelTokenIsCancelled(tok) {
 		t.Fatal("new cancel token reported cancelled")
 	}
-	ffiCancelTokenCancel.symbol(op.ctx)(tok)
-	if !ffiCancelTokenIsCancelled.symbol(op.ctx)(tok) {
+	op.ffi.cCancelTokenCancel(tok)
+	if !op.ffi.cCancelTokenIsCancelled(tok) {
 		t.Fatal("cancelled token did not report cancelled")
 	}
 	// Passing a cancelled native token directly into *_with_cancel must return OPENDAL_CANCELLED.
-	if err := ffiOperatorCheck.symbol(op.ctx)(op.inner, tok); err == nil {
+	if err := op.ffi.operatorCheck(op.inner, tok); err == nil {
 		t.Fatal("ffiOperatorCheck with cancelled token succeeded, want CodeCancelled")
 	} else {
 		var opErr *Error
@@ -385,7 +387,7 @@ func TestLiveCCancelTokenLifecycleAndContextOperations(t *testing.T) {
 			t.Fatalf("ffiOperatorCheck with cancelled token = %v, want CodeCancelled", err)
 		}
 	}
-	ffiCancelTokenFree.symbol(op.ctx)(tok)
+	op.ffi.cCancelTokenFree(tok)
 
 	// 2. Active cancellable context succeeds end-to-end across memory operations.
 	activeCtx, activeCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -411,7 +413,7 @@ func TestLiveCCancelTokenLifecycleAndContextOperations(t *testing.T) {
 	assertCanceledError(t, "live Stat(expired)", err, context.DeadlineExceeded)
 
 	// 4. Concurrent cancellation stress against live libopendal_c.so (fs + memory).
-	fsOp, err := NewOperator(localTestScheme{name: "fs", path: libPath}, OperatorOptions{"root": t.TempDir()})
+	fsOp, err := NewOperator("fs", OperatorOptions{"root": t.TempDir()})
 	if err != nil {
 		t.Fatalf("NewOperator(fs): %v", err)
 	}

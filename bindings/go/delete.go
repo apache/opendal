@@ -71,30 +71,25 @@ func (op *Operator) Delete(ctx context.Context, path string, opts ...WithDeleteF
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseDeleteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalDeleteOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalDeleteOptions(op.ffi, o)
 		if err != nil {
 			return err
 		}
-		defer ffiDeleteOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cDeleteOptionsFree(cOpts)
 	}
-	err = withCancelToken(op.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiOperatorDelete.symbol(op.ctx)(inner, path, cOpts, token)
+	err = withCancelToken(op.ffi, ctx, func(token *opendalCancelToken) error {
+		return op.ffi.operatorDelete(inner, path, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	return err
 }
 
-var ffiOperatorDelete = newFFI(
-	"opendal_operator_delete_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, opts *opendalDeleteOptions, cancel *opendalCancelToken) *opendalError) func(op *opendalOperator, path string, opts *opendalDeleteOptions, cancel *opendalCancelToken) error {
-		return func(op *opendalOperator, path string, opts *opendalDeleteOptions, cancel *opendalCancelToken) error {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return err
-			}
-			e := cFunc(op, bytePath, opts, cancel)
-			runtime.KeepAlive(bytePath)
-			return parseError(ctx, e)
-		}
-	},
-)
+func (ffi *bindings) operatorDelete(op *opendalOperator, path string, opts *opendalDeleteOptions, cancel *opendalCancelToken) error {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return err
+	}
+	e := ffi.cOperatorDelete(op, bytePath, opts, cancel)
+	runtime.KeepAlive(bytePath)
+	return parseError(ffi, e)
+}

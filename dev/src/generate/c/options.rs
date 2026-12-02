@@ -673,7 +673,7 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
             .iter()
             .any(|model| model.fields.iter().any(|f| f.repr == repr))
     };
-    let mut go_imports = vec!["context"];
+    let mut go_imports = Vec::new();
     if has(Repr::OwnedString) || has(Repr::BorrowedPairs) {
         go_imports.push("runtime");
     }
@@ -686,8 +686,22 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
         .filter(|f| f.repr == Repr::BorrowedPairs)
         .map(|f| f.pair_c_type.clone())
         .collect();
+    let go_ffi_width = models
+        .iter()
+        .flat_map(|model| &model.fields)
+        .map(|field| {
+            field.go_ffi.len()
+                + if field.repr == Repr::Range {
+                    "From".len()
+                } else {
+                    0
+                }
+        })
+        .max()
+        .unwrap_or_default();
     context! {
         options => Serde(models),
+        go_ffi_width => go_ffi_width,
         pair_types => pair_types,
         uses_optional_timestamp => has(Repr::FlaggedMillis),
         uses_bytes_range => has(Repr::Range),
@@ -746,7 +760,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         let pascal = super::to_pascal(name);
         let go_option = format!("{go_prefix}With{pascal}");
         let go_field = super::lower_first(&pascal);
-        let go_ffi = format!("ffi{go_prefix}OptionsSet{pascal}");
+        let go_ffi = format!("c{go_prefix}OptionsSet{pascal}");
         if repr == Repr::Range {
             if name != "range" {
                 bail!("core {} field `{name}` cannot be a C range", spec.core);

@@ -18,7 +18,6 @@
 package opendal
 
 import (
-	"context"
 	"errors"
 	"math"
 	"time"
@@ -40,7 +39,7 @@ func (f operatorOptionFunc) apply(config *operatorConfig) error {
 }
 
 type operatorLayer interface {
-	apply(context.Context, *operatorLayers) error
+	apply(*bindings, *operatorLayers) error
 }
 
 type timeoutLayer struct {
@@ -180,13 +179,13 @@ func WithTimeout(timeout, ioTimeout time.Duration) OperatorOption {
 	})
 }
 
-func (l timeoutLayer) apply(ctx context.Context, layers *operatorLayers) error {
-	ffiOperatorLayersAddTimeout.symbol(ctx)(layers, uint64(l.timeout), uint64(l.ioTimeout))
+func (l timeoutLayer) apply(ffi *bindings, layers *operatorLayers) error {
+	ffi.cOperatorLayersAddTimeout(layers, uint64(l.timeout), uint64(l.ioTimeout))
 	return nil
 }
 
-func (l retryLayer) apply(ctx context.Context, layers *operatorLayers) error {
-	ffiOperatorLayersAddRetry.symbol(ctx)(
+func (l retryLayer) apply(ffi *bindings, layers *operatorLayers) error {
+	ffi.cOperatorLayersAddRetry(
 		layers,
 		l.jitter,
 		l.factor,
@@ -198,11 +197,3 @@ func (l retryLayer) apply(ctx context.Context, layers *operatorLayers) error {
 }
 
 type operatorLayers struct{}
-
-var ffiOperatorLayersNew = newDirectFFI[func() *operatorLayers]("opendal_operator_layers_new")
-
-var ffiOperatorLayersAddRetry = newDirectFFI[func(layers *operatorLayers, jitter bool, factor float32, minDelayNS, maxDelayNS, maxTimes uint64)]("opendal_operator_layers_add_retry")
-
-var ffiOperatorLayersAddTimeout = newDirectFFI[func(layers *operatorLayers, timeoutNS, ioTimeoutNS uint64)]("opendal_operator_layers_add_timeout")
-
-var ffiOperatorLayersFree = newDirectFFI[func(layers *operatorLayers)]("opendal_operator_layers_free")

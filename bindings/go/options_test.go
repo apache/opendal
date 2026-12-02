@@ -32,6 +32,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // The list options released before options.go was generated from core.
@@ -253,7 +254,8 @@ func TestCopyOptionsExportedSet(t *testing.T) {
 // through the live C library.
 func TestListOptionsOnMemory(t *testing.T) {
 	ctx := context.Background()
-	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/list-options"})
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", OperatorOptions{"root": "/list-options"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,19 +342,18 @@ func TestListOptionsReachC(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got values
-			ctx := context.Background()
-			ctx = context.WithValue(ctx, ffiListOptionsNew.sym, func() *opendalListOptions { return &opendalListOptions{} })
-			ctx = context.WithValue(ctx, ffiListOptionsSetRecursive.sym, func(*opendalListOptions, bool) {})
-			ctx = context.WithValue(ctx, ffiListOptionsSetLimit.sym, func(_ *opendalListOptions, limit uint) {
+			ffi := &bindings{}
+			ffi.cListOptionsNew = func() *opendalListOptions { return &opendalListOptions{} }
+			ffi.cListOptionsSetRecursive = func(*opendalListOptions, bool) {}
+			ffi.cListOptionsSetLimit = func(_ *opendalListOptions, limit uint) {
 				got.limits = append(got.limits, limit)
-			})
-			ctx = context.WithValue(ctx, ffiListOptionsSetStartAfter.sym, func(_ *opendalListOptions, key string) error {
-				got.startAfter = append(got.startAfter, key)
-				return nil
-			})
-			ctx = context.WithValue(ctx, ffiListOptionsSetVersions.sym, func(_ *opendalListOptions, versions bool) { got.versions = versions })
-			ctx = context.WithValue(ctx, ffiListOptionsSetDeleted.sym, func(_ *opendalListOptions, deleted bool) { got.deleted = deleted })
-			if _, err := newOpendalListOptions(ctx, parseListOptions(tc.opts...)); err != nil {
+			}
+			ffi.cListOptionsSetStartAfter = func(_ *opendalListOptions, key *byte) {
+				got.startAfter = append(got.startAfter, BytePtrToString(key))
+			}
+			ffi.cListOptionsSetVersions = func(_ *opendalListOptions, versions bool) { got.versions = versions }
+			ffi.cListOptionsSetDeleted = func(_ *opendalListOptions, deleted bool) { got.deleted = deleted }
+			if _, err := newOpendalListOptions(ffi, parseListOptions(tc.opts...)); err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(got, tc.want) {
@@ -366,7 +367,8 @@ func TestListOptionsReachC(t *testing.T) {
 // through the live C library.
 func TestStatOptionsOnMemory(t *testing.T) {
 	ctx := context.Background()
-	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/stat-options"})
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", OperatorOptions{"root": "/stat-options"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,31 +428,30 @@ func TestStatOptionsOnMemory(t *testing.T) {
 // in Unix milliseconds, and empty strings and unset times reach no setter.
 func TestStatOptionsReachC(t *testing.T) {
 	got := map[string]any{}
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiStatOptionsNew.sym, func() *opendalStatOptions { return &opendalStatOptions{} })
-	for name, ffi := range map[string]*FFI[func(*opendalStatOptions, string) ([]byte, error), func(*opendalStatOptions, *byte)]{
-		"version":                      ffiStatOptionsSetVersion,
-		"if_match":                     ffiStatOptionsSetIfMatch,
-		"if_none_match":                ffiStatOptionsSetIfNoneMatch,
-		"override_content_type":        ffiStatOptionsSetOverrideContentType,
-		"override_cache_control":       ffiStatOptionsSetOverrideCacheControl,
-		"override_content_disposition": ffiStatOptionsSetOverrideContentDisposition,
+	ffi := &bindings{}
+	ffi.cStatOptionsNew = func() *opendalStatOptions { return &opendalStatOptions{} }
+	for name, setter := range map[string]*func(*opendalStatOptions, *byte){
+		"version":                      &ffi.cStatOptionsSetVersion,
+		"if_match":                     &ffi.cStatOptionsSetIfMatch,
+		"if_none_match":                &ffi.cStatOptionsSetIfNoneMatch,
+		"override_content_type":        &ffi.cStatOptionsSetOverrideContentType,
+		"override_cache_control":       &ffi.cStatOptionsSetOverrideCacheControl,
+		"override_content_disposition": &ffi.cStatOptionsSetOverrideContentDisposition,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalStatOptions, value string) ([]byte, error) {
-			got[name] = value
-			return append([]byte(value), 0), nil
-		})
+		*setter = func(_ *opendalStatOptions, value *byte) {
+			got[name] = BytePtrToString(value)
+		}
 	}
-	for name, ffi := range map[string]*FFI[func(*opendalStatOptions, int64), func(*opendalStatOptions, int64)]{
-		"if_modified_since":   ffiStatOptionsSetIfModifiedSince,
-		"if_unmodified_since": ffiStatOptionsSetIfUnmodifiedSince,
+	for name, setter := range map[string]*func(*opendalStatOptions, int64){
+		"if_modified_since":   &ffi.cStatOptionsSetIfModifiedSince,
+		"if_unmodified_since": &ffi.cStatOptionsSetIfUnmodifiedSince,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalStatOptions, ms int64) {
+		*setter = func(_ *opendalStatOptions, ms int64) {
 			got[name] = ms
-		})
+		}
 	}
 
-	_, keepAlive, err := newOpendalStatOptions(ctx, parseStatOptions(
+	_, keepAlive, err := newOpendalStatOptions(ffi, parseStatOptions(
 		StatWithVersion("v1"),
 		StatWithIfMatch(`"m"`),
 		StatWithIfNoneMatch(`"n"`),
@@ -481,7 +482,7 @@ func TestStatOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalStatOptions(ctx, parseStatOptions(
+	_, keepAlive, err = newOpendalStatOptions(ffi, parseStatOptions(
 		StatWithVersion(""),
 		StatWithIfMatch(""),
 		StatWithIfNoneMatch(""),
@@ -498,7 +499,8 @@ func TestStatOptionsReachC(t *testing.T) {
 // option through the live C library.
 func TestDeleteOptionsOnMemory(t *testing.T) {
 	ctx := context.Background()
-	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/delete-options"})
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", OperatorOptions{"root": "/delete-options"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,15 +578,14 @@ func TestDeleteOptionsOnMemory(t *testing.T) {
 func TestDeleteOptionsReachC(t *testing.T) {
 	var versions []string
 	var recursive []bool
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiDeleteOptionsNew.sym, func() *opendalDeleteOptions { return &opendalDeleteOptions{} })
-	ctx = context.WithValue(ctx, ffiDeleteOptionsSetVersion.sym, func(_ *opendalDeleteOptions, value string) ([]byte, error) {
-		versions = append(versions, value)
-		return append([]byte(value), 0), nil
-	})
-	ctx = context.WithValue(ctx, ffiDeleteOptionsSetRecursive.sym, func(_ *opendalDeleteOptions, value bool) {
+	ffi := &bindings{}
+	ffi.cDeleteOptionsNew = func() *opendalDeleteOptions { return &opendalDeleteOptions{} }
+	ffi.cDeleteOptionsSetVersion = func(_ *opendalDeleteOptions, value *byte) {
+		versions = append(versions, BytePtrToString(value))
+	}
+	ffi.cDeleteOptionsSetRecursive = func(_ *opendalDeleteOptions, value bool) {
 		recursive = append(recursive, value)
-	})
+	}
 
 	for _, tc := range []struct {
 		opts      []WithDeleteFn
@@ -596,7 +597,7 @@ func TestDeleteOptionsReachC(t *testing.T) {
 		{[]WithDeleteFn{DeleteWithVersion("")}, []string{""}, []bool{false}},
 	} {
 		versions, recursive = nil, nil
-		_, keepAlive, err := newOpendalDeleteOptions(ctx, parseDeleteOptions(tc.opts...))
+		_, keepAlive, err := newOpendalDeleteOptions(ffi, parseDeleteOptions(tc.opts...))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -613,7 +614,8 @@ func TestDeleteOptionsReachC(t *testing.T) {
 // through the live C library.
 func TestReadOptionsOnMemory(t *testing.T) {
 	ctx := context.Background()
-	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/read-options"})
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", OperatorOptions{"root": "/read-options"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,49 +701,48 @@ func TestReadOptionsOnMemory(t *testing.T) {
 // zero counts reach no setter, while a zero content length hint does.
 func TestReadOptionsReachC(t *testing.T) {
 	got := map[string]any{}
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiReadOptionsNew.sym, func() *opendalReadOptions { return &opendalReadOptions{} })
-	ctx = context.WithValue(ctx, ffiReadOptionsSetRange.sym, func(_ *opendalReadOptions, offset, length uint64) {
+	ffi := &bindings{}
+	ffi.cReadOptionsNew = func() *opendalReadOptions { return &opendalReadOptions{} }
+	ffi.cReadOptionsSetRange = func(_ *opendalReadOptions, offset, length uint64) {
 		got["range"] = [2]uint64{offset, length}
-	})
-	ctx = context.WithValue(ctx, ffiReadOptionsSetRangeFrom.sym, func(_ *opendalReadOptions, offset uint64) {
+	}
+	ffi.cReadOptionsSetRangeFrom = func(_ *opendalReadOptions, offset uint64) {
 		got["range_from"] = offset
-	})
-	for name, ffi := range map[string]*FFI[func(*opendalReadOptions, string) ([]byte, error), func(*opendalReadOptions, *byte)]{
-		"version":                      ffiReadOptionsSetVersion,
-		"if_match":                     ffiReadOptionsSetIfMatch,
-		"if_none_match":                ffiReadOptionsSetIfNoneMatch,
-		"override_content_type":        ffiReadOptionsSetOverrideContentType,
-		"override_cache_control":       ffiReadOptionsSetOverrideCacheControl,
-		"override_content_disposition": ffiReadOptionsSetOverrideContentDisposition,
-	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReadOptions, value string) ([]byte, error) {
-			got[name] = value
-			return append([]byte(value), 0), nil
-		})
 	}
-	for name, ffi := range map[string]*FFI[func(*opendalReadOptions, int64), func(*opendalReadOptions, int64)]{
-		"if_modified_since":   ffiReadOptionsSetIfModifiedSince,
-		"if_unmodified_since": ffiReadOptionsSetIfUnmodifiedSince,
+	for name, setter := range map[string]*func(*opendalReadOptions, *byte){
+		"version":                      &ffi.cReadOptionsSetVersion,
+		"if_match":                     &ffi.cReadOptionsSetIfMatch,
+		"if_none_match":                &ffi.cReadOptionsSetIfNoneMatch,
+		"override_content_type":        &ffi.cReadOptionsSetOverrideContentType,
+		"override_cache_control":       &ffi.cReadOptionsSetOverrideCacheControl,
+		"override_content_disposition": &ffi.cReadOptionsSetOverrideContentDisposition,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReadOptions, ms int64) {
+		*setter = func(_ *opendalReadOptions, value *byte) {
+			got[name] = BytePtrToString(value)
+		}
+	}
+	for name, setter := range map[string]*func(*opendalReadOptions, int64){
+		"if_modified_since":   &ffi.cReadOptionsSetIfModifiedSince,
+		"if_unmodified_since": &ffi.cReadOptionsSetIfUnmodifiedSince,
+	} {
+		*setter = func(_ *opendalReadOptions, ms int64) {
 			got[name] = ms
-		})
+		}
 	}
-	for name, ffi := range map[string]*FFI[func(*opendalReadOptions, uint), func(*opendalReadOptions, uint)]{
-		"concurrent": ffiReadOptionsSetConcurrent,
-		"chunk":      ffiReadOptionsSetChunk,
-		"gap":        ffiReadOptionsSetGap,
+	for name, setter := range map[string]*func(*opendalReadOptions, uint){
+		"concurrent": &ffi.cReadOptionsSetConcurrent,
+		"chunk":      &ffi.cReadOptionsSetChunk,
+		"gap":        &ffi.cReadOptionsSetGap,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReadOptions, value uint) {
+		*setter = func(_ *opendalReadOptions, value uint) {
 			got[name] = value
-		})
+		}
 	}
-	ctx = context.WithValue(ctx, ffiReadOptionsSetContentLengthHint.sym, func(_ *opendalReadOptions, value uint64) {
+	ffi.cReadOptionsSetContentLengthHint = func(_ *opendalReadOptions, value uint64) {
 		got["content_length_hint"] = value
-	})
+	}
 
-	_, keepAlive, err := newOpendalReadOptions(ctx, parseReadOptions(
+	_, keepAlive, err := newOpendalReadOptions(ffi, parseReadOptions(
 		ReadWithRangeFrom(5),
 		ReadWithRange(1, 2),
 		ReadWithVersion("v1"),
@@ -783,7 +784,7 @@ func TestReadOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalReadOptions(ctx, parseReadOptions(
+	_, keepAlive, err = newOpendalReadOptions(ffi, parseReadOptions(
 		ReadWithRange(1, 2),
 		ReadWithRangeFrom(0),
 		ReadWithVersion(""),
@@ -803,7 +804,7 @@ func TestReadOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	if _, _, err := newOpendalReadOptions(ctx, parseReadOptions()); err != nil || len(got) != 0 {
+	if _, _, err := newOpendalReadOptions(ffi, parseReadOptions()); err != nil || len(got) != 0 {
 		t.Fatalf("no options reached C setters %v, err %v", got, err)
 	}
 }
@@ -813,37 +814,39 @@ func TestReadOptionsReachC(t *testing.T) {
 // setter or the read itself runs, and frees the C options once.
 func TestReadOptionsRejectInvalidStrings(t *testing.T) {
 	for name, tc := range map[string]struct {
-		ffi *FFI[func(*opendalReadOptions, string) ([]byte, error), func(*opendalReadOptions, *byte)]
-		opt func(string) WithReadFn
+		target func(*bindings) *func(*opendalReadOptions, *byte)
+		opt    func(string) WithReadFn
 	}{
-		"version":                      {ffiReadOptionsSetVersion, ReadWithVersion},
-		"if_match":                     {ffiReadOptionsSetIfMatch, ReadWithIfMatch},
-		"if_none_match":                {ffiReadOptionsSetIfNoneMatch, ReadWithIfNoneMatch},
-		"override_content_type":        {ffiReadOptionsSetOverrideContentType, ReadWithOverrideContentType},
-		"override_cache_control":       {ffiReadOptionsSetOverrideCacheControl, ReadWithOverrideCacheControl},
-		"override_content_disposition": {ffiReadOptionsSetOverrideContentDisposition, ReadWithOverrideContentDisposition},
+		"version":                {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetVersion }, ReadWithVersion},
+		"if_match":               {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfMatch }, ReadWithIfMatch},
+		"if_none_match":          {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetIfNoneMatch }, ReadWithIfNoneMatch},
+		"override_content_type":  {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetOverrideContentType }, ReadWithOverrideContentType},
+		"override_cache_control": {func(ffi *bindings) *func(*opendalReadOptions, *byte) { return &ffi.cReadOptionsSetOverrideCacheControl }, ReadWithOverrideCacheControl},
+		"override_content_disposition": {func(ffi *bindings) *func(*opendalReadOptions, *byte) {
+			return &ffi.cReadOptionsSetOverrideContentDisposition
+		}, ReadWithOverrideContentDisposition},
 	} {
 		for _, value := range []string{"a\x00b", "\xff"} {
 			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
 				cOpts := &opendalReadOptions{}
 				freed, setterCalled, readCalled := 0, false, false
-				ctx := context.Background()
-				ctx = context.WithValue(ctx, ffiReadOptionsNew.sym, func() *opendalReadOptions { return cOpts })
-				ctx = context.WithValue(ctx, ffiReadOptionsFree.sym, func(opts *opendalReadOptions) {
+				ffi := &bindings{}
+				ffi.cReadOptionsNew = func() *opendalReadOptions { return cOpts }
+				ffi.cReadOptionsFree = func(opts *opendalReadOptions) {
 					if opts != cOpts {
 						t.Fatalf("freed read options = %p, want %p", opts, cOpts)
 					}
 					freed++
-				})
-				ctx = context.WithValue(ctx, tc.ffi.sym, tc.ffi.withFunc(ctx, func(*opendalReadOptions, *byte) {
+				}
+				*tc.target(ffi) = func(*opendalReadOptions, *byte) {
 					setterCalled = true
-				}))
-				ctx = context.WithValue(ctx, ffiOperatorRead.sym, func(*opendalOperator, string, *opendalReadOptions, *opendalCancelToken) (opendalBytes, error) {
+				}
+				ffi.cOperatorRead = func(*opendalOperator, *byte, *opendalReadOptions, *opendalCancelToken, *opendalBytes) *opendalError {
 					readCalled = true
-					return opendalBytes{}, nil
-				})
+					return nil
+				}
 
-				op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+				op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 				data, err := op.Read(context.Background(), "file", tc.opt(value))
 				if err == nil || data != nil {
 					t.Fatalf("Read with %s %q = (%q, %v), want nil and error", name, value, data, err)
@@ -863,7 +866,8 @@ func TestReadOptionsRejectInvalidStrings(t *testing.T) {
 // reader option through the live C library, and reads each one to the end.
 func TestReaderOptionsOnMemory(t *testing.T) {
 	ctx := context.Background()
-	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/reader-options"})
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", OperatorOptions{"root": "/reader-options"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1034,41 +1038,40 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 // length hint does.
 func TestReaderOptionsReachC(t *testing.T) {
 	got := map[string]any{}
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiReaderOptionsNew.sym, func() *opendalReaderOptions { return &opendalReaderOptions{} })
-	for name, ffi := range map[string]*FFI[func(*opendalReaderOptions, string) ([]byte, error), func(*opendalReaderOptions, *byte)]{
-		"version":       ffiReaderOptionsSetVersion,
-		"if_match":      ffiReaderOptionsSetIfMatch,
-		"if_none_match": ffiReaderOptionsSetIfNoneMatch,
+	ffi := &bindings{}
+	ffi.cReaderOptionsNew = func() *opendalReaderOptions { return &opendalReaderOptions{} }
+	for name, setter := range map[string]*func(*opendalReaderOptions, *byte){
+		"version":       &ffi.cReaderOptionsSetVersion,
+		"if_match":      &ffi.cReaderOptionsSetIfMatch,
+		"if_none_match": &ffi.cReaderOptionsSetIfNoneMatch,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReaderOptions, value string) ([]byte, error) {
-			got[name] = value
-			return append([]byte(value), 0), nil
-		})
+		*setter = func(_ *opendalReaderOptions, value *byte) {
+			got[name] = BytePtrToString(value)
+		}
 	}
-	for name, ffi := range map[string]*FFI[func(*opendalReaderOptions, int64), func(*opendalReaderOptions, int64)]{
-		"if_modified_since":   ffiReaderOptionsSetIfModifiedSince,
-		"if_unmodified_since": ffiReaderOptionsSetIfUnmodifiedSince,
+	for name, setter := range map[string]*func(*opendalReaderOptions, int64){
+		"if_modified_since":   &ffi.cReaderOptionsSetIfModifiedSince,
+		"if_unmodified_since": &ffi.cReaderOptionsSetIfUnmodifiedSince,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReaderOptions, ms int64) {
+		*setter = func(_ *opendalReaderOptions, ms int64) {
 			got[name] = ms
-		})
+		}
 	}
-	ctx = context.WithValue(ctx, ffiReaderOptionsSetContentLengthHint.sym, func(_ *opendalReaderOptions, value uint64) {
+	ffi.cReaderOptionsSetContentLengthHint = func(_ *opendalReaderOptions, value uint64) {
 		got["content_length_hint"] = value
-	})
-	for name, ffi := range map[string]*FFI[func(*opendalReaderOptions, uint), func(*opendalReaderOptions, uint)]{
-		"concurrent": ffiReaderOptionsSetConcurrent,
-		"chunk":      ffiReaderOptionsSetChunk,
-		"gap":        ffiReaderOptionsSetGap,
-		"prefetch":   ffiReaderOptionsSetPrefetch,
+	}
+	for name, setter := range map[string]*func(*opendalReaderOptions, uint){
+		"concurrent": &ffi.cReaderOptionsSetConcurrent,
+		"chunk":      &ffi.cReaderOptionsSetChunk,
+		"gap":        &ffi.cReaderOptionsSetGap,
+		"prefetch":   &ffi.cReaderOptionsSetPrefetch,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalReaderOptions, value uint) {
+		*setter = func(_ *opendalReaderOptions, value uint) {
 			got[name] = value
-		})
+		}
 	}
 
-	_, keepAlive, err := newOpendalReaderOptions(ctx, parseReaderOptions(
+	_, keepAlive, err := newOpendalReaderOptions(ffi, parseReaderOptions(
 		ReaderWithVersion("v1"),
 		ReaderWithIfMatch(`"m"`),
 		ReaderWithIfNoneMatch(`"n"`),
@@ -1103,7 +1106,7 @@ func TestReaderOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalReaderOptions(ctx, parseReaderOptions(
+	_, keepAlive, err = newOpendalReaderOptions(ffi, parseReaderOptions(
 		ReaderWithVersion(""),
 		ReaderWithIfMatch(""),
 		ReaderWithIfNoneMatch(""),
@@ -1119,7 +1122,7 @@ func TestReaderOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	if _, _, err := newOpendalReaderOptions(ctx, parseReaderOptions()); err != nil || len(got) != 0 {
+	if _, _, err := newOpendalReaderOptions(ffi, parseReaderOptions()); err != nil || len(got) != 0 {
 		t.Fatalf("no options reached C setters %v, err %v", got, err)
 	}
 }
@@ -1129,34 +1132,34 @@ func TestReaderOptionsReachC(t *testing.T) {
 // C setter or the C reader runs, and frees the C options once.
 func TestReaderOptionsRejectInvalidStrings(t *testing.T) {
 	for name, tc := range map[string]struct {
-		ffi *FFI[func(*opendalReaderOptions, string) ([]byte, error), func(*opendalReaderOptions, *byte)]
-		opt func(string) WithReaderFn
+		target func(*bindings) *func(*opendalReaderOptions, *byte)
+		opt    func(string) WithReaderFn
 	}{
-		"version":       {ffiReaderOptionsSetVersion, ReaderWithVersion},
-		"if_match":      {ffiReaderOptionsSetIfMatch, ReaderWithIfMatch},
-		"if_none_match": {ffiReaderOptionsSetIfNoneMatch, ReaderWithIfNoneMatch},
+		"version":       {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetVersion }, ReaderWithVersion},
+		"if_match":      {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfMatch }, ReaderWithIfMatch},
+		"if_none_match": {func(ffi *bindings) *func(*opendalReaderOptions, *byte) { return &ffi.cReaderOptionsSetIfNoneMatch }, ReaderWithIfNoneMatch},
 	} {
 		for _, value := range []string{"a\x00b", "\xff"} {
 			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
 				cOpts := &opendalReaderOptions{}
 				freed, setterCalled, readerCalled := 0, false, false
-				ctx := context.Background()
-				ctx = context.WithValue(ctx, ffiReaderOptionsNew.sym, func() *opendalReaderOptions { return cOpts })
-				ctx = context.WithValue(ctx, ffiReaderOptionsFree.sym, func(opts *opendalReaderOptions) {
+				ffi := &bindings{}
+				ffi.cReaderOptionsNew = func() *opendalReaderOptions { return cOpts }
+				ffi.cReaderOptionsFree = func(opts *opendalReaderOptions) {
 					if opts != cOpts {
 						t.Fatalf("freed reader options = %p, want %p", opts, cOpts)
 					}
 					freed++
-				})
-				ctx = context.WithValue(ctx, tc.ffi.sym, tc.ffi.withFunc(ctx, func(*opendalReaderOptions, *byte) {
+				}
+				*tc.target(ffi) = func(*opendalReaderOptions, *byte) {
 					setterCalled = true
-				}))
-				ctx = context.WithValue(ctx, ffiOperatorReader.sym, func(*opendalOperator, string, *opendalReaderOptions, *opendalCancelToken) (*opendalReader, error) {
+				}
+				ffi.cOperatorReader = func(*opendalOperator, *byte, *opendalReaderOptions, *opendalCancelToken, **opendalReader) *opendalError {
 					readerCalled = true
-					return &opendalReader{}, nil
-				})
+					return nil
+				}
 
-				op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+				op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 				r, err := op.Reader(context.Background(), "file", tc.opt(value))
 				if err == nil || r != nil {
 					t.Fatalf("Reader with %s %q = (%v, %v), want nil and error", name, value, r, err)
@@ -1176,7 +1179,8 @@ func TestReaderOptionsRejectInvalidStrings(t *testing.T) {
 // through the live C library.
 func TestWriteOptionsOnMemory(t *testing.T) {
 	ctx := context.Background()
-	op, err := NewOperator(localTestScheme{name: "memory", path: findLocalCLibrary(t)}, OperatorOptions{"root": "/write-options"})
+	requireLocalCLibrary(t)
+	op, err := NewOperator("memory", OperatorOptions{"root": "/write-options"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1283,46 +1287,45 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 // strings and pairs that C borrows are returned to keep alive.
 func TestWriteOptionsReachC(t *testing.T) {
 	got := map[string]any{}
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiWriteOptionsNew.sym, func() *opendalWriteOptions { return &opendalWriteOptions{} })
-	for name, ffi := range map[string]*FFI[func(*opendalWriteOptions, string) ([]byte, error), func(*opendalWriteOptions, *byte)]{
-		"cache_control":       ffiWriteOptionsSetCacheControl,
-		"content_type":        ffiWriteOptionsSetContentType,
-		"content_disposition": ffiWriteOptionsSetContentDisposition,
-		"content_encoding":    ffiWriteOptionsSetContentEncoding,
-		"if_match":            ffiWriteOptionsSetIfMatch,
-		"if_none_match":       ffiWriteOptionsSetIfNoneMatch,
+	ffi := &bindings{}
+	ffi.cWriteOptionsNew = func() *opendalWriteOptions { return &opendalWriteOptions{} }
+	for name, setter := range map[string]*func(*opendalWriteOptions, *byte){
+		"cache_control":       &ffi.cWriteOptionsSetCacheControl,
+		"content_type":        &ffi.cWriteOptionsSetContentType,
+		"content_disposition": &ffi.cWriteOptionsSetContentDisposition,
+		"content_encoding":    &ffi.cWriteOptionsSetContentEncoding,
+		"if_match":            &ffi.cWriteOptionsSetIfMatch,
+		"if_none_match":       &ffi.cWriteOptionsSetIfNoneMatch,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalWriteOptions, value string) ([]byte, error) {
-			got[name] = value
-			return append([]byte(value), 0), nil
-		})
+		*setter = func(_ *opendalWriteOptions, value *byte) {
+			got[name] = BytePtrToString(value)
+		}
 	}
-	for name, ffi := range map[string]*FFI[func(*opendalWriteOptions, bool), func(*opendalWriteOptions, bool)]{
-		"append":        ffiWriteOptionsSetAppend,
-		"if_not_exists": ffiWriteOptionsSetIfNotExists,
+	for name, setter := range map[string]*func(*opendalWriteOptions, bool){
+		"append":        &ffi.cWriteOptionsSetAppend,
+		"if_not_exists": &ffi.cWriteOptionsSetIfNotExists,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalWriteOptions, value bool) {
+		*setter = func(_ *opendalWriteOptions, value bool) {
 			got[name] = value
-		})
+		}
 	}
-	for name, ffi := range map[string]*FFI[func(*opendalWriteOptions, uint), func(*opendalWriteOptions, uint)]{
-		"concurrent": ffiWriteOptionsSetConcurrent,
-		"chunk":      ffiWriteOptionsSetChunk,
+	for name, setter := range map[string]*func(*opendalWriteOptions, uint){
+		"concurrent": &ffi.cWriteOptionsSetConcurrent,
+		"chunk":      &ffi.cWriteOptionsSetChunk,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalWriteOptions, value uint) {
+		*setter = func(_ *opendalWriteOptions, value uint) {
 			got[name] = value
-		})
+		}
 	}
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetUserMetadata.sym, func(_ *opendalWriteOptions, pairs []opendalWriteUserMetadataPair) {
+	ffi.cWriteOptionsSetUserMetadata = func(_ *opendalWriteOptions, pairs *opendalWriteUserMetadataPair, length uint) {
 		metadata := map[string]string{}
-		for _, pair := range pairs {
+		for _, pair := range unsafe.Slice(pairs, length) {
 			metadata[BytePtrToString(pair.key)] = BytePtrToString(pair.value)
 		}
 		got["user_metadata"] = metadata
-	})
+	}
 
-	_, keepAlive, err := newOpendalWriteOptions(ctx, parseWriteOptions(
+	_, keepAlive, err := newOpendalWriteOptions(ffi, parseWriteOptions(
 		WriteWithAppend(true),
 		WriteWithCacheControl("max-age=60"),
 		WriteWithContentType("text/plain"),
@@ -1359,7 +1362,7 @@ func TestWriteOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalWriteOptions(ctx, parseWriteOptions(
+	_, keepAlive, err = newOpendalWriteOptions(ffi, parseWriteOptions(
 		WriteWithCacheControl(""),
 		WriteWithContentType(""),
 		WriteWithContentDisposition(""),
@@ -1400,34 +1403,34 @@ func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
 				cOpts := &opendalWriteOptions{}
 				freed, setterCalled, writeCalled := 0, false, false
-				ctx := context.Background()
-				ctx = context.WithValue(ctx, ffiWriteOptionsNew.sym, func() *opendalWriteOptions { return cOpts })
-				ctx = context.WithValue(ctx, ffiWriteOptionsFree.sym, func(opts *opendalWriteOptions) {
+				ffi := &bindings{}
+				ffi.cWriteOptionsNew = func() *opendalWriteOptions { return cOpts }
+				ffi.cWriteOptionsFree = func(opts *opendalWriteOptions) {
 					if opts != cOpts {
 						t.Fatalf("freed write options = %p, want %p", opts, cOpts)
 					}
 					freed++
-				})
-				ctx = context.WithValue(ctx, ffiWriteOptionsSetAppend.sym, func(*opendalWriteOptions, bool) {})
-				ctx = context.WithValue(ctx, ffiWriteOptionsSetIfNotExists.sym, func(*opendalWriteOptions, bool) {})
-				for _, ffi := range []*FFI[func(*opendalWriteOptions, string) ([]byte, error), func(*opendalWriteOptions, *byte)]{
-					ffiWriteOptionsSetCacheControl, ffiWriteOptionsSetContentType,
-					ffiWriteOptionsSetContentDisposition, ffiWriteOptionsSetContentEncoding,
-					ffiWriteOptionsSetIfMatch, ffiWriteOptionsSetIfNoneMatch,
-				} {
-					ctx = context.WithValue(ctx, ffi.sym, ffi.withFunc(ctx, func(*opendalWriteOptions, *byte) {
-						setterCalled = true
-					}))
 				}
-				ctx = context.WithValue(ctx, ffiWriteOptionsSetUserMetadata.sym, func(*opendalWriteOptions, []opendalWriteUserMetadataPair) {
+				ffi.cWriteOptionsSetAppend = func(*opendalWriteOptions, bool) {}
+				ffi.cWriteOptionsSetIfNotExists = func(*opendalWriteOptions, bool) {}
+				for _, setter := range []*func(*opendalWriteOptions, *byte){
+					&ffi.cWriteOptionsSetCacheControl, &ffi.cWriteOptionsSetContentType,
+					&ffi.cWriteOptionsSetContentDisposition, &ffi.cWriteOptionsSetContentEncoding,
+					&ffi.cWriteOptionsSetIfMatch, &ffi.cWriteOptionsSetIfNoneMatch,
+				} {
+					*setter = func(*opendalWriteOptions, *byte) {
+						setterCalled = true
+					}
+				}
+				ffi.cWriteOptionsSetUserMetadata = func(*opendalWriteOptions, *opendalWriteUserMetadataPair, uint) {
 					setterCalled = true
-				})
-				ctx = context.WithValue(ctx, ffiOperatorWriteWithMetadata.sym, func(*opendalOperator, string, []byte, *opendalWriteOptions, *opendalCancelToken) (*opendalMetadata, error) {
+				}
+				ffi.cOperatorWriteWithMetadata = func(*opendalOperator, *byte, *opendalBytes, *opendalWriteOptions, *opendalCancelToken, **opendalMetadata) *opendalError {
 					writeCalled = true
-					return nil, nil
-				})
+					return nil
+				}
 
-				op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+				op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 				meta, err := op.Write(context.Background(), "file", []byte("x"), opt(value))
 				if err == nil || meta != nil {
 					t.Fatalf("Write with %s %q = (%v, %v), want nil and error", name, value, meta, err)
@@ -1448,7 +1451,8 @@ func TestWriteOptionsRejectInvalidStrings(t *testing.T) {
 // versions, or segmented copy.
 func TestCopyOptionsOnFs(t *testing.T) {
 	ctx := context.Background()
-	op, err := NewOperator(localTestScheme{name: "fs", path: findLocalCLibrary(t)}, OperatorOptions{"root": t.TempDir()})
+	requireLocalCLibrary(t)
+	op, err := NewOperator("fs", OperatorOptions{"root": t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1554,33 +1558,32 @@ func TestCopyOptionsOnFs(t *testing.T) {
 // are returned to keep alive.
 func TestCopyOptionsReachC(t *testing.T) {
 	got := map[string]any{}
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiCopyOptionsNew.sym, func() *opendalCopyOptions { return &opendalCopyOptions{} })
-	for name, ffi := range map[string]*FFI[func(*opendalCopyOptions, string) ([]byte, error), func(*opendalCopyOptions, *byte)]{
-		"if_match":       ffiCopyOptionsSetIfMatch,
-		"source_version": ffiCopyOptionsSetSourceVersion,
+	ffi := &bindings{}
+	ffi.cCopyOptionsNew = func() *opendalCopyOptions { return &opendalCopyOptions{} }
+	for name, setter := range map[string]*func(*opendalCopyOptions, *byte){
+		"if_match":       &ffi.cCopyOptionsSetIfMatch,
+		"source_version": &ffi.cCopyOptionsSetSourceVersion,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalCopyOptions, value string) ([]byte, error) {
-			got[name] = value
-			return append([]byte(value), 0), nil
-		})
+		*setter = func(_ *opendalCopyOptions, value *byte) {
+			got[name] = BytePtrToString(value)
+		}
 	}
-	ctx = context.WithValue(ctx, ffiCopyOptionsSetIfNotExists.sym, func(_ *opendalCopyOptions, value bool) {
+	ffi.cCopyOptionsSetIfNotExists = func(_ *opendalCopyOptions, value bool) {
 		got["if_not_exists"] = value
-	})
-	ctx = context.WithValue(ctx, ffiCopyOptionsSetSourceContentLengthHint.sym, func(_ *opendalCopyOptions, value uint64) {
+	}
+	ffi.cCopyOptionsSetSourceContentLengthHint = func(_ *opendalCopyOptions, value uint64) {
 		got["source_content_length_hint"] = value
-	})
-	for name, ffi := range map[string]*FFI[func(*opendalCopyOptions, uint), func(*opendalCopyOptions, uint)]{
-		"concurrent": ffiCopyOptionsSetConcurrent,
-		"chunk":      ffiCopyOptionsSetChunk,
+	}
+	for name, setter := range map[string]*func(*opendalCopyOptions, uint){
+		"concurrent": &ffi.cCopyOptionsSetConcurrent,
+		"chunk":      &ffi.cCopyOptionsSetChunk,
 	} {
-		ctx = context.WithValue(ctx, ffi.sym, func(_ *opendalCopyOptions, value uint) {
+		*setter = func(_ *opendalCopyOptions, value uint) {
 			got[name] = value
-		})
+		}
 	}
 
-	_, keepAlive, err := newOpendalCopyOptions(ctx, parseCopyOptions(
+	_, keepAlive, err := newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfNotExists(true),
 		CopyWithIfMatch(`"m"`),
 		CopyWithSourceVersion("v1"),
@@ -1607,7 +1610,7 @@ func TestCopyOptionsReachC(t *testing.T) {
 	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalCopyOptions(ctx, parseCopyOptions(
+	_, keepAlive, err = newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfMatch(""),
 		CopyWithSourceVersion(""),
 		CopyWithConcurrent(0),
@@ -1633,35 +1636,35 @@ func TestCopyOptionsRejectInvalidStrings(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%q", name, value), func(t *testing.T) {
 				cOpts := &opendalCopyOptions{}
 				freed, setterCalled, copyCalled := 0, false, false
-				ctx := context.Background()
-				ctx = context.WithValue(ctx, ffiCopyOptionsNew.sym, func() *opendalCopyOptions { return cOpts })
-				ctx = context.WithValue(ctx, ffiCopyOptionsFree.sym, func(opts *opendalCopyOptions) {
+				ffi := &bindings{}
+				ffi.cCopyOptionsNew = func() *opendalCopyOptions { return cOpts }
+				ffi.cCopyOptionsFree = func(opts *opendalCopyOptions) {
 					if opts != cOpts {
 						t.Fatalf("freed copy options = %p, want %p", opts, cOpts)
 					}
 					freed++
-				})
-				ctx = context.WithValue(ctx, ffiCopyOptionsSetIfNotExists.sym, func(*opendalCopyOptions, bool) {})
-				for _, ffi := range []*FFI[func(*opendalCopyOptions, string) ([]byte, error), func(*opendalCopyOptions, *byte)]{
-					ffiCopyOptionsSetIfMatch, ffiCopyOptionsSetSourceVersion,
-				} {
-					ctx = context.WithValue(ctx, ffi.sym, ffi.withFunc(ctx, func(*opendalCopyOptions, *byte) {
-						setterCalled = true
-					}))
 				}
-				ctx = context.WithValue(ctx, ffiCopyOptionsSetConcurrent.sym, func(*opendalCopyOptions, uint) {
+				ffi.cCopyOptionsSetIfNotExists = func(*opendalCopyOptions, bool) {}
+				for _, setter := range []*func(*opendalCopyOptions, *byte){
+					&ffi.cCopyOptionsSetIfMatch, &ffi.cCopyOptionsSetSourceVersion,
+				} {
+					*setter = func(*opendalCopyOptions, *byte) {
+						setterCalled = true
+					}
+				}
+				ffi.cCopyOptionsSetConcurrent = func(*opendalCopyOptions, uint) {
 					setterCalled = true
-				})
-				ctx = context.WithValue(ctx, ffiOperatorCopy.sym, func(*opendalOperator, string, string, *opendalCopyOptions, *opendalCancelToken) error {
+				}
+				ffi.cOperatorCopy = func(*opendalOperator, *byte, *byte, *opendalCopyOptions, *opendalCancelToken) *opendalError {
 					copyCalled = true
 					return nil
-				})
-				ctx = context.WithValue(ctx, ffiOperatorCopier.sym, func(*opendalOperator, string, string, *opendalCopyOptions, *opendalCancelToken) (*opendalCopier, error) {
+				}
+				ffi.cOperatorCopier = func(*opendalOperator, *byte, *byte, *opendalCopyOptions, *opendalCancelToken, **opendalCopier) *opendalError {
 					copyCalled = true
-					return nil, nil
-				})
+					return nil
+				}
 
-				op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+				op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 				if err := op.Copy(context.Background(), "a", "b", opt(value), CopyWithConcurrent(2)); err == nil {
 					t.Fatalf("Copy with %s %q = nil, want error", name, value)
 				}

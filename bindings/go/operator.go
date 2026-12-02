@@ -20,7 +20,6 @@ package opendal
 import (
 	"context"
 	"runtime"
-	"strings"
 )
 
 // Rename changes the name or location of a file from the source path to the destination path.
@@ -61,8 +60,8 @@ func (op *Operator) Rename(ctx context.Context, src, dest string) error {
 		return err
 	}
 	defer release()
-	return withCancelToken(op.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiOperatorRename.symbol(op.ctx)(inner, src, dest, token)
+	return withCancelToken(op.ffi, ctx, func(token *opendalCancelToken) error {
+		return op.ffi.operatorRename(inner, src, dest, token)
 	})
 }
 
@@ -98,99 +97,66 @@ func (op *Operator) Check(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	return withCancelToken(op.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiOperatorCheck.symbol(op.ctx)(inner, token)
+	return withCancelToken(op.ffi, ctx, func(token *opendalCancelToken) error {
+		return op.ffi.operatorCheck(inner, token)
 	})
 }
 
-func normalizeScheme(scheme Scheme) (*byte, error) {
-	return BytePtrFromString(strings.ReplaceAll(scheme.Name(), "_", "-"))
+func (ffi *bindings) operatorNewWithLayers(source string, opts *operatorOptions, layers *operatorLayers) (*opendalOperator, error) {
+	name, err := BytePtrFromString(source)
+	if err != nil {
+		return nil, err
+	}
+	var op *opendalOperator
+	nativeErr := ffi.cOperatorNewWithLayers(name, opts, layers, &op)
+	runtime.KeepAlive(name)
+	if nativeErr != nil {
+		return nil, parseError(ffi, nativeErr)
+	}
+	return op, nil
 }
-
-var ffiOperatorNewWithLayers = newFFI(
-	"opendal_operator_new_with_layers",
-	func(ctx context.Context, cFunc func(scheme *byte, opts *operatorOptions, layers *operatorLayers, op **opendalOperator) *opendalError) func(scheme Scheme, opts *operatorOptions, layers *operatorLayers) (op *opendalOperator, err error) {
-		return func(scheme Scheme, opts *operatorOptions, layers *operatorLayers) (op *opendalOperator, err error) {
-			var byteName *byte
-			byteName, err = normalizeScheme(scheme)
-			if err != nil {
-				return nil, err
-			}
-			e := cFunc(byteName, opts, layers, &op)
-			runtime.KeepAlive(byteName)
-			if e != nil {
-				err = parseError(ctx, e)
-				return nil, err
-			}
-			return op, nil
-		}
-	},
-)
-
-var ffiOperatorFree = newDirectFFI[func(op *opendalOperator)]("opendal_operator_free")
 
 type operatorOptions struct{}
 
-var ffiOperatorOptionsNew = newDirectFFI[func() *operatorOptions]("opendal_operator_options_new")
+func (ffi *bindings) operatorOptionsSet(opts *operatorOptions, key, value string) (err error) {
+	var (
+		byteKey   *byte
+		byteValue *byte
+	)
+	byteKey, err = BytePtrFromString(key)
+	if err != nil {
+		return err
+	}
+	byteValue, err = BytePtrFromString(value)
+	if err != nil {
+		return err
+	}
+	ffi.cOperatorOptionsSet(opts, byteKey, byteValue)
+	runtime.KeepAlive(byteKey)
+	runtime.KeepAlive(byteValue)
+	return nil
+}
 
-var ffiOperatorOptionsSet = newFFI(
-	"opendal_operator_options_set",
-	func(_ context.Context, cFunc func(opts *operatorOptions, key, value *byte)) func(opts *operatorOptions, key, value string) (err error) {
-		return func(opts *operatorOptions, key, value string) (err error) {
-			var (
-				byteKey   *byte
-				byteValue *byte
-			)
-			byteKey, err = BytePtrFromString(key)
-			if err != nil {
-				return err
-			}
-			byteValue, err = BytePtrFromString(value)
-			if err != nil {
-				return err
-			}
-			cFunc(opts, byteKey, byteValue)
-			runtime.KeepAlive(byteKey)
-			runtime.KeepAlive(byteValue)
-			return nil
-		}
-	},
-)
+func (ffi *bindings) operatorRename(op *opendalOperator, src, dest string, cancel *opendalCancelToken) (err error) {
+	var (
+		byteSrc  *byte
+		byteDest *byte
+	)
+	byteSrc, err = BytePtrFromString(src)
+	if err != nil {
+		return err
+	}
+	byteDest, err = BytePtrFromString(dest)
+	if err != nil {
+		return err
+	}
+	e := ffi.cOperatorRename(op, byteSrc, byteDest, cancel)
+	runtime.KeepAlive(byteSrc)
+	runtime.KeepAlive(byteDest)
+	return parseError(ffi, e)
+}
 
-var ffiOperatorOptionsFree = newDirectFFI[func(opts *operatorOptions)]("opendal_operator_options_free")
-
-var ffiOperatorRename = newFFI(
-	"opendal_operator_rename_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, src, dest *byte, cancel *opendalCancelToken) *opendalError) func(op *opendalOperator, src, dest string, cancel *opendalCancelToken) (err error) {
-		return func(op *opendalOperator, src, dest string, cancel *opendalCancelToken) (err error) {
-			var (
-				byteSrc  *byte
-				byteDest *byte
-			)
-			byteSrc, err = BytePtrFromString(src)
-			if err != nil {
-				return err
-			}
-			byteDest, err = BytePtrFromString(dest)
-			if err != nil {
-				return err
-			}
-			e := cFunc(op, byteSrc, byteDest, cancel)
-			runtime.KeepAlive(byteSrc)
-			runtime.KeepAlive(byteDest)
-			return parseError(ctx, e)
-		}
-	},
-)
-
-var ffiOperatorCheck = newFFI(
-	"opendal_operator_check_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, cancel *opendalCancelToken) *opendalError) func(op *opendalOperator, cancel *opendalCancelToken) error {
-		return func(op *opendalOperator, cancel *opendalCancelToken) error {
-			e := cFunc(op, cancel)
-			return parseError(ctx, e)
-		}
-	},
-)
-
-var ffiBytesFree = newDirectFFI[func(b *opendalBytes)]("opendal_bytes_free")
+func (ffi *bindings) operatorCheck(op *opendalOperator, cancel *opendalCancelToken) error {
+	e := ffi.cOperatorCheck(op, cancel)
+	return parseError(ffi, e)
+}

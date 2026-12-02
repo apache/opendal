@@ -20,7 +20,6 @@
 package opendal
 
 import (
-	"context"
 	"time"
 	"unsafe"
 )
@@ -75,30 +74,36 @@ func boolPtrFromOptionalByte(v uint8) *bool {
 	}
 }
 
-func newMetadata(ctx context.Context, inner *opendalMetadata) *Metadata {
+func newMetadata(ffi *bindings, inner *opendalMetadata) *Metadata {
+	defer ffi.cMetadataFree(inner)
+
 {%- for a in accessors if a.kind == "option_timestamp" %}
 	var {{ a.go_field }} time.Time
-	if ms := ffiMeta{{ a.go_method }}.symbol(ctx)(inner); ms != -1 {
+	if ms := ffi.cMeta{{ a.go_method }}(inner); ms != -1 {
 		{{ a.go_field }} = time.UnixMilli(ms).UTC()
 	}
 
 {%- endfor %}
 
-	defer ffiMetadataFree.symbol(ctx)(inner)
-
 	return &Metadata{
 {%- for a in accessors %}
-	{%- if a.kind == "option_timestamp" %}
+	{%- if a.kind == "mode" %}
+		{{ a.go_key_padded }}EntryMode(ffi.cMeta{{ a.go_method }}(inner)),
+	{%- elif a.kind == "option_timestamp" %}
 		{{ a.go_key_padded }}{{ a.go_field }},
+	{%- elif a.kind == "option_str" %}
+		{{ a.go_key_padded }}ffi.metadataString(ffi.cMeta{{ a.go_method }}(inner)),
+	{%- elif a.kind == "option_user_metadata" %}
+		{{ a.go_key_padded }}ffi.metadataMap(ffi.cMeta{{ a.go_method }}(inner)),
 	{%- elif a.kind == "option_bool" %}
-		{{ a.go_key_padded }}boolPtrFromOptionalByte(ffiMeta{{ a.go_method }}.symbol(ctx)(inner)),
+		{{ a.go_key_padded }}boolPtrFromOptionalByte(ffi.cMeta{{ a.go_method }}(inner)),
 	{%- else %}
-		{{ a.go_key_padded }}ffiMeta{{ a.go_method }}.symbol(ctx)(inner),
+		{{ a.go_key_padded }}ffi.cMeta{{ a.go_method }}(inner),
 	{%- endif %}
 {%- endfor %}
 
-		isFile: ffiMetaIsFile.symbol(ctx)(inner),
-		isDir:  ffiMetaIsDir.symbol(ctx)(inner),
+		isFile: ffi.cMetaIsFile(inner),
+		isDir:  ffi.cMetaIsDir(inner),
 	}
 }
 {%- for a in accessors %}
@@ -164,86 +169,61 @@ func (m *Metadata) IsFile() bool {
 func (m *Metadata) IsDir() bool {
 	return m.isDir
 }
-{%- for a in accessors %}
-{% if a.kind == "mode" %}
-var ffiMeta{{ a.go_method }} = newFFI(
-	"{{ a.c_function }}",
-	func(_ context.Context, cFunc func(m *opendalMetadata) uint8) func(m *opendalMetadata) EntryMode {
-		return func(m *opendalMetadata) EntryMode {
-			return EntryMode(cFunc(m))
-		}
-	},
-)
-{%- elif a.kind == "bool" %}
-var ffiMeta{{ a.go_method }} = newDirectFFI[func(m *opendalMetadata) bool]("{{ a.c_function }}")
-{%- elif a.kind == "u64" %}
-var ffiMeta{{ a.go_method }} = newDirectFFI[func(m *opendalMetadata) uint64]("{{ a.c_function }}")
-{%- elif a.kind == "option_bool" %}
-var ffiMeta{{ a.go_method }} = newDirectFFI[func(m *opendalMetadata) uint8]("{{ a.c_function }}")
-{%- elif a.kind == "option_str" %}
-var ffiMeta{{ a.go_method }} = newFFIMetadataString("{{ a.c_function }}")
-{%- elif a.kind == "option_timestamp" %}
-var ffiMeta{{ a.go_method }} = newDirectFFI[func(m *opendalMetadata) int64]("{{ a.c_function }}")
-{%- elif a.kind == "option_user_metadata" %}
-var ffiMeta{{ a.go_method }} = newFFI(
-	"{{ a.c_function }}",
-	func(ctx context.Context, cFunc func(m *opendalMetadata) *opendalMetadataUserMetadata) func(m *opendalMetadata) map[string]string {
-		return func(m *opendalMetadata) map[string]string {
-			metadata := cFunc(m)
-			if metadata == nil {
-				return nil
-			}
-			defer ffiMetaUserMetadataFree.symbol(ctx)(metadata)
 
-			length := ffiMetaUserMetadataLen.symbol(ctx)(metadata)
-			if length == 0 {
-				return map[string]string{}
-			}
-
-			pairsPtr := ffiMetaUserMetadataPairs.symbol(ctx)(metadata)
-			if pairsPtr == nil {
-				return map[string]string{}
-			}
-
-			pairs := unsafe.Slice(pairsPtr, int(length))
-			result := make(map[string]string, len(pairs))
-			for _, pair := range pairs {
-				key := BytePtrToString(pair.key)
-				value := BytePtrToString(pair.value)
-				result[key] = value
-			}
-			return result
-		}
-	},
-)
-{%- endif %}
-{%- endfor %}
-
-var ffiMetaIsFile = newDirectFFI[func(m *opendalMetadata) bool]("opendal_metadata_is_file")
-
-var ffiMetaIsDir = newDirectFFI[func(m *opendalMetadata) bool]("opendal_metadata_is_dir")
-
-var ffiMetaUserMetadataPairs = newDirectFFI[func(m *opendalMetadataUserMetadata) *opendalMetadataUserMetadataPair]("opendal_metadata_user_metadata_pairs")
-
-var ffiMetaUserMetadataLen = newDirectFFI[func(m *opendalMetadataUserMetadata) uintptr]("opendal_metadata_user_metadata_len")
-
-var ffiMetaUserMetadataFree = newDirectFFI[func(m *opendalMetadataUserMetadata)]("opendal_metadata_user_metadata_free")
-
-func newFFIMetadataString(sym string) *FFI[func(m *opendalMetadata) *string, func(m *opendalMetadata) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		contextKey(sym),
-		func(ctx context.Context, cFunc func(m *opendalMetadata) *byte) func(m *opendalMetadata) *string {
-			return func(m *opendalMetadata) *string {
-				bytePtr := cFunc(m)
-				if bytePtr == nil {
-					return nil
-				}
-				value := copyCStringAndFree(bytePtr, ffiStringFree.symbol(ctx))
-				return &value
-			}
-		},
-	)
+func (ffi *bindings) metadataString(ptr *byte) *string {
+	if ptr == nil {
+		return nil
+	}
+	value := copyCStringAndFree(ptr, ffi.cStringFree)
+	return &value
 }
 
-var ffiMetadataFree = newDirectFFI[func(m *opendalMetadata)]("opendal_metadata_free")
+func (ffi *bindings) metadataMap(metadata *opendalMetadataUserMetadata) map[string]string {
+	if metadata == nil {
+		return nil
+	}
+	defer ffi.cMetaUserMetadataFree(metadata)
+
+	length := ffi.cMetaUserMetadataLen(metadata)
+	if length == 0 {
+		return map[string]string{}
+	}
+	pairsPtr := ffi.cMetaUserMetadataPairs(metadata)
+	if pairsPtr == nil {
+		return map[string]string{}
+	}
+	pairs := unsafe.Slice(pairsPtr, int(length))
+	result := make(map[string]string, len(pairs))
+	for _, pair := range pairs {
+		result[BytePtrToString(pair.key)] = BytePtrToString(pair.value)
+	}
+	return result
+}
+
+{%- macro field(name) -%}{{ name }}{{ " " * (go_ffi_width - name|length + 1) }}{%- endmacro %}
+
+type metadataBindings struct {
+{%- for a in accessors %}
+	{{ field("cMeta" ~ a.go_method) }}func(*opendalMetadata) {{ {"mode": "uint8", "bool": "bool", "u64": "uint64", "option_bool": "uint8", "option_str": "*byte", "option_timestamp": "int64", "option_user_metadata": "*opendalMetadataUserMetadata"}[a.kind] }}
+{%- endfor %}
+	{{ field("cMetaIsFile") }}func(*opendalMetadata) bool
+	{{ field("cMetaIsDir") }}func(*opendalMetadata) bool
+	{{ field("cMetaUserMetadataPairs") }}func(*opendalMetadataUserMetadata) *opendalMetadataUserMetadataPair
+	{{ field("cMetaUserMetadataLen") }}func(*opendalMetadataUserMetadata) uintptr
+	{{ field("cMetaUserMetadataFree") }}func(*opendalMetadataUserMetadata)
+	{{ field("cMetadataFree") }}func(*opendalMetadata)
+}
+
+func (ffi *metadataBindings) symbols() []ffiSymbol {
+	return []ffiSymbol{
+{%- for a in accessors %}
+		{"{{ a.c_function }}", &ffi.cMeta{{ a.go_method }}},
+{%- endfor %}
+		{"opendal_metadata_is_file", &ffi.cMetaIsFile},
+		{"opendal_metadata_is_dir", &ffi.cMetaIsDir},
+		{"opendal_metadata_user_metadata_pairs", &ffi.cMetaUserMetadataPairs},
+		{"opendal_metadata_user_metadata_len", &ffi.cMetaUserMetadataLen},
+		{"opendal_metadata_user_metadata_free", &ffi.cMetaUserMetadataFree},
+		{"opendal_metadata_free", &ffi.cMetadataFree},
+	}
+}

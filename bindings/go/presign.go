@@ -56,14 +56,14 @@ func (op *Operator) PresignRead(ctx context.Context, path string, expire time.Du
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseReadOptions(opts...)
-		cOpts, keepAlive, err = newOpendalReadOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalReadOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiReadOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cReadOptionsFree(cOpts)
 	}
-	req, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
-		return ffiOperatorPresignRead.symbol(op.ctx)(inner, path, expireSeconds, cOpts, token)
+	req, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
+		return op.ffi.operatorPresignRead(inner, path, expireSeconds, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	return op.buildPresignedRequest(req, err)
@@ -88,14 +88,14 @@ func (op *Operator) PresignWrite(ctx context.Context, path string, expire time.D
 	var keepAlive writeOptionsKeepAlive
 	if len(opts) > 0 {
 		o := parseWriteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalWriteOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalWriteOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiWriteOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cWriteOptionsFree(cOpts)
 	}
-	req, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
-		return ffiOperatorPresignWrite.symbol(op.ctx)(inner, path, expireSeconds, cOpts, token)
+	req, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
+		return op.ffi.operatorPresignWrite(inner, path, expireSeconds, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	return op.buildPresignedRequest(req, err)
@@ -120,14 +120,14 @@ func (op *Operator) PresignDelete(ctx context.Context, path string, expire time.
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseDeleteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalDeleteOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalDeleteOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiDeleteOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cDeleteOptionsFree(cOpts)
 	}
-	req, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
-		return ffiOperatorPresignDelete.symbol(op.ctx)(inner, path, expireSeconds, cOpts, token)
+	req, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
+		return op.ffi.operatorPresignDelete(inner, path, expireSeconds, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	return op.buildPresignedRequest(req, err)
@@ -152,14 +152,14 @@ func (op *Operator) PresignStat(ctx context.Context, path string, expire time.Du
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseStatOptions(opts...)
-		cOpts, keepAlive, err = newOpendalStatOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalStatOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiStatOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cStatOptionsFree(cOpts)
 	}
-	req, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
-		return ffiOperatorPresignStat.symbol(op.ctx)(inner, path, expireSeconds, cOpts, token)
+	req, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
+		return op.ffi.operatorPresignStat(inner, path, expireSeconds, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	return op.buildPresignedRequest(req, err)
@@ -172,14 +172,14 @@ func (op *Operator) buildPresignedRequest(req *opendalPresignedRequest, err erro
 	if req == nil {
 		return nil, fmt.Errorf("presigned request should not be nil")
 	}
-	defer ffiPresignedRequestFree.symbol(op.ctx)(req)
+	defer op.ffi.cPresignedRequestFree(req)
 
-	return buildHTTPPresignedRequest(op.ctx, req)
+	return buildHTTPPresignedRequest(op.ffi, req)
 }
 
-func buildHTTPPresignedRequest(ctx context.Context, ptr *opendalPresignedRequest) (req *http.Request, err error) {
-	mptr := ffiPresignedRequestMethod.symbol(ctx)(ptr)
-	uptr := ffiPresignedRequestUri.symbol(ctx)(ptr)
+func buildHTTPPresignedRequest(ffi *bindings, ptr *opendalPresignedRequest) (req *http.Request, err error) {
+	mptr := ffi.cPresignedRequestMethod(ptr)
+	uptr := ffi.cPresignedRequestUri(ptr)
 
 	method := BytePtrToString(mptr)
 	uri := BytePtrToString(uptr)
@@ -189,8 +189,8 @@ func buildHTTPPresignedRequest(ctx context.Context, ptr *opendalPresignedRequest
 		return
 	}
 
-	hptr := ffiPresignedRequestHeaders.symbol(ctx)(ptr)
-	hl := ffiPresignedRequestHeadersLen.symbol(ctx)(ptr)
+	hptr := ffi.cPresignedRequestHeaders(ptr)
+	hl := ffi.cPresignedRequestHeadersLen(ptr)
 	if hptr == nil || hl == 0 {
 		return
 	}
@@ -208,88 +208,58 @@ func buildHTTPPresignedRequest(ctx context.Context, ptr *opendalPresignedRequest
 	return
 }
 
-var ffiOperatorPresignRead = newFFI(
-	"opendal_operator_presign_read_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, expire uint64, opts *opendalReadOptions, cancel *opendalCancelToken, req **opendalPresignedRequest) *opendalError) func(op *opendalOperator, path string, expire uint64, opts *opendalReadOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
-		return func(op *opendalOperator, path string, expire uint64, opts *opendalReadOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var req *opendalPresignedRequest
-			e := cFunc(op, bytePath, expire, opts, cancel, &req)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return req, nil
-		}
-	},
-)
+func (ffi *bindings) operatorPresignRead(op *opendalOperator, path string, expire uint64, opts *opendalReadOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var req *opendalPresignedRequest
+	e := ffi.cOperatorPresignRead(op, bytePath, expire, opts, cancel, &req)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return req, nil
+}
 
-var ffiOperatorPresignWrite = newFFI(
-	"opendal_operator_presign_write_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, expire uint64, opts *opendalWriteOptions, cancel *opendalCancelToken, req **opendalPresignedRequest) *opendalError) func(op *opendalOperator, path string, expire uint64, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
-		return func(op *opendalOperator, path string, expire uint64, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var req *opendalPresignedRequest
-			e := cFunc(op, bytePath, expire, opts, cancel, &req)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return req, nil
-		}
-	},
-)
+func (ffi *bindings) operatorPresignWrite(op *opendalOperator, path string, expire uint64, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var req *opendalPresignedRequest
+	e := ffi.cOperatorPresignWrite(op, bytePath, expire, opts, cancel, &req)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return req, nil
+}
 
-var ffiOperatorPresignDelete = newFFI(
-	"opendal_operator_presign_delete_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, expire uint64, opts *opendalDeleteOptions, cancel *opendalCancelToken, req **opendalPresignedRequest) *opendalError) func(op *opendalOperator, path string, expire uint64, opts *opendalDeleteOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
-		return func(op *opendalOperator, path string, expire uint64, opts *opendalDeleteOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var req *opendalPresignedRequest
-			e := cFunc(op, bytePath, expire, opts, cancel, &req)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return req, nil
-		}
-	},
-)
+func (ffi *bindings) operatorPresignDelete(op *opendalOperator, path string, expire uint64, opts *opendalDeleteOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var req *opendalPresignedRequest
+	e := ffi.cOperatorPresignDelete(op, bytePath, expire, opts, cancel, &req)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return req, nil
+}
 
-var ffiOperatorPresignStat = newFFI(
-	"opendal_operator_presign_stat_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, expire uint64, opts *opendalStatOptions, cancel *opendalCancelToken, req **opendalPresignedRequest) *opendalError) func(op *opendalOperator, path string, expire uint64, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
-		return func(op *opendalOperator, path string, expire uint64, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var req *opendalPresignedRequest
-			e := cFunc(op, bytePath, expire, opts, cancel, &req)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return req, nil
-		}
-	},
-)
-
-var ffiPresignedRequestMethod = newDirectFFI[func(req *opendalPresignedRequest) *byte]("opendal_presigned_request_method")
-
-var ffiPresignedRequestUri = newDirectFFI[func(req *opendalPresignedRequest) *byte]("opendal_presigned_request_uri")
-
-var ffiPresignedRequestHeaders = newDirectFFI[func(req *opendalPresignedRequest) *opendalHttpHeaderPair]("opendal_presigned_request_headers")
-
-var ffiPresignedRequestHeadersLen = newDirectFFI[func(req *opendalPresignedRequest) uintptr]("opendal_presigned_request_headers_len")
-
-var ffiPresignedRequestFree = newDirectFFI[func(req *opendalPresignedRequest)]("opendal_presigned_request_free")
+func (ffi *bindings) operatorPresignStat(op *opendalOperator, path string, expire uint64, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalPresignedRequest, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var req *opendalPresignedRequest
+	e := ffi.cOperatorPresignStat(op, bytePath, expire, opts, cancel, &req)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return req, nil
+}

@@ -98,26 +98,11 @@ func TestBehavior(t *testing.T) {
 }
 
 func newOperator() (op *opendal.Operator, closeFunc func(), err error) {
-	test := os.Getenv("OPENDAL_TEST")
-	var scheme opendal.Scheme
-	for _, s := range schemes {
-		normalizedSchemeName := strings.ReplaceAll(test, "_", "-")
-		if s.Name() != test && s.Name() != normalizedSchemeName {
-			continue
-		}
-		err = s.LoadOnce()
-		if err != nil {
-			return
-		}
-		scheme = s
-		break
+	scheme := os.Getenv("OPENDAL_TEST")
+	if scheme == "" {
+		return nil, nil, fmt.Errorf("OPENDAL_TEST must select a service")
 	}
-	if scheme == nil {
-		err = fmt.Errorf("unsupported scheme: %s", test)
-		return
-	}
-
-	prefix := fmt.Sprintf("OPENDAL_%s_", strings.ToUpper(scheme.Name()))
+	prefix := fmt.Sprintf("OPENDAL_%s_", strings.ToUpper(strings.ReplaceAll(scheme, "_", "-")))
 
 	opts := opendal.OperatorOptions{}
 	for _, env := range os.Environ() {
@@ -134,7 +119,7 @@ func newOperator() (op *opendal.Operator, closeFunc func(), err error) {
 	}
 
 	var retryOptions []opendal.RetryOption
-	if scheme.Name() == "b2" {
+	if scheme == "b2" {
 		retryOptions = []opendal.RetryOption{
 			opendal.RetryMaxTimes(4),
 			opendal.RetryMinDelay(2 * time.Second),
@@ -146,16 +131,9 @@ func newOperator() (op *opendal.Operator, closeFunc func(), err error) {
 		opendal.WithRetry(retryOptions...),
 	)
 	if err != nil {
-		err = fmt.Errorf("create operator must succeed: %s", err)
+		return nil, nil, fmt.Errorf("create %s operator: %w", scheme, err)
 	}
-
-	closeFunc = func() {
-		op.Close()
-
-		os.Remove(scheme.Path())
-	}
-
-	return
+	return op, op.Close, nil
 }
 
 func assertErrorCode(err error) opendal.ErrorCode {

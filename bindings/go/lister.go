@@ -80,21 +80,21 @@ func (op *Operator) List(ctx context.Context, path string, opts ...WithListFn) (
 
 	var cOpts *opendalListOptions
 	if len(opts) > 0 {
-		cOpts, err = newOpendalListOptions(op.ctx, parseListOptions(opts...))
+		cOpts, err = newOpendalListOptions(op.ffi, parseListOptions(opts...))
 		if err != nil {
 			return nil, err
 		}
-		defer ffiListOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cListOptionsFree(cOpts)
 	}
-	listerInner, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalLister, error) {
-		return ffiOperatorListWith.symbol(op.ctx)(opInner, path, cOpts, token)
+	listerInner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalLister, error) {
+		return op.ffi.operatorListWith(opInner, path, cOpts, token)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &Lister{
 		inner: listerInner,
-		ctx:   op.ctx,
+		ffi:   op.ffi,
 	}, nil
 }
 
@@ -132,7 +132,7 @@ type Lister struct {
 	// it, which is undefined behavior rather than merely a data race.
 	mu    sync.Mutex
 	inner *opendalLister
-	ctx   context.Context
+	ffi   *bindings
 	entry *Entry
 	err   error
 }
@@ -152,7 +152,7 @@ func (l *Lister) Close() error {
 	if l.inner == nil {
 		return nil
 	}
-	ffiListerFree.symbol(l.ctx)(l.inner)
+	l.ffi.cListerFree(l.inner)
 	l.inner = nil
 	return nil
 }
@@ -217,8 +217,8 @@ func (l *Lister) Next(ctx context.Context) bool {
 		l.entry = nil
 		return false
 	}
-	inner, err := withCancelTokenValue(l.ctx, ctx, func(token *opendalCancelToken) (*opendalEntry, error) {
-		return ffiListerNext.symbol(l.ctx)(l.inner, token)
+	inner, err := withCancelTokenValue(l.ffi, ctx, func(token *opendalCancelToken) (*opendalEntry, error) {
+		return l.ffi.listerNext(l.inner, token)
 	})
 	if inner == nil || err != nil {
 		l.err = err
@@ -226,7 +226,7 @@ func (l *Lister) Next(ctx context.Context) bool {
 		return false
 	}
 
-	entry := newEntry(l.ctx, inner)
+	entry := newEntry(l.ffi, inner)
 
 	l.err = nil
 	l.entry = entry
@@ -278,16 +278,16 @@ type Entry struct {
 	meta *Metadata
 }
 
-func newEntry(ctx context.Context, inner *opendalEntry) *Entry {
-	name := ffiEntryName.symbol(ctx)(inner)
-	path := ffiEntryPath.symbol(ctx)(inner)
+func newEntry(ffi *bindings, inner *opendalEntry) *Entry {
+	name := ffi.entryName(inner)
+	path := ffi.entryPath(inner)
 
 	var meta *Metadata
-	if m := ffiEntryMetadata.symbol(ctx)(inner); m != nil {
-		meta = newMetadata(ctx, m)
+	if m := ffi.cEntryMetadata(inner); m != nil {
+		meta = newMetadata(ffi, m)
 	}
 
-	ffiEntryFree.symbol(ctx)(inner)
+	ffi.cEntryFree(inner)
 
 	return &Entry{
 		name: name,
@@ -312,65 +312,33 @@ func (e *Entry) Metadata() *Metadata {
 	return e.meta
 }
 
-var ffiOperatorListWith = newFFI(
-	"opendal_operator_list_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, opts *opendalListOptions, cancel *opendalCancelToken, lister **opendalLister) *opendalError) func(op *opendalOperator, path string, opts *opendalListOptions, cancel *opendalCancelToken) (*opendalLister, error) {
-		return func(op *opendalOperator, path string, opts *opendalListOptions, cancel *opendalCancelToken) (*opendalLister, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var lister *opendalLister
-			e := cFunc(op, bytePath, opts, cancel, &lister)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return lister, nil
-		}
-	},
-)
+func (ffi *bindings) operatorListWith(op *opendalOperator, path string, opts *opendalListOptions, cancel *opendalCancelToken) (*opendalLister, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var lister *opendalLister
+	e := ffi.cOperatorListWith(op, bytePath, opts, cancel, &lister)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return lister, nil
+}
 
-var ffiListerFree = newDirectFFI[func(l *opendalLister)]("opendal_lister_free")
+func (ffi *bindings) listerNext(l *opendalLister, cancel *opendalCancelToken) (*opendalEntry, error) {
+	var entry *opendalEntry
+	e := ffi.cListerNext(l, cancel, &entry)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return entry, nil
+}
 
-var ffiListerNext = newFFI(
-	"opendal_lister_next_with_cancel",
-	func(ctx context.Context, cFunc func(l *opendalLister, cancel *opendalCancelToken, entry **opendalEntry) *opendalError) func(l *opendalLister, cancel *opendalCancelToken) (*opendalEntry, error) {
-		return func(l *opendalLister, cancel *opendalCancelToken) (*opendalEntry, error) {
-			var entry *opendalEntry
-			e := cFunc(l, cancel, &entry)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return entry, nil
-		}
-	},
-)
+func (ffi *bindings) entryName(e *opendalEntry) string {
+	return copyCStringAndFree(ffi.cEntryName(e), ffi.cStringFree)
+}
 
-var ffiEntryFree = newDirectFFI[func(e *opendalEntry)]("opendal_entry_free")
-
-var ffiEntryName = func() *FFI[func(e *opendalEntry) string, func(e *opendalEntry) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		"opendal_entry_name",
-		func(ctx context.Context, cFunc func(e *opendalEntry) *byte) func(e *opendalEntry) string {
-			return func(e *opendalEntry) string {
-				return copyCStringAndFree(cFunc(e), ffiStringFree.symbol(ctx))
-			}
-		},
-	)
-}()
-
-var ffiEntryPath = func() *FFI[func(e *opendalEntry) string, func(e *opendalEntry) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		"opendal_entry_path",
-		func(ctx context.Context, cFunc func(e *opendalEntry) *byte) func(e *opendalEntry) string {
-			return func(e *opendalEntry) string {
-				return copyCStringAndFree(cFunc(e), ffiStringFree.symbol(ctx))
-			}
-		},
-	)
-}()
-
-var ffiEntryMetadata = newDirectFFI[func(e *opendalEntry) *opendalMetadata]("opendal_entry_metadata")
+func (ffi *bindings) entryPath(e *opendalEntry) string {
+	return copyCStringAndFree(ffi.cEntryPath(e), ffi.cStringFree)
+}

@@ -75,20 +75,20 @@ func (op *Operator) Write(ctx context.Context, path string, data []byte, opts ..
 	var keepAlive writeOptionsKeepAlive
 	if len(opts) > 0 {
 		o := parseWriteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalWriteOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalWriteOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiWriteOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cWriteOptionsFree(cOpts)
 	}
-	meta, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
-		return ffiOperatorWriteWithMetadata.symbol(op.ctx)(inner, path, data, cOpts, token)
+	meta, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
+		return op.ffi.operatorWriteWithMetadata(inner, path, data, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}
-	return newMetadata(op.ctx, meta), nil
+	return newMetadata(op.ffi, meta), nil
 }
 
 // CreateDir creates a directory at the specified path.
@@ -133,8 +133,8 @@ func (op *Operator) CreateDir(ctx context.Context, path string) error {
 		return err
 	}
 	defer release()
-	return withCancelToken(op.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiOperatorCreateDir.symbol(op.ctx)(inner, path, token)
+	return withCancelToken(op.ffi, ctx, func(token *opendalCancelToken) error {
+		return op.ffi.operatorCreateDir(inner, path, token)
 	})
 }
 
@@ -182,20 +182,20 @@ func (op *Operator) Writer(ctx context.Context, path string, opts ...WithWriteFn
 	var keepAlive writeOptionsKeepAlive
 	if len(opts) > 0 {
 		o := parseWriteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalWriteOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalWriteOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiWriteOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cWriteOptionsFree(cOpts)
 	}
-	inner, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalWriter, error) {
-		return ffiOperatorWriter.symbol(op.ctx)(opInner, path, cOpts, token)
+	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalWriter, error) {
+		return op.ffi.operatorWriter(opInner, path, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}
-	return &Writer{inner: inner, ctx: op.ctx}, nil
+	return &Writer{inner: inner, ffi: op.ffi}, nil
 }
 
 const copyBufferSize = 256 * 1024
@@ -206,7 +206,7 @@ type Writer struct {
 	// it, which is undefined behavior rather than merely a data race.
 	mu    sync.Mutex
 	inner *opendalWriter
-	ctx   context.Context
+	ffi   *bindings
 }
 
 // Write writes len(p) bytes from p to the underlying writer.
@@ -228,8 +228,8 @@ func (w *Writer) WriteContext(ctx context.Context, p []byte) (n int, err error) 
 	if w.inner == nil {
 		return 0, ErrWriterClosed
 	}
-	return withCancelTokenValue(w.ctx, ctx, func(token *opendalCancelToken) (int, error) {
-		return ffiWriterWrite.symbol(w.ctx)(w.inner, p, token)
+	return withCancelTokenValue(w.ffi, ctx, func(token *opendalCancelToken) (int, error) {
+		return w.ffi.writerWrite(w.inner, p, token)
 	})
 }
 
@@ -285,74 +285,59 @@ func (w *Writer) Close(ctx context.Context) (*Metadata, error) {
 	}
 	inner := w.inner
 	w.inner = nil
-	defer ffiWriterFree.symbol(w.ctx)(inner)
-	meta, err := withCancelTokenValue(w.ctx, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
-		return ffiWriterCloseWithMetadata.symbol(w.ctx)(inner, token)
+	defer w.ffi.cWriterFree(inner)
+	meta, err := withCancelTokenValue(w.ffi, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
+		return w.ffi.writerCloseWithMetadata(inner, token)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return newMetadata(w.ctx, meta), nil
+	return newMetadata(w.ffi, meta), nil
 }
 
 var _ io.Writer = (*Writer)(nil)
 var _ io.ReaderFrom = (*Writer)(nil)
 
-var ffiOperatorWriteWithMetadata = newFFI(
-	"opendal_operator_write_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, bytes *opendalBytes, opts *opendalWriteOptions, cancel *opendalCancelToken, meta **opendalMetadata) *opendalError) func(op *opendalOperator, path string, data []byte, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
-		return func(op *opendalOperator, path string, data []byte, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			bytes := toOpendalBytes(data)
-			var meta *opendalMetadata
-			e := cFunc(op, bytePath, bytes, opts, cancel, &meta)
-			runtime.KeepAlive(bytePath)
-			runtime.KeepAlive(data)
-			runtime.KeepAlive(bytes)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return meta, nil
-		}
-	},
-)
+func (ffi *bindings) operatorWriteWithMetadata(op *opendalOperator, path string, data []byte, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	bytes := toOpendalBytes(data)
+	var meta *opendalMetadata
+	e := ffi.cOperatorWriteWithMetadata(op, bytePath, bytes, opts, cancel, &meta)
+	runtime.KeepAlive(bytePath)
+	runtime.KeepAlive(data)
+	runtime.KeepAlive(bytes)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return meta, nil
+}
 
-var ffiOperatorCreateDir = newFFI(
-	"opendal_operator_create_dir_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, cancel *opendalCancelToken) *opendalError) func(op *opendalOperator, path string, cancel *opendalCancelToken) error {
-		return func(op *opendalOperator, path string, cancel *opendalCancelToken) error {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return err
-			}
-			e := cFunc(op, bytePath, cancel)
-			runtime.KeepAlive(bytePath)
-			return parseError(ctx, e)
-		}
-	},
-)
+func (ffi *bindings) operatorCreateDir(op *opendalOperator, path string, cancel *opendalCancelToken) error {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return err
+	}
+	e := ffi.cOperatorCreateDir(op, bytePath, cancel)
+	runtime.KeepAlive(bytePath)
+	return parseError(ffi, e)
+}
 
-var ffiOperatorWriter = newFFI(
-	"opendal_operator_writer_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, opts *opendalWriteOptions, cancel *opendalCancelToken, writer **opendalWriter) *opendalError) func(op *opendalOperator, path string, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalWriter, error) {
-		return func(op *opendalOperator, path string, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalWriter, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var writer *opendalWriter
-			e := cFunc(op, bytePath, opts, cancel, &writer)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return writer, nil
-		}
-	},
-)
+func (ffi *bindings) operatorWriter(op *opendalOperator, path string, opts *opendalWriteOptions, cancel *opendalCancelToken) (*opendalWriter, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var writer *opendalWriter
+	e := ffi.cOperatorWriter(op, bytePath, opts, cancel, &writer)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return writer, nil
+}
 
 func byteSliceFromString(value string) ([]byte, error) {
 	if strings.IndexByte(value, 0) >= 0 {
@@ -364,35 +349,23 @@ func byteSliceFromString(value string) ([]byte, error) {
 	return append([]byte(value), 0), nil
 }
 
-var ffiWriterFree = newDirectFFI[func(w *opendalWriter)]("opendal_writer_free")
+func (ffi *bindings) writerWrite(w *opendalWriter, buf []byte, cancel *opendalCancelToken) (size int, err error) {
+	bytes := toOpendalBytes(buf)
+	var outSize uint
+	e := ffi.cWriterWrite(w, bytes, cancel, &outSize)
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(bytes)
+	if e != nil {
+		return 0, parseError(ffi, e)
+	}
+	return int(outSize), nil
+}
 
-var ffiWriterWrite = newFFI(
-	"opendal_writer_write_with_cancel",
-	func(ctx context.Context, cFunc func(w *opendalWriter, bytes *opendalBytes, cancel *opendalCancelToken, size *uint) *opendalError) func(w *opendalWriter, buf []byte, cancel *opendalCancelToken) (size int, err error) {
-		return func(w *opendalWriter, buf []byte, cancel *opendalCancelToken) (size int, err error) {
-			bytes := toOpendalBytes(buf)
-			var outSize uint
-			e := cFunc(w, bytes, cancel, &outSize)
-			runtime.KeepAlive(buf)
-			runtime.KeepAlive(bytes)
-			if e != nil {
-				return 0, parseError(ctx, e)
-			}
-			return int(outSize), nil
-		}
-	},
-)
-
-var ffiWriterCloseWithMetadata = newFFI(
-	"opendal_writer_close_with_cancel",
-	func(ctx context.Context, cFunc func(w *opendalWriter, cancel *opendalCancelToken, meta **opendalMetadata) *opendalError) func(w *opendalWriter, cancel *opendalCancelToken) (*opendalMetadata, error) {
-		return func(w *opendalWriter, cancel *opendalCancelToken) (*opendalMetadata, error) {
-			var meta *opendalMetadata
-			e := cFunc(w, cancel, &meta)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return meta, nil
-		}
-	},
-)
+func (ffi *bindings) writerCloseWithMetadata(w *opendalWriter, cancel *opendalCancelToken) (*opendalMetadata, error) {
+	var meta *opendalMetadata
+	e := ffi.cWriterCloseWithMetadata(w, cancel, &meta)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return meta, nil
+}

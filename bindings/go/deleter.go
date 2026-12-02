@@ -61,7 +61,7 @@ type Deleter struct {
 	// it, which is undefined behavior rather than merely a data race.
 	mu    sync.Mutex
 	inner *opendalDeleter
-	ctx   context.Context
+	ffi   *bindings
 }
 
 // Deleter creates a Deleter that removes many paths.
@@ -88,13 +88,13 @@ func (op *Operator) Deleter(ctx context.Context) (*Deleter, error) {
 		return nil, err
 	}
 	defer release()
-	inner, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalDeleter, error) {
-		return ffiOperatorDeleter.symbol(op.ctx)(opInner, token)
+	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalDeleter, error) {
+		return op.ffi.operatorDeleter(opInner, token)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &Deleter{inner: inner, ctx: op.ctx}, nil
+	return &Deleter{inner: inner, ffi: op.ffi}, nil
 }
 
 // Delete submits path for deletion.
@@ -126,14 +126,14 @@ func (d *Deleter) Delete(ctx context.Context, path string, opts ...WithDeleteFn)
 	if len(opts) > 0 {
 		o := parseDeleteOptions(opts...)
 		var err error
-		cOpts, keepAlive, err = newOpendalDeleteOptions(d.ctx, o)
+		cOpts, keepAlive, err = newOpendalDeleteOptions(d.ffi, o)
 		if err != nil {
 			return err
 		}
-		defer ffiDeleteOptionsFree.symbol(d.ctx)(cOpts)
+		defer d.ffi.cDeleteOptionsFree(cOpts)
 	}
-	err := withCancelToken(d.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiDeleterDelete.symbol(d.ctx)(d.inner, path, cOpts, token)
+	err := withCancelToken(d.ffi, ctx, func(token *opendalCancelToken) error {
+		return d.ffi.deleterDelete(d.inner, path, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	return err
@@ -156,8 +156,8 @@ func (d *Deleter) deleteMany(ctx context.Context, paths []string) error {
 	}
 	// An empty slice is handled by the FFI wrapper and the C side; Remove, the
 	// only caller, already skips creating a deleter for it.
-	return withCancelToken(d.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiDeleterDeleteMany.symbol(d.ctx)(d.inner, paths, token)
+	return withCancelToken(d.ffi, ctx, func(token *opendalCancelToken) error {
+		return d.ffi.deleterDeleteMany(d.inner, paths, token)
 	})
 }
 
@@ -175,8 +175,8 @@ func (d *Deleter) Flush(ctx context.Context) error {
 	if d.inner == nil {
 		return ErrDeleterClosed
 	}
-	return withCancelToken(d.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiDeleterFlush.symbol(d.ctx)(d.inner, token)
+	return withCancelToken(d.ffi, ctx, func(token *opendalCancelToken) error {
+		return d.ffi.deleterFlush(d.inner, token)
 	})
 }
 
@@ -196,8 +196,8 @@ func (d *Deleter) Close(ctx context.Context) error {
 		return nil
 	}
 	defer d.releaseLocked()
-	return withCancelToken(d.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiDeleterFlush.symbol(d.ctx)(d.inner, token)
+	return withCancelToken(d.ffi, ctx, func(token *opendalCancelToken) error {
+		return d.ffi.deleterFlush(d.inner, token)
 	})
 }
 
@@ -223,7 +223,7 @@ func (d *Deleter) Discard() {
 // releaseLocked frees the native deleter and blocks further use. The caller must
 // hold d.mu and must have checked that d.inner is not nil.
 func (d *Deleter) releaseLocked() {
-	ffiDeleterFree.symbol(d.ctx)(d.inner)
+	d.ffi.cDeleterFree(d.inner)
 	d.inner = nil
 }
 
@@ -315,66 +315,44 @@ func (op *Operator) Remove(ctx context.Context, paths []string) error {
 	})
 }
 
-var ffiOperatorDeleter = newFFI(
-	"opendal_operator_deleter_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, cancel *opendalCancelToken, deleter **opendalDeleter) *opendalError) func(op *opendalOperator, cancel *opendalCancelToken) (*opendalDeleter, error) {
-		return func(op *opendalOperator, cancel *opendalCancelToken) (*opendalDeleter, error) {
-			var deleter *opendalDeleter
-			if err := cFunc(op, cancel, &deleter); err != nil {
-				return nil, parseError(ctx, err)
-			}
-			return deleter, nil
+func (ffi *bindings) operatorDeleter(op *opendalOperator, cancel *opendalCancelToken) (*opendalDeleter, error) {
+	var deleter *opendalDeleter
+	if err := ffi.cOperatorDeleter(op, cancel, &deleter); err != nil {
+		return nil, parseError(ffi, err)
+	}
+	return deleter, nil
+}
+
+func (ffi *bindings) deleterDelete(d *opendalDeleter, path string, opts *opendalDeleteOptions, cancel *opendalCancelToken) error {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return err
+	}
+	e := ffi.cDeleterDelete(d, bytePath, opts, cancel)
+	runtime.KeepAlive(bytePath)
+	return parseError(ffi, e)
+}
+
+func (ffi *bindings) deleterDeleteMany(d *opendalDeleter, paths []string, cancel *opendalCancelToken) error {
+	pathPointers := make([]*byte, len(paths))
+	for i, path := range paths {
+		ptr, err := BytePtrFromString(path)
+		if err != nil {
+			return err
 		}
-	},
-)
+		pathPointers[i] = ptr
+	}
 
-var ffiDeleterDelete = newFFI(
-	"opendal_deleter_delete_with_cancel",
-	func(ctx context.Context, cFunc func(d *opendalDeleter, path *byte, opts *opendalDeleteOptions, cancel *opendalCancelToken) *opendalError) func(d *opendalDeleter, path string, opts *opendalDeleteOptions, cancel *opendalCancelToken) error {
-		return func(d *opendalDeleter, path string, opts *opendalDeleteOptions, cancel *opendalCancelToken) error {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return err
-			}
-			e := cFunc(d, bytePath, opts, cancel)
-			runtime.KeepAlive(bytePath)
-			return parseError(ctx, e)
-		}
-	},
-)
+	var pathsPtr **byte
+	if len(pathPointers) > 0 {
+		pathsPtr = &pathPointers[0]
+	}
+	e := ffi.cDeleterDeleteMany(d, pathsPtr, uint(len(pathPointers)), cancel)
+	// The pointer array also keeps each path buffer alive during the call.
+	runtime.KeepAlive(pathPointers)
+	return parseError(ffi, e)
+}
 
-var ffiDeleterDeleteMany = newFFI(
-	"opendal_deleter_delete_many_with_cancel",
-	func(ctx context.Context, cFunc func(d *opendalDeleter, paths **byte, pathsLen uint, cancel *opendalCancelToken) *opendalError) func(d *opendalDeleter, paths []string, cancel *opendalCancelToken) error {
-		return func(d *opendalDeleter, paths []string, cancel *opendalCancelToken) error {
-			pathPointers := make([]*byte, len(paths))
-			for i, path := range paths {
-				ptr, err := BytePtrFromString(path)
-				if err != nil {
-					return err
-				}
-				pathPointers[i] = ptr
-			}
-
-			var pathsPtr **byte
-			if len(pathPointers) > 0 {
-				pathsPtr = &pathPointers[0]
-			}
-			e := cFunc(d, pathsPtr, uint(len(pathPointers)), cancel)
-			// The pointer array also keeps each path buffer alive during the call.
-			runtime.KeepAlive(pathPointers)
-			return parseError(ctx, e)
-		}
-	},
-)
-
-var ffiDeleterFlush = newFFI(
-	"opendal_deleter_flush_with_cancel",
-	func(ctx context.Context, cFunc func(d *opendalDeleter, cancel *opendalCancelToken) *opendalError) func(d *opendalDeleter, cancel *opendalCancelToken) error {
-		return func(d *opendalDeleter, cancel *opendalCancelToken) error {
-			return parseError(ctx, cFunc(d, cancel))
-		}
-	},
-)
-
-var ffiDeleterFree = newDirectFFI[func(d *opendalDeleter)]("opendal_deleter_free")
+func (ffi *bindings) deleterFlush(d *opendalDeleter, cancel *opendalCancelToken) error {
+	return parseError(ffi, ffi.cDeleterFlush(d, cancel))
+}

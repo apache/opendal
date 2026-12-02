@@ -28,18 +28,19 @@ import (
 func TestDeleterCreationReportsAndFreesNativeError(t *testing.T) {
 	nativeErr := &opendalError{code: int32(CodeUnsupported)}
 	freed := 0
-	ctx := context.WithValue(context.Background(), ffiErrorFree.sym, func(err *opendalError) {
+	ffi := &bindings{}
+	ffi.cErrorFree = func(err *opendalError) {
 		if err != nativeErr {
 			t.Fatalf("freed error = %p, want %p", err, nativeErr)
 		}
 		freed++
-	})
-	ctx = context.WithValue(ctx, ffiOperatorDeleter.sym, ffiOperatorDeleter.withFunc(ctx, func(_ *opendalOperator, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
+	}
+	ffi.cOperatorDeleter = func(_ *opendalOperator, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
 		*out = nil
 		return nativeErr
-	}))
+	}
 
-	op := &Operator{ctx: ctx, inner: &opendalOperator{}}
+	op := &Operator{ffi: ffi, inner: &opendalOperator{}}
 	deleter, err := op.Deleter(context.Background())
 	var opErr *Error
 	if deleter != nil || !errors.As(err, &opErr) || opErr.Code() != CodeUnsupported {
@@ -55,7 +56,7 @@ func TestFfiDeleterDeleteManyMarshalsPaths(t *testing.T) {
 	want := []string{"a.txt", "b.txt", "nested/c.txt"}
 	calls := 0
 
-	deleteMany := ffiDeleterDeleteMany.withFunc(context.Background(), func(d *opendalDeleter, paths **byte, pathsLen uint, _ *opendalCancelToken) *opendalError {
+	deleteMany := (&bindings{cDeleterDeleteMany: func(d *opendalDeleter, paths **byte, pathsLen uint, _ *opendalCancelToken) *opendalError {
 		calls++
 		if d != deleterInner {
 			t.Fatalf("deleter = %p, want %p", d, deleterInner)
@@ -69,7 +70,7 @@ func TestFfiDeleterDeleteManyMarshalsPaths(t *testing.T) {
 			}
 		}
 		return nil
-	})
+	}}).deleterDeleteMany
 
 	if err := deleteMany(deleterInner, want, nil); err != nil {
 		t.Fatalf("delete many failed: %v", err)
@@ -82,10 +83,10 @@ func TestFfiDeleterDeleteManyMarshalsPaths(t *testing.T) {
 
 func TestFfiDeleterDeleteManyRejectsNulBeforeCall(t *testing.T) {
 	called := false
-	deleteMany := ffiDeleterDeleteMany.withFunc(context.Background(), func(*opendalDeleter, **byte, uint, *opendalCancelToken) *opendalError {
+	deleteMany := (&bindings{cDeleterDeleteMany: func(*opendalDeleter, **byte, uint, *opendalCancelToken) *opendalError {
 		called = true
 		return nil
-	})
+	}}).deleterDeleteMany
 
 	err := deleteMany(newTestDeleterHandle(), []string{"a.txt", "bad\x00path"}, nil)
 	if err == nil {
@@ -103,21 +104,21 @@ func TestDeleterDeleteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	var recursive bool
 	optionsFreed := 0
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiDeleteOptionsNew.sym, func() *opendalDeleteOptions { return cOpts })
-	ctx = context.WithValue(ctx, ffiDeleteOptionsFree.sym, func(opts *opendalDeleteOptions) {
+	ffi := &bindings{}
+	ffi.cDeleteOptionsNew = func() *opendalDeleteOptions { return cOpts }
+	ffi.cDeleteOptionsFree = func(opts *opendalDeleteOptions) {
 		assertDeleteOptionsPointer(t, cOpts, opts)
 		optionsFreed++
-	})
-	ctx = context.WithValue(ctx, ffiDeleteOptionsSetRecursive.sym, func(opts *opendalDeleteOptions, value bool) {
+	}
+	ffi.cDeleteOptionsSetRecursive = func(opts *opendalDeleteOptions, value bool) {
 		assertDeleteOptionsPointer(t, cOpts, opts)
 		recursive = value
-	})
-	ctx = context.WithValue(ctx, ffiDeleteOptionsSetVersion.sym, ffiDeleteOptionsSetVersion.withFunc(ctx, func(opts *opendalDeleteOptions, value *byte) {
+	}
+	ffi.cDeleteOptionsSetVersion = func(opts *opendalDeleteOptions, value *byte) {
 		assertDeleteOptionsPointer(t, cOpts, opts)
 		versionPtr = value
-	}))
-	ctx = context.WithValue(ctx, ffiDeleterDelete.sym, ffiDeleterDelete.withFunc(ctx, func(d *opendalDeleter, path *byte, opts *opendalDeleteOptions, _ *opendalCancelToken) *opendalError {
+	}
+	ffi.cDeleterDelete = func(d *opendalDeleter, path *byte, opts *opendalDeleteOptions, _ *opendalCancelToken) *opendalError {
 		if d != deleterInner {
 			t.Fatalf("deleter = %p, want %p", d, deleterInner)
 		}
@@ -132,9 +133,9 @@ func TestDeleterDeleteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 			t.Fatalf("delete version pointer = %q, want v1", got)
 		}
 		return nil
-	}))
+	}
 
-	deleter := &Deleter{inner: deleterInner, ctx: ctx}
+	deleter := &Deleter{inner: deleterInner, ffi: ffi}
 	if err := deleter.Delete(context.Background(), "file.txt", DeleteWithVersion("v1"), DeleteWithRecursive(true)); err != nil {
 		t.Fatalf("Delete with options failed: %v", err)
 	}
@@ -147,9 +148,9 @@ func TestDeleterCloseFlushesFreesAndBlocksReuse(t *testing.T) {
 	deleterInner := newTestDeleterHandle()
 	var calls deleterCalls
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, nil, nil)
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, nil, nil)
 
-	deleter := &Deleter{inner: deleterInner, ctx: ctx}
+	deleter := &Deleter{inner: deleterInner, ffi: ffi}
 	if err := deleter.Close(context.Background()); err != nil {
 		t.Fatalf("Close failed: %v", err)
 	}
@@ -171,13 +172,13 @@ func TestDeleterCloseReleasesAndReportsFailedFlush(t *testing.T) {
 	// Close releases unconditionally, like every other Close in this package, so
 	// a deferred Close cannot leak the handle. Retrying is Flush's job.
 	deleterInner := newTestDeleterHandle()
-	flushErr := errors.New("flush failed")
+	flushErr := "flush failed"
 	var calls deleterCalls
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, nil, func() error { return flushErr })
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, nil, func() *opendalError { return nativeTestError(flushErr) })
 
-	deleter := &Deleter{inner: deleterInner, ctx: ctx}
-	if err := deleter.Close(context.Background()); !errors.Is(err, flushErr) {
+	deleter := &Deleter{inner: deleterInner, ffi: ffi}
+	if err := deleter.Close(context.Background()); !matchesNativeTestError(err, flushErr) {
 		t.Fatalf("Close = %v, want flush error", err)
 	}
 	if calls.freed != 1 {
@@ -195,18 +196,18 @@ func TestDeleterFlushRetriesThenCloseReleases(t *testing.T) {
 	// Flush keeps the deleter alive so a failed flush can be retried; only the
 	// Close that follows releases it.
 	deleterInner := newTestDeleterHandle()
-	flushErr := errors.New("flush failed")
+	flushErr := "flush failed"
 	var calls deleterCalls
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, nil, func() error {
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, nil, func() *opendalError {
 		if calls.flushes == 1 {
-			return flushErr
+			return nativeTestError(flushErr)
 		}
 		return nil
 	})
 
-	deleter := &Deleter{inner: deleterInner, ctx: ctx}
-	if err := deleter.Flush(context.Background()); !errors.Is(err, flushErr) {
+	deleter := &Deleter{inner: deleterInner, ffi: ffi}
+	if err := deleter.Flush(context.Background()); !matchesNativeTestError(err, flushErr) {
 		t.Fatalf("Flush = %v, want flush error", err)
 	}
 	if calls.freed != 0 {
@@ -230,9 +231,9 @@ func TestDeleterDiscardReleasesWithoutFlushing(t *testing.T) {
 	deleterInner := newTestDeleterHandle()
 	var calls deleterCalls
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, nil, nil)
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, nil, nil)
 
-	deleter := &Deleter{inner: deleterInner, ctx: ctx}
+	deleter := &Deleter{inner: deleterInner, ffi: ffi}
 	deleter.Discard()
 	deleter.Discard()
 	if calls.flushes != 0 {
@@ -250,9 +251,9 @@ func TestDeleterFlushKeepsDeleterUsable(t *testing.T) {
 	deleterInner := newTestDeleterHandle()
 	var calls deleterCalls
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, nil, nil)
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, nil, nil)
 
-	deleter := &Deleter{inner: deleterInner, ctx: ctx}
+	deleter := &Deleter{inner: deleterInner, ffi: ffi}
 	if err := deleter.Flush(context.Background()); err != nil {
 		t.Fatalf("Flush failed: %v", err)
 	}
@@ -277,9 +278,9 @@ func TestRemoveQueuesEveryPathInOneCrossingThenCloses(t *testing.T) {
 	deleterInner := newTestDeleterHandle()
 	var calls deleterCalls
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, nil, nil)
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, nil, nil)
 
-	op := &Operator{ctx: ctx, inner: &opendalOperator{}}
+	op := &Operator{ffi: ffi, inner: &opendalOperator{}}
 	if err := op.Remove(context.Background(), []string{"a.txt", "b.txt", "c.txt"}); err != nil {
 		t.Fatalf("Remove failed: %v", err)
 	}
@@ -300,12 +301,12 @@ func TestRemoveQueuesEveryPathInOneCrossingThenCloses(t *testing.T) {
 func TestRemoveDiscardsQueueWhenQueueingFails(t *testing.T) {
 	deleterInner := newTestDeleterHandle()
 	var calls deleterCalls
-	deleteErr := errors.New("delete failed")
+	deleteErr := "delete failed"
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, func([]string) error { return deleteErr }, nil)
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, func([]string) *opendalError { return nativeTestError(deleteErr) }, nil)
 
-	op := &Operator{ctx: ctx, inner: &opendalOperator{}}
-	if err := op.Remove(context.Background(), []string{"a.txt", "b.txt", "c.txt"}); !errors.Is(err, deleteErr) {
+	op := &Operator{ffi: ffi, inner: &opendalOperator{}}
+	if err := op.Remove(context.Background(), []string{"a.txt", "b.txt", "c.txt"}); !matchesNativeTestError(err, deleteErr) {
 		t.Fatalf("Remove = %v, want delete error", err)
 	}
 	// Flushing here would delete whatever was queued before the failure while
@@ -327,14 +328,14 @@ func assertPaths(t *testing.T, got, want []string) {
 
 func TestWithDeleterReportsAndReleasesOnFailedFlush(t *testing.T) {
 	deleterInner := newTestDeleterHandle()
-	flushErr := errors.New("flush failed")
+	flushErr := "flush failed"
 	var calls deleterCalls
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, nil, func() error { return flushErr })
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, nil, func() *opendalError { return nativeTestError(flushErr) })
 
-	op := &Operator{ctx: ctx, inner: &opendalOperator{}}
+	op := &Operator{ffi: ffi, inner: &opendalOperator{}}
 	err := op.WithDeleter(context.Background(), func(d *Deleter) error { return d.Delete(context.Background(), "a.txt") })
-	if !errors.Is(err, flushErr) {
+	if !matchesNativeTestError(err, flushErr) {
 		t.Fatalf("WithDeleter = %v, want flush error", err)
 	}
 	if calls.freed != 1 {
@@ -346,9 +347,9 @@ func TestWithDeleterReleasesWhenFnPanics(t *testing.T) {
 	deleterInner := newTestDeleterHandle()
 	var calls deleterCalls
 
-	ctx := newDeleterTestContext(t, deleterInner, &calls, nil, nil)
+	ffi := newDeleterTestBindings(t, deleterInner, &calls, nil, nil)
 
-	op := &Operator{ctx: ctx, inner: &opendalOperator{}}
+	op := &Operator{ffi: ffi, inner: &opendalOperator{}}
 	panicValue := errors.New("callback panicked")
 	func() {
 		defer func() {
@@ -368,12 +369,13 @@ func TestWithDeleterReleasesWhenFnPanics(t *testing.T) {
 }
 
 func TestRemoveWithoutPathsSkipsDeleter(t *testing.T) {
-	ctx := context.WithValue(context.Background(), ffiOperatorDeleter.sym, func(*opendalOperator, *opendalCancelToken) (*opendalDeleter, error) {
+	ffi := &bindings{}
+	ffi.cOperatorDeleter = func(*opendalOperator, *opendalCancelToken, **opendalDeleter) *opendalError {
 		t.Fatal("Remove(nil) created a deleter")
-		return nil, nil
-	})
+		return nil
+	}
 
-	op := &Operator{ctx: ctx, inner: &opendalOperator{}}
+	op := &Operator{ffi: ffi, inner: &opendalOperator{}}
 	if err := op.Remove(context.Background(), nil); err != nil {
 		t.Fatalf("Remove(nil) = %v, want nil", err)
 	}
@@ -400,18 +402,19 @@ type deleterCalls struct {
 	freed   int
 }
 
-func newDeleterTestContext(t *testing.T, inner *opendalDeleter, calls *deleterCalls, deleteFn func([]string) error, flushFn func() error) context.Context {
+func newDeleterTestBindings(t *testing.T, inner *opendalDeleter, calls *deleterCalls, deleteFn func([]string) *opendalError, flushFn func() *opendalError) *bindings {
 	t.Helper()
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiOperatorDeleter.sym, ffiOperatorDeleter.withFunc(ctx, func(op *opendalOperator, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
+	ffi := &bindings{cErrorFree: ignoreTestErrorFree}
+	ffi.cOperatorDeleter = func(op *opendalOperator, _ *opendalCancelToken, out **opendalDeleter) *opendalError {
 		if op == nil {
 			t.Fatal("Deleter() passed nil operator")
 		}
 		*out = inner
 		return nil
-	}))
-	ctx = context.WithValue(ctx, ffiDeleterDelete.sym, func(d *opendalDeleter, path string, _ *opendalDeleteOptions, _ *opendalCancelToken) error {
+	}
+	ffi.cDeleterDelete = func(d *opendalDeleter, pathPtr *byte, _ *opendalDeleteOptions, _ *opendalCancelToken) *opendalError {
+		path := BytePtrToString(pathPtr)
 		if d != inner {
 			t.Fatalf("deleter = %p, want %p", d, inner)
 		}
@@ -421,8 +424,12 @@ func newDeleterTestContext(t *testing.T, inner *opendalDeleter, calls *deleterCa
 			return deleteFn([]string{path})
 		}
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiDeleterDeleteMany.sym, func(d *opendalDeleter, paths []string, _ *opendalCancelToken) error {
+	}
+	ffi.cDeleterDeleteMany = func(d *opendalDeleter, pathPtrs **byte, length uint, _ *opendalCancelToken) *opendalError {
+		paths := make([]string, 0, length)
+		for _, ptr := range unsafe.Slice(pathPtrs, length) {
+			paths = append(paths, BytePtrToString(ptr))
+		}
 		if d != inner {
 			t.Fatalf("deleter = %p, want %p", d, inner)
 		}
@@ -432,8 +439,8 @@ func newDeleterTestContext(t *testing.T, inner *opendalDeleter, calls *deleterCa
 			return deleteFn(paths)
 		}
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiDeleterFlush.sym, func(d *opendalDeleter, _ *opendalCancelToken) error {
+	}
+	ffi.cDeleterFlush = func(d *opendalDeleter, _ *opendalCancelToken) *opendalError {
 		if d != inner {
 			t.Fatalf("flushed deleter = %p, want %p", d, inner)
 		}
@@ -444,12 +451,12 @@ func newDeleterTestContext(t *testing.T, inner *opendalDeleter, calls *deleterCa
 			return flushFn()
 		}
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiDeleterFree.sym, func(d *opendalDeleter) {
+	}
+	ffi.cDeleterFree = func(d *opendalDeleter) {
 		if d != inner {
 			t.Fatalf("freed deleter = %p, want %p", d, inner)
 		}
 		calls.freed++
-	})
-	return ctx
+	}
+	return ffi
 }

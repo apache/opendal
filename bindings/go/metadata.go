@@ -20,7 +20,6 @@
 package opendal
 
 import (
-	"context"
 	"time"
 	"unsafe"
 )
@@ -78,32 +77,31 @@ func boolPtrFromOptionalByte(v uint8) *bool {
 	}
 }
 
-func newMetadata(ctx context.Context, inner *opendalMetadata) *Metadata {
+func newMetadata(ffi *bindings, inner *opendalMetadata) *Metadata {
+	defer ffi.cMetadataFree(inner)
 	var lastModified time.Time
-	if ms := ffiMetaLastModified.symbol(ctx)(inner); ms != -1 {
+	if ms := ffi.cMetaLastModified(inner); ms != -1 {
 		lastModified = time.UnixMilli(ms).UTC()
 	}
 
-	defer ffiMetadataFree.symbol(ctx)(inner)
-
 	return &Metadata{
-		mode:               ffiMetaMode.symbol(ctx)(inner),
-		isCurrent:          boolPtrFromOptionalByte(ffiMetaIsCurrent.symbol(ctx)(inner)),
-		isDeleted:          ffiMetaIsDeleted.symbol(ctx)(inner),
-		cacheControl:       ffiMetaCacheControl.symbol(ctx)(inner),
-		contentLength:      ffiMetaContentLength.symbol(ctx)(inner),
-		contentMD5:         ffiMetaContentMD5.symbol(ctx)(inner),
-		contentType:        ffiMetaContentType.symbol(ctx)(inner),
-		contentEncoding:    ffiMetaContentEncoding.symbol(ctx)(inner),
-		contentLanguage:    ffiMetaContentLanguage.symbol(ctx)(inner),
+		mode:               EntryMode(ffi.cMetaMode(inner)),
+		isCurrent:          boolPtrFromOptionalByte(ffi.cMetaIsCurrent(inner)),
+		isDeleted:          ffi.cMetaIsDeleted(inner),
+		cacheControl:       ffi.metadataString(ffi.cMetaCacheControl(inner)),
+		contentLength:      ffi.cMetaContentLength(inner),
+		contentMD5:         ffi.metadataString(ffi.cMetaContentMD5(inner)),
+		contentType:        ffi.metadataString(ffi.cMetaContentType(inner)),
+		contentEncoding:    ffi.metadataString(ffi.cMetaContentEncoding(inner)),
+		contentLanguage:    ffi.metadataString(ffi.cMetaContentLanguage(inner)),
 		lastModified:       lastModified,
-		etag:               ffiMetaETag.symbol(ctx)(inner),
-		contentDisposition: ffiMetaContentDisposition.symbol(ctx)(inner),
-		version:            ffiMetaVersion.symbol(ctx)(inner),
-		userMetadata:       ffiMetaUserMetadata.symbol(ctx)(inner),
+		etag:               ffi.metadataString(ffi.cMetaETag(inner)),
+		contentDisposition: ffi.metadataString(ffi.cMetaContentDisposition(inner)),
+		version:            ffi.metadataString(ffi.cMetaVersion(inner)),
+		userMetadata:       ffi.metadataMap(ffi.cMetaUserMetadata(inner)),
 
-		isFile: ffiMetaIsFile.symbol(ctx)(inner),
-		isDir:  ffiMetaIsDir.symbol(ctx)(inner),
+		isFile: ffi.cMetaIsFile(inner),
+		isDir:  ffi.cMetaIsDir(inner),
 	}
 }
 
@@ -202,96 +200,80 @@ func (m *Metadata) IsDir() bool {
 	return m.isDir
 }
 
-var ffiMetaMode = newFFI(
-	"opendal_metadata_mode",
-	func(_ context.Context, cFunc func(m *opendalMetadata) uint8) func(m *opendalMetadata) EntryMode {
-		return func(m *opendalMetadata) EntryMode {
-			return EntryMode(cFunc(m))
-		}
-	},
-)
-
-var ffiMetaIsCurrent = newDirectFFI[func(m *opendalMetadata) uint8]("opendal_metadata_is_current")
-
-var ffiMetaIsDeleted = newDirectFFI[func(m *opendalMetadata) bool]("opendal_metadata_is_deleted")
-
-var ffiMetaCacheControl = newFFIMetadataString("opendal_metadata_cache_control")
-
-var ffiMetaContentLength = newDirectFFI[func(m *opendalMetadata) uint64]("opendal_metadata_content_length")
-
-var ffiMetaContentMD5 = newFFIMetadataString("opendal_metadata_content_md5")
-
-var ffiMetaContentType = newFFIMetadataString("opendal_metadata_content_type")
-
-var ffiMetaContentEncoding = newFFIMetadataString("opendal_metadata_content_encoding")
-
-var ffiMetaContentLanguage = newFFIMetadataString("opendal_metadata_content_language")
-
-var ffiMetaLastModified = newDirectFFI[func(m *opendalMetadata) int64]("opendal_metadata_last_modified_ms")
-
-var ffiMetaETag = newFFIMetadataString("opendal_metadata_etag")
-
-var ffiMetaContentDisposition = newFFIMetadataString("opendal_metadata_content_disposition")
-
-var ffiMetaVersion = newFFIMetadataString("opendal_metadata_version")
-
-var ffiMetaUserMetadata = newFFI(
-	"opendal_metadata_get_user_metadata",
-	func(ctx context.Context, cFunc func(m *opendalMetadata) *opendalMetadataUserMetadata) func(m *opendalMetadata) map[string]string {
-		return func(m *opendalMetadata) map[string]string {
-			metadata := cFunc(m)
-			if metadata == nil {
-				return nil
-			}
-			defer ffiMetaUserMetadataFree.symbol(ctx)(metadata)
-
-			length := ffiMetaUserMetadataLen.symbol(ctx)(metadata)
-			if length == 0 {
-				return map[string]string{}
-			}
-
-			pairsPtr := ffiMetaUserMetadataPairs.symbol(ctx)(metadata)
-			if pairsPtr == nil {
-				return map[string]string{}
-			}
-
-			pairs := unsafe.Slice(pairsPtr, int(length))
-			result := make(map[string]string, len(pairs))
-			for _, pair := range pairs {
-				key := BytePtrToString(pair.key)
-				value := BytePtrToString(pair.value)
-				result[key] = value
-			}
-			return result
-		}
-	},
-)
-
-var ffiMetaIsFile = newDirectFFI[func(m *opendalMetadata) bool]("opendal_metadata_is_file")
-
-var ffiMetaIsDir = newDirectFFI[func(m *opendalMetadata) bool]("opendal_metadata_is_dir")
-
-var ffiMetaUserMetadataPairs = newDirectFFI[func(m *opendalMetadataUserMetadata) *opendalMetadataUserMetadataPair]("opendal_metadata_user_metadata_pairs")
-
-var ffiMetaUserMetadataLen = newDirectFFI[func(m *opendalMetadataUserMetadata) uintptr]("opendal_metadata_user_metadata_len")
-
-var ffiMetaUserMetadataFree = newDirectFFI[func(m *opendalMetadataUserMetadata)]("opendal_metadata_user_metadata_free")
-
-func newFFIMetadataString(sym string) *FFI[func(m *opendalMetadata) *string, func(m *opendalMetadata) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		contextKey(sym),
-		func(ctx context.Context, cFunc func(m *opendalMetadata) *byte) func(m *opendalMetadata) *string {
-			return func(m *opendalMetadata) *string {
-				bytePtr := cFunc(m)
-				if bytePtr == nil {
-					return nil
-				}
-				value := copyCStringAndFree(bytePtr, ffiStringFree.symbol(ctx))
-				return &value
-			}
-		},
-	)
+func (ffi *bindings) metadataString(ptr *byte) *string {
+	if ptr == nil {
+		return nil
+	}
+	value := copyCStringAndFree(ptr, ffi.cStringFree)
+	return &value
 }
 
-var ffiMetadataFree = newDirectFFI[func(m *opendalMetadata)]("opendal_metadata_free")
+func (ffi *bindings) metadataMap(metadata *opendalMetadataUserMetadata) map[string]string {
+	if metadata == nil {
+		return nil
+	}
+	defer ffi.cMetaUserMetadataFree(metadata)
+
+	length := ffi.cMetaUserMetadataLen(metadata)
+	if length == 0 {
+		return map[string]string{}
+	}
+	pairsPtr := ffi.cMetaUserMetadataPairs(metadata)
+	if pairsPtr == nil {
+		return map[string]string{}
+	}
+	pairs := unsafe.Slice(pairsPtr, int(length))
+	result := make(map[string]string, len(pairs))
+	for _, pair := range pairs {
+		result[BytePtrToString(pair.key)] = BytePtrToString(pair.value)
+	}
+	return result
+}
+
+type metadataBindings struct {
+	cMetaMode               func(*opendalMetadata) uint8
+	cMetaIsCurrent          func(*opendalMetadata) uint8
+	cMetaIsDeleted          func(*opendalMetadata) bool
+	cMetaCacheControl       func(*opendalMetadata) *byte
+	cMetaContentLength      func(*opendalMetadata) uint64
+	cMetaContentMD5         func(*opendalMetadata) *byte
+	cMetaContentType        func(*opendalMetadata) *byte
+	cMetaContentEncoding    func(*opendalMetadata) *byte
+	cMetaContentLanguage    func(*opendalMetadata) *byte
+	cMetaLastModified       func(*opendalMetadata) int64
+	cMetaETag               func(*opendalMetadata) *byte
+	cMetaContentDisposition func(*opendalMetadata) *byte
+	cMetaVersion            func(*opendalMetadata) *byte
+	cMetaUserMetadata       func(*opendalMetadata) *opendalMetadataUserMetadata
+	cMetaIsFile             func(*opendalMetadata) bool
+	cMetaIsDir              func(*opendalMetadata) bool
+	cMetaUserMetadataPairs  func(*opendalMetadataUserMetadata) *opendalMetadataUserMetadataPair
+	cMetaUserMetadataLen    func(*opendalMetadataUserMetadata) uintptr
+	cMetaUserMetadataFree   func(*opendalMetadataUserMetadata)
+	cMetadataFree           func(*opendalMetadata)
+}
+
+func (ffi *metadataBindings) symbols() []ffiSymbol {
+	return []ffiSymbol{
+		{"opendal_metadata_mode", &ffi.cMetaMode},
+		{"opendal_metadata_is_current", &ffi.cMetaIsCurrent},
+		{"opendal_metadata_is_deleted", &ffi.cMetaIsDeleted},
+		{"opendal_metadata_cache_control", &ffi.cMetaCacheControl},
+		{"opendal_metadata_content_length", &ffi.cMetaContentLength},
+		{"opendal_metadata_content_md5", &ffi.cMetaContentMD5},
+		{"opendal_metadata_content_type", &ffi.cMetaContentType},
+		{"opendal_metadata_content_encoding", &ffi.cMetaContentEncoding},
+		{"opendal_metadata_content_language", &ffi.cMetaContentLanguage},
+		{"opendal_metadata_last_modified_ms", &ffi.cMetaLastModified},
+		{"opendal_metadata_etag", &ffi.cMetaETag},
+		{"opendal_metadata_content_disposition", &ffi.cMetaContentDisposition},
+		{"opendal_metadata_version", &ffi.cMetaVersion},
+		{"opendal_metadata_get_user_metadata", &ffi.cMetaUserMetadata},
+		{"opendal_metadata_is_file", &ffi.cMetaIsFile},
+		{"opendal_metadata_is_dir", &ffi.cMetaIsDir},
+		{"opendal_metadata_user_metadata_pairs", &ffi.cMetaUserMetadataPairs},
+		{"opendal_metadata_user_metadata_len", &ffi.cMetaUserMetadataLen},
+		{"opendal_metadata_user_metadata_free", &ffi.cMetaUserMetadataFree},
+		{"opendal_metadata_free", &ffi.cMetadataFree},
+	}
+}

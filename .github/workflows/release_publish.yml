@@ -67,6 +67,12 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           need-deny: true
+      - uses: actions/setup-go@v7
+        # Optional Go distribution runs after the source release is public.
+        continue-on-error: true
+        with:
+          go-version-file: bindings/go/go.mod
+          cache: false
       - name: Resume approved publication
         env:
           GH_TOKEN: ${{ github.token }}

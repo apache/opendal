@@ -1,0 +1,169 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Build Go companion modules
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      rc:
+        description: Approved RC for which to build the official bundle
+        type: string
+        required: true
+    outputs:
+      artifact-id:
+        value: ${{ jobs.bundle.outputs.artifact-id }}
+
+permissions:
+  contents: read
+  statuses: read
+
+jobs:
+  plan:
+    if: github.repository == 'apache/opendal' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the candidate inventory and authorization
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC: ${{ inputs.rc }}
+        run: |
+          if [ -n "$RC" ]; then
+            python3 scripts/release_go.py authorize --rc "$RC"
+          else
+            python3 scripts/release_go.py plan
+          fi
+
+  native:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: &platforms
+        include:
+          - target: darwin-arm64
+            os: macos-15
+          - target: linux-amd64
+            os: ubuntu-latest
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+          - target: windows-amd64
+            os: windows-2025
+          - target: windows-arm64
+            os: windows-11-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: bindings/go/go.mod
+          cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install the audited release tools
+        run: |
+          rustup default 1.99.1
+          rustup component add rust-docs
+          cargo install --locked cargo-about --version 0.9.2
+          cargo install --locked cargo-deny --version 0.20.2
+          python -m pip install zstandard==0.25.0
+      - name: Install the Linux glibc 2.28 build tools
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install cargo-zigbuild==0.24.1 ziglang==0.17.1
+          python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
+      - name: Compile, inspect, and package the native library
+        env:
+          TARGET: ${{ matrix.target }}
+          GOWORK: 'off'
+          GOPROXY: direct
+          CGO_ENABLED: '0'
+        shell: bash
+        run: python scripts/release_go/native.py "$TARGET" "$RUNNER_TEMP/go-native"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: go-native-${{ matrix.target }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/go-native/
+          if-no-files-found: error
+          compression-level: 0
+
+  bundle:
+    needs: native
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: go-native-*-${{ github.run_id }}
+          path: ${{ runner.temp }}/go-native
+          merge-multiple: true
+      - name: Freeze one five-target bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC: ${{ inputs.rc }}
+        run: |
+          args=()
+          if [ -n "$RC" ]; then args=(--rc "$RC"); fi
+          python3 scripts/release_go.py freeze "${args[@]}" --proxy "$RUNNER_TEMP/go-native" --bundle "$RUNNER_TEMP/go-bundle"
+      - uses: actions/upload-artifact@v7
+        id: bundle
+        with:
+          name: go-bundle-${{ github.run_id }}
+          path: ${{ runner.temp }}/go-bundle/
+          if-no-files-found: error
+          compression-level: 0
+
+  consumer:
+    needs: bundle
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: bindings/go/go.mod
+          cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.bundle.outputs.artifact-id }}
+          path: ${{ runner.temp }}/go-bundle
+          merge-multiple: true
+      - name: Exercise the external Go consumer using a local module proxy
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          python -m pip install zstandard==0.25.0
+          python scripts/release_go/check_consumer.py "$TARGET" "$RUNNER_TEMP/go-bundle"

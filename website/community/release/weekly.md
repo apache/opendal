@@ -71,12 +71,10 @@ Migration:
 ```
 
 Use comma-separated package names from `dev/src/release/package.rs`. You can also
-declare `bindings/zig` and, until it joins the ATR package inventory, `bindings/go`.
-The candidate plan records their migration instructions, and the candidate
-discussion and final release notes identify them as components with no
-standalone artifact in the release. A declaration limited to those components
-keeps the normal patch policy. A mixed declaration applies breaking increments
-to the listed release packages.
+declare `bindings/zig` for migration instructions. It has no standalone source
+archive, so a Zig-only declaration keeps the normal patch policy. The first Go
+release in ATR uses the configured Go version `0.2.0`. Subsequent Go versions
+follow the same patch and breaking increments as the other release packages.
 
 Include bindings whose public behavior changes even when their source files do
 not. Explain the migration or the available alternatives for removed
@@ -288,8 +286,14 @@ For new `releases/<version>-rc.N` candidates, the hourly workflow calls
 4. Independently follows optional language distributions: dispatches existing
    Rust, Python, Node.js, Ruby, .NET, Dart and Docs workflows at the final tag,
    skipping disabled workflows, and promotes the approved Java Nexus staging
-   repository. Go belongs to its separate repository. Pending or failed package
-   jobs do not block the GitHub Release, announcements or version-sync PR.
+   repository. When the voted inventory includes Go, dispatches
+   `release_go_publish.yml` after ATR reaches `release`. It publishes one frozen
+   five-target bundle on the final core release. The lifecycle checks the ASF
+   origin and Go checksum database, then signs and pushes the Go module tag for
+   the voted commit and runs a fresh Go consumer from the public proxy. Before
+   `bindings/go/v0.2.0`, the legacy repository admin must disable and drain the
+   polling workflow, update the migration README and archive the repository.
+   The ASF release, announcement and version-sync PR can proceed independently.
 5. Reports optional distribution progress in the candidate Discussion. Retains
    RC branches while distribution needs follow-up so hourly discovery can resume
    it. Once complete, removes same-version RC branches; each deletion requires
@@ -309,9 +313,11 @@ gh workflow run release_publish.yml --repo apache/opendal --ref main \
 If the version-sync PR was closed without merging, reopen it before resuming.
 If pushing its branch succeeded but PR creation failed, the retry reuses that
 branch. A successful publication run can still mean it is waiting for packages;
-inspect the candidate Discussion and downstream results for completion. Package
-workflow success is the automatic gate; RMs can also verify registry propagation
-using each package's version, as described in the release procedure.
+inspect the candidate Discussion and downstream results for completion. For Go,
+official workflow success and registry verification both precede branch cleanup.
+If the Go upload fails, rerun failed jobs on the original publication run to reuse
+the frozen bundle and signatures. An existing asset with a different SHA-256
+requires investigation before retry.
 
 This lifecycle discovers only the new branch namespace. Existing
 `release-candidates/weekly-*` candidates, including 0.59.2, retain

@@ -95,7 +95,9 @@ class ImpactTests(unittest.TestCase):
                 )
 
     def test_check_command_handles_real_event_file(self):
-        declaration = "# Breaking changes\nAffected packages: {}\nMigration:\nUse the new API."
+        declaration = (
+            "# Breaking changes\nAffected packages: {}\nMigration:\nUse the new API."
+        )
         with tempfile.TemporaryDirectory() as directory:
             event = Path(directory) / "event.json"
             env = os.environ | {"GITHUB_EVENT_PATH": str(event)}
@@ -119,6 +121,7 @@ class ImpactTests(unittest.TestCase):
                         env=env,
                         capture_output=True,
                         text=True,
+                        check=False,
                     )
                     if error is None:
                         self.assertEqual(result.returncode, 0, result.stderr)
@@ -198,15 +201,17 @@ class ImpactTests(unittest.TestCase):
 
     def test_prepare_collects_migrations_and_scopes_breaking_versions(self):
         sha = "a" * 40
-        zig_migration = "- Update imports.\n\n```zig\nconst od = @import(\"opendal\");\n```"
+        zig_migration = (
+            '- Update imports.\n\n```zig\nconst od = @import("opendal");\n```'
+        )
         go_migration = '- Update constructors.\n\n```go\nop, err := NewOperator("memory", nil)\n```'
         for affected, migration, breaking_args in (
             ("bindings/zig", zig_migration, []),
-            ("bindings/go", go_migration, []),
+            ("bindings/go", go_migration, ["--breaking", "bindings/go"]),
             (
                 "bindings/go, bindings/zig, bindings/python",
                 go_migration,
-                ["--breaking", "bindings/python"],
+                ["--breaking", "bindings/go", "--breaking", "bindings/python"],
             ),
             ("bindings/unknown", go_migration, None),
         ):
@@ -221,19 +226,33 @@ class ImpactTests(unittest.TestCase):
                 "base": {"ref": "main", "repo": {"full_name": release.REPO}},
             }
 
-            def write_report(args, **kwargs):
+            def write_report(args, expected_breaking=breaking_args, **kwargs):
                 report_index = args.index("--report") + 1
-                self.assertEqual(args[report_index + 1 :], breaking_args)
-                Path(args[report_index]).write_text("[]")
+                self.assertEqual(args[report_index + 1 :], expected_breaking)
+                versions = [
+                    {
+                        "package": "bindings/go",
+                        "previous": None,
+                        "target": "0.2.0",
+                        "configured": "0.2.0",
+                        "breaking": "bindings/go" in expected_breaking,
+                        "public_dependency_reason": None,
+                    }
+                ]
+                Path(args[report_index]).write_text(json.dumps(versions))
 
             with (
                 self.subTest(affected=affected),
                 tempfile.TemporaryDirectory() as directory,
-                patch.object(impact, "PLAN_PATH", str(Path(directory) / impact.PLAN_PATH)),
+                patch.object(
+                    impact, "PLAN_PATH", str(Path(directory) / impact.PLAN_PATH)
+                ),
                 patch.object(release, "command", return_value=sha),
                 patch.object(impact, "source_commits", return_value=(sha, [sha])),
                 patch.object(release, "pages", return_value=[pull]),
-                patch.object(impact.subprocess, "run", side_effect=write_report) as update,
+                patch.object(
+                    impact.subprocess, "run", side_effect=write_report
+                ) as update,
             ):
                 path = Path(impact.PLAN_PATH)
                 if breaking_args is None:
@@ -252,7 +271,10 @@ class ImpactTests(unittest.TestCase):
                     plan["pulls"][0]["breaking"],
                     {"packages": sorted(affected.split(", ")), "migration": migration},
                 )
-                self.assertIn(migration, impact.render_plan(plan))
+                notes = impact.render_plan(plan)
+                self.assertIn(migration, notes)
+                self.assertIn("| bindings/go | New package | 0.2.0 |", notes)
+                self.assertNotIn("`bindings/go` (no standalone artifact", notes)
 
     def test_prepare_passes_scoped_breaking_and_reuses_frozen_declarations(self):
         with tempfile.TemporaryDirectory() as directory:

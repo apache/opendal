@@ -20,14 +20,15 @@
 import base64
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
+import release_go
 import release_lifecycle as release
+from release_test_signing import local_signing_identity
 
 
 class LifecycleTests(unittest.TestCase):
@@ -222,7 +223,8 @@ class LifecycleTests(unittest.TestCase):
             release.final_refs(self.candidate)
             command.assert_not_called()
 
-    def test_partial_dispatch_resumes_only_missing_workflows(self):
+    @patch.object(release_go.GoRelease, "at", return_value=None)
+    def test_partial_dispatch_resumes_only_missing_workflows(self, inventory):
         done = {
             "headSha": "a" * 40,
             "event": "workflow_dispatch",
@@ -247,7 +249,8 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(release.publish_builds(self.candidate))
             dispatch.assert_not_called()
 
-    def test_failed_publication_requires_existing_run_recovery(self):
+    @patch.object(release_go.GoRelease, "at", return_value=None)
+    def test_failed_publication_requires_existing_run_recovery(self, inventory):
         failed = {
             "headSha": "a" * 40,
             "event": "workflow_dispatch",
@@ -296,6 +299,7 @@ class LifecycleTests(unittest.TestCase):
                     patch.object(release, "final_refs"),
                     patch.object(release, "publish_builds", side_effect=distribute),
                     patch.object(release, "nexus_release", return_value=True) as nexus,
+                    patch.object(release, "go_release", return_value=True),
                     patch.object(release, "api", return_value=None) as github,
                     patch.object(release, "version_notes", return_value=""),
                     patch.object(
@@ -333,6 +337,7 @@ class LifecycleTests(unittest.TestCase):
             patch.object(release, "final_refs"),
             patch.object(release, "publish_builds", return_value=True),
             patch.object(release, "nexus_release", return_value=True),
+            patch.object(release, "go_release", side_effect=[False, True]),
             patch.object(
                 release, "api", return_value={"draft": False, "prerelease": False}
             ) as api,
@@ -349,6 +354,8 @@ class LifecycleTests(unittest.TestCase):
             release.publish(self.candidate)
             http.assert_not_called()  # ATR has already sent the email.
             self.assertEqual(api.call_count, 1)  # GitHub Release already exists.
+            cleanup.assert_not_called()  # Go still needs its clean consumer check.
+            release.publish(self.candidate)
             cleanup.assert_called_once_with(self.candidate)
             notice_body = discussion.call_args.args[1]
             self.assertIn("has been released", notice_body)
@@ -489,6 +496,7 @@ class LifecycleTests(unittest.TestCase):
             patch.object(release, "final_refs"),
             patch.object(release, "publish_builds", return_value=True),
             patch.object(release, "nexus_release", return_value=True),
+            patch.object(release_go.GoRelease, "at", return_value=None),
             patch.object(release, "api", side_effect=[None, content, None]) as github,
             patch.object(
                 release, "request_json", side_effect=[{"value": "test-jwt"}, {}]
@@ -685,102 +693,59 @@ class LifecycleTests(unittest.TestCase):
             )
 
     def test_real_git_signed_final_refs(self):
-        previous = Path.cwd()
         with tempfile.TemporaryDirectory(prefix="od-ref-test-", dir="/tmp") as tmp:
             root = Path(tmp)
-            remote, checkout, keys = (
-                root / "remote.git",
-                root / "checkout",
-                root / "keys",
-            )
-            keys.mkdir(mode=0o700)
-            release.command("git", "init", "--bare", str(remote))
-            release.command("git", "clone", str(remote), str(checkout))
-            try:
-                os.chdir(checkout)
+            remote, checkout = root / "remote.git", root / "checkout"
+            with local_signing_identity(root) as identity:
+                release.command("git", "init", "--template=", "--bare", str(remote))
                 release.command(
-                    "git",
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=test@example.invalid",
-                    "-c",
-                    "commit.gpgsign=false",
-                    "commit",
-                    "--allow-empty",
-                    "-m",
-                    "Candidate",
+                    "git", "clone", "--template=", str(remote), str(checkout)
                 )
-                sha = release.command("git", "rev-parse", "HEAD")
-                release.command(
-                    "git", "push", "origin", "HEAD:refs/heads/releases/0.59.3-rc.2"
-                )
-                release.command(
-                    "gpg",
-                    "--homedir",
-                    str(keys),
-                    "--batch",
-                    "--pinentry-mode",
-                    "loopback",
-                    "--passphrase",
-                    "",
-                    "--quick-generate-key",
-                    "Test <test@example.invalid>",
-                    "ed25519",
-                    "sign",
-                    "0",
-                )
-                listing = release.command(
-                    "gpg", "--homedir", str(keys), "--with-colons", "--list-keys"
-                )
-                fingerprint = next(
-                    line.split(":")[9]
-                    for line in listing.splitlines()
-                    if line.startswith("fpr:")
-                )
-                key = release.command(
-                    "gpg",
-                    "--homedir",
-                    str(keys),
-                    "--armor",
-                    "--export-secret-keys",
-                    fingerprint,
-                )
-                with (
-                    patch.object(release, "ref_sha", return_value=None),
-                    patch.dict(
-                        os.environ,
-                        {
-                            "GPG_SECRET_KEY": key,
-                            "SOURCE_SIGNING_FINGERPRINT": fingerprint,
-                        },
-                    ),
-                ):
-                    release.final_refs(release.Candidate("0.59.3-rc.2", sha))
-                self.assertEqual(
+                previous = Path.cwd()
+                try:
+                    os.chdir(checkout)
                     release.command(
                         "git",
-                        "--git-dir",
-                        str(remote),
-                        "rev-parse",
-                        "refs/heads/releases/0.59.3",
-                    ),
-                    sha,
-                )
-                self.assertEqual(
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.invalid",
+                        "-c",
+                        "commit.gpgsign=false",
+                        "commit",
+                        "--allow-empty",
+                        "-m",
+                        "Candidate",
+                    )
+                    sha = release.command("git", "rev-parse", "HEAD")
                     release.command(
-                        "git", "--git-dir", str(remote), "rev-parse", "v0.59.3^{commit}"
-                    ),
-                    sha,
-                )
-                with patch.dict(os.environ, {"GNUPGHOME": str(keys)}):
+                        "git", "push", "origin", "HEAD:refs/heads/releases/0.59.3-rc.2"
+                    )
+                    with (
+                        patch.object(release, "ref_sha", return_value=None),
+                        patch.dict(
+                            os.environ,
+                            {
+                                "GPG_SECRET_KEY": identity.gpg(
+                                    "--armor",
+                                    "--export-secret-keys",
+                                    identity.fingerprint,
+                                ).decode(),
+                                "SOURCE_SIGNING_FINGERPRINT": identity.fingerprint,
+                            },
+                        ),
+                    ):
+                        release.final_refs(release.Candidate("0.59.3-rc.2", sha))
+                    for ref in ("refs/heads/releases/0.59.3", "v0.59.3^{commit}"):
+                        self.assertEqual(
+                            release.command(
+                                "git", "--git-dir", str(remote), "rev-parse", ref
+                            ),
+                            sha,
+                        )
                     release.command("git", "verify-tag", "v0.59.3")
-            finally:
-                os.chdir(previous)
-                subprocess.run(
-                    ["gpgconf", "--homedir", str(keys), "--kill", "gpg-agent"],
-                    check=False,
-                )
+                finally:
+                    os.chdir(previous)
 
 
 if __name__ == "__main__":

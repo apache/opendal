@@ -91,7 +91,7 @@ Rules:
 - Rerun transient workflow failures when logs indicate network, GitHub, package registry, or runner flakiness.
 - If code or workflow changes are needed, land a PR on `main`, then create the next RC.
 - Python wheel matrix can be slow. Poll job status before treating long runtime as a real failure.
-- The Go binding has no `release_go.yml` in this repository. Its RC gate in `apache/opendal` is `Bindings Go CI`; publishing is tag-driven and handled separately.
+- For a candidate with `bindings/go` in its source inventory, check `Bindings Go CI` and the read-only `release_go.yml` workflow on the RC SHA. Verify the Go archive with `scripts/verify.py`. See [Go Release Readiness](go.md) for the dry-run artifacts and retry path.
 - Dotnet/NuGet RC publish failures are nonblocking only if Dotnet is outside the agreed gate. RC tags must not publish prerelease packages to NuGet.
 - If `Docs` fails, inspect the failed jobs. A docs build failure is release-relevant; a tagged website/nightlies deploy failure caused only by rsync SSH key or secret issues can be recorded as follow-up if the release manager explicitly narrows the gate.
 

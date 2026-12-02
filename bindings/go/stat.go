@@ -71,20 +71,20 @@ func (op *Operator) Stat(ctx context.Context, path string, opts ...WithStatFn) (
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseStatOptions(opts...)
-		cOpts, keepAlive, err = newOpendalStatOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalStatOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiStatOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cStatOptionsFree(cOpts)
 	}
-	meta, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
-		return ffiOperatorStat.symbol(op.ctx)(inner, path, cOpts, token)
+	meta, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
+		return op.ffi.operatorStat(inner, path, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}
-	return newMetadata(op.ctx, meta), nil
+	return newMetadata(op.ffi, meta), nil
 }
 
 // IsExist checks if a file or directory exists at the specified path.
@@ -120,45 +120,35 @@ func (op *Operator) IsExist(ctx context.Context, path string) (bool, error) {
 		return false, err
 	}
 	defer release()
-	return withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (bool, error) {
-		return ffiOperatorIsExist.symbol(op.ctx)(inner, path, token)
+	return withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (bool, error) {
+		return op.ffi.operatorIsExist(inner, path, token)
 	})
 }
 
-var ffiOperatorStat = newFFI(
-	"opendal_operator_stat_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, opts *opendalStatOptions, cancel *opendalCancelToken, meta **opendalMetadata) *opendalError) func(op *opendalOperator, path string, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
-		return func(op *opendalOperator, path string, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var meta *opendalMetadata
-			e := cFunc(op, bytePath, opts, cancel, &meta)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return meta, nil
-		}
-	},
-)
+func (ffi *bindings) operatorStat(op *opendalOperator, path string, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var meta *opendalMetadata
+	e := ffi.cOperatorStat(op, bytePath, opts, cancel, &meta)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return meta, nil
+}
 
-var ffiOperatorIsExist = newFFI(
-	"opendal_operator_exists_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, cancel *opendalCancelToken, isExist *bool) *opendalError) func(op *opendalOperator, path string, cancel *opendalCancelToken) (bool, error) {
-		return func(op *opendalOperator, path string, cancel *opendalCancelToken) (bool, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return false, err
-			}
-			var isExist bool
-			e := cFunc(op, bytePath, cancel, &isExist)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return false, parseError(ctx, e)
-			}
-			return isExist, nil
-		}
-	},
-)
+func (ffi *bindings) operatorIsExist(op *opendalOperator, path string, cancel *opendalCancelToken) (bool, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return false, err
+	}
+	var isExist bool
+	e := ffi.cOperatorIsExist(op, bytePath, cancel, &isExist)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return false, parseError(ffi, e)
+	}
+	return isExist, nil
+}

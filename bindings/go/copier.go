@@ -56,7 +56,7 @@ type Copier struct {
 	// it, which is undefined behavior rather than merely a data race.
 	mu    sync.Mutex
 	inner *opendalCopier
-	ctx   context.Context
+	ffi   *bindings
 }
 
 // Copier creates a Copier to copy a file from src to dest.
@@ -92,14 +92,14 @@ func (op *Operator) Copier(ctx context.Context, src, dest string, opts ...WithCo
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseCopyOptions(opts...)
-		cOpts, keepAlive, err = newOpendalCopyOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalCopyOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiCopyOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cCopyOptionsFree(cOpts)
 	}
-	inner, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalCopier, error) {
-		return ffiOperatorCopier.symbol(op.ctx)(opInner, src, dest, cOpts, token)
+	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalCopier, error) {
+		return op.ffi.operatorCopier(opInner, src, dest, cOpts, token)
 	})
 	// cOpts holds raw pointers into the Go buffers tracked by keepAlive.
 	// Keep them reachable until the native call above has returned.
@@ -107,7 +107,7 @@ func (op *Operator) Copier(ctx context.Context, src, dest string, opts ...WithCo
 	if err != nil {
 		return nil, err
 	}
-	return &Copier{inner: inner, ctx: op.ctx}, nil
+	return &Copier{inner: inner, ffi: op.ffi}, nil
 }
 
 // Next drives the copy forward by one step.
@@ -125,9 +125,9 @@ func (c *Copier) Next(ctx context.Context) (size uint, ok bool, err error) {
 	if c.inner == nil {
 		return 0, false, nil
 	}
-	err = withCancelToken(c.ctx, ctx, func(token *opendalCancelToken) error {
+	err = withCancelToken(c.ffi, ctx, func(token *opendalCancelToken) error {
 		var callErr error
-		size, ok, callErr = ffiCopierNext.symbol(c.ctx)(c.inner, token)
+		size, ok, callErr = c.ffi.copierNext(c.inner, token)
 		return callErr
 	})
 	return size, ok, err
@@ -146,8 +146,8 @@ func (c *Copier) Abort(ctx context.Context) error {
 	if c.inner == nil {
 		return nil
 	}
-	return withCancelToken(c.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiCopierAbort.symbol(c.ctx)(c.inner, token)
+	return withCancelToken(c.ffi, ctx, func(token *opendalCancelToken) error {
+		return c.ffi.copierAbort(c.inner, token)
 	})
 }
 
@@ -163,58 +163,41 @@ func (c *Copier) Close() error {
 	if c.inner == nil {
 		return nil
 	}
-	ffiCopierFree.symbol(c.ctx)(c.inner)
+	c.ffi.cCopierFree(c.inner)
 	c.inner = nil
 	return nil
 }
 
-var ffiOperatorCopier = newFFI(
-	"opendal_operator_copier_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, src, dest *byte, opts *opendalCopyOptions, cancel *opendalCancelToken, copier **opendalCopier) *opendalError) func(op *opendalOperator, src, dest string, opts *opendalCopyOptions, cancel *opendalCancelToken) (*opendalCopier, error) {
-		return func(op *opendalOperator, src, dest string, opts *opendalCopyOptions, cancel *opendalCancelToken) (*opendalCopier, error) {
-			byteSrc, err := BytePtrFromString(src)
-			if err != nil {
-				return nil, err
-			}
-			byteDest, err := BytePtrFromString(dest)
-			if err != nil {
-				return nil, err
-			}
-			var copier *opendalCopier
-			e := cFunc(op, byteSrc, byteDest, opts, cancel, &copier)
-			runtime.KeepAlive(byteSrc)
-			runtime.KeepAlive(byteDest)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return copier, nil
-		}
-	},
-)
+func (ffi *bindings) operatorCopier(op *opendalOperator, src, dest string, opts *opendalCopyOptions, cancel *opendalCancelToken) (*opendalCopier, error) {
+	byteSrc, err := BytePtrFromString(src)
+	if err != nil {
+		return nil, err
+	}
+	byteDest, err := BytePtrFromString(dest)
+	if err != nil {
+		return nil, err
+	}
+	var copier *opendalCopier
+	e := ffi.cOperatorCopier(op, byteSrc, byteDest, opts, cancel, &copier)
+	runtime.KeepAlive(byteSrc)
+	runtime.KeepAlive(byteDest)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return copier, nil
+}
 
-var ffiCopierNext = newFFI(
-	"opendal_copier_next_with_cancel",
-	func(ctx context.Context, cFunc func(c *opendalCopier, cancel *opendalCancelToken, size *uint, hasNext *bool) *opendalError) func(c *opendalCopier, cancel *opendalCancelToken) (uint, bool, error) {
-		return func(c *opendalCopier, cancel *opendalCancelToken) (uint, bool, error) {
-			var size uint
-			var hasNext bool
-			e := cFunc(c, cancel, &size, &hasNext)
-			if e != nil {
-				return 0, false, parseError(ctx, e)
-			}
-			return size, hasNext, nil
-		}
-	},
-)
+func (ffi *bindings) copierNext(c *opendalCopier, cancel *opendalCancelToken) (uint, bool, error) {
+	var size uint
+	var hasNext bool
+	e := ffi.cCopierNext(c, cancel, &size, &hasNext)
+	if e != nil {
+		return 0, false, parseError(ffi, e)
+	}
+	return size, hasNext, nil
+}
 
-var ffiCopierAbort = newFFI(
-	"opendal_copier_abort_with_cancel",
-	func(ctx context.Context, cFunc func(c *opendalCopier, cancel *opendalCancelToken) *opendalError) func(c *opendalCopier, cancel *opendalCancelToken) error {
-		return func(c *opendalCopier, cancel *opendalCancelToken) error {
-			e := cFunc(c, cancel)
-			return parseError(ctx, e)
-		}
-	},
-)
-
-var ffiCopierFree = newDirectFFI[func(c *opendalCopier)]("opendal_copier_free")
+func (ffi *bindings) copierAbort(c *opendalCopier, cancel *opendalCancelToken) error {
+	e := ffi.cCopierAbort(c, cancel)
+	return parseError(ffi, e)
+}

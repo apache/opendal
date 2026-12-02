@@ -29,5 +29,3 @@ func copyCStringAndFree(ptr *byte, free func(*byte)) string {
 	defer free(ptr)
 	return BytePtrToString(ptr)
 }
-
-var ffiStringFree = newDirectFFI[func(ptr *byte)]("opendal_string_free")

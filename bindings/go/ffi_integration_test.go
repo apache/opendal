@@ -32,6 +32,15 @@ import (
 	"time"
 )
 
+func requireLocalCLibrary(t *testing.T) string {
+	t.Helper()
+	path := findLocalCLibrary(t)
+	if os.Getenv("OPENDAL_C_LIB_PATH") == "" {
+		t.Setenv("OPENDAL_C_LIB_PATH", path)
+	}
+	return path
+}
+
 func findLocalCLibrary(t *testing.T) string {
 	t.Helper()
 
@@ -67,18 +76,10 @@ func findLocalCLibrary(t *testing.T) string {
 	return ""
 }
 
-type localTestScheme struct {
-	name string
-	path string
-}
-
-func (s localTestScheme) Name() string    { return s.name }
-func (s localTestScheme) Path() string    { return s.path }
-func (s localTestScheme) LoadOnce() error { return nil }
-
 func TestLiveCDeleterStopsAtFirstError(t *testing.T) {
 	ctx := context.Background()
-	op, err := NewOperator(localTestScheme{name: "fs", path: findLocalCLibrary(t)}, OperatorOptions{"root": t.TempDir()})
+	requireLocalCLibrary(t)
+	op, err := NewOperator("fs", OperatorOptions{"root": t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,16 +108,16 @@ func TestLiveCDeleterStopsAtFirstError(t *testing.T) {
 
 func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 	ctx := context.Background()
-	libPath := findLocalCLibrary(t)
+	requireLocalCLibrary(t)
 
 	// 1. Operator creation failure (invalid scheme) returns error cleanly.
-	if _, err := NewOperator(localTestScheme{name: "invalid-scheme-not-registered", path: libPath}, nil); err == nil {
+	if _, err := NewOperator("invalid-scheme-not-registered", nil); err == nil {
 		t.Fatal("expected error when creating operator with invalid scheme, got nil")
 	}
 
 	// 2. Memory operator creation with layers & options.
 	op, err := NewOperator(
-		localTestScheme{name: "memory", path: libPath},
+		"memory",
 		OperatorOptions{"root": "/testroot"},
 		WithTimeout(5*time.Second, 5*time.Second),
 		WithRetry(RetryJitter(), RetryMaxTimes(2)),
@@ -313,7 +314,7 @@ func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 
 	// 8. FS operator Copy, Rename, Delete, and Copier streaming completion test.
 	tmpDir := t.TempDir()
-	fsOp, err := NewOperator(localTestScheme{name: "fs", path: libPath}, OperatorOptions{"root": tmpDir})
+	fsOp, err := NewOperator("fs", OperatorOptions{"root": tmpDir})
 	if err != nil {
 		t.Fatalf("failed to create fs operator: %v", err)
 	}
@@ -381,25 +382,25 @@ func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 
 func TestLiveCFFIValidationAndInvariants(t *testing.T) {
 	ctx := context.Background()
-	libPath := findLocalCLibrary(t)
+	requireLocalCLibrary(t)
 
 	// Non-UTF-8 strings in operator options must fail in Go rather than aborting inside bindings/c.
-	if _, err := NewOperator(localTestScheme{name: "memory", path: libPath}, OperatorOptions{"root": "\xff"}); err == nil {
+	if _, err := NewOperator("memory", OperatorOptions{"root": "\xff"}); err == nil {
 		t.Fatal("NewOperator with invalid UTF-8 option value succeeded, want error")
 	}
-	if _, err := NewOperator(localTestScheme{name: "memory", path: libPath}, OperatorOptions{"\xff": "/tmp"}); err == nil {
+	if _, err := NewOperator("memory", OperatorOptions{"\xff": "/tmp"}); err == nil {
 		t.Fatal("NewOperator with invalid UTF-8 option key succeeded, want error")
 	}
-	if _, err := NewOperator(localTestScheme{name: "\xff", path: libPath}, nil); err == nil {
+	if _, err := NewOperator("\xff", nil); err == nil {
 		t.Fatal("NewOperator with invalid UTF-8 scheme succeeded, want error")
 	}
 
 	// RetryFactor overflow past math.MaxFloat32 is rejected before crossing FFI.
-	if _, err := NewOperator(localTestScheme{name: "memory", path: libPath}, nil, WithRetry(RetryFactor(math.MaxFloat64))); err == nil {
+	if _, err := NewOperator("memory", nil, WithRetry(RetryFactor(math.MaxFloat64))); err == nil {
 		t.Fatal("NewOperator with RetryFactor(MaxFloat64) succeeded, want error")
 	}
 
-	memOp, err := NewOperator(localTestScheme{name: "memory", path: libPath}, OperatorOptions{"root": "/validation"})
+	memOp, err := NewOperator("memory", OperatorOptions{"root": "/validation"})
 	if err != nil {
 		t.Fatalf("NewOperator(memory): %v", err)
 	}
@@ -506,7 +507,7 @@ func TestLiveCFFIValidationAndInvariants(t *testing.T) {
 	}
 
 	// Live fs operator verifies LastModified UTC, CopyWithSourceContentLengthHint(0), and nil options.
-	fsOp, err := NewOperator(localTestScheme{name: "fs", path: libPath}, OperatorOptions{"root": t.TempDir()})
+	fsOp, err := NewOperator("fs", OperatorOptions{"root": t.TempDir()})
 	if err != nil {
 		t.Fatalf("NewOperator(fs): %v", err)
 	}

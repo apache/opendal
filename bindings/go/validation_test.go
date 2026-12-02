@@ -65,10 +65,10 @@ func TestStringConversionsValidateUTF8AndNul(t *testing.T) {
 
 	// Verify FFI wrappers reject invalid UTF-8 before invoking native functions.
 	readCalled := false
-	readFn := ffiOperatorRead.withFunc(context.Background(), func(*opendalOperator, *byte, *opendalReadOptions, *opendalCancelToken, *opendalBytes) *opendalError {
+	readFn := (&bindings{cOperatorRead: func(*opendalOperator, *byte, *opendalReadOptions, *opendalCancelToken, *opendalBytes) *opendalError {
 		readCalled = true
 		return nil
-	})
+	}}).operatorRead
 	if _, err := readFn(newTestOperatorHandle(), "\xff", nil, nil); err == nil {
 		t.Fatal("ffiOperatorRead with invalid UTF-8 succeeded, want error")
 	}
@@ -77,10 +77,10 @@ func TestStringConversionsValidateUTF8AndNul(t *testing.T) {
 	}
 
 	deleteManyCalled := false
-	deleteManyFn := ffiDeleterDeleteMany.withFunc(context.Background(), func(*opendalDeleter, **byte, uint, *opendalCancelToken) *opendalError {
+	deleteManyFn := (&bindings{cDeleterDeleteMany: func(*opendalDeleter, **byte, uint, *opendalCancelToken) *opendalError {
 		deleteManyCalled = true
 		return nil
-	})
+	}}).deleterDeleteMany
 	if err := deleteManyFn(newTestDeleterHandle(), []string{"ok.txt", "\xff"}, nil); err == nil {
 		t.Fatal("ffiDeleterDeleteMany with invalid UTF-8 succeeded, want error")
 	}
@@ -103,26 +103,26 @@ func TestListWithStartAfterPropagatesInvalidStringError(t *testing.T) {
 			listCalled := false
 			setStartAfterCalled := false
 
-			ctx := context.Background()
-			ctx = context.WithValue(ctx, ffiListOptionsNew.sym, func() *opendalListOptions { return cOpts })
-			ctx = context.WithValue(ctx, ffiListOptionsFree.sym, func(opts *opendalListOptions) {
+			ffi := &bindings{}
+			ffi.cListOptionsNew = func() *opendalListOptions { return cOpts }
+			ffi.cListOptionsFree = func(opts *opendalListOptions) {
 				if opts != cOpts {
 					t.Fatalf("freed list options = %p, want %p", opts, cOpts)
 				}
 				freed++
-			})
-			ctx = context.WithValue(ctx, ffiListOptionsSetRecursive.sym, func(*opendalListOptions, bool) {})
-			ctx = context.WithValue(ctx, ffiListOptionsSetVersions.sym, func(*opendalListOptions, bool) {})
-			ctx = context.WithValue(ctx, ffiListOptionsSetDeleted.sym, func(*opendalListOptions, bool) {})
-			ctx = context.WithValue(ctx, ffiListOptionsSetStartAfter.sym, ffiListOptionsSetStartAfter.withFunc(ctx, func(*opendalListOptions, *byte) {
+			}
+			ffi.cListOptionsSetRecursive = func(*opendalListOptions, bool) {}
+			ffi.cListOptionsSetVersions = func(*opendalListOptions, bool) {}
+			ffi.cListOptionsSetDeleted = func(*opendalListOptions, bool) {}
+			ffi.cListOptionsSetStartAfter = func(*opendalListOptions, *byte) {
 				setStartAfterCalled = true
-			}))
-			ctx = context.WithValue(ctx, ffiOperatorListWith.sym, func(*opendalOperator, string, *opendalListOptions, *opendalCancelToken) (*opendalLister, error) {
+			}
+			ffi.cOperatorListWith = func(*opendalOperator, *byte, *opendalListOptions, *opendalCancelToken, **opendalLister) *opendalError {
 				listCalled = true
-				return nil, nil
-			})
+				return nil
+			}
 
-			op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+			op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 			lister, err := op.List(context.Background(), "dir/", ListWithStartAfter(tc.startAfter))
 			if err == nil || lister != nil {
 				t.Fatalf("List(ListWithStartAfter(%q)) = (%v, %v), want nil and error", tc.startAfter, lister, err)
@@ -142,7 +142,7 @@ func TestListWithStartAfterPropagatesInvalidStringError(t *testing.T) {
 
 func TestPresignExpireValidation(t *testing.T) {
 	// Empty FFI context: any invalid expire that crosses into FFI panics.
-	op := &Operator{ctx: context.Background(), inner: newTestOperatorHandle()}
+	op := &Operator{ffi: &bindings{}, inner: newTestOperatorHandle()}
 	bg := context.Background()
 
 	invalidExpires := []time.Duration{
@@ -176,27 +176,31 @@ func TestPresignExpireValidation(t *testing.T) {
 		{time.Hour, 3600},
 	}
 	for _, tc := range validCases {
-		ctx, reqInner, _ := presignTestContext(t, "GET", "https://example.com/valid")
+		ffi, reqInner, _ := presignTestBindings(t, "GET", "https://example.com/valid")
 		opInner := newTestOperatorHandle()
 		notCalled := uint64(math.MaxUint64)
 		gotRead, gotWrite, gotDelete, gotStat := notCalled, notCalled, notCalled, notCalled
-		ctx = context.WithValue(ctx, ffiOperatorPresignRead.sym, func(_ *opendalOperator, _ string, expire uint64, _ *opendalReadOptions, _ *opendalCancelToken) (*opendalPresignedRequest, error) {
+		ffi.cOperatorPresignRead = func(_ *opendalOperator, _ *byte, expire uint64, _ *opendalReadOptions, _ *opendalCancelToken, out **opendalPresignedRequest) *opendalError {
 			gotRead = expire
-			return reqInner, nil
-		})
-		ctx = context.WithValue(ctx, ffiOperatorPresignWrite.sym, func(_ *opendalOperator, _ string, expire uint64, _ *opendalWriteOptions, _ *opendalCancelToken) (*opendalPresignedRequest, error) {
+			*out = reqInner
+			return nil
+		}
+		ffi.cOperatorPresignWrite = func(_ *opendalOperator, _ *byte, expire uint64, _ *opendalWriteOptions, _ *opendalCancelToken, out **opendalPresignedRequest) *opendalError {
 			gotWrite = expire
-			return reqInner, nil
-		})
-		ctx = context.WithValue(ctx, ffiOperatorPresignDelete.sym, func(_ *opendalOperator, _ string, expire uint64, _ *opendalDeleteOptions, _ *opendalCancelToken) (*opendalPresignedRequest, error) {
+			*out = reqInner
+			return nil
+		}
+		ffi.cOperatorPresignDelete = func(_ *opendalOperator, _ *byte, expire uint64, _ *opendalDeleteOptions, _ *opendalCancelToken, out **opendalPresignedRequest) *opendalError {
 			gotDelete = expire
-			return reqInner, nil
-		})
-		ctx = context.WithValue(ctx, ffiOperatorPresignStat.sym, func(_ *opendalOperator, _ string, expire uint64, _ *opendalStatOptions, _ *opendalCancelToken) (*opendalPresignedRequest, error) {
+			*out = reqInner
+			return nil
+		}
+		ffi.cOperatorPresignStat = func(_ *opendalOperator, _ *byte, expire uint64, _ *opendalStatOptions, _ *opendalCancelToken, out **opendalPresignedRequest) *opendalError {
 			gotStat = expire
-			return reqInner, nil
-		})
-		validOp := &Operator{ctx: ctx, inner: opInner}
+			*out = reqInner
+			return nil
+		}
+		validOp := &Operator{ffi: ffi, inner: opInner}
 
 		if _, err := validOp.PresignRead(bg, "file.txt", tc.expire); err != nil {
 			t.Fatalf("PresignRead(%v): %v", tc.expire, err)
@@ -260,26 +264,26 @@ func TestNewMetadataLastModifiedAlwaysUTC(t *testing.T) {
 	defer func() { time.Local = origLocal }()
 
 	metadataInner := newTestMetadataHandle()
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiMetaCacheControl.sym, func(*opendalMetadata) *string { return nil })
-	ctx = context.WithValue(ctx, ffiMetaContentDisposition.sym, func(*opendalMetadata) *string { return nil })
-	ctx = context.WithValue(ctx, ffiMetaContentEncoding.sym, func(*opendalMetadata) *string { return nil })
-	ctx = context.WithValue(ctx, ffiMetaContentLanguage.sym, func(*opendalMetadata) *string { return nil })
-	ctx = context.WithValue(ctx, ffiMetaContentLength.sym, func(*opendalMetadata) uint64 { return 0 })
-	ctx = context.WithValue(ctx, ffiMetaContentMD5.sym, func(*opendalMetadata) *string { return nil })
-	ctx = context.WithValue(ctx, ffiMetaContentType.sym, func(*opendalMetadata) *string { return nil })
-	ctx = context.WithValue(ctx, ffiMetaETag.sym, func(*opendalMetadata) *string { return nil })
-	ctx = context.WithValue(ctx, ffiMetaIsCurrent.sym, func(*opendalMetadata) uint8 { return 2 })
-	ctx = context.WithValue(ctx, ffiMetaIsDeleted.sym, func(*opendalMetadata) bool { return false })
-	ctx = context.WithValue(ctx, ffiMetaIsFile.sym, func(*opendalMetadata) bool { return true })
-	ctx = context.WithValue(ctx, ffiMetaIsDir.sym, func(*opendalMetadata) bool { return false })
-	ctx = context.WithValue(ctx, ffiMetaLastModified.sym, func(*opendalMetadata) int64 { return 1700000000123 })
-	ctx = context.WithValue(ctx, ffiMetaMode.sym, func(*opendalMetadata) EntryMode { return EntryModeFile })
-	ctx = context.WithValue(ctx, ffiMetaVersion.sym, func(*opendalMetadata) *string { return nil })
-	ctx = context.WithValue(ctx, ffiMetaUserMetadata.sym, func(*opendalMetadata) map[string]string { return nil })
-	ctx = context.WithValue(ctx, ffiMetadataFree.sym, func(*opendalMetadata) {})
+	ffi := &bindings{}
+	ffi.cMetaCacheControl = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaContentDisposition = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaContentEncoding = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaContentLanguage = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaContentLength = func(*opendalMetadata) uint64 { return 0 }
+	ffi.cMetaContentMD5 = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaContentType = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaETag = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaIsCurrent = func(*opendalMetadata) uint8 { return 2 }
+	ffi.cMetaIsDeleted = func(*opendalMetadata) bool { return false }
+	ffi.cMetaIsFile = func(*opendalMetadata) bool { return true }
+	ffi.cMetaIsDir = func(*opendalMetadata) bool { return false }
+	ffi.cMetaLastModified = func(*opendalMetadata) int64 { return 1700000000123 }
+	ffi.cMetaMode = func(*opendalMetadata) uint8 { return uint8(EntryModeFile) }
+	ffi.cMetaVersion = func(*opendalMetadata) *byte { return nil }
+	ffi.cMetaUserMetadata = func(*opendalMetadata) *opendalMetadataUserMetadata { return nil }
+	ffi.cMetadataFree = func(*opendalMetadata) {}
 
-	meta := newMetadata(ctx, metadataInner)
+	meta := newMetadata(ffi, metadataInner)
 	if meta.LastModified().UnixMilli() != 1700000000123 {
 		t.Fatalf("LastModified().UnixMilli() = %d, want 1700000000123", meta.LastModified().UnixMilli())
 	}
@@ -291,16 +295,18 @@ func TestNewMetadataLastModifiedAlwaysUTC(t *testing.T) {
 func TestListerNextClearsStaleErrorOnSuccess(t *testing.T) {
 	entryHandle := (*opendalEntry)(unsafe.Pointer(new(byte)))
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiListerNext.sym, func(_ *opendalLister, _ *opendalCancelToken) (*opendalEntry, error) {
-		return entryHandle, nil
-	})
-	ctx = context.WithValue(ctx, ffiEntryName.sym, func(*opendalEntry) string { return "a.txt" })
-	ctx = context.WithValue(ctx, ffiEntryPath.sym, func(*opendalEntry) string { return "dir/a.txt" })
-	ctx = context.WithValue(ctx, ffiEntryMetadata.sym, func(*opendalEntry) *opendalMetadata { return nil })
-	ctx = context.WithValue(ctx, ffiEntryFree.sym, func(*opendalEntry) {})
+	ffi := &bindings{}
+	ffi.cListerNext = func(_ *opendalLister, _ *opendalCancelToken, out **opendalEntry) *opendalError {
+		*out = entryHandle
+		return nil
+	}
+	ffi.cEntryName = func(*opendalEntry) *byte { return mustBytePtrFromString(t, "a.txt") }
+	ffi.cEntryPath = func(*opendalEntry) *byte { return mustBytePtrFromString(t, "dir/a.txt") }
+	ffi.cEntryMetadata = func(*opendalEntry) *opendalMetadata { return nil }
+	ffi.cEntryFree = func(*opendalEntry) {}
+	ffi.cStringFree = func(*byte) {}
 
-	lister := &Lister{inner: newTestListerHandle(), ctx: ctx}
+	lister := &Lister{inner: newTestListerHandle(), ffi: ffi}
 
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -326,26 +332,26 @@ func TestListerNextClearsStaleErrorOnSuccess(t *testing.T) {
 func TestCopyWithSourceContentLengthHintZero(t *testing.T) {
 	run := func(opts ...WithCopyFn) (called bool, got uint64) {
 		cOpts := &opendalCopyOptions{}
-		ctx := context.Background()
-		ctx = context.WithValue(ctx, ffiCopyOptionsNew.sym, func() *opendalCopyOptions { return cOpts })
-		ctx = context.WithValue(ctx, ffiCopyOptionsFree.sym, func(*opendalCopyOptions) {})
-		ctx = context.WithValue(ctx, ffiCopyOptionsSetIfNotExists.sym, func(*opendalCopyOptions, bool) {})
-		ctx = context.WithValue(ctx, ffiCopyOptionsSetIfMatch.sym, func(*opendalCopyOptions, string) ([]byte, error) { return nil, nil })
-		ctx = context.WithValue(ctx, ffiCopyOptionsSetSourceVersion.sym, func(*opendalCopyOptions, string) ([]byte, error) { return nil, nil })
-		ctx = context.WithValue(ctx, ffiCopyOptionsSetSourceContentLengthHint.sym, func(opts *opendalCopyOptions, hint uint64) {
+		ffi := &bindings{}
+		ffi.cCopyOptionsNew = func() *opendalCopyOptions { return cOpts }
+		ffi.cCopyOptionsFree = func(*opendalCopyOptions) {}
+		ffi.cCopyOptionsSetIfNotExists = func(*opendalCopyOptions, bool) {}
+		ffi.cCopyOptionsSetIfMatch = func(*opendalCopyOptions, *byte) {}
+		ffi.cCopyOptionsSetSourceVersion = func(*opendalCopyOptions, *byte) {}
+		ffi.cCopyOptionsSetSourceContentLengthHint = func(opts *opendalCopyOptions, hint uint64) {
 			if opts != cOpts {
 				t.Fatalf("copy options = %p, want %p", opts, cOpts)
 			}
 			called = true
 			got = hint
-		})
+		}
 
 		parsed := parseCopyOptions(opts...)
-		built, _, err := newOpendalCopyOptions(ctx, parsed)
+		built, _, err := newOpendalCopyOptions(ffi, parsed)
 		if err != nil {
 			t.Fatalf("newOpendalCopyOptions failed: %v", err)
 		}
-		ffiCopyOptionsFree.symbol(ctx)(built)
+		ffi.cCopyOptionsFree(built)
 		return called, got
 	}
 
@@ -394,20 +400,20 @@ func TestFunctionalOptionsIgnoreNil(t *testing.T) {
 	// Operator.List applies functional options inline rather than via a parse* helper.
 	cOpts := &opendalListOptions{}
 	var gotRecursive bool
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiListOptionsNew.sym, func() *opendalListOptions { return cOpts })
-	ctx = context.WithValue(ctx, ffiListOptionsFree.sym, func(*opendalListOptions) {})
-	ctx = context.WithValue(ctx, ffiListOptionsSetRecursive.sym, func(_ *opendalListOptions, recursive bool) {
+	ffi := &bindings{}
+	ffi.cListOptionsNew = func() *opendalListOptions { return cOpts }
+	ffi.cListOptionsFree = func(*opendalListOptions) {}
+	ffi.cListOptionsSetRecursive = func(_ *opendalListOptions, recursive bool) {
 		gotRecursive = recursive
-	})
-	ctx = context.WithValue(ctx, ffiListOptionsSetVersions.sym, func(*opendalListOptions, bool) {})
-	ctx = context.WithValue(ctx, ffiListOptionsSetDeleted.sym, func(*opendalListOptions, bool) {})
-	ctx = context.WithValue(ctx, ffiOperatorListWith.sym, func(*opendalOperator, string, *opendalListOptions, *opendalCancelToken) (*opendalLister, error) {
-		return newTestListerHandle(), nil
-	})
-	ctx = context.WithValue(ctx, ffiListerFree.sym, func(*opendalLister) {})
+	}
+	ffi.cListOptionsSetVersions = func(*opendalListOptions, bool) {}
+	ffi.cListOptionsSetDeleted = func(*opendalListOptions, bool) {}
+	ffi.cOperatorListWith = func(*opendalOperator, *byte, *opendalListOptions, *opendalCancelToken, **opendalLister) *opendalError {
+		return nil
+	}
+	ffi.cListerFree = func(*opendalLister) {}
 
-	op := &Operator{ctx: ctx, inner: newTestOperatorHandle()}
+	op := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 	lister, err := op.List(context.Background(), "dir/", nil, ListWithRecursive(true), nil)
 	if err != nil {
 		t.Fatalf("List with nil options failed: %v", err)

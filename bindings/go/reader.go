@@ -69,7 +69,7 @@ func (op *Operator) Read(ctx context.Context, path string, opts ...WithReadFn) (
 
 	data := parseBytes(bytes)
 	if bytes.data != nil || len(data) > 0 {
-		ffiBytesFree.symbol(op.ctx)(&bytes)
+		op.ffi.cBytesFree(&bytes)
 	}
 	return data, nil
 }
@@ -88,14 +88,14 @@ func (op *Operator) read(ctx context.Context, path string, opts ...WithReadFn) (
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseReadOptions(opts...)
-		cOpts, keepAlive, err = newOpendalReadOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalReadOptions(op.ffi, o)
 		if err != nil {
 			return opendalBytes{}, err
 		}
-		defer ffiReadOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cReadOptionsFree(cOpts)
 	}
-	bytes, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (opendalBytes, error) {
-		return ffiOperatorRead.symbol(op.ctx)(inner, path, cOpts, token)
+	bytes, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (opendalBytes, error) {
+		return op.ffi.operatorRead(inner, path, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	return bytes, err
@@ -163,20 +163,20 @@ func (op *Operator) Reader(ctx context.Context, path string, opts ...WithReaderF
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseReaderOptions(opts...)
-		cOpts, keepAlive, err = newOpendalReaderOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalReaderOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiReaderOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cReaderOptionsFree(cOpts)
 	}
-	inner, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalReader, error) {
-		return ffiOperatorReader.symbol(op.ctx)(opInner, path, cOpts, token)
+	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalReader, error) {
+		return op.ffi.operatorReader(opInner, path, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}
-	return &Reader{inner: inner, ctx: op.ctx}, nil
+	return &Reader{inner: inner, ffi: op.ffi}, nil
 }
 
 type Reader struct {
@@ -185,7 +185,7 @@ type Reader struct {
 	// it, which is undefined behavior rather than merely a data race.
 	mu    sync.Mutex
 	inner *opendalReader
-	ctx   context.Context
+	ffi   *bindings
 }
 
 var _ io.ReadSeekCloser = (*Reader)(nil)
@@ -224,8 +224,8 @@ func (r *Reader) ReadContext(ctx context.Context, buf []byte) (int, error) {
 	if len(buf) == 0 {
 		return 0, nil
 	}
-	size, err := withCancelTokenValue(r.ctx, ctx, func(token *opendalCancelToken) (uint, error) {
-		return ffiReaderRead.symbol(r.ctx)(r.inner, buf, token)
+	size, err := withCancelTokenValue(r.ffi, ctx, func(token *opendalCancelToken) (uint, error) {
+		return r.ffi.readerRead(r.inner, buf, token)
 	})
 	if size == 0 && err == nil {
 		err = io.EOF
@@ -292,13 +292,13 @@ func (r *Reader) SeekContext(ctx context.Context, offset int64, whence int) (int
 	if r.inner == nil {
 		return 0, ErrReaderClosed
 	}
-	return withCancelTokenValue(r.ctx, ctx, func(token *opendalCancelToken) (int64, error) {
+	return withCancelTokenValue(r.ffi, ctx, func(token *opendalCancelToken) (int64, error) {
 		switch whence {
 		case io.SeekStart, io.SeekCurrent, io.SeekEnd:
 		default:
 			return 0, fmt.Errorf("invalid whence: %d", whence)
 		}
-		return ffiReaderSeek.symbol(r.ctx)(r.inner, offset, whence, token)
+		return r.ffi.readerSeek(r.inner, offset, whence, token)
 	})
 }
 
@@ -328,80 +328,58 @@ func (r *Reader) Close() error {
 	if r.inner == nil {
 		return nil
 	}
-	ffiReaderFree.symbol(r.ctx)(r.inner)
+	r.ffi.cReaderFree(r.inner)
 	r.inner = nil
 	return nil
 }
 
-var ffiOperatorRead = newFFI(
-	"opendal_operator_read_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, opts *opendalReadOptions, cancel *opendalCancelToken, data *opendalBytes) *opendalError) func(op *opendalOperator, path string, opts *opendalReadOptions, cancel *opendalCancelToken) (opendalBytes, error) {
-		return func(op *opendalOperator, path string, opts *opendalReadOptions, cancel *opendalCancelToken) (opendalBytes, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return opendalBytes{}, err
-			}
-			var data opendalBytes
-			e := cFunc(op, bytePath, opts, cancel, &data)
-			runtime.KeepAlive(bytePath)
-			return data, parseError(ctx, e)
-		}
-	},
-)
+func (ffi *bindings) operatorRead(op *opendalOperator, path string, opts *opendalReadOptions, cancel *opendalCancelToken) (opendalBytes, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return opendalBytes{}, err
+	}
+	var data opendalBytes
+	e := ffi.cOperatorRead(op, bytePath, opts, cancel, &data)
+	runtime.KeepAlive(bytePath)
+	return data, parseError(ffi, e)
+}
 
-var ffiOperatorReader = newFFI(
-	"opendal_operator_reader_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, opts *opendalReaderOptions, cancel *opendalCancelToken, reader **opendalReader) *opendalError) func(op *opendalOperator, path string, opts *opendalReaderOptions, cancel *opendalCancelToken) (*opendalReader, error) {
-		return func(op *opendalOperator, path string, opts *opendalReaderOptions, cancel *opendalCancelToken) (*opendalReader, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var reader *opendalReader
-			e := cFunc(op, bytePath, opts, cancel, &reader)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return reader, nil
-		}
-	},
-)
+func (ffi *bindings) operatorReader(op *opendalOperator, path string, opts *opendalReaderOptions, cancel *opendalCancelToken) (*opendalReader, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var reader *opendalReader
+	e := ffi.cOperatorReader(op, bytePath, opts, cancel, &reader)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return reader, nil
+}
 
-var ffiReaderFree = newDirectFFI[func(r *opendalReader)]("opendal_reader_free")
+func (ffi *bindings) readerRead(r *opendalReader, buf []byte, cancel *opendalCancelToken) (size uint, err error) {
+	length := uint(len(buf))
+	if length == 0 {
+		return 0, nil
+	}
+	var outSize uint
+	e := ffi.cReaderRead(r, &buf[0], length, cancel, &outSize)
+	runtime.KeepAlive(buf)
+	if e != nil {
+		return 0, parseError(ffi, e)
+	}
+	return outSize, nil
+}
 
-var ffiReaderRead = newFFI(
-	"opendal_reader_read_with_cancel",
-	func(ctx context.Context, cFunc func(r *opendalReader, buf *byte, length uint, cancel *opendalCancelToken, size *uint) *opendalError) func(r *opendalReader, buf []byte, cancel *opendalCancelToken) (size uint, err error) {
-		return func(r *opendalReader, buf []byte, cancel *opendalCancelToken) (size uint, err error) {
-			length := uint(len(buf))
-			if length == 0 {
-				return 0, nil
-			}
-			var outSize uint
-			e := cFunc(r, &buf[0], length, cancel, &outSize)
-			runtime.KeepAlive(buf)
-			if e != nil {
-				return 0, parseError(ctx, e)
-			}
-			return outSize, nil
-		}
-	},
-)
-
-var ffiReaderSeek = newFFI(
-	"opendal_reader_seek_with_cancel",
-	func(ctx context.Context, cFunc func(r *opendalReader, offset int64, whence int32, cancel *opendalCancelToken, pos *uint64) *opendalError) func(r *opendalReader, offset int64, whence int, cancel *opendalCancelToken) (int64, error) {
-		return func(r *opendalReader, offset int64, whence int, cancel *opendalCancelToken) (int64, error) {
-			var pos uint64
-			e := cFunc(r, offset, int32(whence), cancel, &pos)
-			if e != nil {
-				return 0, parseError(ctx, e)
-			}
-			if pos > math.MaxInt64 {
-				return 0, fmt.Errorf("seek position %d overflows int64", pos)
-			}
-			return int64(pos), nil
-		}
-	},
-)
+func (ffi *bindings) readerSeek(r *opendalReader, offset int64, whence int, cancel *opendalCancelToken) (int64, error) {
+	var pos uint64
+	e := ffi.cReaderSeek(r, offset, int32(whence), cancel, &pos)
+	if e != nil {
+		return 0, parseError(ffi, e)
+	}
+	if pos > math.MaxInt64 {
+		return 0, fmt.Errorf("seek position %d overflows int64", pos)
+	}
+	return int64(pos), nil
+}

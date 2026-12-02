@@ -310,6 +310,12 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     env.add_template("metadata_rs", include_str!("c/metadata_rs.j2"))?;
     env.add_template("metadata_go", include_str!("c/metadata_go.j2"))?;
 
+    let go_ffi_width = accessors
+        .iter()
+        .map(|accessor| "cMeta".len() + accessor.go_method.len())
+        .chain(["cMetaUserMetadataPairs".len()])
+        .max()
+        .unwrap_or_default();
     let outputs = [
         ("metadata_rs", "bindings/c/src/metadata.rs"),
         ("metadata_go", "bindings/go/metadata.go"),
@@ -317,7 +323,7 @@ fn generate_metadata(workspace_dir: &Path) -> Result<()> {
     for (template, relative) in outputs {
         let rendered = env
             .get_template(template)?
-            .render(context! { accessors => Serde(&accessors) })?;
+            .render(context! { accessors => Serde(&accessors), go_ffi_width => go_ffi_width })?;
         fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())

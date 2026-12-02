@@ -15,14 +15,17 @@
 // specific language governing permissions and limitations
 // under the License.
 
-package opendal_test
+//go:build !opendal_external_lib && {{.GOOS}} && {{if eq .GOOS "linux"}}!android && {{else if eq .GOOS "darwin"}}!ios && {{end}}{{.GOARCH}}
 
-import (
-	"github.com/apache/opendal-go-services/fs"
-	opendal "github.com/apache/opendal/bindings/go"
-)
+package bundled
 
-// Add more schemes for behavior tests here.
-var schemes = []opendal.Scheme{
-	fs.Scheme,
+import artifact "opendal.apache.org/go/artifacts/{{.GOOS}}-{{.GOARCH}}"
+
+func init() {
+	Current = Artifact{
+		Data: artifact.Data,
+		CompressedSHA256: artifact.CompressedSHA256,
+		UncompressedSHA256: artifact.UncompressedSHA256,
+		UncompressedSize: artifact.UncompressedSize,
+	}
 }

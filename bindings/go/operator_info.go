@@ -17,8 +17,6 @@
 
 package opendal
 
-import "context"
-
 // Info returns metadata about the Operator.
 //
 // This method provides access to essential information about the Operator,
@@ -33,14 +31,14 @@ func (op *Operator) Info() *OperatorInfo {
 		return nil
 	}
 	defer release()
-	inner := ffiOperatorInfoNew.symbol(op.ctx)(opInner)
-	defer ffiOperatorInfoFree.symbol(op.ctx)(inner)
+	inner := op.ffi.cOperatorInfoNew(opInner)
+	defer op.ffi.cOperatorInfoFree(inner)
 
 	return &OperatorInfo{
-		scheme:     ffiOperatorInfoGetScheme.symbol(op.ctx)(inner),
-		root:       ffiOperatorInfoGetRoot.symbol(op.ctx)(inner),
-		name:       ffiOperatorInfoGetName.symbol(op.ctx)(inner),
-		capability: &Capability{inner: ffiOperatorInfoGetCapability.symbol(op.ctx)(inner)},
+		scheme:     op.ffi.operatorInfoGetScheme(inner),
+		root:       op.ffi.operatorInfoGetRoot(inner),
+		name:       op.ffi.operatorInfoGetName(inner),
+		capability: &Capability{inner: op.ffi.operatorInfoGetCapability(inner)},
 	}
 }
 
@@ -86,53 +84,20 @@ func (c *Capability) Blocking() bool {
 	return true
 }
 
-var ffiOperatorInfoNew = newDirectFFI[func(op *opendalOperator) *opendalOperatorInfo]("opendal_operator_info_new")
+func (ffi *bindings) operatorInfoGetCapability(info *opendalOperatorInfo) *opendalCapability {
+	var cap opendalCapability
+	ffi.cOperatorInfoGetCapability(info, &cap)
+	return &cap
+}
 
-var ffiOperatorInfoFree = newDirectFFI[func(info *opendalOperatorInfo)]("opendal_operator_info_free")
+func (ffi *bindings) operatorInfoGetScheme(info *opendalOperatorInfo) string {
+	return copyCStringAndFree(ffi.cOperatorInfoGetScheme(info), ffi.cStringFree)
+}
 
-var ffiOperatorInfoGetCapability = newFFI(
-	"opendal_operator_info_get_capability",
-	func(_ context.Context, cFunc func(info *opendalOperatorInfo, cap *opendalCapability)) func(info *opendalOperatorInfo) *opendalCapability {
-		return func(info *opendalOperatorInfo) *opendalCapability {
-			var cap opendalCapability
-			cFunc(info, &cap)
-			return &cap
-		}
-	},
-)
+func (ffi *bindings) operatorInfoGetRoot(info *opendalOperatorInfo) string {
+	return copyCStringAndFree(ffi.cOperatorInfoGetRoot(info), ffi.cStringFree)
+}
 
-var ffiOperatorInfoGetScheme = func() *FFI[func(info *opendalOperatorInfo) string, func(info *opendalOperatorInfo) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		"opendal_operator_info_get_scheme",
-		func(ctx context.Context, cFunc func(info *opendalOperatorInfo) *byte) func(info *opendalOperatorInfo) string {
-			return func(info *opendalOperatorInfo) string {
-				return copyCStringAndFree(cFunc(info), ffiStringFree.symbol(ctx))
-			}
-		},
-	)
-}()
-
-var ffiOperatorInfoGetRoot = func() *FFI[func(info *opendalOperatorInfo) string, func(info *opendalOperatorInfo) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		"opendal_operator_info_get_root",
-		func(ctx context.Context, cFunc func(info *opendalOperatorInfo) *byte) func(info *opendalOperatorInfo) string {
-			return func(info *opendalOperatorInfo) string {
-				return copyCStringAndFree(cFunc(info), ffiStringFree.symbol(ctx))
-			}
-		},
-	)
-}()
-
-var ffiOperatorInfoGetName = func() *FFI[func(info *opendalOperatorInfo) string, func(info *opendalOperatorInfo) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		"opendal_operator_info_get_name",
-		func(ctx context.Context, cFunc func(info *opendalOperatorInfo) *byte) func(info *opendalOperatorInfo) string {
-			return func(info *opendalOperatorInfo) string {
-				return copyCStringAndFree(cFunc(info), ffiStringFree.symbol(ctx))
-			}
-		},
-	)
-}()
+func (ffi *bindings) operatorInfoGetName(info *opendalOperatorInfo) string {
+	return copyCStringAndFree(ffi.cOperatorInfoGetName(info), ffi.cStringFree)
+}

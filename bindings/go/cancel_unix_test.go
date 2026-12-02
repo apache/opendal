@@ -29,7 +29,7 @@ import (
 )
 
 func TestLiveCMidFlightCancellation(t *testing.T) {
-	libPath := findLocalCLibrary(t)
+	requireLocalCLibrary(t)
 
 	root := t.TempDir()
 	const fifoName = "blocked.fifo"
@@ -38,7 +38,7 @@ func TestLiveCMidFlightCancellation(t *testing.T) {
 		t.Fatalf("Mkfifo(%q): %v", fifoPath, err)
 	}
 
-	op, err := NewOperator(localTestScheme{name: "fs", path: libPath}, OperatorOptions{"root": root})
+	op, err := NewOperator("fs", OperatorOptions{"root": root})
 	if err != nil {
 		t.Fatalf("NewOperator(fs): %v", err)
 	}

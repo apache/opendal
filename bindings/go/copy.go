@@ -68,14 +68,14 @@ func (op *Operator) Copy(ctx context.Context, src, dest string, opts ...WithCopy
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseCopyOptions(opts...)
-		cOpts, keepAlive, err = newOpendalCopyOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalCopyOptions(op.ffi, o)
 		if err != nil {
 			return err
 		}
-		defer ffiCopyOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cCopyOptionsFree(cOpts)
 	}
-	err = withCancelToken(op.ctx, ctx, func(token *opendalCancelToken) error {
-		return ffiOperatorCopy.symbol(op.ctx)(inner, src, dest, cOpts, token)
+	err = withCancelToken(op.ffi, ctx, func(token *opendalCancelToken) error {
+		return op.ffi.operatorCopy(inner, src, dest, cOpts, token)
 	})
 	// cOpts holds raw pointers into the Go buffers tracked by keepAlive; keep
 	// them reachable until the native call above has returned.
@@ -83,22 +83,17 @@ func (op *Operator) Copy(ctx context.Context, src, dest string, opts ...WithCopy
 	return err
 }
 
-var ffiOperatorCopy = newFFI(
-	"opendal_operator_copy_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, src, dest *byte, opts *opendalCopyOptions, cancel *opendalCancelToken) *opendalError) func(op *opendalOperator, src, dest string, opts *opendalCopyOptions, cancel *opendalCancelToken) error {
-		return func(op *opendalOperator, src, dest string, opts *opendalCopyOptions, cancel *opendalCancelToken) error {
-			byteSrc, err := BytePtrFromString(src)
-			if err != nil {
-				return err
-			}
-			byteDest, err := BytePtrFromString(dest)
-			if err != nil {
-				return err
-			}
-			e := cFunc(op, byteSrc, byteDest, opts, cancel)
-			runtime.KeepAlive(byteSrc)
-			runtime.KeepAlive(byteDest)
-			return parseError(ctx, e)
-		}
-	},
-)
+func (ffi *bindings) operatorCopy(op *opendalOperator, src, dest string, opts *opendalCopyOptions, cancel *opendalCancelToken) error {
+	byteSrc, err := BytePtrFromString(src)
+	if err != nil {
+		return err
+	}
+	byteDest, err := BytePtrFromString(dest)
+	if err != nil {
+		return err
+	}
+	e := ffi.cOperatorCopy(op, byteSrc, byteDest, opts, cancel)
+	runtime.KeepAlive(byteSrc)
+	runtime.KeepAlive(byteDest)
+	return parseError(ffi, e)
+}

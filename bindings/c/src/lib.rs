@@ -32,6 +32,8 @@
 //!
 //! For examples, you may see the examples subdirectory
 
+use std::ffi::c_char;
+
 #[cfg(feature = "b2-behavior-diagnostics")]
 #[path = "../tests/b2_behavior/observer.rs"]
 mod b2_behavior;
@@ -102,3 +104,32 @@ pub use copier::opendal_copier;
 
 mod deleter;
 pub use deleter::opendal_deleter;
+
+/// Returns the C ABI version. This value changes on incompatible changes to the
+/// C ABI, including changes to exported struct layouts.
+#[no_mangle]
+pub extern "C" fn opendal_c_abi_version() -> u32 {
+    1
+}
+
+/// Returns the size in bytes of the library's `opendal_capability` struct.
+#[no_mangle]
+pub extern "C" fn opendal_c_capability_size() -> usize {
+    std::mem::size_of::<opendal_capability>()
+}
+
+/// Returns the compiled OpenDAL core version as a NUL-terminated string.
+///
+/// The library owns the read-only string. It remains valid while the library
+/// is loaded.
+#[no_mangle]
+pub extern "C" fn opendal_c_version() -> *const c_char {
+    const VERSION: &str = opendal::raw::VERSION;
+    static C_VERSION: [u8; VERSION.len() + 1] = {
+        let mut bytes = [0; VERSION.len() + 1];
+        let (version, _) = bytes.split_at_mut(VERSION.len());
+        version.copy_from_slice(VERSION.as_bytes());
+        bytes
+    };
+    C_VERSION.as_ptr().cast()
+}

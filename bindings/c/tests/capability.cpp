@@ -29,6 +29,16 @@ extern "C" {
 
 namespace {
 
+TEST(CapabilityTest, LibraryHandshake)
+{
+    EXPECT_EQ(opendal_c_abi_version(), 1u);
+    EXPECT_EQ(opendal_c_capability_size(), sizeof(opendal_capability));
+    const char* version = opendal_c_version();
+    ASSERT_NE(version, nullptr);
+    EXPECT_NE(*version, '\0');
+    EXPECT_EQ(version, opendal_c_version());
+}
+
 // A positional initializer written against the C binding 0.47.8 header
 // (OpenDAL v0.59.5) must keep its meaning: the 57 fields released there come
 // first, in their released order.

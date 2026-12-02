@@ -2157,6 +2157,25 @@ extern "C" {
 #endif // __cplusplus
 
 /**
+ * Returns the C ABI version. This value changes on incompatible changes to the
+ * C ABI, including changes to exported struct layouts.
+ */
+uint32_t opendal_c_abi_version(void);
+
+/**
+ * Returns the size in bytes of the library's `opendal_capability` struct.
+ */
+uintptr_t opendal_c_capability_size(void);
+
+/**
+ * Returns the compiled OpenDAL core version as a NUL-terminated string.
+ *
+ * The library owns the read-only string. It remains valid while the library
+ * is loaded.
+ */
+const char *opendal_c_version(void);
+
+/**
  * \brief Allocate a new uncancelled `opendal_cancel_token`.
  *
  * Free the returned token with `opendal_cancel_token_free()` once no

@@ -41,6 +41,7 @@ def list_packages() -> list[Path]:
 PACKAGES = list_packages()
 
 PACKAGE_FEATURES: dict[Path, list[str]] = {
+    Path("bindings/c"): ["services-go-linux", "services-go-macos", "services-go-windows"],
     Path("bindings/nodejs"): ["services-all"],
     # Include the union of the service sets selected by the Python wheel matrix.
     Path("bindings/python"): [

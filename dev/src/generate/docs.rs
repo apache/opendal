@@ -33,6 +33,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use toml_edit::{DocumentMut, Item};
 
 /// A binding we can render copy-paste snippets for.
 struct Binding {
@@ -269,11 +270,22 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 /// `features` list (Java), so a textual scan over non-comment text covers both
 /// layouts and naturally skips `# "services-foo"` lines that are turned off.
 /// Feature names are kebab-case and map directly to a scheme once the
-/// `services-` prefix is stripped.
+/// `services-` prefix is stripped. The C manifest also contains service bundles
+/// for Go companions, which are excluded from C service examples.
 fn supported_schemes(workspace: &Path, cargo_rel: &str) -> Result<HashSet<String>> {
     let path = workspace.join(cargo_rel);
-    let content =
+    let mut content =
         fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
+
+    if cargo_rel == "bindings/c/Cargo.toml" {
+        let mut manifest = content
+            .parse::<DocumentMut>()
+            .with_context(|| format!("failed to parse {}", path.display()))?;
+        if let Some(features) = manifest.get_mut("features").and_then(Item::as_table_mut) {
+            features.retain(|name, _| !name.starts_with("services-go-"));
+        }
+        content = manifest.to_string();
+    }
 
     let re = Regex::new(r"services-([a-z0-9-]+)").expect("valid regex");
     let mut set = HashSet::new();

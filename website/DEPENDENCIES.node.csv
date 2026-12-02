@@ -23,4 +23,5 @@
 "remark-parse@11.0.0","MIT","https://github.com/remarkjs/remark/tree/main/packages/remark-parse"
 "semver@7.8.5","ISC","https://github.com/npm/node-semver"
 "smol-toml@1.9.0","BSD-3-Clause","https://github.com/squirrelchat/smol-toml"
+"three@0.187.0","MIT","https://github.com/mrdoob/three.js"
 "unified@11.0.5","MIT","https://github.com/unifiedjs/unified"

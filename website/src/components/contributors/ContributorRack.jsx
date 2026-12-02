@@ -23,21 +23,39 @@ import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
 import { W, H } from "./lib/card";
 import { getThemeFinish } from "./lib/card3d-tiers";
-import {
-  blitStaticFront,
-  getCachedStaticFront,
-  getOrCreateCard3DEngine,
-  isWebGLUnavailable,
-  scheduleStaticFrontRender,
-} from "./lib/card3d-engine";
-import { drawRackFrontInto, loadImageAsset } from "./lib/card3d-textures";
+import { drawCardPoster, loadImageAsset } from "./lib/card3d-textures";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
 
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function CardFace({ person, open, settled, pictures, logo, glbUrl, featherWatermarkUrl, releaseCount }) {
+const posterCache = new Map();
+// Paint at most one uncached poster per frame, with the selected card first.
+const posterQueue = [];
+let posterFrame = 0;
+
+function paintNextPoster() {
+  const paint = posterQueue.shift();
+  posterFrame = posterQueue.length ? requestAnimationFrame(paintNextPoster) : 0;
+  paint();
+}
+
+function schedulePoster(paint, isSelected) {
+  if (isSelected) posterQueue.unshift(paint);
+  else posterQueue.push(paint);
+  if (!posterFrame) posterFrame = requestAnimationFrame(paintNextPoster);
+  return () => {
+    const index = posterQueue.indexOf(paint);
+    if (index >= 0) posterQueue.splice(index, 1);
+    if (!posterQueue.length && posterFrame) {
+      cancelAnimationFrame(posterFrame);
+      posterFrame = 0;
+    }
+  };
+}
+
+function CardFace({ person, open, settled, pictures, logo, releaseCount }) {
   const canvasRef = useRef(null);
   const openRef = useRef(open);
   openRef.current = open;
@@ -46,115 +64,55 @@ function CardFace({ person, open, settled, pictures, logo, glbUrl, featherWaterm
 
   useEffect(() => {
     let active = true;
-    let cancelQueued = null;
-    let state = null;
+    let cancelPaint;
 
-    const markPainted = (finishId) => {
-      paintedKeyRef.current = `${person.id}|${finishId}`;
+    function showPoster(poster, key) {
+      const canvas = canvasRef.current;
+      canvas.width = poster.width;
+      canvas.height = poster.height;
+      canvas.getContext("2d").drawImage(poster, 0, 0);
+      paintedKeyRef.current = key;
       setPainted(true);
-    };
-
-    const enqueueRender = (priority) => {
-      cancelQueued?.();
-      cancelQueued = scheduleStaticFrontRender(priority, () => {
-        if (!active || !canvasRef.current || !state) return;
-        const finish = getThemeFinish();
-        if (paintedKeyRef.current === `${person.id}|${finish.id}`) return;
-        if (state.engine) {
-          if (state.engine.renderStaticFrontInto(canvasRef.current, person, finish, releaseCount, state.avatar)) {
-            markPainted(finish.id);
-            return;
-          }
-          // One-frame retry if previous profile route's 3D stage is still unmounting
-          cancelQueued = scheduleStaticFrontRender(priority, () => {
-            if (!active || !canvasRef.current || !state) return;
-            const retryFinish = getThemeFinish();
-            if (
-              state.engine?.renderStaticFrontInto(
-                canvasRef.current,
-                person,
-                retryFinish,
-                releaseCount,
-                state.avatar
-              )
-            ) {
-              markPainted(retryFinish.id);
-              return;
-            }
-            drawRackFrontInto(
-              canvasRef.current,
-              person,
-              retryFinish,
-              releaseCount,
-              { brandMark: state.brandMark, avatar: state.avatar },
-              1.0
-            );
-            markPainted(retryFinish.id);
-          });
-          return;
-        }
-        drawRackFrontInto(
-          canvasRef.current,
-          person,
-          finish,
-          releaseCount,
-          { brandMark: state.brandMark, avatar: state.avatar },
-          1.0
-        );
-        markPainted(finish.id);
-      });
-    };
-
-    const loadAndRender = async (priority) => {
-      if (!state) {
-        const wantWebGL = !isWebGLUnavailable();
-        const [engine, avatar, brandMark] = await Promise.all([
-          wantWebGL ? getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) : Promise.resolve(null),
-          loadImageAsset(person.pic ? pictures + person.pic : ""),
-          wantWebGL ? Promise.resolve(null) : loadImageAsset(logo),
-        ]);
-        if (!active) return;
-        const fallbackBrand = engine ? engine.staticAssets.brandMark : brandMark || (await loadImageAsset(logo));
-        if (!active) return;
-        state = { engine, avatar, brandMark: fallbackBrand };
-      }
-      enqueueRender(priority);
-    };
-
-    const currentFinishId = getThemeFinish().id;
-    if (paintedKeyRef.current !== `${person.id}|${currentFinishId}`) {
-      // Instant synchronous cache hit when revisiting a card in the same theme (zero async work!)
-      const cached =
-        getCachedStaticFront(person.id, currentFinishId, Boolean(person.pic)) ||
-        getCachedStaticFront(person.id, currentFinishId, false);
-      if (cached && canvasRef.current) {
-        blitStaticFront(canvasRef.current, cached);
-        markPainted(currentFinishId);
-      } else if (settled) {
-        loadAndRender(openRef.current ? 0 : 1);
-      }
     }
 
-    const themeObs = new MutationObserver(() => {
-      const nextFinishId = getThemeFinish().id;
-      if (paintedKeyRef.current === `${person.id}|${nextFinishId}`) return;
-      const nextCached =
-        getCachedStaticFront(person.id, nextFinishId, Boolean(person.pic)) ||
-        getCachedStaticFront(person.id, nextFinishId, false);
-      if (nextCached && canvasRef.current) {
-        blitStaticFront(canvasRef.current, nextCached);
-        markPainted(nextFinishId);
+    async function paint() {
+      cancelPaint?.();
+      const finish = getThemeFinish();
+      const key = `${person.id}|${finish.id}|${releaseCount}`;
+      if (paintedKeyRef.current === key) return;
+      const cached = posterCache.get(key);
+      if (cached) {
+        posterCache.delete(key);
+        posterCache.set(key, cached);
+        showPoster(cached, key);
         return;
       }
-      loadAndRender(openRef.current ? 0 : 1);
-    });
-    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      if (!settled) return;
+
+      const [brandMark, avatar] = await Promise.all([
+        loadImageAsset(logo),
+        loadImageAsset(person.pic ? pictures + person.pic : ""),
+      ]);
+      if (!active || getThemeFinish() !== finish) return;
+      cancelPaint?.();
+      cancelPaint = schedulePoster(() => {
+        const poster = document.createElement("canvas");
+        drawCardPoster(poster, person, finish, releaseCount, { brandMark, avatar }, 1);
+        posterCache.set(key, poster);
+        if (posterCache.size > 24) posterCache.delete(posterCache.keys().next().value);
+        showPoster(poster, key);
+      }, openRef.current);
+    }
+
+    paint();
+    const themeObserver = new MutationObserver(paint);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
       active = false;
-      cancelQueued?.();
-      themeObs.disconnect();
+      cancelPaint?.();
+      themeObserver.disconnect();
     };
-  }, [person, settled, pictures, logo, glbUrl, featherWatermarkUrl, releaseCount]);
+  }, [person, settled, pictures, logo, releaseCount]);
 
   return (
     <span className={"card3d " + styles.face}>
@@ -202,8 +160,6 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
   const profiles = useBaseUrl("/community/contributors/");
   const pictures = useBaseUrl("/img/contributors/");
   const logo = useBaseUrl("/img/logo_dark.svg");
-  const glbUrl = useBaseUrl("/models/opendal-card.glb");
-  const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
   const rack = useRef(null);
   const pointer = useRef(null);
   const sweep = useRef(null);
@@ -436,8 +392,6 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
                   releaseCount={releaseCount}
                   logo={logo}
                   pictures={pictures}
-                  glbUrl={glbUrl}
-                  featherWatermarkUrl={featherWatermarkUrl}
                 />
               ) : (
                 <span className={styles.spine} aria-hidden="true">

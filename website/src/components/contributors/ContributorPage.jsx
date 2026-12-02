@@ -111,6 +111,7 @@ export default function ContributorPage({ data, shared }) {
               <span>No. {no4(c.no)} · One of {shared.totals.people.toLocaleString("en")} contributors</span>
             </header>
             <Card3DStage
+              key={c.id}
               card={card3dData}
               releases={shared.releases}
               first={first}

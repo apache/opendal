@@ -44,6 +44,9 @@
   margin-block: clamp(-4rem, -5.2vw, -2rem) clamp(-3.6rem, -4.8vw, -1.7rem);
   display: grid;
   place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: grab;
   outline: none;
   touch-action: pan-y;
@@ -64,6 +67,7 @@
 
 .odl-c3d-inline-host > canvas {
   grid-area: 1 / 1;
+  pointer-events: none;
 }
 
 .odl-c3d-inline-host > canvas:not(.odl-c3d-poster) {

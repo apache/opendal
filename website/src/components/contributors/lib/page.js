@@ -49,6 +49,7 @@ export function mount(root, data, opts) {
   if (display && cardBtn) {
     display.hidden = false;
     stage = mountStage(cardBtn, { card: c, env, hint: $(".stage-hint"), pointerArea: display });
+    cardBtn.addEventListener("click", stage.flip, { signal });
     const ready = Promise.all([markReady(opts.logo), face(pic).then((f) => { env.face = f; })]).then(() => { if (!signal.aborted) stage.redraw(); });
     const save = $(".act-save");
     if (save && HTMLCanvasElement.prototype.toBlob) {

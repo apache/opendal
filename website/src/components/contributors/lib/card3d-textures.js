@@ -826,12 +826,11 @@ export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan
   return { ...front, ...back };
 }
 
-export function buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan = [], opts = {}) {
-  const scale = opts.scale ?? 1.5;
-  const useMipmaps = opts.mipmaps !== false;
+export function buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan = []) {
+  const scale = 1.5;
   const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale, includeMask: true });
   const backOpts = { scale, featherWatermark: assets?.featherWatermark ?? null };
-  const toTex = (canvas, srgb, mipmaps = useMipmaps) => {
+  const toTex = (canvas, srgb, mipmaps) => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.generateMipmaps = mipmaps;
@@ -852,18 +851,13 @@ export function buildThreeTextures(THREE, card, finish, releaseCount, assets, re
     tBackInk: null,
     tBackMask: null,
     backReady: false,
-    ensureBackTextures(uniforms) {
+    ensureBackTextures() {
       if (this.backReady) return;
       backCanvases = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, backOpts);
       this.tBackBase = toTex(backCanvases.backBase, true, true);
       this.tBackInk = toTex(backCanvases.backInk, true, true);
       this.tBackMask = toTex(backCanvases.backMask, false, false);
       this.backReady = true;
-      if (uniforms) {
-        uniforms.tBackBase.value = this.tBackBase;
-        uniforms.tBackInk.value = this.tBackInk;
-        uniforms.tBackMask.value = this.tBackMask;
-      }
     },
     async saveBothFacesPng(filename) {
       if (typeof document === "undefined" || !HTMLCanvasElement.prototype.toBlob) return;
@@ -1005,7 +999,7 @@ function drawStaticMetallicOverlay(ctx, card, finish) {
   ctx.restore();
 }
 
-export function drawRackFrontInto(canvas, card, finish, releaseCount, assets, scale = 1.5) {
+export function drawCardPoster(canvas, card, finish, releaseCount, assets, scale = 1.5) {
   const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale, includeMask: false });
   const cw = Math.round(W * scale);
   const ch = Math.round(H * scale);

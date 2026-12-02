@@ -133,7 +133,7 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
       staticAssets,
       invMat: new THREE.Matrix4(),
       getTextureBundle(card, nextFinish, releaseCount, avatarImg, releaseSpan) {
-        const key = `${card.id}|${nextFinish.mode}|${avatarImg ? "av" : "no"}`;
+        const key = `${card.id}|${nextFinish.id}|${avatarImg ? "av" : "no"}`;
         if (textureCache.has(key)) {
           const hit = textureCache.get(key);
           textureCache.delete(key);

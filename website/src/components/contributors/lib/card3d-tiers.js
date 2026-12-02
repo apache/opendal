@@ -23,6 +23,7 @@
 export const FINISHES = {
   light: {
     id: "light",
+    mode: "light",
     shaderMode: 0, // Brushed platinum silver + precise-blue accent
     defaults: { foil: 0.46, sparkle: 0.22, depth: 0.72, bgDepth: 0.34 },
     palette: {
@@ -53,6 +54,7 @@ export const FINISHES = {
   },
   dark: {
     id: "dark",
+    mode: "dark",
     shaderMode: 1, // Forged obsidian cold steel + precise-blue accent (pure metallic luster, zero rainbow halo)
     defaults: { foil: 0.72, sparkle: 0.48, depth: 0.92, bgDepth: 0.44 },
     palette: {

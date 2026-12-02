@@ -41,6 +41,7 @@ default = [
   "services-obs",
   "services-oss",
   "services-r2",
+  "services-remotestorage",
   "services-akamai",
   "services-ceph-rgw",
   "services-garage",
@@ -103,7 +104,6 @@ services-all = [
   "services-mysql",
   "services-redb",
   "services-redis",
-  "services-remotestorage",
   # FIXME how to support rocksdb services in bindings?
   # "services-rocksdb",
   "services-sled",

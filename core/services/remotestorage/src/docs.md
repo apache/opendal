@@ -53,8 +53,16 @@ armadietto (draft -22).
   server ignores it and returns the whole document, the read fails with
   `Unexpected` instead of downloading the document. RSilo and 5apps support
   ranges; armadietto does not, so read whole documents there.
-- **Conditional reads.** Reads support `if_none_match`. The specification
-  defines no conditional GET for `If-Match`.
+- **Conditional requests.** Reads support `if_none_match`; the specification
+  defines no conditional GET for `If-Match`. The service does not advertise
+  conditional writes or deletes, so `if_match` and `if_not_exists` on a write
+  and `if_match` on a delete return `Unsupported`. The specification defines
+  `If-Match` and `If-None-Match: *` for them, but common servers check the
+  condition before an unconditional write or delete, so a concurrent change
+  between the check and the mutation can be overwritten or deleted. 5apps and
+  armadietto modular check every condition this way (remotestorage/armadietto#184).
+  RSilo enforces write conditions atomically only on local and Cloudflare R2
+  storage, and delete conditions only on local storage.
 - **Last modified.** Servers on drafts before -11 do not report a
   last-modified time.
 - **armadietto classic server.** The legacy monolithic armadietto server

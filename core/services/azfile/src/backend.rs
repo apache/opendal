@@ -332,7 +332,14 @@ impl AzfileBuilder {
             );
         }
 
-        if let Some(sas_token) = self.config.sas_token.as_deref() {
+        // Empty placeholders, such as `SharedAccessSignature=` in a connection
+        // string, must not shadow the remaining credentials.
+        if let Some(sas_token) = self
+            .config
+            .sas_token
+            .as_deref()
+            .filter(|token| !token.trim_start_matches('?').is_empty())
+        {
             credential_providers =
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
@@ -597,6 +604,41 @@ mod tests {
                     br#"{"access_token":"azfile-bearer-token","expires_in":3600}"#,
                 ))
                 .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn placeholder_sas_token_falls_back_to_shared_key() {
+        for sas_token in ["", "?"] {
+            let backend = AzfileBuilder {
+                config: AzfileConfig {
+                    endpoint: Some("http://127.0.0.1:10002".to_string()),
+                    share_name: "share".to_string(),
+                    account_name: Some("account".to_string()),
+                    account_key: Some("a2V5".to_string()),
+                    sas_token: Some(sas_token.to_string()),
+                    ..Default::default()
+                },
+                credential_providers: None,
+            }
+            .build_backend()
+            .unwrap();
+            let signer = backend.core.signer_with_context(
+                opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+            );
+            let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
+                .body(())
+                .unwrap()
+                .into_parts();
+            signer.sign(&mut parts, None).await.unwrap();
+
+            assert!(
+                parts.headers[http::header::AUTHORIZATION]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("SharedKey account:"),
+                "{sas_token:?}"
+            );
         }
     }
 

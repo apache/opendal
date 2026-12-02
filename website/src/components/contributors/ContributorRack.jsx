@@ -24,6 +24,7 @@ import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
 import Card3DInspector from "./Card3DInspector";
 import { W, H } from "./lib/card";
 import { getThemeFinish } from "./lib/card3d-tiers";
+import { prebuildCardFront, prewarmCard3DEngine } from "./lib/card3d-engine";
 import { drawRackFrontInto, loadImageAsset } from "./lib/card3d-textures";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
@@ -94,6 +95,8 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
   const pictures = useBaseUrl("/img/contributors/");
   const logo = useBaseUrl("/img/logo_dark.svg");
   const featherUrl = useBaseUrl("/img/apache_feather_gold.svg");
+  const featherMaskUrl = useBaseUrl("/img/apache_feather_rim_mask.svg");
+  const glbUrl = useBaseUrl("/models/opendal-card.glb");
   const rack = useRef(null);
   const pointer = useRef(null);
   const sweep = useRef(null);
@@ -101,6 +104,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
   const dragged = useRef(false);
   const [width, setWidth] = useState(900);
   const [inspected, setInspected] = useState(null);
+  const [visualReadyId, setVisualReadyId] = useState(null);
   const narrow = width < 620;
   const showAllFaces = deck.length <= 3;
   const sparse = deck.length <= 7;
@@ -265,7 +269,20 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
   }
 
   useEffect(() => {
+    prewarmCard3DEngine({ glbUrl, logo, featherUrl, featherMaskUrl });
+  }, [glbUrl, logo, featherUrl, featherMaskUrl]);
+
+  useEffect(() => {
+    if (!current || drawing || inspected) return undefined;
+    const timer = window.setTimeout(() => {
+      prebuildCardFront({ glbUrl, logo, featherUrl, featherMaskUrl }, current, releaseCount, pictures, releaseSpan);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [current, drawing, inspected, glbUrl, logo, featherUrl, featherMaskUrl, releaseCount, pictures, releaseSpan]);
+
+  useEffect(() => {
     if (!inspectSignal || !deck[inspectSignal.index]) return;
+    setVisualReadyId(null);
     setInspected(deck[inspectSignal.index]);
   }, [inspectSignal, deck]);
 
@@ -305,13 +322,14 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
             <a key={person.id} className={styles.card} href={`${profiles}${encodeURIComponent(person.id)}/`}
               style={pose(distance, cardWidth, pitch, narrow, person.no, smallSlot)} data-card-index={position} data-id={person.id}
               data-printed={printed || undefined} data-open={open || undefined} data-right={distance > 0 || undefined}
-              data-drawn-out={inspected?.id === person.id ? "true" : undefined} tabIndex={open ? 0 : -1}
+              data-drawn-out={visualReadyId === person.id ? "true" : undefined} tabIndex={open ? 0 : -1}
               aria-label={`Inspect ${person.name}'s 3D contributor card`} onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
                 if (drawing) return;
                 stopFlow();
                 if (!open) { select(position); return; }
+                setVisualReadyId(null);
                 setInspected(person);
               }}>
               {printed ? (
@@ -347,9 +365,14 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
             const el = rack.current?.querySelector(`[data-id="${CSS.escape(inspected.id)}"]`) || rack.current?.querySelector("[data-open]");
             return el ? el.getBoundingClientRect() : null;
           }}
-          onClosed={() => setInspected(null)}
+          onVisualReady={() => setVisualReadyId(inspected.id)}
+          onClosed={() => {
+            setVisualReadyId(null);
+            setInspected(null);
+          }}
           onOpenProfile={() => {
             const target = `${profiles}${encodeURIComponent(inspected.id)}/`;
+            setVisualReadyId(null);
             setInspected(null);
             remember();
             history.push(target);

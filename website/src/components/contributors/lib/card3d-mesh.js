@@ -106,9 +106,8 @@ function buildProceduralBeveledCard(THREE, materials) {
 }
 
 export async function loadOrBuildCardMesh(THREE, GLTFLoader, materials, glbUrl) {
-  try {
-    const res = await fetch(glbUrl, { method: "HEAD" });
-    if (res.ok) {
+  if (glbUrl) {
+    try {
       const gltf = await new GLTFLoader().loadAsync(glbUrl);
       let hasFront = false;
       gltf.scene.traverse((ob) => {
@@ -124,9 +123,9 @@ export async function loadOrBuildCardMesh(THREE, GLTFLoader, materials, glbUrl) 
         }
       });
       if (hasFront) return { group: gltf.scene, source: glbUrl };
+    } catch {
+      // Fall back cleanly to procedural beveled geometry
     }
-  } catch {
-    // Fall back cleanly to procedural beveled geometry
   }
   return buildProceduralBeveledCard(THREE, materials);
 }

@@ -17,18 +17,19 @@
  * under the License.
  */
 
-// Button-free transparent 3D card inspector:
-// - Click card in rack -> cushioned Cubic Bezier arc draw-out
-// - Drag anywhere -> 360-degree free rotation (front <-> First mark back)
-// - Click card or backdrop (or press Esc) -> cushioned reverse arc return into the exact rack slot
+// Butter-smooth 3D card inspector backed by the persistent pre-warmed WebGL engine:
+// - Zero click stall: engine, GLB mesh, shaders, and centered card textures are pre-warmed
+// - Atomic 2D->3D handoff: Frame 0 renders at the exact rack slot before hiding the 2D card
+// - Continuous C2 cushioned Cubic Bezier arc with smooth velocity handoff into 360-deg drag
+// - Retains OpenDAL's bottom Save image / Copy link / Share on X actions
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import { getThemeFinish } from "./lib/card3d-tiers";
-import { CARD_W, loadOrBuildCardMesh } from "./lib/card3d-mesh";
-import { CARD_VERTEX, FRONT_FRAGMENT, BACK_FRAGMENT, EDGE_FRAGMENT } from "./lib/card3d-shaders";
-import { buildThreeTextures, loadImageAsset } from "./lib/card3d-textures";
+import { CARD_W } from "./lib/card3d-mesh";
+import { getOrCreateCard3DEngine } from "./lib/card3d-engine";
+import { loadImageAsset } from "./lib/card3d-textures";
 import { month, no4 } from "./text";
 import "./card3d-inspector.css";
 
@@ -45,18 +46,18 @@ function evalCubicBezier(p0, p1, p2, p3, t) {
   };
 }
 
-function easeOutBackCushioned(t) {
-  const c1 = 1.18;
+function easeOutQuint(t) {
+  return 1 - Math.pow(1 - t, 5);
+}
+
+function easeOutBackSoft(t) {
+  const c1 = 0.62;
   const c3 = c1 + 1;
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
-function easeInOutQuart(t) {
-  return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2;
-}
-
-function easeOutCubic(t) {
-  return 1 - Math.pow(1 - t, 3);
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
 export default function Card3DInspector({
@@ -67,6 +68,7 @@ export default function Card3DInspector({
   pictures,
   logo,
   profileHref,
+  onVisualReady,
   onClosed,
   onOpenProfile,
 }) {
@@ -78,7 +80,12 @@ export default function Card3DInspector({
   const closeRef = useRef(null);
   const saveRef = useRef(null);
   const copyTimerRef = useRef(0);
-  const [phase, setPhase] = useState("entering");
+  const onVisualReadyRef = useRef(onVisualReady);
+  const onClosedRef = useRef(onClosed);
+  onVisualReadyRef.current = onVisualReady;
+  onClosedRef.current = onClosed;
+
+  const [phase, setPhase] = useState("preparing");
   const [copied, setCopied] = useState(false);
 
   const shareText = useMemo(
@@ -109,42 +116,33 @@ export default function Card3DInspector({
 
     let disposed = false;
     let rafId = 0;
-    let renderer;
-    let currentTextures;
-    let resizeObserver;
-    let themeObserver;
+    let backIdleId = 0;
+    let rendererDom = null;
+    let resizeObserver = null;
+    let themeObserver = null;
     const listeners = new AbortController();
     const { signal } = listeners;
 
     (async () => {
-      const [THREE, { GLTFLoader }] = await Promise.all([
-        import("three"),
-        import("three/addons/loaders/GLTFLoader.js"),
+      const [engine, avatar] = await Promise.all([
+        getOrCreateCard3DEngine({ glbUrl, logo, featherUrl, featherMaskUrl }),
+        loadImageAsset(card.pic ? pictures + card.pic : ""),
       ]);
-      if (disposed) return;
+      if (disposed || !engine) return;
 
+      const { THREE, scene, camera, renderer, root, uniforms, dummyTex, invMat } = engine;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const scene = new THREE.Scene();
-      const camera = new THREE.OrthographicCamera(-8, 8, 5, -5, 0.1, 100);
-      camera.position.set(0, 0, 22);
-      camera.lookAt(0, 0, 0);
 
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: true,
-        preserveDrawingBuffer: true,
-      });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.05;
-      renderer.setClearColor(0x000000, 0);
-      stageEl.appendChild(renderer.domElement);
+      rendererDom = renderer.domElement;
+      if (rendererDom.parentNode !== stageEl) {
+        stageEl.appendChild(rendererDom);
+      }
 
       let currentHalfH = 5.4;
       let currentAspect = 1.6;
       let targetZoom = 1.0;
-      let root = null;
       let state = "entering";
+      let currentBundle = null;
 
       function getInspectScale() {
         const vw = stageEl.clientWidth || window.innerWidth;
@@ -164,8 +162,13 @@ export default function Card3DInspector({
         camera.top = currentHalfH;
         camera.bottom = -currentHalfH;
         camera.updateProjectionMatrix();
-        renderer.setSize(w, h);
-        if (state === "inspecting" && root) {
+        const dpr = renderer.getPixelRatio();
+        const targetW = Math.floor(w * dpr);
+        const targetH = Math.floor(h * dpr);
+        if (renderer.domElement.width !== targetW || renderer.domElement.height !== targetH) {
+          renderer.setSize(w, h, false);
+        }
+        if (state === "inspecting") {
           root.scale.setScalar(getInspectScale());
         }
       }
@@ -186,52 +189,43 @@ export default function Card3DInspector({
         };
       }
 
-      const initialFinish = getThemeFinish();
-      const uniforms = {
-        uTime: { value: 0 },
-        uFoil: { value: initialFinish.defaults.foil },
-        uSparkle: { value: initialFinish.defaults.sparkle },
-        uDepth: { value: initialFinish.defaults.depth },
-        uBgDepth: { value: initialFinish.defaults.bgDepth },
-        uTierMode: { value: initialFinish.shaderMode },
-        uView: { value: new THREE.Vector3(0, 0, 1) },
-        uEdgeBase: { value: new THREE.Color(...initialFinish.palette.edgeBase) },
-        uEdgeAccent: { value: new THREE.Color(...initialFinish.palette.edgeAccent) },
-        uLineGlow: { value: new THREE.Color(...initialFinish.palette.lineGlow) },
-        uSparkleA: { value: new THREE.Color(...initialFinish.palette.sparkleA) },
-        uSparkleB: { value: new THREE.Color(...initialFinish.palette.sparkleB) },
-        tBase: { value: null },
-        tTopo: { value: null },
-        tInk: { value: null },
-        tMask: { value: null },
-        tBackBase: { value: null },
-        tBackInk: { value: null },
-        tBackMask: { value: null },
-      };
+      function ensureBackReady() {
+        if (!currentBundle || currentBundle.backReady) return;
+        currentBundle.ensureBackTextures(uniforms);
+      }
 
-      const [brandMark, apacheFeather, apacheFeatherMask, avatar] = await Promise.all([
-        loadImageAsset(logo),
-        loadImageAsset(featherUrl),
-        loadImageAsset(featherMaskUrl),
-        loadImageAsset(card.pic ? pictures + card.pic : ""),
-      ]);
-      if (disposed) return;
+      function scheduleBackTextures() {
+        if (backIdleId) {
+          if (typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(backIdleId);
+          else window.clearTimeout(backIdleId);
+          backIdleId = 0;
+        }
+        const run = () => {
+          backIdleId = 0;
+          if (!disposed) ensureBackReady();
+        };
+        if (typeof window.requestIdleCallback === "function") {
+          backIdleId = window.requestIdleCallback(run, { timeout: 600 });
+        } else {
+          backIdleId = window.setTimeout(run, 32);
+        }
+      }
 
-      const assets = { brandMark, apacheFeather, apacheFeatherMask, avatar };
-
-      function applyCurrentThemeFinish() {
+      function applyCurrentThemeFinish(includeBackNow = false) {
         const finish = getThemeFinish();
-        const nextTex = buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan);
-        if (currentTextures) currentTextures.dispose();
-        currentTextures = nextTex;
-        saveRef.current = () => nextTex.saveBothFacesPng(`opendal-card-${card.id}.png`);
-        uniforms.tBase.value = nextTex.tBase;
-        uniforms.tTopo.value = nextTex.tTopo;
-        uniforms.tInk.value = nextTex.tInk;
-        uniforms.tMask.value = nextTex.tMask;
-        uniforms.tBackBase.value = nextTex.tBackBase;
-        uniforms.tBackInk.value = nextTex.tBackInk;
-        uniforms.tBackMask.value = nextTex.tBackMask;
+        const bundle = engine.getTextureBundle(card, finish, releaseCount, avatar, releaseSpan);
+        currentBundle = bundle;
+        saveRef.current = () => {
+          ensureBackReady();
+          bundle.saveBothFacesPng(`opendal-card-${card.id}.png`);
+        };
+        uniforms.tBase.value = bundle.tBase;
+        uniforms.tTopo.value = bundle.tTopo;
+        uniforms.tInk.value = bundle.tInk;
+        uniforms.tMask.value = bundle.tMask;
+        uniforms.tBackBase.value = bundle.backReady ? bundle.tBackBase : dummyTex;
+        uniforms.tBackInk.value = bundle.backReady ? bundle.tBackInk : dummyTex;
+        uniforms.tBackMask.value = bundle.backReady ? bundle.tBackMask : dummyTex;
         uniforms.uFoil.value = finish.defaults.foil;
         uniforms.uSparkle.value = finish.defaults.sparkle;
         uniforms.uDepth.value = finish.defaults.depth;
@@ -242,49 +236,22 @@ export default function Card3DInspector({
         uniforms.uLineGlow.value.setRGB(...finish.palette.lineGlow);
         uniforms.uSparkleA.value.setRGB(...finish.palette.sparkleA);
         uniforms.uSparkleB.value.setRGB(...finish.palette.sparkleB);
+        if (includeBackNow) ensureBackReady();
       }
 
-      applyCurrentThemeFinish();
+      applyCurrentThemeFinish(false);
 
-      themeObserver = new MutationObserver(() => applyCurrentThemeFinish());
+      themeObserver = new MutationObserver(() => applyCurrentThemeFinish(state === "inspecting"));
       themeObserver.observe(document.documentElement, {
         attributes: true,
         attributeFilter: ["data-theme"],
       });
 
-      const materials = {
-        front: new THREE.ShaderMaterial({
-          uniforms,
-          vertexShader: CARD_VERTEX,
-          fragmentShader: FRONT_FRAGMENT,
-          side: THREE.FrontSide,
-        }),
-        back: new THREE.ShaderMaterial({
-          uniforms,
-          vertexShader: CARD_VERTEX,
-          fragmentShader: BACK_FRAGMENT,
-          side: THREE.FrontSide,
-        }),
-        edge: new THREE.ShaderMaterial({
-          uniforms,
-          vertexShader: CARD_VERTEX,
-          fragmentShader: EDGE_FRAGMENT,
-          side: THREE.FrontSide,
-        }),
-      };
-
-      const { group } = await loadOrBuildCardMesh(THREE, GLTFLoader, materials, glbUrl);
-      if (disposed) return;
-
-      root = new THREE.Group();
-      root.add(group);
-      scene.add(root);
-
       let dragging = false;
       let pointerDownInfo = null;
       let lastPointer = { x: 0, y: 0 };
-      let targetX = 0.06;
-      let targetY = -0.18;
+      let targetX = 0.05;
+      let targetY = -0.16;
       let rotX = 0;
       let rotY = 0;
       let lastTime = performance.now();
@@ -293,29 +260,32 @@ export default function Card3DInspector({
       const startRect = getSlotRect?.();
       const startPose = startRect
         ? rectToWorldPose(startRect)
-        : { x: 0, y: -0.6, scale: 0.48 };
+        : { x: 0, y: -0.4, scale: 0.48 };
       const endScale = getInspectScale();
+      const inspectY = 0.42;
       const arcSide = startPose.x >= 0 ? 1 : -1;
 
-      const inspectY = 0.42;
       let animCurve = null;
       if (reduced) {
         root.position.set(0, inspectY, 0);
         root.scale.setScalar(endScale);
         rotX = targetX;
         rotY = targetY;
+        root.rotation.set(rotX, rotY, 0);
         state = "inspecting";
         setPhase("inspecting");
+        ensureBackReady();
       } else {
         root.position.set(startPose.x, startPose.y, 0);
         root.scale.setScalar(startPose.scale);
+        root.rotation.set(0, 0, 0);
         animCurve = {
           mode: "entering",
-          startTime: performance.now(),
-          duration: 720,
+          startTime: null, // Anchored AFTER Frame 0 GPU upload to prevent any Frame-0 jump!
+          duration: 620,
           p0: { x: startPose.x, y: startPose.y, z: 0 },
-          p1: { x: startPose.x + arcSide * 1.35, y: startPose.y + 2.75, z: 1.8 },
-          p2: { x: -arcSide * 0.65, y: 1.55, z: 0.9 },
+          p1: { x: startPose.x + arcSide * 1.1, y: startPose.y + 2.25, z: 1.5 },
+          p2: { x: -arcSide * 0.42, y: 1.32, z: 0.72 },
           p3: { x: 0, y: inspectY, z: 0 },
           s0: startPose.scale,
           s1: endScale,
@@ -323,10 +293,23 @@ export default function Card3DInspector({
           rx1: targetX,
           ry0: 0,
           ry1: targetY,
-          rzPeak: -0.085 * arcSide,
-          rxPeak: -0.26,
+          rzPeak: -0.065 * arcSide,
+          rxPeak: -0.2,
         };
       }
+
+      // Render Frame 0 synchronously at startPose so GPU textures are resident BEFORE hiding the 2D rack card
+      root.updateMatrixWorld(true);
+      uniforms.uView.value
+        .copy(camera.position)
+        .applyMatrix4(invMat.copy(root.matrixWorld).invert())
+        .normalize();
+      uniforms.uTime.value = 0;
+      renderer.render(scene, camera);
+
+      // Atomic 2D -> 3D handoff on the exact frame the WebGL canvas is already painted
+      onVisualReadyRef.current?.();
+      if (!reduced) setPhase("entering");
 
       function closeToRack() {
         if (state !== "inspecting") return;
@@ -339,7 +322,7 @@ export default function Card3DInspector({
         setPhase("leaving");
 
         if (reduced) {
-          onClosed?.();
+          onClosedRef.current?.();
           return;
         }
 
@@ -347,11 +330,11 @@ export default function Card3DInspector({
         const p0 = { x: root.position.x, y: root.position.y, z: root.position.z };
         animCurve = {
           mode: "leaving",
-          startTime: performance.now(),
-          duration: 580,
+          startTime: null,
+          duration: 480,
           p0,
-          p1: { x: endPose.x + 0.95, y: Math.max(p0.y, endPose.y) + 2.4, z: 1.5 },
-          p2: { x: endPose.x - 0.15, y: endPose.y + 0.85, z: 0.4 },
+          p1: { x: endPose.x + 0.72, y: Math.max(p0.y, endPose.y) + 1.9, z: 1.2 },
+          p2: { x: endPose.x - 0.12, y: endPose.y + 0.72, z: 0.32 },
           p3: { x: endPose.x, y: endPose.y, z: 0 },
           s0: root.scale.x,
           s1: endPose.scale,
@@ -359,8 +342,8 @@ export default function Card3DInspector({
           rx1: 0,
           ry0: rotY,
           ry1: nearestFrontY,
-          rzPeak: 0.065,
-          rxPeak: -0.18,
+          rzPeak: 0.05,
+          rxPeak: -0.14,
         };
       }
       closeRef.current = closeToRack;
@@ -393,6 +376,7 @@ export default function Card3DInspector({
           }
           targetY += dx * 0.0088;
           targetX = THREE.MathUtils.clamp(targetX + dy * 0.006, -0.68, 0.68);
+          if (Math.abs(targetY) > 0.32) ensureBackReady();
           lastPointer = { x: e.clientX, y: e.clientY };
         },
         { signal }
@@ -441,9 +425,11 @@ export default function Card3DInspector({
             closeToRack();
           } else if (k === "arrowleft") {
             e.preventDefault();
+            ensureBackReady();
             targetY -= 0.16;
           } else if (k === "arrowright") {
             e.preventDefault();
+            ensureBackReady();
             targetY += 0.16;
           }
         },
@@ -453,22 +439,22 @@ export default function Card3DInspector({
       resizeObserver = new ResizeObserver(resize);
       resizeObserver.observe(stageEl);
 
-      const invMat = new THREE.Matrix4();
       function frame(now) {
         if (disposed) return;
-        const dt = Math.min((now - lastTime) / 1000, 0.1) || 0.016;
+        const dt = Math.min((now - lastTime) / 1000, 0.05) || 0.016;
         lastTime = now;
         if (!document.hidden) elapsed += dt;
 
         if (animCurve) {
+          if (animCurve.startTime === null) animCurve.startTime = now;
           const rawT = Math.min(1, (now - animCurve.startTime) / animCurve.duration);
           if (animCurve.mode === "entering") {
-            const posT = easeOutCubic(rawT);
-            const scaleT = easeOutBackCushioned(rawT);
+            const posT = easeOutQuint(rawT);
+            const scaleT = easeOutBackSoft(rawT);
             const pos = evalCubicBezier(animCurve.p0, animCurve.p1, animCurve.p2, animCurve.p3, posT);
             root.position.set(pos.x, pos.y, pos.z);
             root.scale.setScalar(animCurve.s0 + (animCurve.s1 - animCurve.s0) * scaleT);
-            const liftArc = Math.sin(rawT * Math.PI);
+            const liftArc = Math.sin(posT * Math.PI);
             rotX = THREE.MathUtils.lerp(animCurve.rx0, animCurve.rx1, posT) + liftArc * animCurve.rxPeak;
             rotY = THREE.MathUtils.lerp(animCurve.ry0, animCurve.ry1, posT);
             root.rotation.set(rotX, rotY, liftArc * animCurve.rzPeak);
@@ -477,27 +463,30 @@ export default function Card3DInspector({
               state = "inspecting";
               setPhase("inspecting");
               root.position.set(0, inspectY, 0);
+              root.scale.setScalar(getInspectScale());
               rotX = targetX;
               rotY = targetY;
+              root.rotation.set(rotX, rotY, 0);
               stageEl.focus({ preventScroll: true });
+              scheduleBackTextures();
             }
           } else if (animCurve.mode === "leaving") {
-            const eased = easeInOutQuart(rawT);
+            const eased = easeInOutCubic(rawT);
             const pos = evalCubicBezier(animCurve.p0, animCurve.p1, animCurve.p2, animCurve.p3, eased);
             root.position.set(pos.x, pos.y, pos.z);
             root.scale.setScalar(THREE.MathUtils.lerp(animCurve.s0, animCurve.s1, eased));
-            const liftArc = Math.sin(rawT * Math.PI);
+            const liftArc = Math.sin(eased * Math.PI);
             rotX = THREE.MathUtils.lerp(animCurve.rx0, animCurve.rx1, eased) + liftArc * animCurve.rxPeak;
             rotY = THREE.MathUtils.lerp(animCurve.ry0, animCurve.ry1, eased);
             root.rotation.set(rotX, rotY, liftArc * animCurve.rzPeak);
             if (rawT >= 1) {
               animCurve = null;
-              onClosed?.();
+              onClosedRef.current?.();
               return;
             }
           }
         } else {
-          const ease = reduced ? 1 : 1 - Math.exp(-dt * 8.5);
+          const ease = reduced ? 1 : 1 - Math.exp(-dt * 10);
           rotX += (targetX - rotX) * ease;
           rotY += (targetY - rotY) * ease;
           root.rotation.set(rotX, rotY, 0);
@@ -521,11 +510,15 @@ export default function Card3DInspector({
       disposed = true;
       listeners.abort();
       cancelAnimationFrame(rafId);
+      if (backIdleId) {
+        if (typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(backIdleId);
+        else window.clearTimeout(backIdleId);
+      }
       resizeObserver?.disconnect();
       themeObserver?.disconnect();
-      currentTextures?.dispose();
-      renderer?.dispose();
-      renderer?.domElement?.remove();
+      if (rendererDom && rendererDom.parentNode === stageEl) {
+        stageEl.removeChild(rendererDom);
+      }
     };
   }, [card, glbUrl, featherUrl, featherMaskUrl, logo, pictures, releaseCount, releaseSpan]);
 

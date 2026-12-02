@@ -140,16 +140,22 @@ function eyebrow(x, C, s, px, py, align = "left") {
   label(x, s, left + bw + gap, py, size, C.muted);
 }
 
+const tintCache = new Map();
 function tintImage(x, im, px, py, pw, ph, ink) {
-  const k = 3;
-  const o = document.createElement("canvas");
-  o.width = Math.ceil(pw * k);
-  o.height = Math.ceil(ph * k);
-  const ox = o.getContext("2d");
-  ox.drawImage(im, 0, 0, o.width, o.height);
-  ox.globalCompositeOperation = "source-in";
-  ox.fillStyle = ink;
-  ox.fillRect(0, 0, o.width, o.height);
+  const key = `${im.src || ""}|${pw}x${ph}|${ink}`;
+  let o = tintCache.get(key);
+  if (!o) {
+    const k = 2;
+    o = document.createElement("canvas");
+    o.width = Math.ceil(pw * k);
+    o.height = Math.ceil(ph * k);
+    const ox = o.getContext("2d");
+    ox.drawImage(im, 0, 0, o.width, o.height);
+    ox.globalCompositeOperation = "source-in";
+    ox.fillStyle = ink;
+    ox.fillRect(0, 0, o.width, o.height);
+    if (im.src) tintCache.set(key, o);
+  }
   x.drawImage(o, px, py, pw, ph);
 }
 
@@ -534,8 +540,13 @@ function drawContributorBadge(x, maskCtx, c, C, avatarImg) {
   x.restore();
 }
 
-function drawMetalBase(x, C) {
-  x.save();
+const metalBaseCache = new Map();
+function getMetalBaseCanvas(C, scale) {
+  const key = `${C.bg}|${C.surface}|${scale}`;
+  const cached = metalBaseCache.get(key);
+  if (cached) return cached;
+
+  const { canvas, ctx: x } = makeCanvas(Math.round(W * scale), Math.round(H * scale));
   const g = x.createLinearGradient(0, 0, W * 0.65, H);
   g.addColorStop(0, C.surface2);
   g.addColorStop(0.25, C.surface);
@@ -574,59 +585,81 @@ function drawMetalBase(x, C) {
   fall.addColorStop(1, `rgba(0,0,0,${C.falloff})`);
   x.fillStyle = fall;
   x.fillRect(0, 0, W, H);
-  x.restore();
+
+  metalBaseCache.set(key, canvas);
+  return canvas;
 }
 
-export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan = []) {
+function drawMetalBase(x, C, scale = 1.5) {
+  x.drawImage(getMetalBaseCanvas(C, scale), 0, 0, W, H);
+}
+
+function paintRedMaskFromLayer(maskCtx, sourceCanvas) {
+  const tmp = makeCanvas(W, H);
+  tmp.ctx.drawImage(sourceCanvas, 0, 0, W, H);
+  tmp.ctx.globalCompositeOperation = "source-in";
+  tmp.ctx.fillStyle = "rgba(255, 0, 0, 0.92)";
+  tmp.ctx.fillRect(0, 0, W, H);
+  maskCtx.save();
+  maskCtx.globalCompositeOperation = "lighter";
+  maskCtx.drawImage(tmp.canvas, 0, 0, W, H);
+  maskCtx.restore();
+}
+
+function paintCardArtwork(ctx, card, field, usesTerrain, C, isBack, scale) {
+  if (!usesTerrain) {
+    drawEngraving(ctx, card, isBack, C, false);
+  } else {
+    const o = makeCanvas(Math.round(W * scale), Math.round(H * scale));
+    drawContours(o.ctx, field, {
+      alpha: isBack ? 0.42 : 0.9,
+      mirror: isBack,
+      line: C.line,
+      mono: false,
+    });
+    o.ctx.globalCompositeOperation = "destination-in";
+    const g = isBack
+      ? o.ctx.createLinearGradient(W, 0, 0, 0)
+      : o.ctx.createLinearGradient(0, 0, W, 0);
+    const stops = isBack
+      ? [[0, 0.85], [0.55, 0.28], [1, 0.08]]
+      : [[0, 0], [0.36, 0.06], [0.66, 1], [1, 1]];
+    for (const [at, a] of stops) g.addColorStop(at, `rgba(0,0,0,${a})`);
+    o.ctx.fillStyle = g;
+    o.ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(o.canvas, 0, 0, W, H);
+  }
+  drawHairlineFrame(ctx, C.hairline, 1.0);
+}
+
+export function drawFrontCanvases(card, finish, releaseCount, assets, opts = {}) {
+  const scale = opts.scale ?? 1.5;
+  const includeMask = opts.includeMask !== false;
   const brandMark = assets?.brandMark ?? null;
   const apacheFeather = assets?.apacheFeather ?? null;
   const apacheFeatherMask = assets?.apacheFeatherMask ?? null;
   const avatarImg = assets?.avatar ?? null;
   const C = finish.palette;
 
-  const frontBase = makeCanvas();
-  const frontTopo = makeCanvas();
-  const frontInk = makeCanvas();
-  const frontMask = makeCanvas();
-  frontMask.ctx.clearRect(0, 0, W, H);
+  const cw = Math.round(W * scale);
+  const ch = Math.round(H * scale);
+  const frontBase = makeCanvas(cw, ch);
+  const frontTopo = makeCanvas(cw, ch);
+  const frontInk = makeCanvas(cw, ch);
+  const frontMask = includeMask ? makeCanvas(W, H) : null;
+  if (frontMask) frontMask.ctx.clearRect(0, 0, W, H);
 
-  drawMetalBase(frontBase.ctx, C);
+  drawMetalBase(frontBase.ctx, C, scale);
 
-  const field = terrainField(card);
   const usesTerrain = !card.rk || card.rk === "service";
-  const paintArtwork = (ctx, monoRed, isBack = false) => {
-    if (!usesTerrain) {
-      drawEngraving(ctx, card, isBack, C, monoRed);
-    } else {
-      const o = makeCanvas();
-      drawContours(o.ctx, field, {
-        alpha: isBack ? 0.42 : 0.9,
-        mirror: isBack,
-        line: C.line,
-        mono: monoRed,
-      });
-      o.ctx.globalCompositeOperation = "destination-in";
-      const g = isBack
-        ? o.ctx.createLinearGradient(W, 0, 0, 0)
-        : o.ctx.createLinearGradient(0, 0, W, 0);
-      const stops = isBack
-        ? [[0, 0.85], [0.55, 0.28], [1, 0.08]]
-        : [[0, 0], [0.36, 0.06], [0.66, 1], [1, 1]];
-      for (const [at, a] of stops) g.addColorStop(at, `rgba(0,0,0,${a})`);
-      o.ctx.fillStyle = g;
-      o.ctx.fillRect(0, 0, W, H);
-      ctx.drawImage(o.canvas, 0, 0, W, H);
-    }
-    drawHairlineFrame(ctx, monoRed ? "rgba(255,0,0,0.65)" : C.hairline, monoRed ? 1.1 : 1.0);
-  };
+  const field = usesTerrain ? terrainField(card) : null;
 
-  paintArtwork(frontTopo.ctx, false, false);
+  paintCardArtwork(frontTopo.ctx, card, field, usesTerrain, C, false, scale);
+  if (frontMask) {
+    paintRedMaskFromLayer(frontMask.ctx, frontTopo.canvas);
+    drawHairlineFrame(frontMask.ctx, "rgba(255,0,0,0.65)", 1.1);
+  }
   if (usesTerrain) drawSummits(frontTopo.ctx, field.peaks, C);
-
-  frontMask.ctx.save();
-  frontMask.ctx.globalCompositeOperation = "lighter";
-  paintArtwork(frontMask.ctx, true, false);
-  frontMask.ctx.restore();
 
   const ix = frontInk.ctx;
   if (brandMark) {
@@ -638,15 +671,15 @@ export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan
   }
 
   // Top-right contributor portrait + canonical OpenDAL eyebrow
-  drawContributorBadge(ix, frontMask.ctx, card, C, avatarImg);
+  drawContributorBadge(ix, frontMask?.ctx ?? null, card, C, avatarImg);
   const roleRight = W - M - 88;
   eyebrow(ix, C, card.role || "Contributor", roleRight, 96, "right");
 
   // Front left focal slot: 24K gilded crimson Apache feather SVG (replaces bank EMV chip)
-  drawFrontApacheFeather(ix, frontMask.ctx, apacheFeather, apacheFeatherMask);
+  drawFrontApacheFeather(ix, frontMask?.ctx ?? null, apacheFeather, apacheFeatherMask);
 
   // Bottom-right 26px OpenDAL 3-bar holographic micro-seal
-  drawSecurityHoloSeal(ix, frontMask.ctx, C);
+  drawSecurityHoloSeal(ix, frontMask?.ctx ?? null, C);
 
   // Etched No. & contributor name
   ix.font = `400 32px ${MONO}`;
@@ -693,18 +726,38 @@ export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan
   ix.fillText(clipText(ix, card.gh ? "@" + card.login : card.login, 300), W - M, 558);
   ix.textAlign = "left";
 
-  // --- BACK: Original OpenDAL Commemorative Layout (Release Stripe + First Mark + Shaped + Foot) ---
-  const backBase = makeCanvas();
-  const backInk = makeCanvas();
-  const backMask = makeCanvas();
+  return {
+    frontBase: frontBase.canvas,
+    frontTopo: frontTopo.canvas,
+    frontInk: frontInk.canvas,
+    frontMask: frontMask?.canvas ?? null,
+    field,
+    usesTerrain,
+    relTotal,
+  };
+}
+
+export function drawBackCanvases(card, finish, releaseCount, releaseSpan = [], shared = null, opts = {}) {
+  const scale = opts.scale ?? 1.5;
+  const C = finish.palette;
+  const cw = Math.round(W * scale);
+  const ch = Math.round(H * scale);
+  const usesTerrain = shared ? shared.usesTerrain : !card.rk || card.rk === "service";
+  const field = shared ? shared.field : usesTerrain ? terrainField(card) : null;
+  const relTotal =
+    shared?.relTotal ?? Math.max(releaseCount || 48, card.rel?.length ? Math.max(...card.rel) + 1 : 0);
+
+  const backBase = makeCanvas(cw, ch);
+  const backArt = makeCanvas(cw, ch);
+  const backInk = makeCanvas(cw, ch);
+  const backMask = makeCanvas(W, H);
   backMask.ctx.clearRect(0, 0, W, H);
 
-  drawMetalBase(backBase.ctx, C);
-  paintArtwork(backBase.ctx, false, true);
-  backMask.ctx.save();
-  backMask.ctx.globalCompositeOperation = "lighter";
-  paintArtwork(backMask.ctx, true, true);
-  backMask.ctx.restore();
+  drawMetalBase(backBase.ctx, C, scale);
+  paintCardArtwork(backArt.ctx, card, field, usesTerrain, C, true, scale);
+  backBase.ctx.drawImage(backArt.canvas, 0, 0, W, H);
+  paintRedMaskFromLayer(backMask.ctx, backArt.canvas);
+  drawHairlineFrame(backMask.ctx, "rgba(255,0,0,0.65)", 1.1);
 
   const bx = backInk.ctx;
   const sy = 56;
@@ -806,37 +859,59 @@ export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan
   bx.textAlign = "left";
 
   return {
-    frontBase: frontBase.canvas,
-    frontTopo: frontTopo.canvas,
-    frontInk: frontInk.canvas,
-    frontMask: frontMask.canvas,
     backBase: backBase.canvas,
     backInk: backInk.canvas,
     backMask: backMask.canvas,
   };
 }
 
+export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan = [], opts = {}) {
+  const front = drawFrontCanvases(card, finish, releaseCount, assets, opts);
+  const back = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, opts);
+  return { ...front, ...back };
+}
+
 export function buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan = []) {
-  const c = drawCardCanvases(card, finish, releaseCount, assets, releaseSpan);
-  const toTex = (canvas, srgb) => {
+  const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale: 1.5, includeMask: true });
+  const toTex = (canvas, srgb, mipmaps = true) => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    tex.anisotropy = 8;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = mipmaps;
+    tex.anisotropy = mipmaps ? 4 : 1;
+    tex.minFilter = mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.needsUpdate = true;
     return tex;
   };
-  return {
-    tBase: toTex(c.frontBase, true),
-    tTopo: toTex(c.frontTopo, true),
-    tInk: toTex(c.frontInk, true),
-    tMask: toTex(c.frontMask, false),
-    tBackBase: toTex(c.backBase, true),
-    tBackInk: toTex(c.backInk, true),
-    tBackMask: toTex(c.backMask, false),
+
+  let backCanvases = null;
+  const bundle = {
+    tBase: toTex(front.frontBase, true, true),
+    tTopo: toTex(front.frontTopo, true, true),
+    tInk: toTex(front.frontInk, true, true),
+    tMask: toTex(front.frontMask, false, false),
+    tBackBase: null,
+    tBackInk: null,
+    tBackMask: null,
+    backReady: false,
+    ensureBackTextures(uniforms) {
+      if (this.backReady) return;
+      backCanvases = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, { scale: 1.5 });
+      this.tBackBase = toTex(backCanvases.backBase, true, true);
+      this.tBackInk = toTex(backCanvases.backInk, true, true);
+      this.tBackMask = toTex(backCanvases.backMask, false, false);
+      this.backReady = true;
+      if (uniforms) {
+        uniforms.tBackBase.value = this.tBackBase;
+        uniforms.tBackInk.value = this.tBackInk;
+        uniforms.tBackMask.value = this.tBackMask;
+      }
+    },
     async saveBothFacesPng(filename) {
       if (typeof document === "undefined" || !HTMLCanvasElement.prototype.toBlob) return;
+      if (!backCanvases) {
+        backCanvases = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, { scale: 1.5 });
+      }
       const k = 2;
       const pad = 80;
       const gap = 56;
@@ -850,8 +925,8 @@ export function buildThreeTextures(THREE, card, finish, releaseCount, assets, re
       x.fillRect(0, 0, W + pad * 2, H * 2 + gap + pad * 2);
 
       const faces = [
-        [c.frontBase, c.frontTopo, c.frontInk],
-        [c.backBase, c.backInk],
+        [front.frontBase, front.frontTopo, front.frontInk],
+        [backCanvases.backBase, backCanvases.backInk],
       ];
       faces.forEach((layers, side) => {
         const y = pad + side * (H + gap);
@@ -888,26 +963,27 @@ export function buildThreeTextures(THREE, card, finish, releaseCount, assets, re
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     },
     dispose() {
-      this.tBase.dispose();
-      this.tTopo.dispose();
-      this.tInk.dispose();
-      this.tMask.dispose();
-      this.tBackBase.dispose();
-      this.tBackInk.dispose();
-      this.tBackMask.dispose();
+      this.tBase?.dispose();
+      this.tTopo?.dispose();
+      this.tInk?.dispose();
+      this.tMask?.dispose();
+      this.tBackBase?.dispose();
+      this.tBackInk?.dispose();
+      this.tBackMask?.dispose();
     },
   };
+  return bundle;
 }
 
 export function drawRackFrontInto(canvas, card, finish, releaseCount, assets) {
-  const c = drawCardCanvases(card, finish, releaseCount, assets);
+  const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale: 1, includeMask: false });
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, W, H);
   rrect(ctx, 0, 0, W, H, R);
   ctx.clip();
-  ctx.drawImage(c.frontBase, 0, 0, W, H);
-  ctx.drawImage(c.frontTopo, 0, 0, W, H);
-  ctx.drawImage(c.frontInk, 0, 0, W, H);
+  ctx.drawImage(front.frontBase, 0, 0, W, H);
+  ctx.drawImage(front.frontTopo, 0, 0, W, H);
+  ctx.drawImage(front.frontInk, 0, 0, W, H);
 }

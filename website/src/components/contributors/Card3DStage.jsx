@@ -70,7 +70,7 @@ export default function Card3DStage({
   const [flipped, setFlipped] = useState(false);
   const [isTouch, setIsTouch] = useState(false);
   const [webglReady, setWebglReady] = useState(false);
-  const [fallback2d, setFallback2d] = useState(() => isWebGLUnavailable());
+  const [fallback2d, setFallback2d] = useState(false);
 
   // Instant 2D poster paint + live direct-3D WebGL mount
   useEffect(() => {

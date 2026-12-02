@@ -33,15 +33,15 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-block: clamp(1rem, 2.2vw, 1.75rem) var(--odl-space-4, 16px);
+  padding-block: clamp(0.4rem, 1.1vw, 1rem) var(--odl-space-3, 12px);
 }
 
 .odl-c3d-inline-host {
   position: relative;
   z-index: 1;
-  width: min(44rem, 100%);
+  width: min(39.5rem, 100%);
   aspect-ratio: 1000 / 840;
-  margin-block: clamp(-4.2rem, -5.8vw, -2.1rem) clamp(-3.8rem, -5.2vw, -1.8rem);
+  margin-block: clamp(-4rem, -5.2vw, -2rem) clamp(-3.6rem, -4.8vw, -1.7rem);
   display: grid;
   place-items: center;
   cursor: grab;

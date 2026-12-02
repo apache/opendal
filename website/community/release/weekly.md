@@ -71,11 +71,12 @@ Migration:
 ```
 
 Use comma-separated package names from `dev/src/release/package.rs`. You can also
-declare `bindings/zig` on its own or alongside those packages. The candidate plan
-records the Zig migration instructions, and the candidate discussion and final
-release notes identify Zig as a component with no standalone artifact in the
-release. A Zig-only declaration keeps the normal patch policy. A mixed
-declaration applies breaking increments to the listed release packages.
+declare `bindings/zig` and, until it joins the ATR package inventory, `bindings/go`.
+The candidate plan records their migration instructions, and the candidate
+discussion and final release notes identify them as components with no
+standalone artifact in the release. A declaration limited to those components
+keeps the normal patch policy. A mixed declaration applies breaking increments
+to the listed release packages.
 
 Include bindings whose public behavior changes even when their source files do
 not. Explain the migration or the available alternatives for removed

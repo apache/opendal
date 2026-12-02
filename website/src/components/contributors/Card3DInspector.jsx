@@ -46,18 +46,16 @@ function evalCubicBezier(p0, p1, p2, p3, t) {
   };
 }
 
-function easeOutQuint(t) {
-  return 1 - Math.pow(1 - t, 5);
+function easeOutQuart(t) {
+  return 1 - Math.pow(1 - t, 4);
 }
 
-function easeOutBackSoft(t) {
-  const c1 = 0.62;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+function easeOutCubic(t) {
+  return 1 - Math.pow(1 - t, 3);
 }
 
-function easeInOutCubic(t) {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+function easeInOutQuart(t) {
+  return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2;
 }
 
 export default function Card3DInspector({
@@ -69,7 +67,9 @@ export default function Card3DInspector({
   logo,
   profileHref,
   returnFocusEl,
+  initialTilt,
   onVisualReady,
+  onLanded,
   onWebGLUnavailable,
   onClosed,
   onOpenProfile,
@@ -86,11 +86,15 @@ export default function Card3DInspector({
   const restoreFocusRef = useRef(true);
   const copyTimerRef = useRef(0);
   const onVisualReadyRef = useRef(onVisualReady);
+  const onLandedRef = useRef(onLanded);
   const onWebGLUnavailableRef = useRef(onWebGLUnavailable);
   const onClosedRef = useRef(onClosed);
   const onOpenProfileRef = useRef(onOpenProfile);
+  const initialTiltRef = useRef(initialTilt);
   returnFocusElRef.current = returnFocusEl;
+  initialTiltRef.current = initialTilt;
   onVisualReadyRef.current = onVisualReady;
+  onLandedRef.current = onLanded;
   onWebGLUnavailableRef.current = onWebGLUnavailable;
   onClosedRef.current = onClosed;
   onOpenProfileRef.current = onOpenProfile;
@@ -240,6 +244,9 @@ export default function Card3DInspector({
       let targetZoom = 1.0;
       let state = "entering";
       let currentBundle = null;
+      let baseFoil = 0.72;
+      let baseSparkle = 0.48;
+      let sheenMix = reduced ? 1 : 0;
 
       function getInspectScale() {
         const vw = stageEl.clientWidth || window.innerWidth;
@@ -323,8 +330,10 @@ export default function Card3DInspector({
         uniforms.tBackBase.value = bundle.backReady ? bundle.tBackBase : dummyTex;
         uniforms.tBackInk.value = bundle.backReady ? bundle.tBackInk : dummyTex;
         uniforms.tBackMask.value = bundle.backReady ? bundle.tBackMask : dummyTex;
-        uniforms.uFoil.value = finish.defaults.foil;
-        uniforms.uSparkle.value = finish.defaults.sparkle;
+        baseFoil = finish.defaults.foil;
+        baseSparkle = finish.defaults.sparkle;
+        uniforms.uFoil.value = baseFoil * (0.16 + 0.84 * sheenMix);
+        uniforms.uSparkle.value = baseSparkle * sheenMix;
         uniforms.uDepth.value = finish.defaults.depth;
         uniforms.uBgDepth.value = finish.defaults.bgDepth;
         uniforms.uTierMode.value = finish.shaderMode;
@@ -347,23 +356,28 @@ export default function Card3DInspector({
       let dragging = false;
       let pointerDownInfo = null;
       let lastPointer = { x: 0, y: 0 };
-      let targetX = 0.05;
-      let targetY = -0.16;
-      let rotX = 0;
-      let rotY = 0;
+      let targetX = 0.04;
+      let targetY = -0.14;
+      const tilt0 = initialTiltRef.current || { rx: 0, ry: 0 };
+      let rotX = -(tilt0.rx || 0);
+      let rotY = tilt0.ry || 0;
       let lastTime = performance.now();
       let elapsed = 0;
 
       const startRect = getSlotRect?.();
       const startPose = startRect
         ? rectToWorldPose(startRect)
-        : { x: 0, y: -0.4, scale: 0.48 };
+        : { x: 0, y: -0.2, scale: 0.56 };
       const endScale = getInspectScale();
-      const inspectY = 0.42;
+      const inspectY = 0.36;
       const arcSide = startPose.x >= 0 ? 1 : -1;
+      const lateralEnter = Math.abs(startPose.x) > 0.25 ? arcSide * 0.72 : 0;
 
       let animCurve = null;
       if (reduced) {
+        sheenMix = 1;
+        uniforms.uFoil.value = baseFoil;
+        uniforms.uSparkle.value = baseSparkle;
         root.position.set(0, inspectY, 0);
         root.scale.setScalar(endScale);
         rotX = targetX;
@@ -376,23 +390,24 @@ export default function Card3DInspector({
       } else {
         root.position.set(startPose.x, startPose.y, 0);
         root.scale.setScalar(startPose.scale);
-        root.rotation.set(0, 0, 0);
+        root.rotation.set(rotX, rotY, 0);
+        const liftApexY = Math.max(startPose.y, inspectY) + 0.72;
         animCurve = {
           mode: "entering",
-          startTime: null, // Anchored AFTER Frame 0 GPU upload to prevent any Frame-0 jump!
-          duration: 620,
+          startTime: null, // Anchored AFTER Frame 0 GPU upload to prevent any Frame-0 jump
+          duration: 540,
           p0: { x: startPose.x, y: startPose.y, z: 0 },
-          p1: { x: startPose.x + arcSide * 1.1, y: startPose.y + 2.25, z: 1.5 },
-          p2: { x: -arcSide * 0.42, y: 1.32, z: 0.72 },
+          p1: { x: startPose.x + lateralEnter, y: liftApexY, z: 1.15 },
+          p2: { x: -lateralEnter * 0.35, y: inspectY + 0.38, z: 0.45 },
           p3: { x: 0, y: inspectY, z: 0 },
           s0: startPose.scale,
           s1: endScale,
-          rx0: 0,
+          rx0: rotX,
           rx1: targetX,
-          ry0: 0,
+          ry0: rotY,
           ry1: targetY,
-          rzPeak: -0.065 * arcSide,
-          rxPeak: -0.2,
+          rzPeak: lateralEnter ? -0.045 * arcSide : -0.018,
+          rxPeak: -0.14,
         };
       }
 
@@ -426,13 +441,15 @@ export default function Card3DInspector({
 
         const nearestFrontY = Math.round(rotY / (Math.PI * 2)) * Math.PI * 2;
         const p0 = { x: root.position.x, y: root.position.y, z: root.position.z };
+        const lateralLeave = Math.abs(p0.x - endPose.x) > 0.25 ? Math.sign(endPose.x - p0.x) * 0.35 : 0;
+        const leaveApexY = Math.max(p0.y, endPose.y) + 0.56;
         animCurve = {
           mode: "leaving",
           startTime: null,
-          duration: 480,
+          duration: 420,
           p0,
-          p1: { x: endPose.x + 0.72, y: Math.max(p0.y, endPose.y) + 1.9, z: 1.2 },
-          p2: { x: endPose.x - 0.12, y: endPose.y + 0.72, z: 0.32 },
+          p1: { x: p0.x + lateralLeave, y: leaveApexY, z: 0.85 },
+          p2: { x: endPose.x, y: endPose.y + 0.32, z: 0.24 },
           p3: { x: endPose.x, y: endPose.y, z: 0 },
           s0: root.scale.x,
           s1: endPose.scale,
@@ -440,8 +457,8 @@ export default function Card3DInspector({
           rx1: 0,
           ry0: rotY,
           ry1: nearestFrontY,
-          rzPeak: 0.05,
-          rxPeak: -0.14,
+          rzPeak: lateralLeave ? 0.032 : 0.012,
+          rxPeak: -0.09,
         };
       }
       closeRef.current = closeToRack;
@@ -540,22 +557,28 @@ export default function Card3DInspector({
         lastTime = now;
         if (!document.hidden) elapsed += dt;
 
+        let finishAfterRender = false;
         if (animCurve) {
           if (animCurve.startTime === null) animCurve.startTime = now;
           const rawT = Math.min(1, (now - animCurve.startTime) / animCurve.duration);
           if (animCurve.mode === "entering") {
-            const posT = easeOutQuint(rawT);
-            const scaleT = easeOutBackSoft(rawT);
-            const pos = evalCubicBezier(animCurve.p0, animCurve.p1, animCurve.p2, animCurve.p3, posT);
+            const t = easeOutQuart(rawT);
+            const pos = evalCubicBezier(animCurve.p0, animCurve.p1, animCurve.p2, animCurve.p3, t);
             root.position.set(pos.x, pos.y, pos.z);
-            root.scale.setScalar(animCurve.s0 + (animCurve.s1 - animCurve.s0) * scaleT);
-            const liftArc = Math.sin(posT * Math.PI);
-            rotX = THREE.MathUtils.lerp(animCurve.rx0, animCurve.rx1, posT) + liftArc * animCurve.rxPeak;
-            rotY = THREE.MathUtils.lerp(animCurve.ry0, animCurve.ry1, posT);
+            root.scale.setScalar(THREE.MathUtils.lerp(animCurve.s0, animCurve.s1, t));
+            const liftArc = Math.sin(rawT * Math.PI) * (1 - rawT * 0.25);
+            rotX = THREE.MathUtils.lerp(animCurve.rx0, animCurve.rx1, t) + liftArc * animCurve.rxPeak;
+            rotY = THREE.MathUtils.lerp(animCurve.ry0, animCurve.ry1, t);
             root.rotation.set(rotX, rotY, liftArc * animCurve.rzPeak);
+            sheenMix = easeOutCubic(rawT);
+            uniforms.uFoil.value = baseFoil * (0.16 + 0.84 * sheenMix);
+            uniforms.uSparkle.value = baseSparkle * sheenMix;
             if (rawT >= 1) {
               animCurve = null;
               state = "inspecting";
+              sheenMix = 1;
+              uniforms.uFoil.value = baseFoil;
+              uniforms.uSparkle.value = baseSparkle;
               setPhase("inspecting");
               root.position.set(0, inspectY, 0);
               root.scale.setScalar(getInspectScale());
@@ -566,18 +589,27 @@ export default function Card3DInspector({
               scheduleBackTextures();
             }
           } else if (animCurve.mode === "leaving") {
-            const eased = easeInOutCubic(rawT);
+            const eased = easeInOutQuart(rawT);
             const pos = evalCubicBezier(animCurve.p0, animCurve.p1, animCurve.p2, animCurve.p3, eased);
             root.position.set(pos.x, pos.y, pos.z);
             root.scale.setScalar(THREE.MathUtils.lerp(animCurve.s0, animCurve.s1, eased));
-            const liftArc = Math.sin(eased * Math.PI);
+            const liftArc = Math.sin(rawT * Math.PI);
             rotX = THREE.MathUtils.lerp(animCurve.rx0, animCurve.rx1, eased) + liftArc * animCurve.rxPeak;
             rotY = THREE.MathUtils.lerp(animCurve.ry0, animCurve.ry1, eased);
             root.rotation.set(rotX, rotY, liftArc * animCurve.rzPeak);
+            sheenMix = 1 - easeOutCubic(rawT);
+            uniforms.uFoil.value = baseFoil * (0.16 + 0.84 * sheenMix);
+            uniforms.uSparkle.value = baseSparkle * sheenMix;
             if (rawT >= 1) {
+              const { p3, s1, ry1 } = animCurve;
               animCurve = null;
-              onClosedRef.current?.();
-              return;
+              sheenMix = 0;
+              uniforms.uFoil.value = baseFoil * 0.16;
+              uniforms.uSparkle.value = 0;
+              root.position.set(p3.x, p3.y, 0);
+              root.scale.setScalar(s1);
+              root.rotation.set(0, ry1, 0);
+              finishAfterRender = true;
             }
           }
         } else {
@@ -595,6 +627,15 @@ export default function Card3DInspector({
         uniforms.uTime.value = reduced ? 0 : elapsed;
 
         renderer.render(scene, camera);
+
+        if (finishAfterRender) {
+          // Reveal the 2D resting card underneath BEFORE detaching WebGL on the next frame (zero blink!)
+          onLandedRef.current?.();
+          rafId = requestAnimationFrame(() => {
+            if (!disposed) onClosedRef.current?.();
+          });
+          return;
+        }
         rafId = requestAnimationFrame(frame);
       }
 

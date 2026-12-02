@@ -59,6 +59,8 @@ export default function Card3DStage({
 
   const slotBtnRef = useRef(null);
   const previewCanvasRef = useRef(null);
+  const hoverTiltRef = useRef({ rx: 0, ry: 0 });
+  const pickupTiltRef = useRef({ rx: 0, ry: 0 });
   const fallbackStageRef = useRef(null);
   const fallbackBtnRef = useRef(null);
   const fallbackHintRef = useRef(null);
@@ -152,12 +154,19 @@ export default function Card3DStage({
       if (!r.width || !r.height) return;
       const nx = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
       const ny = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
-      btn.style.setProperty("--rx", `${(-ny * 5.5).toFixed(2)}deg`);
-      btn.style.setProperty("--ry", `${(nx * 7).toFixed(2)}deg`);
+      const rxDeg = -ny * 5.5;
+      const ryDeg = nx * 7;
+      hoverTiltRef.current = {
+        rx: (rxDeg * Math.PI) / 180,
+        ry: (ryDeg * Math.PI) / 180,
+      };
+      btn.style.setProperty("--rx", `${rxDeg.toFixed(2)}deg`);
+      btn.style.setProperty("--ry", `${ryDeg.toFixed(2)}deg`);
       btn.style.setProperty("--mx", `${((nx + 1) * 50).toFixed(1)}%`);
       btn.style.setProperty("--my", `${((ny + 1) * 50).toFixed(1)}%`);
     };
     const onLeave = () => {
+      hoverTiltRef.current = { rx: 0, ry: 0 };
       btn.style.setProperty("--rx", "0deg");
       btn.style.setProperty("--ry", "0deg");
       btn.style.setProperty("--mx", "50%");
@@ -232,6 +241,8 @@ export default function Card3DStage({
       setFallback2d(true);
       return;
     }
+    pickupTiltRef.current = { ...hoverTiltRef.current };
+    hoverTiltRef.current = { rx: 0, ry: 0 };
     if (slotBtnRef.current) {
       slotBtnRef.current.style.setProperty("--rx", "0deg");
       slotBtnRef.current.style.setProperty("--ry", "0deg");
@@ -275,8 +286,10 @@ export default function Card3DStage({
           pictures={pictures}
           logo={logo}
           returnFocusEl={slotBtnRef.current}
+          initialTilt={pickupTiltRef.current}
           getSlotRect={() => slotBtnRef.current?.getBoundingClientRect() ?? null}
           onVisualReady={() => setDrawnOut(true)}
+          onLanded={() => setDrawnOut(false)}
           onWebGLUnavailable={() => {
             setDrawnOut(false);
             setInspecting(false);

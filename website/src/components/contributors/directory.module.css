@@ -96,7 +96,8 @@
 .spine strong, .spine small { writing-mode: vertical-rl; white-space: nowrap; overflow: hidden; }
 .spine strong { min-height: 0; font-size: .9rem; font-weight: 600; letter-spacing: .025em; }
 .spine small { margin-top: auto; flex: none; font-size: .56rem; letter-spacing: .09em; }
-.rack .face, .proof { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.rack .face, .proof { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; }
+.faceCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; }
 .proof {
   display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 1.2%;
   padding: 6.4%; overflow: hidden; line-height: 1.12;

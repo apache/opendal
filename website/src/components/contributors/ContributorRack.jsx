@@ -21,9 +21,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
-import CardSurface from "./CardSurface";
-import { face, ready, W, H } from "./lib/card";
-import { mount as mountCard } from "./lib/stage";
+import { W, H } from "./lib/card";
+import { getThemeFinish } from "./lib/card3d-tiers";
+import { drawRackFrontInto, loadImageAsset } from "./lib/card3d-textures";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
 
@@ -31,27 +31,41 @@ const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function CardFace({ person, pictures, logo, releaseCount }) {
-  const surface = useRef(null);
+  const canvasRef = useRef(null);
+  const [painted, setPainted] = useState(false);
+
   useEffect(() => {
-    const host = surface.current;
     let active = true;
-    let stage;
-    // Lay down the print and light it once the card stays in view.
+    let assetsCache = null;
+    const renderFace = () => {
+      if (!active || !canvasRef.current || !assetsCache) return;
+      drawRackFrontInto(canvasRef.current, person, getThemeFinish(), releaseCount, assetsCache, 1.25);
+      setPainted(true);
+    };
     const timer = setTimeout(async () => {
-      const [, portrait] = await Promise.all([ready(logo), face(person.pic ? pictures + person.pic : "")]);
-      if (active) stage = mountCard(host, { card: person, env: { face: portrait, releaseCount } });
-    }, 90);
-    return () => { active = false; clearTimeout(timer); stage?.destroy(); };
+      const [brandMark, avatar] = await Promise.all([
+        loadImageAsset(logo),
+        loadImageAsset(person.pic ? pictures + person.pic : ""),
+      ]);
+      if (!active) return;
+      assetsCache = { brandMark, avatar };
+      renderFace();
+    }, 60);
+    const themeObs = new MutationObserver(renderFace);
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => { active = false; clearTimeout(timer); themeObs.disconnect(); };
   }, [person, pictures, logo, releaseCount]);
+
   return (
-    <span ref={surface} className={"card3d " + styles.face}>
-      <CardSurface>
+    <span className={"card3d " + styles.face}>
+      {!painted && (
         <span className={styles.proof}>
           <img className={styles.wordmark} src={logo} alt="" />
           {person.pic && <img className={styles.portrait} src={pictures + person.pic} alt="" />}
           <small>No. {no4(person.no)}</small><strong>{person.name}</strong><span>{person.role}</span>
         </span>
-      </CardSurface>
+      )}
+      <canvas ref={canvasRef} className={styles.faceCanvas} aria-hidden="true" />
     </span>
   );
 }

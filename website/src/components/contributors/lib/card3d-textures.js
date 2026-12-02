@@ -515,9 +515,9 @@ function getMetalBaseCanvas(C, scale) {
 
   const rand = rng("brush/" + C.bg);
   for (let y = 0; y < H; y += 2) {
-    const a = (rand() - 0.5) * 0.6 + 0.5;
+    const a = (rand() - 0.5) * 0.55 + 0.45;
     x.fillStyle = C.brush;
-    x.globalAlpha = 0.25 + a * 0.45;
+    x.globalAlpha = 0.12 + a * 0.22;
     x.fillRect(0, y, W, 1);
   }
   x.globalAlpha = 1;
@@ -931,6 +931,78 @@ export function buildThreeTextures(THREE, card, finish, releaseCount, assets, re
   return bundle;
 }
 
+function drawStaticMetallicOverlay(ctx, card, finish) {
+  const dark = finish.id === "dark";
+  const C = finish.palette;
+
+  // 1. Forged directional metallic sheen (matches the 3D shader's diagonal cold-steel light sweep)
+  ctx.save();
+  ctx.globalCompositeOperation = dark ? "screen" : "soft-light";
+  const sweep = ctx.createLinearGradient(0, H * 0.12, W, H * 0.88);
+  if (dark) {
+    sweep.addColorStop(0, "rgba(130, 155, 188, 0.03)");
+    sweep.addColorStop(0.28, "rgba(182, 206, 236, 0.09)");
+    sweep.addColorStop(0.46, "rgba(232, 242, 255, 0.16)");
+    sweep.addColorStop(0.62, "rgba(138, 168, 208, 0.07)");
+    sweep.addColorStop(0.84, "rgba(205, 224, 248, 0.11)");
+    sweep.addColorStop(1, "rgba(120, 145, 178, 0.02)");
+  } else {
+    sweep.addColorStop(0, "rgba(255, 255, 255, 0.06)");
+    sweep.addColorStop(0.32, "rgba(255, 255, 255, 0.22)");
+    sweep.addColorStop(0.52, "rgba(215, 232, 255, 0.14)");
+    sweep.addColorStop(0.76, "rgba(255, 255, 255, 0.18)");
+    sweep.addColorStop(1, "rgba(180, 198, 220, 0.06)");
+  }
+  ctx.fillStyle = sweep;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+
+  // 2. Subtle forged metal micro-speckle (quiet zones only, matching WebGL resting luster)
+  if (dark) {
+    const rand = rng("glint/" + (card.id || card.no));
+    ctx.save();
+    for (let i = 0; i < 42; i++) {
+      const gx = 32 + rand() * (W - 64);
+      const gy = 32 + rand() * (H - 64);
+      // Keep text & avatar zone calm
+      if (gx < 460 && gy > 155 && gy < 480) continue;
+      const alpha = 0.08 + rand() * 0.22;
+      const rad = 0.65 + rand() * 0.95;
+      ctx.fillStyle = i % 3 === 0 ? `rgba(174, 204, 245, ${alpha})` : `rgba(238, 245, 255, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(gx, gy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 3. Machined chamfered metallic rim highlight (top-left catch light -> bottom-right subtle reflection)
+  ctx.save();
+  rrect(ctx, 1.2, 1.2, W - 2.4, H - 2.4, R - 1);
+  const rim = ctx.createLinearGradient(0, 0, W, H);
+  if (dark) {
+    rim.addColorStop(0, "rgba(235, 244, 255, 0.36)");
+    rim.addColorStop(0.32, "rgba(162, 186, 214, 0.14)");
+    rim.addColorStop(0.68, "rgba(120, 140, 168, 0.10)");
+    rim.addColorStop(1, "rgba(210, 228, 252, 0.28)");
+  } else {
+    rim.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+    rim.addColorStop(0.35, "rgba(145, 166, 192, 0.26)");
+    rim.addColorStop(0.7, "rgba(110, 130, 155, 0.20)");
+    rim.addColorStop(1, "rgba(255, 255, 255, 0.65)");
+  }
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Inner architectural hairline bevel
+  rrect(ctx, 20, 20, W - 40, H - 40, R - 12);
+  ctx.strokeStyle = C.hairline;
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function drawRackFrontInto(canvas, card, finish, releaseCount, assets, scale = 1.5) {
   const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale, includeMask: false });
   const cw = Math.round(W * scale);
@@ -944,6 +1016,7 @@ export function drawRackFrontInto(canvas, card, finish, releaseCount, assets, sc
   ctx.clip();
   ctx.drawImage(front.frontBase, 0, 0, W, H);
   ctx.drawImage(front.frontTopo, 0, 0, W, H);
+  drawStaticMetallicOverlay(ctx, card, finish);
   ctx.drawImage(front.frontInk, 0, 0, W, H);
 }
 

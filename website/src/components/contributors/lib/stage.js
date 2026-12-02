@@ -56,7 +56,7 @@ function spring(omega, zeta) {
   };
 }
 
-export function mount(btn, { card: c, env, hint, pointerArea = btn }) {
+export function mount(btn, { card: c, env, hint, pointerArea = btn, initialBack = false }) {
   const listeners = new AbortController();
   const { signal } = listeners;
   const body = btn.querySelector(".card3d-body");
@@ -143,12 +143,16 @@ export function mount(btn, { card: c, env, hint, pointerArea = btn }) {
     btn.classList.add("turning");
     wake();
   }
+  btn.setAttribute("aria-pressed", "false");
   if (hint) hint.textContent = words[0];
   pose();
+  if (initialBack) turnTo(true);
+
+  function flip() {
+    if (faces.length === 2) turnTo(!flipped());
+  }
 
   // ------------------------------------------------------------ pointer
-  // the card is one thing: pressing it turns it over, nothing else
-  if (faces.length === 2) btn.addEventListener("click", () => turnTo(!flipped()), { signal });
   pointerArea.addEventListener("pointermove", (e) => {
     if (reduced.matches || !finePointer.matches || e.pointerType !== "mouse") return;
     const r = btn.getBoundingClientRect();
@@ -216,5 +220,5 @@ export function mount(btn, { card: c, env, hint, pointerArea = btn }) {
     cancelAnimationFrame(raf);
   }
 
-  return { redraw: draw, save, destroy, el: btn, get flipped() { return flipped(); } };
+  return { redraw: draw, flip, save, destroy, el: btn, get flipped() { return flipped(); } };
 }

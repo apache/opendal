@@ -23,12 +23,12 @@
 // mounted once the page is in the browser; what is here renders on the
 // server, so the page reads without JavaScript too.
 
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Layout from "@theme/Layout";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import Breadcrumb from "../ui/Breadcrumb";
-import CardSurface from "./CardSurface";
+import Card3DStage from "./Card3DStage";
 import ShareImage from "./ShareImage";
 import { mount } from "./lib/page";
 import { Credits } from "./parts";
@@ -69,11 +69,23 @@ function ContributionFootprint({ card, shared, first }) {
 export default function ContributorPage({ data, shared }) {
   const { card: c } = data;
   const first = useMemo(() => firstContribution(c), [c]);
+  const card3dData = useMemo(() => ({ ...c, first }), [c, first]);
+  const releaseSpan = useMemo(() => {
+    const rels = shared.releases || [];
+    return rels.length >= 2 ? [rels[0], rels[rels.length - 1]] : rels;
+  }, [shared.releases]);
   const spansMonths = month(c.since.t) !== month(c.last);
   const root = useRef(null);
+  const saveFnRef = useRef(null);
+  const [canSave, setCanSave] = useState(false);
   const history = useHistory();
   const pictures = useBaseUrl("/img/contributors/");
   const logo = useBaseUrl("/img/logo_dark.svg");
+
+  const handleSaveReady = useCallback((fn) => {
+    saveFnRef.current = fn;
+    setCanSave(Boolean(fn));
+  }, []);
 
   useEffect(() => {
     return mount(root.current, { card: c, shared, first }, { navigate: (to) => history.push(to), pictures, logo });
@@ -98,17 +110,28 @@ export default function ContributorPage({ data, shared }) {
               <h1>{c.name}’s layer in OpenDAL</h1>
               <span>No. {no4(c.no)} · One of {shared.totals.people.toLocaleString("en")} contributors</span>
             </header>
-            <div className="stage" hidden>
-              <button className="card3d" type="button" aria-label={`${c.name}'s contributor card. Turn it over`} aria-pressed="false" aria-describedby="card-text">
-                <CardSurface twoSided />
-              </button>
-              <div className="stage-foot">
-                <p className="stage-hint" aria-live="polite" />
-              </div>
-              <div className="sr-only" id="card-text">{cardText(c, first)}</div>
-            </div>
+            <Card3DStage
+              key={c.id}
+              card={card3dData}
+              releases={shared.releases}
+              first={first}
+              releaseCount={shared.releases?.length || 0}
+              releaseSpan={releaseSpan}
+              pictures={pictures}
+              logo={logo}
+              describedBy="card-text"
+              onSaveReady={handleSaveReady}
+            />
+            <div className="sr-only" id="card-text">{cardText(c, first)}</div>
             <div className="acts">
-              <button className="btn btn-primary act-save" type="button" hidden>Save image</button>
+              <button
+                className="btn btn-primary act-save"
+                type="button"
+                hidden={!canSave}
+                onClick={() => saveFnRef.current?.()}
+              >
+                Save image
+              </button>
               <button className="btn btn-secondary act-copy" type="button" hidden>Copy link</button>
               <a className="btn btn-secondary act-share" href={`https://x.com/intent/post?text=${encodeURIComponent(share)}`} data-text={share} target="_blank" rel="noopener noreferrer">
                 Share on X

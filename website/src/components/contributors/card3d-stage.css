@@ -1,0 +1,119 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+/* Direct inline 3D metallic contributor card stage on /community/contributors/<id>.
+   The transparent WebGL host keeps bounding-envelope vertical headroom so no
+   corner is ever clipped at extreme 3D tilt/spin angles, while negative block
+   margins preserve OpenDAL's canonical spacing between heading, card, and buttons. */
+
+.odl-contributors .card-heading,
+.odl-contributors .acts {
+  position: relative;
+  z-index: 2;
+}
+
+.odl-c3d-inline-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-block: clamp(0.4rem, 1.1vw, 1rem) var(--odl-space-3, 12px);
+}
+
+.odl-c3d-inline-host {
+  position: relative;
+  z-index: 1;
+  width: min(39.5rem, 100%);
+  aspect-ratio: 1000 / 840;
+  margin-block: clamp(-4rem, -5.2vw, -2rem) clamp(-3.6rem, -4.8vw, -1.7rem);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  outline: none;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+  contain: layout style size;
+}
+
+.odl-c3d-inline-host:active {
+  cursor: grabbing;
+}
+
+.odl-c3d-inline-host:focus-visible {
+  border-radius: 14px;
+  outline: 2px solid var(--odl-accent, #85a9ff);
+  outline-offset: -8px;
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--odl-accent, #85a9ff) 35%, transparent);
+}
+
+.odl-c3d-inline-host > canvas {
+  grid-area: 1 / 1;
+  pointer-events: none;
+}
+
+.odl-c3d-inline-host > canvas:not(.odl-c3d-poster) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+}
+
+/* Instant crisp 2D metallic poster shown only until WebGL Frame 0 is ready */
+.odl-c3d-poster {
+  width: 68.75%;
+  aspect-ratio: 1000 / 631;
+  border-radius: 3.2% / 5.07%;
+  box-shadow:
+    0 20px 44px -16px rgba(10, 13, 17, 0.34),
+    0 4px 12px -4px rgba(10, 13, 17, 0.14);
+}
+
+[data-theme="dark"] .odl-c3d-poster {
+  box-shadow:
+    0 24px 52px -14px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.odl-c3d-inline-stage .stage-foot {
+  position: relative;
+  z-index: 2;
+  margin-top: var(--odl-space-1, 4px);
+}
+
+.odl-c3d-inline-stage .stage-hint {
+  font: 500 var(--odl-text-xs, 0.75rem) / 1.4 var(--odl-font-mono, monospace);
+  letter-spacing: var(--odl-tracking-label, 0.12em);
+  text-transform: uppercase;
+  color: var(--odl-fg-subtle, #7f8b98);
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .odl-c3d-inline-host {
+    aspect-ratio: 1000 / 980;
+    margin-block: -2.4rem -2rem;
+  }
+
+  .odl-c3d-poster {
+    width: 80%;
+  }
+}

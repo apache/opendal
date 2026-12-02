@@ -25,8 +25,8 @@
   color: var(--odl-fg);
 }
 :global([data-theme="dark"]) .directory {
-  --metal: #11161c; --edge: #897f71; --bevel: #a59e90; --rim: #514c46;
-  --spine-lit: #39434d; --spine-middle: #232b34; --spine-shade: #0a0d11;
+  --metal: #0c1016; --edge: #5d6c7e; --bevel: #8ea3bc; --rim: #26303c;
+  --spine-lit: #2a3441; --spine-middle: #151c24; --spine-shade: #080b0f;
   --contour: rgb(192 217 236 / .07); --mark: brightness(0) invert(1);
 }
 .toolbar, .search, .draw, .cut { display: flex; align-items: center; }
@@ -96,7 +96,12 @@
 .spine strong, .spine small { writing-mode: vertical-rl; white-space: nowrap; overflow: hidden; }
 .spine strong { min-height: 0; font-size: .9rem; font-weight: 600; letter-spacing: .025em; }
 .spine small { margin-top: auto; flex: none; font-size: .56rem; letter-spacing: .09em; }
-.rack .face, .proof { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.rack .face { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; box-shadow: 0 10px 22px -6px rgb(10 13 17 / .28); }
+.rack .card[data-open] .face { box-shadow: 0 18px 34px -8px rgb(10 13 17 / .38); }
+:global([data-theme="dark"]) .rack .face { box-shadow: 0 12px 24px -6px rgb(0 0 0 / .62); }
+:global([data-theme="dark"]) .rack .card[data-open] .face { box-shadow: 0 22px 42px -8px rgb(0 0 0 / .82); }
+.proof { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; }
+.faceCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; }
 .proof {
   display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 1.2%;
   padding: 6.4%; overflow: hidden; line-height: 1.12;

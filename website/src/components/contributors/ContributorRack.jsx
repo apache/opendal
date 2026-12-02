@@ -21,37 +21,109 @@ import React, { useEffect, useRef, useState } from "react";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
-import CardSurface from "./CardSurface";
-import { face, ready, W, H } from "./lib/card";
-import { mount as mountCard } from "./lib/stage";
+import { W, H } from "./lib/card";
+import { getThemeFinish } from "./lib/card3d-tiers";
+import { drawCardPoster, loadImageAsset } from "./lib/card3d-textures";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
 
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function CardFace({ person, pictures, logo, releaseCount }) {
-  const surface = useRef(null);
+const posterCache = new Map();
+// Paint at most one uncached poster per frame, with the selected card first.
+const posterQueue = [];
+let posterFrame = 0;
+
+function paintNextPoster() {
+  const paint = posterQueue.shift();
+  posterFrame = posterQueue.length ? requestAnimationFrame(paintNextPoster) : 0;
+  paint();
+}
+
+function schedulePoster(paint, isSelected) {
+  if (isSelected) posterQueue.unshift(paint);
+  else posterQueue.push(paint);
+  if (!posterFrame) posterFrame = requestAnimationFrame(paintNextPoster);
+  return () => {
+    const index = posterQueue.indexOf(paint);
+    if (index >= 0) posterQueue.splice(index, 1);
+    if (!posterQueue.length && posterFrame) {
+      cancelAnimationFrame(posterFrame);
+      posterFrame = 0;
+    }
+  };
+}
+
+function CardFace({ person, open, settled, pictures, logo, releaseCount }) {
+  const canvasRef = useRef(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const paintedKeyRef = useRef("");
+  const [painted, setPainted] = useState(false);
+
   useEffect(() => {
-    const host = surface.current;
     let active = true;
-    let stage;
-    // Lay down the print and light it once the card stays in view.
-    const timer = setTimeout(async () => {
-      const [, portrait] = await Promise.all([ready(logo), face(person.pic ? pictures + person.pic : "")]);
-      if (active) stage = mountCard(host, { card: person, env: { face: portrait, releaseCount } });
-    }, 90);
-    return () => { active = false; clearTimeout(timer); stage?.destroy(); };
-  }, [person, pictures, logo, releaseCount]);
+    let cancelPaint;
+
+    function showPoster(poster, key) {
+      const canvas = canvasRef.current;
+      canvas.width = poster.width;
+      canvas.height = poster.height;
+      canvas.getContext("2d").drawImage(poster, 0, 0);
+      paintedKeyRef.current = key;
+      setPainted(true);
+    }
+
+    async function paint() {
+      cancelPaint?.();
+      const finish = getThemeFinish();
+      const key = `${person.id}|${finish.id}|${releaseCount}`;
+      if (paintedKeyRef.current === key) return;
+      const cached = posterCache.get(key);
+      if (cached) {
+        posterCache.delete(key);
+        posterCache.set(key, cached);
+        showPoster(cached, key);
+        return;
+      }
+      if (!settled) return;
+
+      const [brandMark, avatar] = await Promise.all([
+        loadImageAsset(logo),
+        loadImageAsset(person.pic ? pictures + person.pic : ""),
+      ]);
+      if (!active || getThemeFinish() !== finish) return;
+      cancelPaint?.();
+      cancelPaint = schedulePoster(() => {
+        const poster = document.createElement("canvas");
+        drawCardPoster(poster, person, finish, releaseCount, { brandMark, avatar }, 1);
+        posterCache.set(key, poster);
+        if (posterCache.size > 24) posterCache.delete(posterCache.keys().next().value);
+        showPoster(poster, key);
+      }, openRef.current);
+    }
+
+    paint();
+    const themeObserver = new MutationObserver(paint);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => {
+      active = false;
+      cancelPaint?.();
+      themeObserver.disconnect();
+    };
+  }, [person, settled, pictures, logo, releaseCount]);
+
   return (
-    <span ref={surface} className={"card3d " + styles.face}>
-      <CardSurface>
+    <span className={"card3d " + styles.face}>
+      {!painted && (
         <span className={styles.proof}>
           <img className={styles.wordmark} src={logo} alt="" />
           {person.pic && <img className={styles.portrait} src={pictures + person.pic} alt="" />}
           <small>No. {no4(person.no)}</small><strong>{person.name}</strong><span>{person.role}</span>
         </span>
-      </CardSurface>
+      )}
+      <canvas ref={canvasRef} className={styles.faceCanvas} aria-hidden="true" />
     </span>
   );
 }
@@ -94,6 +166,16 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
   const flow = useRef(null);
   const dragged = useRef(false);
   const [width, setWidth] = useState(900);
+  const [settled, setSettled] = useState(true);
+  const lastIndexRef = useRef(index);
+
+  useEffect(() => {
+    if (lastIndexRef.current === index) return undefined;
+    lastIndexRef.current = index;
+    setSettled(false);
+    const timer = setTimeout(() => setSettled(true), 120);
+    return () => clearTimeout(timer);
+  }, [index]);
   const narrow = width < 620;
   const showAllFaces = deck.length <= 3;
   const sparse = deck.length <= 7;
@@ -303,7 +385,14 @@ export default function ContributorRack({ releaseCount, deck, index, select, dra
                 history.push(event.currentTarget.pathname);
               }}>
               {printed ? (
-                <CardFace person={person} releaseCount={releaseCount} logo={logo} pictures={pictures} />
+                <CardFace
+                  person={person}
+                  open={open}
+                  settled={settled}
+                  releaseCount={releaseCount}
+                  logo={logo}
+                  pictures={pictures}
+                />
               ) : (
                 <span className={styles.spine} aria-hidden="true">
                   {person.pic ? <img src={pictures + person.pic} alt="" draggable="false" /> : <b>{[...person.name][0]}</b>}

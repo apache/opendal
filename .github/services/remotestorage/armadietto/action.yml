@@ -29,9 +29,8 @@ runs:
       shell: bash
       working-directory: fixtures/remotestorage
       run: |
-        # The read/write suite exits armadietto when tests drop a response
-        # mid-stream (remotestorage/armadietto#182), so test it read-only on
-        # seeded fixtures until a release includes the fix.
+        # The shared writable suite includes tests that require native Range
+        # support. Core CI runs basic file operations separately.
         # armadietto keeps each account in an S3 bucket named <user>-<host_identity>.
         curl -sSf -o /dev/null -X PUT \
           --aws-sigv4 "aws:amz:us-east-1:s3" --user minioadmin:minioadmin \

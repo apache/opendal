@@ -44,6 +44,20 @@ Configuration-driven layers require a registered factory and the corresponding
 The header is at `include/opendal.h`. The default build writes the shared
 library to `target/debug/` relative to `bindings/c`.
 
+For Go companion builds, select `services-go-linux`, `services-go-macos`,
+or `services-go-windows` to build the service set for the target. For example,
+run `cargo build --locked --release --features services-go-linux` from this
+directory to build the Linux library. See the [dependency inventory](DEPENDENCIES.rust.tsv)
+for dependency versions and licenses.
+
+## ABI handshake
+
+A dynamic loader can call `opendal_c_abi_version()` before using any C types.
+Check that the library reports the ABI version your binding expects and that
+`opendal_c_capability_size()` matches the size of its capability struct.
+The initial ABI version is 1. `opendal_c_version()` returns a borrowed
+NUL-terminated string with the compiled OpenDAL core version.
+
 ## Example
 
 ```c

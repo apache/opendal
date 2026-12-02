@@ -89,9 +89,23 @@ part size; OpenDAL raises smaller configured values to the service minimum.
 
 Inspect [`Capability::write_multi_min_size`][crate::Capability::write_multi_min_size]
 and [`Capability::write_multi_max_size`][crate::Capability::write_multi_max_size]
-before overriding the service default. For large object-storage uploads, 8 MiB
-is a useful starting point, followed by measurements at the expected object
-sizes and concurrency.
+before overriding the service default. Choose a size that also keeps your
+largest expected object within the service's part count limit.
+
+With `chunk` unset, a large input buffer can become a single part. When a part
+consistently takes longer than `TimeoutLayer`'s I/O deadline, each retry can
+time out. Estimate the transfer time for a candidate `chunk` by dividing its
+size by the upload rate per active part at your intended concurrency. Leave
+headroom in the deadline for request latency and slower transfers. For example,
+at 1 MiB/s per part, the 8 MiB chunks below take about 8 seconds to transfer,
+leaving about 2 seconds in the layer's default 10-second I/O timeout.
+
+If the service's part limits require a larger chunk than the deadline allows,
+set a longer deadline with
+`with_operation_timeout(opendal::raw::Operation::Write, duration)` on
+`opendal::layers::TimeoutLayer` (feature `layers-timeout`). The override applies
+separately to each part upload and each write, close, or abort call on the
+write body.
 
 ## One-shot and adapter APIs
 

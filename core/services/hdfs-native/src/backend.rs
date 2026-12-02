@@ -218,7 +218,7 @@ impl Builder for HdfsNativeBuilder {
         let mut hdfs_config = self.config.options.unwrap_or_default();
         let mut client_builder = hdfs_native::ClientBuilder::new();
         // `name_node()` trims trailing `/`, so `viewfs://` arrives here as `viewfs:`.
-        if name_node.starts_with("viewfs:") {
+        if name_node.starts_with("viewfs://") || name_node == "viewfs:" {
             client_builder = client_builder.with_url(name_node);
         } else if name_node != "default" {
             let authority = name_node
@@ -493,18 +493,33 @@ mod tests {
 
     #[test]
     fn build_reads_mount_table_for_viewfs_name_node() {
-        let dir = hadoop_conf_dir("viewfs", &[]);
+        let dir = hadoop_conf_dir("viewfs", &[("fs.defaultFS", "viewfs://mycluster")]);
 
-        let err = build_error(
+        for name_node in ["viewfs://mycluster", "viewfs://"] {
+            let err = build_error(
+                HdfsNativeBuilder::default()
+                    .name_node(name_node)
+                    .config_dir(dir.to_str().unwrap()),
+            );
+
+            assert!(
+                err.to_string().ends_with("No viewfs fallback mount found"),
+                "{name_node}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_keeps_namenode_addresses_with_viewfs_host() {
+        let dir = hadoop_conf_dir("viewfs-host", &[]);
+
+        for name_node in ["viewfs:8020", "viewfs:8020,nn2:8020"] {
             HdfsNativeBuilder::default()
-                .name_node("viewfs://mycluster")
-                .config_dir(dir.to_str().unwrap()),
-        );
-
-        assert!(
-            err.to_string().ends_with("No viewfs fallback mount found"),
-            "{err}"
-        );
+                .name_node(name_node)
+                .config_dir(dir.to_str().unwrap())
+                .build()
+                .unwrap_or_else(|err| panic!("{name_node}: {err}"));
+        }
     }
 
     #[test]

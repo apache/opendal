@@ -32,7 +32,8 @@ services:
       retries: 30
 
   armadietto:
-    image: docker.io/remotestorage/armadietto-modular:2026-08-29-20-39
+    # The upstream Docker Image CI built this digest from armadietto fca82349b1c5.
+    image: docker.io/remotestorage/armadietto-modular@sha256:3c5f33e3168ed2900a524de11c70a1d5d86207df3cd53e0d48943919e125409a
     depends_on:
       silo:
         condition: service_healthy

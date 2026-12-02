@@ -42,13 +42,6 @@ const X_MS_TYPE: &str = "x-ms-type";
 const X_MS_FILE_RENAME_REPLACE_IF_EXISTS: &str = "x-ms-file-rename-replace-if-exists";
 pub const X_MS_META_PREFIX: &str = "x-ms-meta-";
 
-/// Drops the leading `?` of a SAS token and treats an empty token as unset.
-pub(crate) fn normalize_sas_token(token: Option<&str>) -> Option<&str> {
-    token
-        .map(|token| token.trim_start_matches('?'))
-        .filter(|token| !token.is_empty())
-}
-
 pub struct AzfileCore {
     pub info: ServiceInfo,
     pub capability: Capability,

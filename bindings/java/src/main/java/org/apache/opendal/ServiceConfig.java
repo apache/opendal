@@ -2324,7 +2324,14 @@ public interface ServiceConfig {
          */
         public final String kerberosPrincipal;
         /**
-         * <p>name_node of this backend</p>
+         * <p>NameNode or cluster that the client connects to.</p>
+         * <ul>
+         * <li><code>default</code>: use <code>fs.defaultFS</code> from the Hadoop configuration or <code>options</code>.</li>
+         * <li><code>hdfs://mycluster</code>: use a logical nameservice configured in Hadoop.</li>
+         * <li><code>hdfs://127.0.0.1:9000</code>: connect to a single NameNode.</li>
+         * <li><code>hdfs://namenode1:9000,namenode2:9000</code>: connect to an HDFS HA cluster by its addresses.</li>
+         * <li><code>viewfs://mycluster</code>: use the ViewFS mount table <code>fs.viewfs.mounttable.mycluster.*</code> from the Hadoop configuration.</li>
+         * </ul>
          */
         public final String nameNode;
         /**

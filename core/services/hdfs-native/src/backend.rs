@@ -63,6 +63,7 @@ impl HdfsNativeBuilder {
     /// - `hdfs://mycluster`: use a logical nameservice configured in Hadoop.
     /// - `hdfs://127.0.0.1:9000`: connect to a single NameNode.
     /// - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses.
+    /// - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
     pub fn name_node(mut self, name_node: &str) -> Self {
         if !name_node.is_empty() {
             // Trim trailing `/` so that we can accept `hdfs://127.0.0.1:9000/`
@@ -216,7 +217,10 @@ impl Builder for HdfsNativeBuilder {
 
         let mut hdfs_config = self.config.options.unwrap_or_default();
         let mut client_builder = hdfs_native::ClientBuilder::new();
-        if name_node != "default" {
+        // `name_node()` trims trailing `/`, so `viewfs://` arrives here as `viewfs:`.
+        if name_node.starts_with("viewfs://") || name_node == "viewfs:" {
+            client_builder = client_builder.with_url(name_node);
+        } else if name_node != "default" {
             let authority = name_node
                 .strip_prefix(HDFS_SCHEME_PREFIX)
                 .unwrap_or(name_node)
@@ -485,6 +489,37 @@ mod tests {
                 .name_node("default")
                 .config_dir(dir.to_str().unwrap()),
         );
+    }
+
+    #[test]
+    fn build_reads_mount_table_for_viewfs_name_node() {
+        let dir = hadoop_conf_dir("viewfs", &[("fs.defaultFS", "viewfs://mycluster")]);
+
+        for name_node in ["viewfs://mycluster", "viewfs://"] {
+            let err = build_error(
+                HdfsNativeBuilder::default()
+                    .name_node(name_node)
+                    .config_dir(dir.to_str().unwrap()),
+            );
+
+            assert!(
+                err.to_string().ends_with("No viewfs fallback mount found"),
+                "{name_node}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_keeps_namenode_addresses_with_viewfs_host() {
+        let dir = hadoop_conf_dir("viewfs-host", &[]);
+
+        for name_node in ["viewfs:8020", "viewfs:8020,nn2:8020"] {
+            HdfsNativeBuilder::default()
+                .name_node(name_node)
+                .config_dir(dir.to_str().unwrap())
+                .build()
+                .unwrap_or_else(|err| panic!("{name_node}: {err}"));
+        }
     }
 
     #[test]

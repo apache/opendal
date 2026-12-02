@@ -79,6 +79,7 @@ class Scheme:
     R2: Final[Scheme]
     Redb: Final[Scheme]
     Redis: Final[Scheme]
+    Remotestorage: Final[Scheme]
     Rustfs: Final[Scheme]
     S3: Final[Scheme]
     Scaleway: Final[Scheme]

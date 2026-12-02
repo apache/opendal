@@ -4770,6 +4770,7 @@ public interface ServiceConfig {
      */
     @Builder
     @Data
+    @ToString(exclude = "token")
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class Remotestorage implements ServiceConfig {
         /**
@@ -4795,6 +4796,13 @@ public interface ServiceConfig {
          * <p>OAuth bearer token granted by the user's storage server.</p>
          */
         public final String token;
+
+        public static class RemotestorageBuilder {
+            @Override
+            public String toString() {
+                return "RemotestorageBuilder";
+            }
+        }
 
         @Override
         public String scheme() {

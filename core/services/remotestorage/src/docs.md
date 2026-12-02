@@ -59,11 +59,10 @@ armadietto (draft -22).
   and `if_match` on a delete return `Unsupported`. The specification defines
   `If-Match` and `If-None-Match: *` for them, but common servers check the
   condition before an unconditional write or delete, so a concurrent change
-  between the check and the mutation can be overwritten or deleted. 5apps
-  checks every condition this way. armadietto modular checks `if_not_exists`
-  writes and all deletes this way, and enforces `if_match` writes only through
-  its S3 backend. RSilo enforces write conditions atomically only on local and
-  Cloudflare R2 storage, and delete conditions only on local storage.
+  between the check and the mutation can be overwritten or deleted. 5apps and
+  armadietto modular check every condition this way (remotestorage/armadietto#184).
+  RSilo enforces write conditions atomically only on local and Cloudflare R2
+  storage, and delete conditions only on local storage.
 - **Last modified.** Servers on drafts before -11 do not report a
   last-modified time.
 - **armadietto classic server.** The legacy monolithic armadietto server

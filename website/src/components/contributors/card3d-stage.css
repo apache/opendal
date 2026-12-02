@@ -17,9 +17,18 @@
  * under the License.
  */
 
-/* Inline 3D metallic contributor card stage on /community/contributors/<id> */
+/* Inline 3D metallic contributor card stage on /community/contributors/<id>.
+   The transparent WebGL host keeps extra vertical headroom so no corner is ever
+   clipped at extreme 3D tilt/spin angles, while negative block margins preserve
+   OpenDAL's canonical spacing between the heading, card, and action buttons. */
+
+.odl-contributors .card-heading,
+.odl-contributors .acts {
+  z-index: 2;
+}
 
 .odl-c3d-inline-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -28,8 +37,10 @@
 
 .odl-c3d-inline-host {
   position: relative;
-  width: min(37rem, 100%);
-  aspect-ratio: 1000 / 700;
+  z-index: 1;
+  width: min(44rem, 100%);
+  aspect-ratio: 1000 / 840;
+  margin-block: clamp(-4.2rem, -5.8vw, -2.1rem) clamp(-3.8rem, -5.2vw, -1.8rem);
   cursor: grab;
   outline: none;
   touch-action: pan-y;
@@ -54,6 +65,8 @@
 }
 
 .odl-c3d-inline-stage .stage-foot {
+  position: relative;
+  z-index: 2;
   margin-top: var(--odl-space-1, 4px);
 }
 
@@ -63,4 +76,11 @@
   text-transform: uppercase;
   color: var(--odl-fg-subtle, #7f8b98);
   text-align: center;
+}
+
+@media (max-width: 640px) {
+  .odl-c3d-inline-host {
+    aspect-ratio: 1000 / 960;
+    margin-block: -2.4rem -2rem;
+  }
 }

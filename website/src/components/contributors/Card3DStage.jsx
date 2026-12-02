@@ -97,21 +97,21 @@ export default function Card3DStage({
       }
 
       const HALF_H = 5.4;
-      let currentAspect = 1000 / 690;
+      const MAX_TILT_X = 0.52;
+      // Worst-case 3D projected vertical & horizontal bounds over all rotY in [0, 2*PI] and |rotX| <= MAX_TILT_X
+      const MAX_PROJ_H = CARD_W * Math.sin(MAX_TILT_X) + 6.31 * Math.cos(MAX_TILT_X) + 0.2;
+      const MAX_PROJ_W = CARD_W + 0.2;
+      let currentAspect = 1000 / 840;
 
       function computeInlineScale() {
-        const w = hostEl.clientWidth || 560;
-        const h = hostEl.clientHeight || 390;
         const worldW = 2 * HALF_H * currentAspect;
         const worldH = 2 * HALF_H;
-        const targetW = ((w * 0.88) / w) * worldW;
-        const targetH = ((h * 0.84) / h) * worldH;
-        return Math.min(targetW / CARD_W, targetH / 6.31);
+        return Math.min((worldW * 0.92) / MAX_PROJ_W, (worldH * 0.92) / MAX_PROJ_H);
       }
 
       function resize() {
-        const w = hostEl.clientWidth || 560;
-        const h = hostEl.clientHeight || 390;
+        const w = hostEl.clientWidth || 640;
+        const h = hostEl.clientHeight || 540;
         currentAspect = w / h;
         camera.left = -HALF_H * currentAspect;
         camera.right = HALF_H * currentAspect;
@@ -221,7 +221,7 @@ export default function Card3DStage({
               if (dist > pointerDownInfo.maxDist) pointerDownInfo.maxDist = dist;
             }
             baseRotY += dx * 0.0092;
-            baseRotX = THREE.MathUtils.clamp(baseRotX + dy * 0.006, -0.65, 0.65);
+            baseRotX = THREE.MathUtils.clamp(baseRotX + dy * 0.006, -MAX_TILT_X, MAX_TILT_X);
             lastPointer = { x: e.clientX, y: e.clientY };
             syncSideFlag(baseRotY);
             return;
@@ -299,7 +299,7 @@ export default function Card3DStage({
         lastTime = now;
         if (!document.hidden) elapsed += dt;
 
-        const targetX = baseRotX + hoverX;
+        const targetX = THREE.MathUtils.clamp(baseRotX + hoverX, -MAX_TILT_X, MAX_TILT_X);
         const targetY = baseRotY + hoverY;
         const ease = reduced ? 1 : 1 - Math.exp(-dt * 9.5);
         rotX += (targetX - rotX) * ease;

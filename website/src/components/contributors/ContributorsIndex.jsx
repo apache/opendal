@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
@@ -54,8 +54,6 @@ export default function ContributorsIndex() {
   const [browseIndex, setBrowseIndex] = useState(null);
   const [searchIndex, setSearchIndex] = useState(null);
   const [draw, setDraw] = useState(null);
-  const [inspectSignal, setInspectSignal] = useState(null);
-  const drawBtnRef = useRef(null);
 
   useIsomorphicLayoutEffect(() => {
     const visit = window.history.state?.contributorsDirectory ?? profileOrigin;
@@ -92,22 +90,17 @@ export default function ContributorsIndex() {
 
   useEffect(() => {
     if (!draw) return undefined;
-    const finish = () => {
-      const targetIndex = draw.to;
-      setDraw(null);
-      setInspectSignal({ index: targetIndex, stamp: Date.now(), opener: drawBtnRef.current });
-    };
+    const open = () => history.push(profiles + encodeURIComponent(deck[draw.to].id) + "/");
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      select(draw.to);
-      finish();
+      open();
       return undefined;
     }
     const timers = [.43, .77, 1].map((fraction, step) => setTimeout(() => {
       select(Math.round(draw.from + (draw.to - draw.from) * fraction));
     }, step * 100));
-    timers.push(setTimeout(finish, 460));
+    timers.push(setTimeout(open, 510));
     return () => timers.forEach(clearTimeout);
-  }, [draw, select]);
+  }, [draw, select, deck, history, profiles]);
 
   function drawCard() {
     if (!deck.length) return;
@@ -133,11 +126,11 @@ export default function ContributorsIndex() {
           <input type="search" aria-label="Find a contributor" placeholder="Name, handle or area" value={query}
             onChange={(event) => changeQuery(event.target.value)} autoComplete="off" spellCheck="false" />
         </label>
-        <button ref={drawBtnRef} type="button" className={styles.draw} disabled={!deck.length || !!draw} onClick={drawCard}>
+        <button type="button" className={styles.draw} disabled={!deck.length || !!draw} onClick={drawCard}>
           <Shuffle /> Draw a card
         </button>
       </div>
-      <ContributorRack releaseCount={directory.releaseCount} releaseSpan={directory.releaseSpan} deck={deck} index={index} select={select} drawing={!!draw} remember={remember} inspectSignal={inspectSignal} onConsumeInspect={() => setInspectSignal(null)} />
+      <ContributorRack releaseCount={directory.releaseCount} deck={deck} index={index} select={select} drawing={!!draw} remember={remember} />
       <details className={styles.about}>
         <summary>About these cards</summary>
         <Credits shared={directory} />

@@ -21,11 +21,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { useHistory } from "@docusaurus/router";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import useIsomorphicLayoutEffect from "@docusaurus/useIsomorphicLayoutEffect";
-import Card3DInspector from "./Card3DInspector";
-import { W, H } from "./lib/card";
-import { getThemeFinish } from "./lib/card3d-tiers";
-import { isWebGLUnavailable, prebuildCardFront, prewarmCard3DEngine } from "./lib/card3d-engine";
-import { drawRackFrontInto, loadImageAsset } from "./lib/card3d-textures";
+import CardSurface from "./CardSurface";
+import { face, ready, W, H } from "./lib/card";
+import { mount as mountCard } from "./lib/stage";
 import { no4 } from "./text";
 import styles from "./directory.module.css";
 
@@ -33,30 +31,27 @@ const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function CardFace({ person, pictures, logo, releaseCount }) {
-  const canvasRef = useRef(null);
+  const surface = useRef(null);
   useEffect(() => {
+    const host = surface.current;
     let active = true;
-    let assetsCache = null;
-    const renderFace = () => {
-      if (!active || !canvasRef.current || !assetsCache) return;
-      drawRackFrontInto(canvasRef.current, person, getThemeFinish(), releaseCount, assetsCache);
-    };
+    let stage;
+    // Lay down the print and light it once the card stays in view.
     const timer = setTimeout(async () => {
-      const [brandMark, avatar] = await Promise.all([
-        loadImageAsset(logo),
-        loadImageAsset(person.pic ? pictures + person.pic : ""),
-      ]);
-      if (!active) return;
-      assetsCache = { brandMark, avatar };
-      renderFace();
-    }, 60);
-    const themeObs = new MutationObserver(renderFace);
-    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => { active = false; clearTimeout(timer); themeObs.disconnect(); };
+      const [, portrait] = await Promise.all([ready(logo), face(person.pic ? pictures + person.pic : "")]);
+      if (active) stage = mountCard(host, { card: person, env: { face: portrait, releaseCount } });
+    }, 90);
+    return () => { active = false; clearTimeout(timer); stage?.destroy(); };
   }, [person, pictures, logo, releaseCount]);
   return (
-    <span className={"card3d " + styles.face}>
-      <canvas ref={canvasRef} className={styles.faceCanvas} aria-hidden="true" />
+    <span ref={surface} className={"card3d " + styles.face}>
+      <CardSurface>
+        <span className={styles.proof}>
+          <img className={styles.wordmark} src={logo} alt="" />
+          {person.pic && <img className={styles.portrait} src={pictures + person.pic} alt="" />}
+          <small>No. {no4(person.no)}</small><strong>{person.name}</strong><span>{person.role}</span>
+        </span>
+      </CardSurface>
     </span>
   );
 }
@@ -88,23 +83,17 @@ function pose(distance, cardWidth, pitch, narrow, no, smallSlot) {
   };
 }
 
-export default function ContributorRack({ releaseCount, releaseSpan, deck, index, select, drawing, remember, inspectSignal, onConsumeInspect }) {
+export default function ContributorRack({ releaseCount, deck, index, select, drawing, remember }) {
   const history = useHistory();
   const profiles = useBaseUrl("/community/contributors/");
   const pictures = useBaseUrl("/img/contributors/");
   const logo = useBaseUrl("/img/logo_dark.svg");
-  const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
-  const glbUrl = useBaseUrl("/models/opendal-card.glb");
   const rack = useRef(null);
   const pointer = useRef(null);
   const sweep = useRef(null);
   const flow = useRef(null);
   const dragged = useRef(false);
-  const lastInspectStamp = useRef(0);
-  const returnFocusRef = useRef(null);
   const [width, setWidth] = useState(900);
-  const [inspected, setInspected] = useState(null);
-  const [visualReadyId, setVisualReadyId] = useState(null);
   const narrow = width < 620;
   const showAllFaces = deck.length <= 3;
   const sparse = deck.length <= 7;
@@ -268,39 +257,6 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
     }
   }
 
-  useEffect(() => {
-    prewarmCard3DEngine({ glbUrl, logo, featherWatermarkUrl });
-  }, [glbUrl, logo, featherWatermarkUrl]);
-
-  useEffect(() => {
-    if (!current || drawing || inspected) return undefined;
-    const timer = window.setTimeout(() => {
-      prebuildCardFront({ glbUrl, logo, featherWatermarkUrl }, current, releaseCount, pictures, releaseSpan);
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [current, drawing, inspected, glbUrl, logo, featherWatermarkUrl, releaseCount, pictures, releaseSpan]);
-
-  function openCard(person, openerEl = null) {
-    if (isWebGLUnavailable()) {
-      const target = `${profiles}${encodeURIComponent(person.id)}/`;
-      remember();
-      history.push(target);
-      return;
-    }
-    returnFocusRef.current = openerEl instanceof HTMLElement ? openerEl : null;
-    setVisualReadyId(null);
-    setInspected(person);
-  }
-
-  useEffect(() => {
-    if (!inspectSignal || inspectSignal.stamp === lastInspectStamp.current) return;
-    const target = deck[inspectSignal.index];
-    if (!target) return;
-    lastInspectStamp.current = inspectSignal.stamp;
-    onConsumeInspect?.();
-    openCard(target, inspectSignal.opener || null);
-  }, [inspectSignal, deck, onConsumeInspect]);
-
   return (
     <>
       <div className={styles.rack} ref={rack} role="region" aria-label="Contributor deck" tabIndex={0}
@@ -336,15 +292,15 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
           return (
             <a key={person.id} className={styles.card} href={`${profiles}${encodeURIComponent(person.id)}/`}
               style={pose(distance, cardWidth, pitch, narrow, person.no, smallSlot)} data-card-index={position} data-id={person.id}
-              data-printed={printed || undefined} data-open={open || undefined} data-right={distance > 0 || undefined}
-              data-drawn-out={visualReadyId === person.id ? "true" : undefined} tabIndex={open ? 0 : -1}
-              aria-label={`Inspect ${person.name}'s 3D contributor card`} onClick={(event) => {
+              data-printed={printed || undefined} data-open={open || undefined} data-right={distance > 0 || undefined} tabIndex={open ? 0 : -1}
+              aria-label={`Open ${person.name}'s contributor card`} onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
                 if (drawing) return;
                 stopFlow();
                 if (!open) { select(position); return; }
-                openCard(person, event.currentTarget);
+                remember();
+                history.push(event.currentTarget.pathname);
               }}>
               {printed ? (
                 <CardFace person={person} releaseCount={releaseCount} logo={logo} pictures={pictures} />
@@ -366,33 +322,6 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
             aria-valuetext={`${current.name}, ${index + 1} of ${deck.length}`} disabled={deck.length < 2 || drawing}
             onChange={(event) => { stopFlow(); sweep.current = null; select(Number(event.target.value)); }} />
         </div>
-      )}
-      {inspected && (
-        <Card3DInspector
-          card={inspected}
-          releaseCount={releaseCount}
-          releaseSpan={releaseSpan}
-          pictures={pictures}
-          logo={logo}
-          profileHref={`${profiles}${encodeURIComponent(inspected.id)}/`}
-          returnFocusEl={returnFocusRef.current}
-          getSlotRect={() => {
-            const el = rack.current?.querySelector(`[data-id="${CSS.escape(inspected.id)}"]`) || rack.current?.querySelector("[data-open]");
-            return el ? el.getBoundingClientRect() : null;
-          }}
-          onVisualReady={() => setVisualReadyId(inspected.id)}
-          onClosed={() => {
-            setVisualReadyId(null);
-            setInspected(null);
-          }}
-          onOpenProfile={() => {
-            const target = `${profiles}${encodeURIComponent(inspected.id)}/`;
-            setVisualReadyId(null);
-            setInspected(null);
-            remember();
-            history.push(target);
-          }}
-        />
       )}
     </>
   );

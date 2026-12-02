@@ -32,41 +32,15 @@ function joinUrl(parts) {
   return joined.startsWith("/") ? joined : `/${joined}`;
 }
 
-// Match text.js firstContribution() so directory 3D card backs show the exact same First mark.
-function firstMark(lines = [], acts = []) {
-  const entry = [...lines, ...acts].reduce((first, item) => (!first || item.d < first.d ? item : first), null);
-  if (!entry) return null;
-  const kinds = { review: "Review", issue: "Issue", discussion: "Discussion", answer: "Answer" };
-  let kind;
-  let title = entry.t;
-  if (entry.h) {
-    kind = entry.pr ? "PR" : "Commit";
-    if (entry.ty) {
-      const scope = entry.s ? `(${entry.s})` : "";
-      title = `${entry.ty}${scope}${entry.b ? "!" : ""}: ${entry.t}`;
-    }
-  } else {
-    kind = kinds[entry.k] || "Activity";
-  }
-  const number = entry.pr || entry.n;
-  return {
-    title,
-    reference: `${kind} ${number ? "#" + number : entry.h}`,
-    date: entry.d,
-    version: entry.v === "next" ? "" : entry.v,
-  };
-}
-
 // Search every commit scope, including work outside the highlights on a card.
-function brief({ id, login, gh, name, no, role, rk, rel, pic, places, areas, since, n, c, r, i, q, lines, acts }) {
+function brief({ id, login, gh, name, no, role, rk, rel, pic, places, areas, since, n, c, r, i, q, lines }) {
   const topics = new Set(places.map(([place]) => place));
   for (const line of lines) {
     if (line.s) topics.add(line.s);
   }
   return {
     id, login, gh, name, no, role, rk, rel, pic, since, n, c, r, i, q,
-    places: places.slice(0, 6), areas: places.length ? undefined : areas, topics: [...topics],
-    first: firstMark(lines, acts),
+    places: places.slice(0, 3), areas: places.length ? undefined : areas, topics: [...topics],
   };
 }
 
@@ -83,10 +57,7 @@ function routes(data) {
     totals: data.totals,
   };
   const pages = cards.map((card) => ({ id: card.id, data: { card } }));
-  const releaseSpan = data.releases.length
-    ? [data.releases[0], data.releases[data.releases.length - 1]]
-    : [];
-  return { index: { people: cards.map(brief), releaseCount: data.releases.length, releaseSpan, totals: data.totals, generatedAt: data.generatedAt }, shared, pages };
+  return { index: { people: cards.map(brief), releaseCount: data.releases.length, totals: data.totals, generatedAt: data.generatedAt }, shared, pages };
 }
 
 module.exports = function contributorsPlugin(context) {

@@ -26,7 +26,7 @@
 export const W = 1000;
 export const H = 631;
 export const R = 32;
-export const M = 68;
+export const M = 64;
 const SCALE = 2;
 
 const SANS =
@@ -438,81 +438,38 @@ function drawHairlineFrame(x, color, lineWidthScale = 1) {
   x.restore();
 }
 
-// Front left focal emblem: 24K gilded crimson Apache official feather SVG (replaces bank EMV chip!)
-function drawFrontApacheFeather(x, maskCtx, apacheFeather, apacheFeatherMask) {
-  if (!apacheFeather) return;
-  const fh = 114;
+// Whisper-faint monochrome etched ASF feather watermark placed quietly on the back face
+function drawBackFeatherWatermark(x, maskCtx, featherWatermark, C, isDark) {
+  if (!featherWatermark) return;
+  const fh = 156;
   const fw = fh * (218 / 326);
-  const fx = M + 4;
-  const fy = 160;
+  const fx = W - M - fw - 12;
+  const fy = 368;
 
   x.save();
-  x.shadowColor = "rgba(0, 0, 0, 0.38)";
-  x.shadowBlur = 10;
-  x.shadowOffsetY = 3.5;
-  x.drawImage(apacheFeather, fx, fy, fw, fh);
+  x.globalAlpha = isDark ? 0.11 : 0.10;
+  tintImage(x, featherWatermark, fx, fy, fw, fh, `rgb(${C.line})`);
   x.restore();
-
-  if (maskCtx && apacheFeatherMask) {
-    maskCtx.save();
-    maskCtx.globalCompositeOperation = "lighter";
-    maskCtx.drawImage(apacheFeatherMask, fx, fy, fw, fh);
-    maskCtx.restore();
-  }
-}
-
-function drawSecurityHoloSeal(x, maskCtx, C) {
-  const cx = W - M - 30;
-  const cy = 446;
-  const rad = 26;
 
   if (maskCtx) {
     maskCtx.save();
-    maskCtx.beginPath();
-    maskCtx.arc(cx, cy, rad + 1, 0, Math.PI * 2);
-    maskCtx.fillStyle = "rgba(0, 255, 0, 1.0)";
-    maskCtx.fill();
+    maskCtx.globalCompositeOperation = "lighter";
+    tintImage(maskCtx, featherWatermark, fx, fy, fw, fh, "rgba(0, 0, 255, 0.9)");
     maskCtx.restore();
   }
-
-  x.save();
-  const dg = x.createRadialGradient(cx - 6, cy - 6, 3, cx, cy, rad);
-  dg.addColorStop(0, "rgba(255, 255, 255, 0.72)");
-  dg.addColorStop(0.65, "rgba(180, 198, 220, 0.36)");
-  dg.addColorStop(1, "rgba(110, 130, 155, 0.28)");
-  x.beginPath();
-  x.arc(cx, cy, rad, 0, Math.PI * 2);
-  x.fillStyle = dg;
-  x.fill();
-
-  x.beginPath();
-  x.arc(cx, cy, rad, 0, Math.PI * 2);
-  x.strokeStyle = `rgba(${C.line}, 0.55)`;
-  x.lineWidth = 1.1;
-  x.stroke();
-
-  x.fillStyle = C.strong;
-  for (let i = -1; i <= 1; i++) {
-    const bw = i === 0 ? 22 : 15;
-    x.fillRect(cx - bw / 2, cy + i * 6.0 - 1.8, bw, 3.6);
-  }
-  x.restore();
 }
 
-function drawContributorBadge(x, maskCtx, c, C, avatarImg) {
-  const size = 72;
-  const ax = W - M - size;
-  const ay = 58;
+// Canonical OpenDAL contributor avatar: left reading axis directly above No. XXXX
+function drawContributorBadge(x, c, C, avatarImg) {
+  const size = 84;
+  const ax = M;
+  const ay = 178;
   const cr = 10;
 
   x.save();
   rrect(x, ax, ay, size, size, cr);
   x.clip();
-  const hue = ((c.no || 1) * 47) % 360;
-  const bg = x.createLinearGradient(ax, ay, ax + size, ay + size);
-  bg.addColorStop(0, `hsl(${hue}, 26%, 22%)`);
-  bg.addColorStop(1, `hsl(${(hue + 24) % 360}, 22%, 12%)`);
-  x.fillStyle = bg;
+  x.fillStyle = C.surface2;
   x.fillRect(ax, ay, size, size);
 
   if (avatarImg && avatarImg.width && avatarImg.height) {
@@ -523,19 +480,19 @@ function drawContributorBadge(x, maskCtx, c, C, avatarImg) {
     x.imageSmoothingQuality = "high";
     x.drawImage(avatarImg, sx, sy, side, side, ax, ay, size, size);
   } else {
-    const initials = [...(c.name || "O").trim()].slice(0, 2).join("").toUpperCase();
-    x.fillStyle = "#f8fafc";
-    x.font = `600 24px ${MONO}`;
+    const initial = [...(c.name || "O").trim()][0]?.toUpperCase() || "O";
+    x.fillStyle = C.muted;
+    x.font = `600 36px ${MONO}`;
     x.textAlign = "center";
     x.textBaseline = "middle";
-    x.fillText(initials, ax + size * 0.5, ay + size * 0.52);
+    x.fillText(initial, ax + size * 0.5, ay + size * 0.52);
   }
   x.restore();
 
   x.save();
   rrect(x, ax + 0.5, ay + 0.5, size - 1, size - 1, cr);
   x.strokeStyle = C.borderStrong;
-  x.lineWidth = 1.25;
+  x.lineWidth = 1;
   x.stroke();
   x.restore();
 }
@@ -636,8 +593,6 @@ export function drawFrontCanvases(card, finish, releaseCount, assets, opts = {})
   const scale = opts.scale ?? 1.5;
   const includeMask = opts.includeMask !== false;
   const brandMark = assets?.brandMark ?? null;
-  const apacheFeather = assets?.apacheFeather ?? null;
-  const apacheFeatherMask = assets?.apacheFeatherMask ?? null;
   const avatarImg = assets?.avatar ?? null;
   const C = finish.palette;
 
@@ -670,26 +625,19 @@ export function drawFrontCanvases(card, finish, releaseCount, assets, opts = {})
     track(ix, "Apache OpenDAL", M, 94, -0.4);
   }
 
-  // Top-right contributor portrait + canonical OpenDAL eyebrow
-  drawContributorBadge(ix, frontMask?.ctx ?? null, card, C, avatarImg);
-  const roleRight = W - M - 88;
-  eyebrow(ix, C, card.role || "Contributor", roleRight, 96, "right");
+  // Canonical OpenDAL top-right role eyebrow & left-column 84x84 contributor portrait
+  eyebrow(ix, C, card.role || "Contributor", W - M, 96, "right");
+  drawContributorBadge(ix, card, C, avatarImg);
 
-  // Front left focal slot: 24K gilded crimson Apache feather SVG (replaces bank EMV chip)
-  drawFrontApacheFeather(ix, frontMask?.ctx ?? null, apacheFeather, apacheFeatherMask);
-
-  // Bottom-right 26px OpenDAL 3-bar holographic micro-seal
-  drawSecurityHoloSeal(ix, frontMask?.ctx ?? null, C);
-
-  // Etched No. & contributor name
-  ix.font = `400 32px ${MONO}`;
+  // Etched No. & contributor name (aligned along the left reading axis)
+  ix.font = `400 34px ${MONO}`;
   inset(ix, () => ix.fillText("No.", M, 352), C.subtle, C.etch);
   ix.font = `600 40px ${MONO}`;
-  inset(ix, () => track(ix, no4(card.no), M + 78, 352, 10), C.strong, C.etch);
+  inset(ix, () => track(ix, no4(card.no), M + 82, 352, 10), C.strong, C.etch);
 
   let nameSize = 46;
   let displayName = card.name || card.login;
-  const maxNameW = W - 2 * M - 135;
+  const maxNameW = W - 2 * M;
   const tight = () => -0.022 * nameSize;
   ix.font = `700 ${nameSize}px ${SANS}`;
   while (nameSize > 26 && track(ix, displayName, 0, 0, tight(), "left", true) > maxNameW) {
@@ -698,7 +646,7 @@ export function drawFrontCanvases(card, finish, releaseCount, assets, opts = {})
   if (track(ix, displayName, 0, 0, tight(), "left", true) > maxNameW) {
     displayName = clipText(ix, displayName, maxNameW);
   }
-  inset(ix, () => track(ix, displayName, M, 428, tight()), C.strong, C.etch);
+  inset(ix, () => track(ix, displayName, M, 432, tight()), C.strong, C.etch);
 
   // Release engraved tick timeline
   ix.fillStyle = C.border;
@@ -716,14 +664,14 @@ export function drawFrontCanvases(card, finish, releaseCount, assets, opts = {})
     ? new Date(card.since.t * 1000).toLocaleDateString("en", { month: "short", year: "numeric", timeZone: "UTC" })
     : "";
   const version = card.since?.v === "next" ? "" : card.since?.v;
-  ix.font = `500 18px ${MONO}`;
+  ix.font = `500 20px ${MONO}`;
   ix.fillStyle = C.fg;
-  ix.fillText([version, joined].filter(Boolean).join(" · "), M, 558);
+  ix.fillText([version, joined].filter(Boolean).join(" · "), M, 564);
 
   ix.textAlign = "right";
-  ix.font = `500 16px ${MONO}`;
+  ix.font = `500 17px ${MONO}`;
   ix.fillStyle = C.muted;
-  ix.fillText(clipText(ix, card.gh ? "@" + card.login : card.login, 300), W - M, 558);
+  ix.fillText(clipText(ix, card.gh ? "@" + card.login : card.login, 320), W - M, 564);
   ix.textAlign = "left";
 
   return {
@@ -739,6 +687,7 @@ export function drawFrontCanvases(card, finish, releaseCount, assets, opts = {})
 
 export function drawBackCanvases(card, finish, releaseCount, releaseSpan = [], shared = null, opts = {}) {
   const scale = opts.scale ?? 1.5;
+  const featherWatermark = opts.featherWatermark ?? null;
   const C = finish.palette;
   const cw = Math.round(W * scale);
   const ch = Math.round(H * scale);
@@ -758,6 +707,9 @@ export function drawBackCanvases(card, finish, releaseCount, releaseSpan = [], s
   backBase.ctx.drawImage(backArt.canvas, 0, 0, W, H);
   paintRedMaskFromLayer(backMask.ctx, backArt.canvas);
   drawHairlineFrame(backMask.ctx, "rgba(255,0,0,0.65)", 1.1);
+
+  // Subtle monochrome etched ASF feather watermark in the back quiet corner
+  drawBackFeatherWatermark(backBase.ctx, backMask.ctx, featherWatermark, C, finish.mode === "dark");
 
   const bx = backInk.ctx;
   const sy = 56;
@@ -867,12 +819,16 @@ export function drawBackCanvases(card, finish, releaseCount, releaseSpan = [], s
 
 export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan = [], opts = {}) {
   const front = drawFrontCanvases(card, finish, releaseCount, assets, opts);
-  const back = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, opts);
+  const back = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, {
+    ...opts,
+    featherWatermark: assets?.featherWatermark ?? null,
+  });
   return { ...front, ...back };
 }
 
 export function buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan = []) {
   const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale: 1.5, includeMask: true });
+  const backOpts = { scale: 1.5, featherWatermark: assets?.featherWatermark ?? null };
   const toTex = (canvas, srgb, mipmaps = true) => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -896,7 +852,7 @@ export function buildThreeTextures(THREE, card, finish, releaseCount, assets, re
     backReady: false,
     ensureBackTextures(uniforms) {
       if (this.backReady) return;
-      backCanvases = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, { scale: 1.5 });
+      backCanvases = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, backOpts);
       this.tBackBase = toTex(backCanvases.backBase, true, true);
       this.tBackInk = toTex(backCanvases.backInk, true, true);
       this.tBackMask = toTex(backCanvases.backMask, false, false);
@@ -910,7 +866,7 @@ export function buildThreeTextures(THREE, card, finish, releaseCount, assets, re
     async saveBothFacesPng(filename) {
       if (typeof document === "undefined" || !HTMLCanvasElement.prototype.toBlob) return;
       if (!backCanvases) {
-        backCanvases = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, { scale: 1.5 });
+        backCanvases = drawBackCanvases(card, finish, releaseCount, releaseSpan, front, backOpts);
       }
       const k = 2;
       const pad = 80;

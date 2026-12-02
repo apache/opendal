@@ -1,0 +1,347 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+// Inline 3D metallic contributor card stage for /community/contributors/<id>:
+// - Shares the persistent pre-warmed Three.js engine + Blender rounded GLB mesh
+// - Supports subtle hover parallax tilt, quick click/tap 180-deg flip, and free 360-deg drag
+// - Never hijacks vertical page scrolling (no wheel listener; touch-action: pan-y)
+
+import React, { useEffect, useRef, useState } from "react";
+import useBaseUrl from "@docusaurus/useBaseUrl";
+import { getThemeFinish } from "./lib/card3d-tiers";
+import { CARD_W } from "./lib/card3d-mesh";
+import { getOrCreateCard3DEngine } from "./lib/card3d-engine";
+import { loadImageAsset } from "./lib/card3d-textures";
+import "./card3d-stage.css";
+
+export default function Card3DStage({
+  card,
+  releaseCount,
+  releaseSpan,
+  pictures,
+  logo,
+  describedBy,
+  onSaveReady,
+}) {
+  const glbUrl = useBaseUrl("/models/opendal-card.glb");
+  const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
+
+  const canvasHostRef = useRef(null);
+  const flipRef = useRef(null);
+  const onSaveReadyRef = useRef(onSaveReady);
+  onSaveReadyRef.current = onSaveReady;
+
+  const [flipped, setFlipped] = useState(false);
+  const [isTouch, setIsTouch] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    setIsTouch(window.matchMedia("(hover: none)").matches);
+
+    const hostEl = canvasHostRef.current;
+    if (!hostEl) return undefined;
+
+    let disposed = false;
+    let rafId = 0;
+    let rendererDom = null;
+    let resizeObserver = null;
+    let themeObserver = null;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+
+    (async () => {
+      const [engine, avatar] = await Promise.all([
+        getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }),
+        loadImageAsset(card.pic ? pictures + card.pic : ""),
+      ]);
+      if (disposed || !engine) return;
+
+      const { THREE, scene, camera, renderer, root, uniforms, invMat } = engine;
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+      rendererDom = renderer.domElement;
+      if (rendererDom.parentNode !== hostEl) {
+        hostEl.appendChild(rendererDom);
+      }
+
+      const HALF_H = 5.4;
+      let currentAspect = 1000 / 690;
+
+      function computeInlineScale() {
+        const w = hostEl.clientWidth || 560;
+        const h = hostEl.clientHeight || 390;
+        const worldW = 2 * HALF_H * currentAspect;
+        const worldH = 2 * HALF_H;
+        const targetW = (w * 0.88 / w) * worldW;
+        const targetH = (h * 0.84 / h) * worldH;
+        return Math.min(targetW / CARD_W, targetH / 6.31);
+      }
+
+      function resize() {
+        const w = hostEl.clientWidth || 560;
+        const h = hostEl.clientHeight || 390;
+        currentAspect = w / h;
+        camera.left = -HALF_H * currentAspect;
+        camera.right = HALF_H * currentAspect;
+        camera.top = HALF_H;
+        camera.bottom = -HALF_H;
+        camera.updateProjectionMatrix();
+        const dpr = renderer.getPixelRatio();
+        const targetW = Math.floor(w * dpr);
+        const targetH = Math.floor(h * dpr);
+        if (renderer.domElement.width !== targetW || renderer.domElement.height !== targetH) {
+          renderer.setSize(w, h, false);
+        }
+        root.scale.setScalar(computeInlineScale());
+      }
+
+      function applyCurrentThemeFinish() {
+        const finish = getThemeFinish();
+        const bundle = engine.getTextureBundle(card, finish, releaseCount, avatar, releaseSpan);
+        bundle.ensureBackTextures(uniforms);
+        onSaveReadyRef.current?.(() => bundle.saveBothFacesPng(`opendal-card-${card.id}.png`));
+        uniforms.tBase.value = bundle.tBase;
+        uniforms.tTopo.value = bundle.tTopo;
+        uniforms.tInk.value = bundle.tInk;
+        uniforms.tMask.value = bundle.tMask;
+        uniforms.tBackBase.value = bundle.tBackBase;
+        uniforms.tBackInk.value = bundle.tBackInk;
+        uniforms.tBackMask.value = bundle.tBackMask;
+        uniforms.uFoil.value = finish.defaults.foil;
+        uniforms.uSparkle.value = finish.defaults.sparkle;
+        uniforms.uDepth.value = finish.defaults.depth;
+        uniforms.uBgDepth.value = finish.defaults.bgDepth;
+        uniforms.uTierMode.value = finish.shaderMode;
+        uniforms.uEdgeBase.value.setRGB(...finish.palette.edgeBase);
+        uniforms.uEdgeAccent.value.setRGB(...finish.palette.edgeAccent);
+        uniforms.uLineGlow.value.setRGB(...finish.palette.lineGlow);
+        uniforms.uSparkleA.value.setRGB(...finish.palette.sparkleA);
+        uniforms.uSparkleB.value.setRGB(...finish.palette.sparkleB);
+      }
+
+      root.position.set(0, 0, 0);
+      root.rotation.set(0, 0, 0);
+      resize();
+      applyCurrentThemeFinish();
+
+      themeObserver = new MutationObserver(applyCurrentThemeFinish);
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+
+      let dragging = false;
+      let pointerDownInfo = null;
+      let lastPointer = { x: 0, y: 0 };
+      let baseRotY = 0;
+      let baseRotX = 0;
+      let hoverX = 0;
+      let hoverY = 0;
+      let rotX = 0;
+      let rotY = 0;
+      let isBackSide = false;
+      let lastTime = performance.now();
+      let elapsed = 0;
+
+      function syncSideFlag(angleY) {
+        const cosY = Math.cos(angleY);
+        const nowBack = cosY < 0;
+        if (nowBack !== isBackSide) {
+          isBackSide = nowBack;
+          setFlipped(nowBack);
+        }
+      }
+
+      function flipCard() {
+        const currentHalfTurns = Math.round(baseRotY / Math.PI);
+        baseRotY = (currentHalfTurns + 1) * Math.PI;
+        baseRotX = 0;
+        syncSideFlag(baseRotY);
+      }
+      flipRef.current = flipCard;
+
+      hostEl.addEventListener(
+        "pointerdown",
+        (e) => {
+          if (e.button !== 0) return;
+          dragging = true;
+          hoverX = 0;
+          hoverY = 0;
+          pointerDownInfo = { x: e.clientX, y: e.clientY, maxDist: 0, time: performance.now() };
+          lastPointer = { x: e.clientX, y: e.clientY };
+          try {
+            hostEl.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic pointer events
+          }
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "pointermove",
+        (e) => {
+          if (dragging) {
+            const dx = e.clientX - lastPointer.x;
+            const dy = e.clientY - lastPointer.y;
+            if (pointerDownInfo) {
+              const dist = Math.hypot(e.clientX - pointerDownInfo.x, e.clientY - pointerDownInfo.y);
+              if (dist > pointerDownInfo.maxDist) pointerDownInfo.maxDist = dist;
+            }
+            baseRotY += dx * 0.0092;
+            baseRotX = THREE.MathUtils.clamp(baseRotX + dy * 0.006, -0.65, 0.65);
+            lastPointer = { x: e.clientX, y: e.clientY };
+            syncSideFlag(baseRotY);
+            return;
+          }
+          if (!finePointer || reduced) return;
+          const r = hostEl.getBoundingClientRect();
+          if (!r.width || !r.height) return;
+          const nx = THREE.MathUtils.clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1, 1);
+          const ny = THREE.MathUtils.clamp(((e.clientY - r.top) / r.height) * 2 - 1, -1, 1);
+          hoverY = nx * 0.22;
+          hoverX = ny * 0.16;
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "pointerup",
+        () => {
+          if (!dragging) return;
+          dragging = false;
+          const info = pointerDownInfo;
+          pointerDownInfo = null;
+          if (info && info.maxDist <= 6 && performance.now() - info.time < 420) {
+            flipCard();
+          }
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "pointercancel",
+        () => {
+          dragging = false;
+          pointerDownInfo = null;
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "pointerleave",
+        () => {
+          if (!dragging) {
+            hoverX = 0;
+            hoverY = 0;
+          }
+        },
+        { signal }
+      );
+
+      hostEl.addEventListener(
+        "keydown",
+        (e) => {
+          if (e.key === " " || e.key === "Enter") {
+            e.preventDefault();
+            flipCard();
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            baseRotY -= 0.2;
+            syncSideFlag(baseRotY);
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            baseRotY += 0.2;
+            syncSideFlag(baseRotY);
+          }
+        },
+        { signal }
+      );
+
+      resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(hostEl);
+
+      function frame(now) {
+        if (disposed) return;
+        const dt = Math.min((now - lastTime) / 1000, 0.05) || 0.016;
+        lastTime = now;
+        if (!document.hidden) elapsed += dt;
+
+        const targetX = baseRotX + hoverX;
+        const targetY = baseRotY + hoverY;
+        const ease = reduced ? 1 : 1 - Math.exp(-dt * 9.5);
+        rotX += (targetX - rotX) * ease;
+        rotY += (targetY - rotY) * ease;
+        root.rotation.set(rotX, rotY, 0);
+
+        root.updateMatrixWorld(true);
+        uniforms.uView.value
+          .copy(camera.position)
+          .applyMatrix4(invMat.copy(root.matrixWorld).invert())
+          .normalize();
+        uniforms.uTime.value = reduced ? 0 : elapsed;
+
+        renderer.render(scene, camera);
+        rafId = requestAnimationFrame(frame);
+      }
+
+      rafId = requestAnimationFrame(frame);
+    })();
+
+    return () => {
+      disposed = true;
+      listeners.abort();
+      cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      themeObserver?.disconnect();
+      onSaveReadyRef.current?.(null);
+      if (rendererDom && rendererDom.parentNode === hostEl) {
+        hostEl.removeChild(rendererDom);
+      }
+    };
+  }, [card, glbUrl, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
+
+  const hint = isTouch
+    ? flipped
+      ? "Tap to flip back · Drag to rotate"
+      : "Tap to turn over · Drag to rotate"
+    : flipped
+      ? "Click to turn back · Drag to rotate 360°"
+      : "Click to turn over · Drag to rotate 360°";
+
+  return (
+    <div className="stage odl-c3d-inline-stage">
+      <div
+        ref={canvasHostRef}
+        className="odl-c3d-inline-host"
+        role="button"
+        tabIndex={0}
+        aria-label={`${card.name}'s 3D contributor card. Click to flip, drag to rotate.`}
+        aria-pressed={flipped}
+        aria-describedby={describedBy}
+      />
+      <div className="stage-foot">
+        <p className="stage-hint" aria-live="polite">
+          {hint}
+        </p>
+      </div>
+    </div>
+  );
+}

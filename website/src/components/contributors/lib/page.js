@@ -44,29 +44,36 @@ export function mount(root, data, opts) {
 
   // ------------------------------------------------------------ the card
   const display = $(".stage");
-  display.hidden = false;
-  const stage = mountStage($(".card3d"), { card: c, env, hint: $(".stage-hint"), pointerArea: display });
-  const ready = Promise.all([markReady(opts.logo), face(pic).then((f) => { env.face = f; })]).then(() => { if (!signal.aborted) stage.redraw(); });
+  const cardBtn = $(".card3d");
+  let stage = null;
+  if (display && cardBtn) {
+    display.hidden = false;
+    stage = mountStage(cardBtn, { card: c, env, hint: $(".stage-hint"), pointerArea: display });
+    const ready = Promise.all([markReady(opts.logo), face(pic).then((f) => { env.face = f; })]).then(() => { if (!signal.aborted) stage.redraw(); });
+    const save = $(".act-save");
+    if (save && HTMLCanvasElement.prototype.toBlob) {
+      save.hidden = false;
+      save.addEventListener("click", async () => { await ready; stage.save(`opendal-card-${c.id}.png`); }, { signal });
+    }
+  }
 
   const link = location.href.split(/[?#]/)[0];
-  const save = $(".act-save");
-  if (HTMLCanvasElement.prototype.toBlob) {
-    save.hidden = false;
-    save.addEventListener("click", async () => { await ready; stage.save(`opendal-card-${c.id}.png`); });
-  }
   const copy = $(".act-copy");
-  if (navigator.clipboard) {
+  if (copy && navigator.clipboard) {
     copy.hidden = false;
     copy.addEventListener("click", () => navigator.clipboard.writeText(link).then(() => {
       copy.textContent = "Copied";
       setTimeout(() => { copy.textContent = "Copy link"; }, 1600);
-    }, () => {}));
+    }, () => {}), { signal });
   }
   const share = $(".act-share");
-  share.href = `https://x.com/intent/post?text=${encodeURIComponent(share.dataset.text)}&url=${encodeURIComponent(link)}`;
+  if (share) {
+    share.href = `https://x.com/intent/post?text=${encodeURIComponent(share.dataset.text)}&url=${encodeURIComponent(link)}`;
+  }
 
   // the way back, after any jump
-  const bar = backbar(root, () => Math.max(480, stage.el.offsetTop + stage.el.offsetHeight * 0.8), signal);
+  const stageEl = stage?.el || display;
+  const bar = backbar(root, () => Math.max(480, stageEl ? stageEl.offsetTop + stageEl.offsetHeight * 0.8 : 480), signal);
 
   // ------------------------------------------------------------- a list
   // A filterable list in groups, rendered as far as it is read (or jumped
@@ -283,6 +290,6 @@ export function mount(root, data, opts) {
 
   return () => {
     controller.abort();
-    stage.destroy();
+    stage?.destroy();
   };
 }

@@ -32,7 +32,7 @@ import styles from "./directory.module.css";
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function CardFace({ person, pictures, logo, featherUrl, releaseCount }) {
+function CardFace({ person, pictures, logo, releaseCount }) {
   const canvasRef = useRef(null);
   useEffect(() => {
     let active = true;
@@ -42,19 +42,18 @@ function CardFace({ person, pictures, logo, featherUrl, releaseCount }) {
       drawRackFrontInto(canvasRef.current, person, getThemeFinish(), releaseCount, assetsCache);
     };
     const timer = setTimeout(async () => {
-      const [brandMark, apacheFeather, avatar] = await Promise.all([
+      const [brandMark, avatar] = await Promise.all([
         loadImageAsset(logo),
-        loadImageAsset(featherUrl),
         loadImageAsset(person.pic ? pictures + person.pic : ""),
       ]);
       if (!active) return;
-      assetsCache = { brandMark, apacheFeather, avatar };
+      assetsCache = { brandMark, avatar };
       renderFace();
     }, 60);
     const themeObs = new MutationObserver(renderFace);
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => { active = false; clearTimeout(timer); themeObs.disconnect(); };
-  }, [person, pictures, logo, featherUrl, releaseCount]);
+  }, [person, pictures, logo, releaseCount]);
   return (
     <span className={"card3d " + styles.face}>
       <canvas ref={canvasRef} className={styles.faceCanvas} aria-hidden="true" />
@@ -94,8 +93,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
   const profiles = useBaseUrl("/community/contributors/");
   const pictures = useBaseUrl("/img/contributors/");
   const logo = useBaseUrl("/img/logo_dark.svg");
-  const featherUrl = useBaseUrl("/img/apache_feather_gold.svg");
-  const featherMaskUrl = useBaseUrl("/img/apache_feather_rim_mask.svg");
+  const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
   const glbUrl = useBaseUrl("/models/opendal-card.glb");
   const rack = useRef(null);
   const pointer = useRef(null);
@@ -269,16 +267,16 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
   }
 
   useEffect(() => {
-    prewarmCard3DEngine({ glbUrl, logo, featherUrl, featherMaskUrl });
-  }, [glbUrl, logo, featherUrl, featherMaskUrl]);
+    prewarmCard3DEngine({ glbUrl, logo, featherWatermarkUrl });
+  }, [glbUrl, logo, featherWatermarkUrl]);
 
   useEffect(() => {
     if (!current || drawing || inspected) return undefined;
     const timer = window.setTimeout(() => {
-      prebuildCardFront({ glbUrl, logo, featherUrl, featherMaskUrl }, current, releaseCount, pictures, releaseSpan);
+      prebuildCardFront({ glbUrl, logo, featherWatermarkUrl }, current, releaseCount, pictures, releaseSpan);
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [current, drawing, inspected, glbUrl, logo, featherUrl, featherMaskUrl, releaseCount, pictures, releaseSpan]);
+  }, [current, drawing, inspected, glbUrl, logo, featherWatermarkUrl, releaseCount, pictures, releaseSpan]);
 
   useEffect(() => {
     if (!inspectSignal || !deck[inspectSignal.index]) return;
@@ -333,7 +331,7 @@ export default function ContributorRack({ releaseCount, releaseSpan, deck, index
                 setInspected(person);
               }}>
               {printed ? (
-                <CardFace person={person} releaseCount={releaseCount} logo={logo} featherUrl={featherUrl} pictures={pictures} />
+                <CardFace person={person} releaseCount={releaseCount} logo={logo} pictures={pictures} />
               ) : (
                 <span className={styles.spine} aria-hidden="true">
                   {person.pic ? <img src={pictures + person.pic} alt="" draggable="false" /> : <b>{[...person.name][0]}</b>}

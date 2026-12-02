@@ -73,8 +73,7 @@ export default function Card3DInspector({
   onOpenProfile,
 }) {
   const glbUrl = useBaseUrl("/models/opendal-card.glb");
-  const featherUrl = useBaseUrl("/img/apache_feather_gold.svg");
-  const featherMaskUrl = useBaseUrl("/img/apache_feather_rim_mask.svg");
+  const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
 
   const stageRef = useRef(null);
   const closeRef = useRef(null);
@@ -125,7 +124,7 @@ export default function Card3DInspector({
 
     (async () => {
       const [engine, avatar] = await Promise.all([
-        getOrCreateCard3DEngine({ glbUrl, logo, featherUrl, featherMaskUrl }),
+        getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }),
         loadImageAsset(card.pic ? pictures + card.pic : ""),
       ]);
       if (disposed || !engine) return;
@@ -520,7 +519,7 @@ export default function Card3DInspector({
         stageEl.removeChild(rendererDom);
       }
     };
-  }, [card, glbUrl, featherUrl, featherMaskUrl, logo, pictures, releaseCount, releaseSpan]);
+  }, [card, glbUrl, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
 
   if (typeof document === "undefined") return null;
 

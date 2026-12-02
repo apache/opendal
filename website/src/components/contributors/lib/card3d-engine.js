@@ -38,16 +38,15 @@ function makeDummyTexture(THREE) {
   return tex;
 }
 
-export function getOrCreateCard3DEngine({ glbUrl, logo, featherUrl, featherMaskUrl }) {
+export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
   if (typeof window === "undefined") return Promise.resolve(null);
   if (enginePromise) return enginePromise;
 
   enginePromise = (async () => {
-    const [[THREE, { GLTFLoader }], brandMark, apacheFeather, apacheFeatherMask] = await Promise.all([
+    const [[THREE, { GLTFLoader }], brandMark, featherWatermark] = await Promise.all([
       Promise.all([import("three"), import("three/addons/loaders/GLTFLoader.js")]),
       loadImageAsset(logo),
-      loadImageAsset(featherUrl),
-      loadImageAsset(featherMaskUrl),
+      loadImageAsset(featherWatermarkUrl),
     ]);
 
     const scene = new THREE.Scene();
@@ -121,7 +120,7 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherUrl, featherMaskU
     renderer.compile(scene, camera);
     renderer.render(scene, camera);
 
-    const staticAssets = { brandMark, apacheFeather, apacheFeatherMask };
+    const staticAssets = { brandMark, featherWatermark };
 
     return {
       THREE,

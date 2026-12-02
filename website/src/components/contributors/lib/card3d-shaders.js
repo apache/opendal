@@ -87,20 +87,6 @@ vec3 metalSpectrum(float t, float mode) {
   return mix(steelBlue, steelDark, (t - 0.72) / 0.28);
 }
 
-vec3 securitySealSheen(float t, float mode) {
-  t = fract(t);
-  vec3 c0 = vec3(0.92, 0.52, 0.70);
-  vec3 c1 = vec3(0.95, 0.88, 0.56);
-  vec3 c2 = vec3(0.46, 0.86, 0.86);
-  vec3 c3 = vec3(0.48, 0.70, 0.98);
-  vec3 prism = c3;
-  if (t < 0.25) prism = mix(c0, c1, t * 4.0);
-  else if (t < 0.50) prism = mix(c1, c2, (t - 0.25) * 4.0);
-  else if (t < 0.75) prism = mix(c2, c3, (t - 0.50) * 4.0);
-  else prism = mix(c3, c0, (t - 0.75) * 4.0);
-  return mode >= 0.5 ? metalSpectrum(t, mode) * 1.08 : prism;
-}
-
 vec3 overlayBlend(vec3 b, vec3 f) {
   return mix(2.0 * b * f, 1.0 - 2.0 * (1.0 - b) * (1.0 - f), step(vec3(0.5), b));
 }
@@ -164,9 +150,6 @@ void main() {
   vec4 inkTex = texture2D(tInk, uv);
 
   float lineMask = texture2D(tMask, topoUv).r;
-  vec4 surfaceMask = texture2D(tMask, uv);
-  float sealMask = surfaceMask.g;     // Bottom-right 26px OpenDAL 3-bar micro-seal
-  float goldRimMask = surfaceMask.b;  // 24K gilded rim of front Apache feather + avatar hairline bezel
   float inkProtect = inkTex.a;
 
   float w = holoWave(uv);
@@ -188,28 +171,11 @@ void main() {
 
   float sp1 = voronoiStar(starUv, 108.0, 0.90, 0.0);
   float sp2 = voronoiStar(starUv + vec2(0.017, -0.011), 148.0, 0.93, 19.7);
-  float quietZone = (1.0 - inkProtect * 0.84) * (1.0 - goldRimMask * 0.9);
+  float quietZone = 1.0 - inkProtect * 0.84;
   vec3 stars = (uSparkleA * sp1 + uSparkleB * sp2 * 0.45) * uSparkle * quietZone;
   col += stars * 0.82;
 
   col = mix(col, inkTex.rgb, inkTex.a);
-
-  // 24K molten gilded gold glint sweeping along the front crimson Apache feather border
-  if (goldRimMask > 0.04) {
-    float goldSweep = pow(max(0.0, sin((uv.x * 1.2 + uv.y * 0.55 + uView.x * 2.2 + uView.y * 1.1) * 6.28318)), 9.0);
-    vec3 goldTint = mix(vec3(1.0, 0.86, 0.46), vec3(1.0, 0.96, 0.78), goldSweep);
-    col += goldTint * goldRimMask * (0.16 + goldSweep * 0.68 + broadSweep * 0.18);
-  }
-
-  // Bottom-right 26px OpenDAL 3-bar micro-seal shimmer
-  if (sealMask > 0.05) {
-    float grating = sin((uv.x * 64.0 + uv.y * 46.0) + uView.x * 18.0 - uView.y * 13.0) * 0.5 + 0.5;
-    vec3 sealHolo = securitySealSheen(w * 1.15 + grating * 0.32 + uView.x * 0.85, uTierMode);
-    float sealSpec = pow(max(0.0, sin(sweepPhase * 1.3 + 0.8)), 5.0);
-    float sealLuma = dot(inkTex.rgb, vec3(0.299, 0.587, 0.114));
-    vec3 sealBody = mix(sealHolo * 0.70, sealHolo * 1.04 + vec3(0.14), sealSpec) * mix(0.45, 1.0, sealLuma);
-    col = mix(col, sealBody, sealMask * 0.84);
-  }
 
   float ndotv = clamp(abs(uView.z), 0.25, 1.0);
   col *= mix(0.78, 1.03, ndotv);
@@ -238,8 +204,9 @@ void main() {
   vec3 baseCol = texture2D(tBackBase, baseUv).rgb;
   vec4 inkTex = texture2D(tBackInk, uv);
   vec4 bMask = texture2D(tBackMask, uv);
-  float lineMask = bMask.r;   // Faint mirrored terrain/engraving + hairline
-  float stripeMask = bMask.g; // Release barcode magnetic bars
+  float lineMask = bMask.r;      // Faint mirrored terrain/engraving + hairline
+  float stripeMask = bMask.g;    // Release barcode magnetic bars
+  float watermarkMask = bMask.b; // Subtle monochrome etched ASF feather watermark
 
   float w = holoWave(uv);
   vec3 foilSpec = metalSpectrum(w * 0.85, uTierMode);
@@ -250,6 +217,7 @@ void main() {
   vec3 col = mix(baseCol, overlayBlend(baseCol, foilSpec), uFoil * 0.12);
   col += foilSpec * broadSweep * uFoil * 0.10;
   col += uLineGlow * lineMask * (0.06 + sharpSweep * 0.36 + broadSweep * 0.16) * (0.35 + uFoil * 0.45);
+  col += foilSpec * watermarkMask * (0.03 + sharpSweep * 0.20 + broadSweep * 0.08) * (1.0 - inkTex.a * 0.9);
 
   float sp = voronoiStar(baseUv, 118.0, 0.92, 7.4);
   col += uSparkleA * sp * uSparkle * 0.36 * (1.0 - inkTex.a * 0.85);

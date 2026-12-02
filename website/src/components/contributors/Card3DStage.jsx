@@ -180,7 +180,8 @@ export default function Card3DStage({
         camera.top = HALF_H;
         camera.bottom = -HALF_H;
         camera.updateProjectionMatrix();
-        const dpr = renderer.getPixelRatio();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
         const targetW = Math.floor(w * dpr);
         const targetH = Math.floor(h * dpr);
         if (renderer.domElement.width !== targetW || renderer.domElement.height !== targetH) {

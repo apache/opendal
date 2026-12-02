@@ -96,10 +96,10 @@
 .spine strong, .spine small { writing-mode: vertical-rl; white-space: nowrap; overflow: hidden; }
 .spine strong { min-height: 0; font-size: .9rem; font-weight: 600; letter-spacing: .025em; }
 .spine small { margin-top: auto; flex: none; font-size: .56rem; letter-spacing: .09em; }
-.rack .face { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; filter: drop-shadow(0 12px 22px rgb(10 13 17 / .26)); }
-.rack .card[data-open] .face { filter: drop-shadow(0 20px 36px rgb(10 13 17 / .34)); }
-:global([data-theme="dark"]) .rack .face { filter: drop-shadow(0 14px 26px rgb(0 0 0 / .62)); }
-:global([data-theme="dark"]) .rack .card[data-open] .face { filter: drop-shadow(0 24px 44px rgb(0 0 0 / .82)); }
+.rack .face { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; box-shadow: 0 10px 22px -6px rgb(10 13 17 / .28); }
+.rack .card[data-open] .face { box-shadow: 0 18px 34px -8px rgb(10 13 17 / .38); }
+:global([data-theme="dark"]) .rack .face { box-shadow: 0 12px 24px -6px rgb(0 0 0 / .62); }
+:global([data-theme="dark"]) .rack .card[data-open] .face { box-shadow: 0 22px 42px -8px rgb(0 0 0 / .82); }
 .proof { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; }
 .faceCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; }
 .proof {

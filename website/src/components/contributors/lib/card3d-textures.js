@@ -826,10 +826,12 @@ export function drawCardCanvases(card, finish, releaseCount, assets, releaseSpan
   return { ...front, ...back };
 }
 
-export function buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan = []) {
-  const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale: 1.5, includeMask: true });
-  const backOpts = { scale: 1.5, featherWatermark: assets?.featherWatermark ?? null };
-  const toTex = (canvas, srgb, mipmaps = true) => {
+export function buildThreeTextures(THREE, card, finish, releaseCount, assets, releaseSpan = [], opts = {}) {
+  const scale = opts.scale ?? 1.5;
+  const useMipmaps = opts.mipmaps !== false;
+  const front = drawFrontCanvases(card, finish, releaseCount, assets, { scale, includeMask: true });
+  const backOpts = { scale, featherWatermark: assets?.featherWatermark ?? null };
+  const toTex = (canvas, srgb, mipmaps = useMipmaps) => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.generateMipmaps = mipmaps;

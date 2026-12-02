@@ -29,8 +29,8 @@ import { CARD_VERTEX, FRONT_FRAGMENT, BACK_FRAGMENT, EDGE_FRAGMENT } from "./car
 import { buildThreeTextures, loadImageAsset } from "./card3d-textures";
 
 const MAX_TEXTURE_CACHE = 4;
-const MAX_STATIC_FRONT_CACHE = 12;
-const STATIC_SNAP_W = 1200;
+const MAX_STATIC_FRONT_CACHE = 24;
+const STATIC_SNAP_W = 800;
 const STATIC_SNAP_H = Math.round(STATIC_SNAP_W * (CARD_H / CARD_W));
 
 let enginePromise = null;
@@ -38,6 +38,39 @@ let webglUnavailable = false;
 let webglProbed = false;
 const textureCache = new Map();
 const staticFrontCache = new Map();
+
+// Serialize offscreen static renders to at most 1 card per animation frame
+// so scrubbing across 695 cards stays 60/120fps with zero main-thread stalls.
+const snapQueue = [];
+let snapQueueRaf = 0;
+
+function drainSnapQueue() {
+  snapQueueRaf = 0;
+  while (snapQueue.length) {
+    const item = snapQueue.shift();
+    if (item.cancelled) continue;
+    item.run();
+    if (snapQueue.length) {
+      snapQueueRaf = requestAnimationFrame(drainSnapQueue);
+    }
+    return;
+  }
+}
+
+export function scheduleStaticFrontRender(priority, run) {
+  const item = { priority, run, cancelled: false };
+  if (priority === 0) {
+    snapQueue.unshift(item);
+  } else {
+    snapQueue.push(item);
+  }
+  if (!snapQueueRaf) {
+    snapQueueRaf = requestAnimationFrame(drainSnapQueue);
+  }
+  return () => {
+    item.cancelled = true;
+  };
+}
 
 function staticFrontKey(cardId, finishId, hasAvatar) {
   return `${cardId}|${finishId}|${hasAvatar ? "av" : "no"}`;
@@ -217,8 +250,10 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
       staticAssets,
       invMat: new THREE.Matrix4(),
       applyFinishUniforms,
-      getTextureBundle(card, nextFinish, releaseCount, avatarImg, releaseSpan) {
-        const key = `${card.id}|${nextFinish.id}|${avatarImg ? "av" : "no"}|${card.first ? "f1" : "f0"}|${releaseSpan?.length || 0}`;
+      getTextureBundle(card, nextFinish, releaseCount, avatarImg, releaseSpan, opts = {}) {
+        const scale = opts.scale ?? 1.5;
+        const mipmaps = opts.mipmaps !== false;
+        const key = `${card.id}|${nextFinish.id}|${avatarImg ? "av" : "no"}|${card.first ? "f1" : "f0"}|${releaseSpan?.length || 0}|${scale}|${mipmaps ? 1 : 0}`;
         if (textureCache.has(key)) {
           const hit = textureCache.get(key);
           textureCache.delete(key);
@@ -231,7 +266,8 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
           nextFinish,
           releaseCount,
           { ...staticAssets, avatar: avatarImg },
-          releaseSpan
+          releaseSpan,
+          { scale, mipmaps }
         );
         textureCache.set(key, bundle);
         while (textureCache.size > MAX_TEXTURE_CACHE) {
@@ -251,75 +287,55 @@ export function getOrCreateCard3DEngine({ glbUrl, logo, featherWatermarkUrl }) {
         // Never interrupt a live mounted 3D profile stage
         if (renderer.domElement.isConnected) return false;
 
-        const bundle = engine.getTextureBundle(card, nextFinish, releaseCount, avatarImg, releaseSpan);
-        const prevDpr = renderer.getPixelRatio();
-        const prevW = Math.max(1, Math.round(renderer.domElement.width / prevDpr));
-        const prevH = Math.max(1, Math.round(renderer.domElement.height / prevDpr));
-        const prevCam = {
-          left: camera.left,
-          right: camera.right,
-          top: camera.top,
-          bottom: camera.bottom,
-        };
-        const prevPos = root.position.clone();
-        const prevRot = root.rotation.clone();
-        const prevScale = root.scale.clone();
-        const prevView = uniforms.uView.value.clone();
-        const prevTime = uniforms.uTime.value;
+        const bundle = engine.getTextureBundle(
+          card,
+          nextFinish,
+          releaseCount,
+          avatarImg,
+          releaseSpan,
+          { scale: 0.9, mipmaps: false }
+        );
 
-        try {
-          const pad = 1.004;
-          camera.left = -CARD_W * 0.5 * pad;
-          camera.right = CARD_W * 0.5 * pad;
-          camera.top = CARD_H * 0.5 * pad;
-          camera.bottom = -CARD_H * 0.5 * pad;
-          camera.updateProjectionMatrix();
-
-          renderer.setPixelRatio(1);
+        // Keep WebGL backbuffer sized at STATIC_SNAP without reallocating every card
+        if (renderer.getPixelRatio() !== 1) renderer.setPixelRatio(1);
+        if (renderer.domElement.width !== STATIC_SNAP_W || renderer.domElement.height !== STATIC_SNAP_H) {
           renderer.setSize(STATIC_SNAP_W, STATIC_SNAP_H, false);
-
-          root.position.set(0, 0, 0);
-          root.rotation.set(0, 0, 0);
-          root.scale.setScalar(1);
-          root.updateMatrixWorld(true);
-
-          applyFinishUniforms(nextFinish, bundle, false);
-          uniforms.uView.value.set(0, 0, 1);
-          uniforms.uTime.value = 0;
-
-          renderer.render(scene, camera);
-
-          const snap = document.createElement("canvas");
-          snap.width = STATIC_SNAP_W;
-          snap.height = STATIC_SNAP_H;
-          snap.getContext("2d").drawImage(renderer.domElement, 0, 0, STATIC_SNAP_W, STATIC_SNAP_H);
-
-          const key = staticFrontKey(card.id, nextFinish.id, hasAvatar);
-          staticFrontCache.set(key, snap);
-          while (staticFrontCache.size > MAX_STATIC_FRONT_CACHE) {
-            const oldestKey = staticFrontCache.keys().next().value;
-            const oldest = staticFrontCache.get(oldestKey);
-            staticFrontCache.delete(oldestKey);
-            if (oldest) {
-              oldest.width = 0;
-              oldest.height = 0;
-            }
-          }
-          return blitStaticFront(targetCanvas, snap);
-        } finally {
-          camera.left = prevCam.left;
-          camera.right = prevCam.right;
-          camera.top = prevCam.top;
-          camera.bottom = prevCam.bottom;
-          camera.updateProjectionMatrix();
-          root.position.copy(prevPos);
-          root.rotation.copy(prevRot);
-          root.scale.copy(prevScale);
-          uniforms.uView.value.copy(prevView);
-          uniforms.uTime.value = prevTime;
-          renderer.setPixelRatio(prevDpr);
-          renderer.setSize(prevW, prevH, false);
         }
+
+        camera.left = -CARD_W * 0.5;
+        camera.right = CARD_W * 0.5;
+        camera.top = CARD_H * 0.5;
+        camera.bottom = -CARD_H * 0.5;
+        camera.updateProjectionMatrix();
+
+        root.position.set(0, 0, 0);
+        root.rotation.set(0, 0, 0);
+        root.scale.setScalar(1);
+        root.updateMatrixWorld(true);
+
+        applyFinishUniforms(nextFinish, bundle, false);
+        uniforms.uView.value.set(0, 0, 1);
+        uniforms.uTime.value = 0;
+
+        renderer.render(scene, camera);
+
+        const snap = document.createElement("canvas");
+        snap.width = STATIC_SNAP_W;
+        snap.height = STATIC_SNAP_H;
+        snap.getContext("2d").drawImage(renderer.domElement, 0, 0, STATIC_SNAP_W, STATIC_SNAP_H);
+
+        const key = staticFrontKey(card.id, nextFinish.id, hasAvatar);
+        staticFrontCache.set(key, snap);
+        while (staticFrontCache.size > MAX_STATIC_FRONT_CACHE) {
+          const oldestKey = staticFrontCache.keys().next().value;
+          const oldest = staticFrontCache.get(oldestKey);
+          staticFrontCache.delete(oldestKey);
+          if (oldest) {
+            oldest.width = 0;
+            oldest.height = 0;
+          }
+        }
+        return blitStaticFront(targetCanvas, snap);
       },
     };
 

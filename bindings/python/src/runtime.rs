@@ -80,6 +80,8 @@ pub(crate) fn get_runtime() -> PyResult<&'static Runtime> {
     Ok(pyo3_async_runtimes::tokio::get_runtime())
 }
 
+// Resolve to Python `None` with `Ok(None::<()>)`: `()` converts to an empty
+// tuple, and `Python::attach` in the future blocks a tokio worker on the GIL.
 #[cfg(not(unix))]
 pub(crate) use pyo3_async_runtimes::tokio::future_into_py;
 

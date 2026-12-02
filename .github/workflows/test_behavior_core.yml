@@ -48,6 +48,9 @@ jobs:
       fail-fast: false
       matrix:
         cases: ${{ fromJson(inputs.cases) }}
+    env:
+      # The runner uses composite inputs when it evaluates continue-on-error.
+      RETRY_ENABLED: ${{ inputs.retry_attempts > 1 }}
     steps:
       - uses: actions/checkout@v7
       - name: Setup Rust toolchain
@@ -58,23 +61,16 @@ jobs:
           need-rocksdb: ${{ matrix.cases.service != 'hf3fs' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Setup 1Password Connect
-        if: inputs.enable_secrets
-        shell: bash
-        run: |
-          echo "::add-mask::${{ secrets.OP_CONNECT_HOST }}"
-          echo "::add-mask::${{ secrets.OP_CONNECT_TOKEN }}"
-          echo "OP_CONNECT_HOST=${{ secrets.OP_CONNECT_HOST }}" >> "$GITHUB_ENV"
-          echo "OP_CONNECT_TOKEN=${{ secrets.OP_CONNECT_TOKEN }}" >> "$GITHUB_ENV"
-
       - name: Test Core
         id: test
-        continue-on-error: ${{ inputs.retry_attempts > 1 }}
+        continue-on-error: ${{ env.RETRY_ENABLED == 'true' }}
         uses: ./.github/actions/test_behavior_core
         with:
           setups: ${{ join(matrix.cases.setups, ',') }}
           service: ${{ matrix.cases.service }}
           feature: ${{ matrix.cases.feature }}
+          op-connect-host: ${{ inputs.enable_secrets && secrets.OP_CONNECT_HOST || '' }}
+          op-connect-token: ${{ inputs.enable_secrets && secrets.OP_CONNECT_TOKEN || '' }}
         env:
           # Forward the workflow token only for live/secret-enabled runs so
           # deterministic local runs never inject external API tokens.
@@ -87,6 +83,8 @@ jobs:
           setups: ${{ join(matrix.cases.setups, ',') }}
           service: ${{ matrix.cases.service }}
           feature: ${{ matrix.cases.feature }}
+          op-connect-host: ${{ inputs.enable_secrets && secrets.OP_CONNECT_HOST || '' }}
+          op-connect-token: ${{ inputs.enable_secrets && secrets.OP_CONNECT_TOKEN || '' }}
         env:
           GITHUB_TOKEN: ${{ inputs.enable_secrets && secrets.GITHUB_TOKEN || '' }}
 
@@ -107,3 +105,4 @@ jobs:
           path: |
             ${{ runner.temp }}/hf3fs-journal.log
             ${{ runner.temp }}/hf3fs-cluster/log
+            ${{ runner.temp }}/hf3fs-delete-stream/${{ github.run_id }}-${{ github.run_attempt }}/delete-stream.tsv

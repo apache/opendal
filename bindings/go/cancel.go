@@ -39,7 +39,7 @@ func checkContext(ctx context.Context) error {
 // Before freeing the token, the deferred cleanup stops the callback or waits
 // for an in-progress callback to finish so opendal_cancel_token_cancel can
 // never race with opendal_cancel_token_free.
-func withCancelToken(ffiCtx, callCtx context.Context, fn func(token *opendalCancelToken) error) error {
+func withCancelToken(ffi *bindings, callCtx context.Context, fn func(token *opendalCancelToken) error) error {
 	if callCtx == nil {
 		return fn(nil)
 	}
@@ -50,9 +50,9 @@ func withCancelToken(ffiCtx, callCtx context.Context, fn func(token *opendalCanc
 		return fn(nil)
 	}
 
-	token := ffiCancelTokenNew.symbol(ffiCtx)()
-	cancelFn := ffiCancelTokenCancel.symbol(ffiCtx)
-	freeFn := ffiCancelTokenFree.symbol(ffiCtx)
+	token := ffi.cCancelTokenNew()
+	cancelFn := ffi.cCancelTokenCancel
+	freeFn := ffi.cCancelTokenFree
 
 	afterDone := make(chan struct{})
 	stop := context.AfterFunc(callCtx, func() {
@@ -69,20 +69,12 @@ func withCancelToken(ffiCtx, callCtx context.Context, fn func(token *opendalCanc
 	return wrapCanceledError(callCtx, fn(token))
 }
 
-func withCancelTokenValue[T any](ffiCtx, callCtx context.Context, fn func(token *opendalCancelToken) (T, error)) (T, error) {
+func withCancelTokenValue[T any](ffi *bindings, callCtx context.Context, fn func(token *opendalCancelToken) (T, error)) (T, error) {
 	var res T
-	err := withCancelToken(ffiCtx, callCtx, func(token *opendalCancelToken) error {
+	err := withCancelToken(ffi, callCtx, func(token *opendalCancelToken) error {
 		var callErr error
 		res, callErr = fn(token)
 		return callErr
 	})
 	return res, err
 }
-
-var ffiCancelTokenNew = newDirectFFI[func() *opendalCancelToken]("opendal_cancel_token_new")
-
-var ffiCancelTokenCancel = newDirectFFI[func(token *opendalCancelToken)]("opendal_cancel_token_cancel")
-
-var ffiCancelTokenIsCancelled = newDirectFFI[func(token *opendalCancelToken) bool]("opendal_cancel_token_is_cancelled")
-
-var ffiCancelTokenFree = newDirectFFI[func(token *opendalCancelToken)]("opendal_cancel_token_free")

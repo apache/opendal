@@ -44,9 +44,15 @@ static DEFAULT_HTTP_TRANSPORTER: OnceLock<HttpTransporter> = OnceLock::new();
 
 /// HTTP transport used by OpenDAL services.
 ///
-/// Implement this trait to provide a custom HTTP backend. A transport must
-/// support 3xx redirection.
+/// Implement this trait to provide a custom HTTP backend or to wrap an existing
+/// [`HttpTransporter`] and customize request headers for one operator.
+/// A transport must support 3xx redirection.
 /// It can support [`HttpRedirect`] to let services reuse redirect destinations.
+///
+/// See [Customize request headers] for examples of reqwest defaults and a
+/// transport wrapper that adds a header to read requests.
+///
+/// [Customize request headers]: crate::docs::performance::http_optimization#customize-request-headers
 pub trait HttpTransport: Send + Sync + Unpin + 'static {
     /// Fetch a request and return a streamable [`HttpBody`].
     #[cfg(not(target_arch = "wasm32"))]

@@ -88,7 +88,10 @@ impl opendal_core::Configurator for SeafileConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        SeafileBuilder { config: self }
+        SeafileBuilder {
+            config: self,
+            ..Default::default()
+        }
     }
 }
 

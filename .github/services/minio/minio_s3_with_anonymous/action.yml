@@ -42,10 +42,12 @@ runs:
         aws --endpoint-url http://127.0.0.1:9000/ s3api put-bucket-policy --bucket test --policy '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":["*"]},"Action":["s3:GetBucketLocation","s3:ListBucket","s3:ListBucketMultipartUploads"],"Resource":["arn:aws:s3:::test"]},{"Effect":"Allow","Principal":{"AWS":["*"]},"Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::test/*"]}]}'
     - name: Setup
       shell: bash
+      # The pinned MinIO release ignores destination preconditions on CopyObject.
       run: |
         cat << EOF >> $GITHUB_ENV
         OPENDAL_MINIO_BUCKET=test
         OPENDAL_MINIO_ENDPOINT=http://127.0.0.1:9000
         OPENDAL_MINIO_SKIP_SIGNATURE=true
+        OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME=true
         OPENDAL_TEST_CAPABILITY_OVERRIDES=stat_with_version=false,read_with_version=false,delete_with_version=false,list_with_versions=false,list_with_deleted=false,copy_with_source_version=false,restore=false,restore_with_version=false,restore_with_if_not_exists=false,write_can_append=false,copy_with_if_not_exists=false,copy_with_if_match=false,delete_with_if_match=false
         EOF

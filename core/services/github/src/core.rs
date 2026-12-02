@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::borrow::Cow;
 use std::fmt::Debug;
 
 use base64::Engine;
@@ -24,7 +25,8 @@ use http::Request;
 use http::Response;
 use http::StatusCode;
 use http::header;
-use http::request;
+use reqsign_core::{Context, SignRequest};
+use reqsign_github::{Credential, RequestSigner};
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -38,8 +40,8 @@ pub struct GithubCore {
     pub capability: Capability,
     /// The root of this core.
     pub root: String,
-    /// Github access_token.
-    pub token: Option<String>,
+    pub(super) credential: Credential,
+    pub(super) sign_context: Context,
     /// Github repo owner.
     pub owner: String,
     /// Github repo name.
@@ -57,36 +59,30 @@ impl Debug for GithubCore {
 }
 
 impl GithubCore {
-    #[inline]
-    pub async fn send(
-        &self,
-        ctx: &OperationContext,
-        req: Request<Buffer>,
-    ) -> Result<Response<Buffer>> {
+    async fn sign(&self, req: Request<Buffer>) -> Result<Request<Buffer>> {
+        let (mut parts, body) = req.into_parts();
+        parts.headers.insert(
+            header::USER_AGENT,
+            build_header_value(&format!("opendal-{VERSION}"))?,
+        );
+        parts.headers.insert(
+            "x-github-api-version",
+            header::HeaderValue::from_static("2022-11-28"),
+        );
+        RequestSigner
+            .sign_request(&self.sign_context, &mut parts, Some(&self.credential), None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
+    }
+
+    async fn send(&self, ctx: &OperationContext, req: Request<Buffer>) -> Result<Response<Buffer>> {
+        let req = self.sign(req).await?;
         ctx.http_transport().send(req).await
     }
 
-    pub fn sign(&self, req: request::Builder) -> Result<request::Builder> {
-        let mut req = req
-            .header(header::USER_AGENT, format!("opendal-{VERSION}"))
-            .header("X-GitHub-Api-Version", "2022-11-28");
-
-        // Github access_token is optional.
-        if let Some(token) = &self.token {
-            req = req.header(
-                header::AUTHORIZATION,
-                format_authorization_by_bearer(token)?,
-            )
-        }
-
-        Ok(req)
-    }
-}
-
-impl GithubCore {
     pub async fn get_file_sha(&self, ctx: &OperationContext, path: &str) -> Result<Option<String>> {
-        // if the token is not set, we should not try to get the sha of the file.
-        if self.token.is_none() {
+        if self.credential.is_anonymous() {
             return Err(Error::new(
                 ErrorKind::PermissionDenied,
                 "Github access_token is not set",
@@ -125,11 +121,7 @@ impl GithubCore {
 
         let req = req
             .extension(Operation::Stat)
-            .extension(ServiceOperation("GetRepositoryContent"));
-
-        let req = self.sign(req)?;
-
-        let req = req
+            .extension(ServiceOperation("GetRepositoryContent"))
             .header("Accept", "application/vnd.github.object+json")
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
@@ -142,6 +134,7 @@ impl GithubCore {
         ctx: &OperationContext,
         path: &str,
         range: BytesRange,
+        args: &OpRead,
     ) -> Result<Response<HttpBody>> {
         let path = build_absolute_path(&self.root, path);
 
@@ -154,17 +147,18 @@ impl GithubCore {
 
         let req = Request::get(url);
 
-        let req = req
+        let mut req = req
             .extension(Operation::Read)
-            .extension(ServiceOperation("GetRepositoryContent"));
-
-        let req = self.sign(req)?;
-
-        let req = req
+            .extension(ServiceOperation("GetRepositoryContent"))
             .header(header::ACCEPT, "application/vnd.github.raw+json")
-            .header(header::RANGE, range.to_header())
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
+            .header(header::RANGE, range.to_header());
+
+        if let Some(etag) = args.if_none_match() {
+            req = req.header(header::IF_NONE_MATCH, format_if_none_match(etag).as_ref());
+        }
+
+        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         ctx.http_transport().fetch(req).await
     }
@@ -191,8 +185,6 @@ impl GithubCore {
         let req = req
             .extension(Operation::Write)
             .extension(ServiceOperation("CreateOrUpdateFileContents"));
-
-        let req = self.sign(req)?;
 
         let mut req_body = CreateOrUpdateContentsRequest {
             message: format!("Write {} at {} via opendal", path, Timestamp::now()),
@@ -246,8 +238,6 @@ impl GithubCore {
             .extension(Operation::Delete)
             .extension(ServiceOperation("DeleteFile"));
 
-        let req = self.sign(req)?;
-
         let req_body = DeleteContentsRequest {
             message: format!("Delete {} at {} via opendal", path, Timestamp::now()),
             sha,
@@ -294,11 +284,7 @@ impl GithubCore {
 
         let req = req
             .extension(Operation::List)
-            .extension(ServiceOperation("GetRepositoryContent"));
-
-        let req = self.sign(req)?;
-
-        let req = req
+            .extension(ServiceOperation("GetRepositoryContent"))
             .header("Accept", "application/vnd.github.object+json")
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
@@ -333,11 +319,7 @@ impl GithubCore {
 
         let req = req
             .extension(Operation::List)
-            .extension(ServiceOperation("GetTree"));
-
-        let req = self.sign(req)?;
-
-        let req = req
+            .extension(ServiceOperation("GetTree"))
             .header("Accept", "application/vnd.github.object+json")
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
@@ -358,6 +340,26 @@ impl GithubCore {
             )),
         }
     }
+}
+
+fn format_if_none_match(value: &str) -> Cow<'_, str> {
+    // Stat exposes the bare blob SHA. Raw downloads use a quoted ETag.
+    if value.len() == 40 && value.as_bytes().iter().all(u8::is_ascii_hexdigit) {
+        return Cow::Owned(format!("\"{value}\""));
+    }
+
+    // Anonymous downloads can ignore weak tags. Removing the prefix from a
+    // single entity-tag preserves If-None-Match's weak comparison (RFC 9110).
+    if let Some(quoted) = value.trim_matches([' ', '\t']).strip_prefix("W/")
+        && let [b'"', opaque @ .., b'"'] = quoted.as_bytes()
+        && opaque
+            .iter()
+            .all(|&byte| matches!(byte, b'!' | b'#'..=b'~' | 0x80..=0xff))
+    {
+        return Cow::Borrowed(quoted);
+    }
+
+    Cow::Borrowed(value)
 }
 
 #[derive(Default, Debug, Clone, Serialize)]
@@ -440,7 +442,6 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     let (kind, retryable) = match parts.status.as_u16() {
         401 | 403 => (ErrorKind::PermissionDenied, false),
         404 => (ErrorKind::NotFound, false),
-        304 | 412 => (ErrorKind::ConditionNotMatch, false),
         416 => (ErrorKind::RangeNotSatisfied, false),
         // https://github.com/apache/opendal/issues/4146
         // https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/423

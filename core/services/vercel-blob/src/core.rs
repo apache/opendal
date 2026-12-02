@@ -23,7 +23,8 @@ use http::Request;
 use http::Response;
 use http::StatusCode;
 use http::header;
-use http::request;
+use reqsign_core::Signer;
+use reqsign_vercel::BlobCredential;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
@@ -58,8 +59,7 @@ pub struct VercelBlobCore {
     pub capability: Capability,
     /// The root of this core.
     pub root: String,
-    /// Vercel Blob token.
-    pub token: String,
+    pub signer: Signer<BlobCredential>,
 }
 
 impl Debug for VercelBlobCore {
@@ -71,21 +71,17 @@ impl Debug for VercelBlobCore {
 }
 
 impl VercelBlobCore {
-    #[inline]
-    pub async fn send(
-        &self,
-        ctx: &OperationContext,
-        req: Request<Buffer>,
-    ) -> Result<Response<Buffer>> {
-        ctx.http_transport().send(req).await
+    async fn send(&self, ctx: &OperationContext, req: Request<Buffer>) -> Result<Response<Buffer>> {
+        let (mut parts, body) = req.into_parts();
+        self.signer
+            .sign(&mut parts, None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        ctx.http_transport()
+            .send(Request::from_parts(parts, body))
+            .await
     }
 
-    pub fn sign(&self, req: request::Builder) -> request::Builder {
-        req.header(header::AUTHORIZATION, format!("Bearer {}", self.token))
-    }
-}
-
-impl VercelBlobCore {
     pub async fn download(
         &self,
         ctx: &OperationContext,
@@ -146,8 +142,6 @@ impl VercelBlobCore {
             req = req.header(X_VERCEL_BLOB_CONTENT_TYPE, mime)
         }
 
-        let req = self.sign(req);
-
         // Set body
         let req = req
             .extension(Operation::Write)
@@ -173,8 +167,6 @@ impl VercelBlobCore {
             "https://blob.vercel-storage.com?url={}",
             percent_encode_path(&url)
         ));
-
-        let req = self.sign(req);
 
         // Set body
         let req = req
@@ -212,8 +204,6 @@ impl VercelBlobCore {
 
         let req = Request::put(&to_url);
 
-        let req = self.sign(req);
-
         // Set body
         let req = req
             .extension(Operation::Copy)
@@ -247,8 +237,6 @@ impl VercelBlobCore {
         }
 
         let req = Request::get(&url);
-
-        let req = self.sign(req);
 
         // Set body
         let req = req
@@ -289,8 +277,6 @@ impl VercelBlobCore {
 
         let req = Request::post("https://blob.vercel-storage.com/delete");
 
-        let req = self.sign(req);
-
         let req_body = &json!({
             "urls": vec![url]
         });
@@ -329,9 +315,7 @@ impl VercelBlobCore {
             percent_encode_path(&p)
         );
 
-        let req = Request::post(&url);
-
-        let mut req = self.sign(req);
+        let mut req = Request::post(&url);
 
         req = req.header(X_VERCEL_BLOB_MPU_ACTION, "create");
         req = req.header(X_VERCEL_BLOB_ADD_RANDOM_SUFFIX, "0");
@@ -374,8 +358,6 @@ impl VercelBlobCore {
         req = req.header(X_VERCEL_BLOB_MPU_UPLOAD_ID, upload_id);
         req = req.header(X_VERCEL_BLOB_MPU_PART_NUMBER, part_number);
 
-        let req = self.sign(req);
-
         // Set body
         let req = req
             .extension(Operation::Write)
@@ -405,8 +387,6 @@ impl VercelBlobCore {
         req = req.header(X_VERCEL_BLOB_MPU_ACTION, "complete");
         req = req.header(X_VERCEL_BLOB_MPU_KEY, p);
         req = req.header(X_VERCEL_BLOB_MPU_UPLOAD_ID, upload_id);
-
-        let req = self.sign(req);
 
         let parts_json = json!(parts);
 

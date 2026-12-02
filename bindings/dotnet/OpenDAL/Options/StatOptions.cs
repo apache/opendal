@@ -72,19 +72,24 @@ public sealed class StatOptions : IOptions<OpenDALStatOptions>
     public DateTimeOffset? IfUnmodifiedSince { get; init; }
 
     /// <summary>
-    /// Specify the content-type header that should be sent back by the operation.
+    /// Request a <c>content-type</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
     public string? OverrideContentType { get; init; }
 
     /// <summary>
-    /// Specify the <c>cache-control</c> header that should be sent back by the operation.
+    /// Request a <c>cache-control</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
     public string? OverrideCacheControl { get; init; }
 
     /// <summary>
-    /// Specify the <c>content-disposition</c> header that should be sent back by the operation.
+    /// Request a <c>content-disposition</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
     public string? OverrideContentDisposition { get; init; }
+
+    /// <summary>
+    /// Request full-file checksum metadata when the service can provide it.
+    /// </summary>
+    public bool Checksum { get; init; }
 
     OpenDALStatOptions IOptions<OpenDALStatOptions>.ToNative(ref NativeOptionsWriter writer)
     {
@@ -107,6 +112,7 @@ public sealed class StatOptions : IOptions<OpenDALStatOptions>
         native.OverrideContentType = writer.String(OverrideContentType);
         native.OverrideCacheControl = writer.String(OverrideCacheControl);
         native.OverrideContentDisposition = writer.String(OverrideContentDisposition);
+        native.Checksum = Checksum ? (byte)1 : (byte)0;
         return native;
     }
 }
@@ -132,4 +138,5 @@ internal struct OpenDALStatOptions
     public IntPtr OverrideContentType;
     public IntPtr OverrideCacheControl;
     public IntPtr OverrideContentDisposition;
+    public byte Checksum;
 }

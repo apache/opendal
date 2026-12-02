@@ -27,68 +27,6 @@ import (
 // ErrListerClosed reports that a Lister is used after Close released it.
 var ErrListerClosed = errors.New("opendal: lister is closed")
 
-// List returns a Lister to iterate over entries that start with the given path in the parent directory.
-//
-// WithListFn is a functional option for the List operation.
-type WithListFn func(*listOptions)
-
-// ListWithRecursive sets the recursive flag for the list operation.
-//
-// When recursive is true, the list operation will descend into sub-directories.
-func ListWithRecursive(recursive bool) WithListFn {
-	return func(o *listOptions) {
-		o.recursive = recursive
-	}
-}
-
-// ListWithLimit sets the maximum number of results per request hint for the list operation.
-//
-// This is a hint to the backend; the actual number of results may differ.
-// A value of 0 means no limit is set.
-func ListWithLimit(limit uint) WithListFn {
-	return func(o *listOptions) {
-		o.limit = limit
-	}
-}
-
-// ListWithStartAfter sets the start-after key for the list operation.
-//
-// Passes the specified key to the underlying service to start listing from.
-func ListWithStartAfter(startAfter string) WithListFn {
-	return func(o *listOptions) {
-		o.startAfter = &startAfter
-	}
-}
-
-// ListWithVersions sets the versions flag for the list operation.
-//
-// When versions is true, the list operation will include all object versions.
-// This option is only meaningful on version-aware backends.
-func ListWithVersions(versions bool) WithListFn {
-	return func(o *listOptions) {
-		o.versions = versions
-	}
-}
-
-// ListWithDeleted sets the deleted flag for the list operation.
-//
-// When deleted is true, the list operation will include delete markers.
-// This option is only meaningful on version-aware backends.
-func ListWithDeleted(deleted bool) WithListFn {
-	return func(o *listOptions) {
-		o.deleted = deleted
-	}
-}
-
-// listOptions holds the options for a list operation.
-type listOptions struct {
-	recursive  bool
-	limit      uint
-	startAfter *string
-	versions   bool
-	deleted    bool
-}
-
 // List returns a Lister to iterate over entries that start with the given path.
 //
 // # Parameters
@@ -142,36 +80,21 @@ func (op *Operator) List(ctx context.Context, path string, opts ...WithListFn) (
 
 	var cOpts *opendalListOptions
 	if len(opts) > 0 {
-		o := &listOptions{}
-		for _, opt := range opts {
-			if opt == nil {
-				continue
-			}
-			opt(o)
+		cOpts, err = newOpendalListOptions(op.ffi, parseListOptions(opts...))
+		if err != nil {
+			return nil, err
 		}
-		cOpts = ffiListOptionsNew.symbol(op.ctx)()
-		defer ffiListOptionsFree.symbol(op.ctx)(cOpts)
-		ffiListOptionsSetRecursive.symbol(op.ctx)(cOpts, o.recursive)
-		if o.limit > 0 {
-			ffiListOptionsSetLimit.symbol(op.ctx)(cOpts, o.limit)
-		}
-		if o.startAfter != nil {
-			if err := ffiListOptionsSetStartAfter.symbol(op.ctx)(cOpts, *o.startAfter); err != nil {
-				return nil, err
-			}
-		}
-		ffiListOptionsSetVersions.symbol(op.ctx)(cOpts, o.versions)
-		ffiListOptionsSetDeleted.symbol(op.ctx)(cOpts, o.deleted)
+		defer op.ffi.cListOptionsFree(cOpts)
 	}
-	listerInner, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalLister, error) {
-		return ffiOperatorListWith.symbol(op.ctx)(opInner, path, cOpts, token)
+	listerInner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalLister, error) {
+		return op.ffi.operatorListWith(opInner, path, cOpts, token)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &Lister{
 		inner: listerInner,
-		ctx:   op.ctx,
+		ffi:   op.ffi,
 	}, nil
 }
 
@@ -209,7 +132,7 @@ type Lister struct {
 	// it, which is undefined behavior rather than merely a data race.
 	mu    sync.Mutex
 	inner *opendalLister
-	ctx   context.Context
+	ffi   *bindings
 	entry *Entry
 	err   error
 }
@@ -229,7 +152,7 @@ func (l *Lister) Close() error {
 	if l.inner == nil {
 		return nil
 	}
-	ffiListerFree.symbol(l.ctx)(l.inner)
+	l.ffi.cListerFree(l.inner)
 	l.inner = nil
 	return nil
 }
@@ -294,8 +217,8 @@ func (l *Lister) Next(ctx context.Context) bool {
 		l.entry = nil
 		return false
 	}
-	inner, err := withCancelTokenValue(l.ctx, ctx, func(token *opendalCancelToken) (*opendalEntry, error) {
-		return ffiListerNext.symbol(l.ctx)(l.inner, token)
+	inner, err := withCancelTokenValue(l.ffi, ctx, func(token *opendalCancelToken) (*opendalEntry, error) {
+		return l.ffi.listerNext(l.inner, token)
 	})
 	if inner == nil || err != nil {
 		l.err = err
@@ -303,7 +226,7 @@ func (l *Lister) Next(ctx context.Context) bool {
 		return false
 	}
 
-	entry := newEntry(l.ctx, inner)
+	entry := newEntry(l.ffi, inner)
 
 	l.err = nil
 	l.entry = entry
@@ -355,16 +278,16 @@ type Entry struct {
 	meta *Metadata
 }
 
-func newEntry(ctx context.Context, inner *opendalEntry) *Entry {
-	name := ffiEntryName.symbol(ctx)(inner)
-	path := ffiEntryPath.symbol(ctx)(inner)
+func newEntry(ffi *bindings, inner *opendalEntry) *Entry {
+	name := ffi.entryName(inner)
+	path := ffi.entryPath(inner)
 
 	var meta *Metadata
-	if m := ffiEntryMetadata.symbol(ctx)(inner); m != nil {
-		meta = newMetadata(ctx, m)
+	if m := ffi.cEntryMetadata(inner); m != nil {
+		meta = newMetadata(ffi, m)
 	}
 
-	ffiEntryFree.symbol(ctx)(inner)
+	ffi.cEntryFree(inner)
 
 	return &Entry{
 		name: name,
@@ -389,92 +312,33 @@ func (e *Entry) Metadata() *Metadata {
 	return e.meta
 }
 
-var ffiListOptionsNew = newDirectFFI[func() *opendalListOptions]("opendal_list_options_new")
+func (ffi *bindings) operatorListWith(op *opendalOperator, path string, opts *opendalListOptions, cancel *opendalCancelToken) (*opendalLister, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var lister *opendalLister
+	e := ffi.cOperatorListWith(op, bytePath, opts, cancel, &lister)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return lister, nil
+}
 
-var ffiListOptionsSetRecursive = newDirectFFI[func(opts *opendalListOptions, recursive bool)]("opendal_list_options_set_recursive")
+func (ffi *bindings) listerNext(l *opendalLister, cancel *opendalCancelToken) (*opendalEntry, error) {
+	var entry *opendalEntry
+	e := ffi.cListerNext(l, cancel, &entry)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return entry, nil
+}
 
-var ffiListOptionsSetLimit = newDirectFFI[func(opts *opendalListOptions, limit uint)]("opendal_list_options_set_limit")
+func (ffi *bindings) entryName(e *opendalEntry) string {
+	return copyCStringAndFree(ffi.cEntryName(e), ffi.cStringFree)
+}
 
-var ffiListOptionsSetStartAfter = newFFI(
-	"opendal_list_options_set_start_after",
-	func(_ context.Context, cFunc func(opts *opendalListOptions, startAfter *byte)) func(opts *opendalListOptions, startAfter string) error {
-		return func(opts *opendalListOptions, startAfter string) error {
-			bytePtr, err := BytePtrFromString(startAfter)
-			if err != nil {
-				return err
-			}
-			cFunc(opts, bytePtr)
-			runtime.KeepAlive(bytePtr)
-			return nil
-		}
-	},
-)
-
-var ffiListOptionsSetVersions = newDirectFFI[func(opts *opendalListOptions, versions bool)]("opendal_list_options_set_versions")
-
-var ffiListOptionsSetDeleted = newDirectFFI[func(opts *opendalListOptions, deleted bool)]("opendal_list_options_set_deleted")
-
-var ffiListOptionsFree = newDirectFFI[func(opts *opendalListOptions)]("opendal_list_options_free")
-
-var ffiOperatorListWith = newFFI(
-	"opendal_operator_list_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, opts *opendalListOptions, cancel *opendalCancelToken, lister **opendalLister) *opendalError) func(op *opendalOperator, path string, opts *opendalListOptions, cancel *opendalCancelToken) (*opendalLister, error) {
-		return func(op *opendalOperator, path string, opts *opendalListOptions, cancel *opendalCancelToken) (*opendalLister, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var lister *opendalLister
-			e := cFunc(op, bytePath, opts, cancel, &lister)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return lister, nil
-		}
-	},
-)
-
-var ffiListerFree = newDirectFFI[func(l *opendalLister)]("opendal_lister_free")
-
-var ffiListerNext = newFFI(
-	"opendal_lister_next_with_cancel",
-	func(ctx context.Context, cFunc func(l *opendalLister, cancel *opendalCancelToken, entry **opendalEntry) *opendalError) func(l *opendalLister, cancel *opendalCancelToken) (*opendalEntry, error) {
-		return func(l *opendalLister, cancel *opendalCancelToken) (*opendalEntry, error) {
-			var entry *opendalEntry
-			e := cFunc(l, cancel, &entry)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return entry, nil
-		}
-	},
-)
-
-var ffiEntryFree = newDirectFFI[func(e *opendalEntry)]("opendal_entry_free")
-
-var ffiEntryName = func() *FFI[func(e *opendalEntry) string, func(e *opendalEntry) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		"opendal_entry_name",
-		func(ctx context.Context, cFunc func(e *opendalEntry) *byte) func(e *opendalEntry) string {
-			return func(e *opendalEntry) string {
-				return copyCStringAndFree(cFunc(e), ffiStringFree.symbol(ctx))
-			}
-		},
-	)
-}()
-
-var ffiEntryPath = func() *FFI[func(e *opendalEntry) string, func(e *opendalEntry) *byte] {
-	_ = ffiStringFree
-	return newFFI(
-		"opendal_entry_path",
-		func(ctx context.Context, cFunc func(e *opendalEntry) *byte) func(e *opendalEntry) string {
-			return func(e *opendalEntry) string {
-				return copyCStringAndFree(cFunc(e), ffiStringFree.symbol(ctx))
-			}
-		},
-	)
-}()
-
-var ffiEntryMetadata = newDirectFFI[func(e *opendalEntry) *opendalMetadata]("opendal_entry_metadata")
+func (ffi *bindings) entryPath(e *opendalEntry) string {
+	return copyCStringAndFree(ffi.cEntryPath(e), ffi.cStringFree)
+}

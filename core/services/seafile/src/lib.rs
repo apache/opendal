@@ -43,3 +43,8 @@ mod writer;
 
 pub use backend::SeafileBuilder as Seafile;
 pub use config::SeafileConfig;
+
+/// Reqsign types for use with [`Seafile::credential_provider`].
+/// Implement providers against this re-export and [`opendal_core::reqsign_core`]
+/// so their types match those used by this service.
+pub use reqsign_seafile;

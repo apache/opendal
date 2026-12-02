@@ -29,6 +29,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.ToString;
 
 /**
  * Service configurations that are mapped from
@@ -46,6 +47,11 @@ public interface ServiceConfig {
     /**
      * Convert the structured config to a type erased config map.
      *
+     * <p>A map-valued field becomes one entry, under the field's option name, whose value is a JSON
+     * object string, such as {@code assume_role_session_tags} = {@code {"Team":"data"}}. The map's
+     * entries are not flattened into top-level entries. Its keys are sorted, an empty map becomes
+     * {@code {}}, and an unset field has no entry.
+     *
      * @return the config map
      */
     Map<String, String> configMap();
@@ -53,13 +59,43 @@ public interface ServiceConfig {
     /**
      * Configuration for service {{srv}}.
      */
+    {%- if srv == "gdrive" %}
+    @ToString(exclude = {"accessToken", "clientSecret", "credential", "refreshToken"})
+    {%- endif %}
     @Builder
     @Data
+    {%- if srv == "baidu-netdisk" %}
+    @ToString(exclude = "accessToken")
+    {%- elif srv == "swift" %}
+    @ToString(exclude = {"password", "token", "tempUrlKey"})
+    {%- elif srv == "sftp" %}
+    @ToString(exclude = "password")
+    {%- endif %}
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     class {{srv | case_java_class_name}} implements ServiceConfig {
         {%- for field in srvs[srv].config %}
         {{make_field(field) | indent(8)}}
         {%- endfor %}
+        {%- if srv == "swift" or srv == "sftp" %}
+
+        public static class {{srv | case_java_class_name}}Builder {
+            @Override
+            public String toString() {
+                return "{{srv | case_java_class_name}}Builder";
+            }
+        }
+        {%- endif %}
+
+        {%- if srv == "baidu-netdisk" %}
+
+        public static class BaiduNetdiskBuilder {
+            @Override
+            public String toString() {
+                return "BaiduNetdiskBuilder";
+            }
+        }
+
+        {%- endif %}
 
         @Override
         public String scheme() {
@@ -74,6 +110,15 @@ public interface ServiceConfig {
             {% endfor -%}
             return map;
         }
+        {%- if srv == "gdrive" %}
+
+        public static class GdriveBuilder {
+            @Override
+            public String toString() {
+                return "GdriveBuilder";
+            }
+        }
+        {%- endif %}
     }
 {% endfor -%}
 }

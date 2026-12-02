@@ -33,18 +33,23 @@ all-features = true
 
 [dependencies]
 bytes = { workspace = true }
+crc-fast = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.59.5", default-features = false, features = [
-  "reqsign",
+  "reqsign-service",
 ] }
+percent-encoding = "2"
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
-reqsign-aliyun-oss = { version = "3.2.2", default-features = false }
-reqsign-core = { version = "3.3.4", default-features = false }
-reqsign-file-read-tokio = { version = "3.0.9", default-features = false }
+reqsign-aliyun-oss = { version = "4.0.0", default-features = false }
+reqsign-core = { version = "4.0.0", default-features = false }
+reqsign-file-read-tokio = { version = "4.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 futures = { workspace = true }
+opendal-core = { path = "../../core", version = "0.59.5", default-features = false, features = [
+  "reqsign-rustcrypto",
+] }
 pretty_assertions = "1"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

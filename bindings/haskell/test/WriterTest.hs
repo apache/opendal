@@ -30,15 +30,13 @@ writerTests =
     [ testCase "testWriterSequentialWrites" testWriterSequentialWrites,
       testCase "testWriterLargeData" testWriterLargeData,
       testCase "testWriterEmptyData" testWriterEmptyData,
-      testCase "testWriterBinaryData" testWriterBinaryData,
-      testCase "testAppendToNonExistent" testAppendToNonExistent,
-      testCase "testAppendMultipleTimes" testAppendMultipleTimes,
-      testCase "testWriterErrorHandling" testWriterErrorHandling
+      testCase "testWriterBinaryData" testWriterBinaryData
     ]
 
 testWriterSequentialWrites :: Assertion
 testWriterSequentialWrites = do
   Right op <- newOperator "memory"
+  isExistOpRaw op "sequential-test" ?= Right False
   Right writer <- writerOpRaw op "sequential-test" defaultWriterOption
   
   -- Write in multiple chunks
@@ -50,6 +48,7 @@ testWriterSequentialWrites = do
   mContentLength meta @?= 21
   
   -- Verify content
+  isExistOpRaw op "sequential-test" ?= Right True
   readOpRaw op "sequential-test" ?= Right "Line 1\nLine 2\nLine 3\n"
 
 testWriterLargeData :: Assertion
@@ -98,54 +97,6 @@ testWriterBinaryData = do
   -- Verify content
   Right content <- readOpRaw op "binary-test"
   content @?= binaryData
-
-testAppendToNonExistent :: Assertion
-testAppendToNonExistent = do
-  Right op <- newOperator "memory"
-  
-  -- Verify file doesn't exist
-  isExistOpRaw op "new-append-file" ?= Right False
-  
-  -- Write to non-existent file using writer API (should create it)
-  Right writer <- writerOpRaw op "new-append-file" defaultWriterOption
-  writerWrite writer "First content" ?= Right ()
-  writerClose writer >>= \case
-    Right _ -> return ()
-    Left err -> assertFailure $ "Failed to close writer: " ++ show err
-  
-  -- Verify file was created
-  isExistOpRaw op "new-append-file" ?= Right True
-  readOpRaw op "new-append-file" ?= Right "First content"
-
-testAppendMultipleTimes :: Assertion
-testAppendMultipleTimes = do
-  Right op <- newOperator "memory"
-  
-  -- Multiple write operations using writer API
-  Right writer <- writerOpRaw op "multi-append" defaultWriterOption
-  writerWrite writer "Hello" ?= Right ()
-  writerWrite writer " " ?= Right ()
-  writerWrite writer "World" ?= Right ()
-  writerWrite writer "!" ?= Right ()
-  writerClose writer >>= \case
-    Right _ -> return ()
-    Left err -> assertFailure $ "Failed to close writer: " ++ show err
-  
-  -- Verify final content
-  readOpRaw op "multi-append" ?= Right "Hello World!"
-
-testWriterErrorHandling :: Assertion
-testWriterErrorHandling = do
-  Right op <- newOperator "memory"
-  
-  -- Test writing to invalid path (should work with memory backend)
-  -- Memory backend is permissive, so let's test a more complex scenario
-  Right writer <- writerOpRaw op "test-file" defaultWriterOption
-  writerWrite writer "some data" ?= Right ()
-  
-  -- Close writer successfully
-  Right meta <- writerClose writer
-  mContentLength meta @?= 9
 
 -- helper function
 

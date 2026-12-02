@@ -11,6 +11,8 @@ by default.
 
 **User guide**: https://opendal.apache.org/docs/bindings/c
 
+See the [upgrade guide](upgrade.md) for migration instructions.
+
 ## Building
 
 Requirements: C11/C++14 compiler, CMake 3.24 or later, Rust toolchain.
@@ -35,10 +37,26 @@ cmake .. -DFEATURES="opendal/services-fs,opendal/services-s3,opendal/services-gc
 cmake --build .
 ```
 
-Exposing additional Rust layers requires C binding code.
+Configuration-driven layers require a registered factory and the corresponding
+`opendal/layers-*` Cargo feature. The default build supports `concurrent_limit`,
+`logging`, `retry`, and `timeout` as names in the `layers` option.
 
 The header is at `include/opendal.h`. The default build writes the shared
 library to `target/debug/` relative to `bindings/c`.
+
+For Go companion builds, select `services-go-linux`, `services-go-macos`,
+or `services-go-windows` to build the service set for the target. For example,
+run `cargo build --locked --release --features services-go-linux` from this
+directory to build the Linux library. See the [dependency inventory](DEPENDENCIES.rust.tsv)
+for dependency versions and licenses.
+
+## ABI handshake
+
+A dynamic loader can call `opendal_c_abi_version()` before using any C types.
+Check that the library reports the ABI version your binding expects and that
+`opendal_c_capability_size()` matches the size of its capability struct.
+The initial ABI version is 1. `opendal_c_version()` returns a borrowed
+NUL-terminated string with the compiled OpenDAL core version.
 
 ## Example
 
@@ -75,6 +93,23 @@ int main(void)
 See `examples/` for more, including error handling patterns.
 
 Full documentation is at https://opendal.apache.org/docs/bindings/c.
+
+## Operator configuration
+
+Both C constructors accept service options and scoped options set with
+`opendal_operator_options_set`. Use `context.http.*` for the reqwest HTTP
+context, `layers` for a comma-separated list of registered layers in
+inner-to-outer order, and `layer.<name>.*` for options of a listed layer.
+Pass configuration from trusted sources.
+
+`opendal_operator_new` appends the C binding's default retry and logging layers
+after any configured layers. Setting `layers=retry` therefore places a
+configured retry layer inside the default retry layer.
+
+`opendal_operator_new_with_layers` omits those C defaults and appends any
+layers in the supplied C handle in insertion order. Pass `NULL` as the
+handle to use the configured layers without appending any C layers. Both
+constructors retain OpenDAL's core layers.
 
 ## Output parameters
 
@@ -113,11 +148,12 @@ Apache OpenDAL, OpenDAL, and Apache are either registered trademarks or trademar
 ## Native logging
 
 Call `opendal_logging_init` once to install a program-lifetime, thread-safe C
-callback for OpenDAL's Rust log facade. The default `opendal_operator_new`
-constructor emits operation events through that callback. The explicit
-`opendal_operator_new_with_layers` constructor uses only the supplied layers.
-The callback may also receive other Rust log records from the same library.
-Successful registration enables all Rust log levels for this facade.
+callback for OpenDAL's Rust log facade. The logging layer added by
+`opendal_operator_new` emits operation events through that callback. To enable
+operation logging with `opendal_operator_new_with_layers`, set `layers=logging`
+in the options. The callback may also receive other Rust log records from the
+same library. Successful registration enables all Rust log levels for this
+facade.
 
 The callback receives DEBUG=0 (including TRACE), INFO=1, WARN=2, or ERROR=3,
 a source file, a line number, and a message. File and message are borrowed,

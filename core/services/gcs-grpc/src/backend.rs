@@ -21,7 +21,7 @@ use std::sync::Arc;
 use log::debug;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
-use reqsign_core::{Context, OsEnv, ProvideCredential, ProvideCredentialChain};
+use reqsign_core::{OsEnv, ProvideCredential, ProvideCredentialChain};
 use reqsign_file_read_tokio::TokioFileRead;
 use reqsign_google::{
     Credential, DefaultCredentialProvider, EnvCredentialProvider, FileCredentialProvider,
@@ -182,7 +182,9 @@ impl GcsGrpcBuilder {
             .clone()
             .unwrap_or_else(|| DEFAULT_GCS_SCOPE.to_string());
 
-        let ctx = Context::new().with_file_read(TokioFileRead).with_env(OsEnv);
+        let ctx = opendal_core::raw::reqsign_context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
         let ctx = ctx.with_command_execute(TokioCommandExecute);
 
@@ -226,6 +228,13 @@ impl GcsGrpcBuilder {
 
         let credential_provider = Arc::new(credential_chain);
         let request_signer = Arc::new(RequestSigner::new("storage").with_scope(&scope));
+        let gcs_grpc_can_checksum = !self.config.skip_signature
+            && channel_endpoint.uri().scheme_str() == Some("https")
+            && channel_endpoint
+                .uri()
+                .host()
+                .is_some_and(|host| host.eq_ignore_ascii_case("storage.googleapis.com"))
+            && channel_endpoint.uri().port_u16().unwrap_or(443) == 443;
         let capability = Capability {
             stat: true,
             stat_with_version: true,
@@ -241,6 +250,7 @@ impl GcsGrpcBuilder {
             write_with_cache_control: true,
             write_with_if_not_exists: true,
             write_with_user_metadata: true,
+            write_with_checksum: gcs_grpc_can_checksum,
             delete: true,
             delete_with_version: true,
             copy: true,
@@ -382,7 +392,7 @@ impl Service for GcsGrpcBackend {
             ctx.clone(),
             path,
             args,
-        )))
+        )?))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -529,6 +539,27 @@ mod tests {
     }
 
     #[test]
+    fn write_checksum_capability_requires_the_authenticated_default_endpoint() {
+        for (endpoint, skip_signature, expected) in [
+            (DEFAULT_GCS_GRPC_ENDPOINT, false, true),
+            ("HTTPS://STORAGE.GOOGLEAPIS.COM:443/", false, true),
+            (DEFAULT_GCS_GRPC_ENDPOINT, true, false),
+            ("https://storage.googleapis.com:444", false, false),
+            ("https://storage.example.com", false, false),
+            ("http://storage.googleapis.com", false, false),
+        ] {
+            let mut builder = GcsGrpcBuilder::default()
+                .bucket("example-bucket")
+                .endpoint(endpoint);
+            if skip_signature {
+                builder = builder.skip_signature();
+            }
+            let backend = builder.build_backend().unwrap();
+            assert_eq!(backend.capability().write_with_checksum, expected);
+        }
+    }
+
+    #[test]
     fn invalid_base64_credential_returns_config_invalid() {
         for invalid in ["not-valid-base64!!!", "//4="] {
             let err = GcsGrpcBuilder::default()
@@ -568,7 +599,7 @@ mod tests {
         );
 
         let http = MockHttpSend::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv::default())
             .with_http_send(http.clone());
         let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
@@ -621,7 +652,7 @@ mod tests {
                 paths: Arc::default(),
             };
             let http = MockHttpSend::default();
-            let ctx = Context::new()
+            let ctx = opendal_core::raw::reqsign_context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs: HashMap::from([(env_key.to_string(), env_value.to_string())]),
@@ -672,7 +703,7 @@ mod tests {
             paths: Arc::default(),
         };
         let http = MockHttpSend::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([

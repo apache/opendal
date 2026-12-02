@@ -436,6 +436,9 @@ impl FoyerCore {
                 let mut builder = HybridCacheBuilder::new()
                     .memory(memory)
                     .with_shards(shards)
+                    .with_weighter(|key: &FoyerKey, value: &FoyerValue| {
+                        key.path.len().saturating_add(value.len()).max(1)
+                    })
                     .storage()
                     .with_recover_mode(recover_mode);
 
@@ -694,8 +697,8 @@ mod tests {
 
     fn disk_core(dir: &tempfile::TempDir) -> FoyerCore {
         FoyerCore::try_new(FoyerConfig {
-            // The memory cache capacity is an entry count, not a byte size.
-            memory: Some(4),
+            // Leave room for a 512 KiB target and several 1 KiB fillers.
+            memory: Some(516 * 1024),
             shards: Some(1),
             disk_path: Some(dir.path().to_string_lossy().into_owned()),
             disk_capacity: Some(64 * 1024 * 1024),
@@ -741,8 +744,8 @@ mod tests {
 
     /// Force `key` out of the memory cache and onto disk.
     async fn move_to_disk(core: &FoyerCore, cache: &HybridCache<FoyerKey, FoyerValue>, key: &str) {
-        // The memory cache holds four entries, so these inserts evict `key`
-        // into the disk write queue without touching `key` itself.
+        // These inserts exceed the memory budget while the target is resident,
+        // sending it to the disk write queue without a read of the target.
         for i in 0..8 {
             core.insert(&format!("/filler-{i}"), Buffer::from(vec![b'f'; 1024]))
                 .await

@@ -20,7 +20,6 @@ module opendal_test
 go 1.26.0
 
 require (
-	github.com/apache/opendal-go-services/fs v0.1.16
 	github.com/apache/opendal/bindings/go v0.1.16
 	github.com/aws/aws-sdk-go v1.55.8
 	github.com/google/uuid v1.6.0
@@ -30,7 +29,7 @@ require (
 require (
 	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
-	github.com/klauspost/compress v1.17.10 // indirect
+	github.com/klauspost/compress v1.19.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )

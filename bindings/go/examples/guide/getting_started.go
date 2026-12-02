@@ -28,13 +28,11 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/apache/opendal-go-services/memory"
 	opendal "github.com/apache/opendal/bindings/go"
 )
 
 func main() {
-	// Configure a service, then build an operator from it.
-	op, err := opendal.NewOperator(memory.Scheme, opendal.OperatorOptions{})
+	op, err := opendal.NewOperator("memory", nil)
 	if err != nil {
 		log.Fatal(err)
 	}

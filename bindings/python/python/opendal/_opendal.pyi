@@ -46,23 +46,106 @@ __version__: Final[str]
 
 @final
 class DeleteOptions:
-    """Options for `delete` operations."""
+    """
+    Options for delete operations.
+
+    Each condition checks the file currently stored at the delete path, and
+    every condition must hold for the delete to proceed:
+
+    - A false condition fails the delete with
+    `opendal.exceptions.ConditionNotMatch`.
+    - A condition the service does not advertise through its capability fails
+    the delete with `opendal.exceptions.Unsupported`; OpenDAL never
+    silently drops a condition. A service that cannot preserve a
+    combination of conditions also raises `opendal.exceptions.Unsupported`.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`.
+
+    With valid, supported options, deleting a missing file remains a
+    successful no-op once every condition holds.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
 @final
 class ListOptions:
-    """Options for `list` operations."""
+    """
+    Options for list operations.
+
+    # Groups
+    - Traversal: `recursive`.
+    - Pagination: `limit`, `start_after`.
+    - Versioning: `versions`, `deleted`.
+
+    The operation fails with `opendal.exceptions.Unsupported` when an option
+    requires a capability that the operator lacks.
+    """
 
 @final
 class ReadOptions:
-    """Options for `read` operations."""
+    """
+    Options for read operations.
+
+    Each condition checks the file being read, and every condition must hold
+    for the read to proceed. Once the option and capability checks pass, a
+    read that reaches storage fails with `opendal.exceptions.NotFound` for a
+    missing file, no matter which conditions are set. An existing file that
+    fails a condition raises `opendal.exceptions.ConditionNotMatch`, and a
+    condition the service does not advertise through its capability raises
+    `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+    condition. A read with `limit=0` or `size=0` validates the read
+    options and capabilities, then returns empty bytes without accessing
+    storage or evaluating conditions against the file.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
 @final
 class StatOptions:
-    """Options for `stat` operations."""
+    """
+    Options for stat operations.
+
+    Each condition checks the file being observed, and every condition must
+    hold for the stat to return metadata. With valid, supported options, stat
+    raises `opendal.exceptions.NotFound` for a missing file. An existing
+    file that fails a condition raises
+    `opendal.exceptions.ConditionNotMatch`, and a condition the service does
+    not advertise through its capability raises
+    `opendal.exceptions.Unsupported`; OpenDAL never silently drops a
+    condition.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
 @final
 class WriteOptions:
-    """Options for `write` operations."""
+    """
+    Options for write operations.
+
+    Each condition checks the file currently stored at the write path, and
+    the service evaluates it atomically with the write's visible commit:
+
+    - A false condition fails the write with
+    `opendal.exceptions.ConditionNotMatch` and leaves the previously
+    visible file unchanged. In a write mode, `open()` does not access storage,
+    so depending on the service, a check against the stored file fails
+    while writing to the file or when closing it. Combining `if_not_changed`
+    with a conflicting `if_match` or `if_version_match` fails before
+    `write()` or `open()` accesses storage.
+    - A condition the service does not advertise through its capability fails
+    the write with `opendal.exceptions.Unsupported`; OpenDAL never
+    silently drops a condition. A service that cannot preserve a
+    combination of conditions also raises `opendal.exceptions.Unsupported`.
+    - A service-side conflict unrelated to these conditions surfaces as
+    `opendal.exceptions.Conflict`, or as `OSError` from the `write()` or
+    `flush()` of a file from `open()`.
+
+    See the conditional operation specification
+    for the complete cross-operation contract.
+    """
 
 def _reconstruct_async_operator(scheme: str, map: dict[str, str]) -> AsyncOperator:
     """

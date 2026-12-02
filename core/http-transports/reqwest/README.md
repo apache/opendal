@@ -11,13 +11,13 @@ OpenDAL does not add another TLS backend selector on top of reqwest. Pick the
 Cargo feature set you need, build a `reqwest::Client` with reqwest's
 `ClientBuilder`, and pass that client to `ReqwestTransport::new`.
 
-The default feature is `rustls`. When `ReqwestTransport::default()` is used on
-native targets, this crate explicitly asks reqwest for the Rustls backend if the
-`rustls` feature is compiled in.
+The default feature is `rustls`. Both `ReqwestTransport::default()` and the
+`context.http.*` factory use reqwest's automatic TLS backend selection.
 
 If this crate is built with only `rustls-no-provider`, install a Rustls default
-crypto provider before using `ReqwestTransport::default()`, or build a
-preconfigured `reqwest::Client` yourself and pass it to `ReqwestTransport::new`.
+crypto provider before using `ReqwestTransport::default()` or loading an
+operator that builds a client from `context.http.*` options. You can also pass a
+preconfigured `reqwest::Client` to `ReqwestTransport::new`.
 
 ### Reqwest TLS resolution
 
@@ -71,6 +71,29 @@ opendal = { version = "0.58", default-features = false, features = [
     "http-transport-reqwest-rustls",
 ] }
 ```
+
+## Configure HTTP per operator
+
+Use `context.http.*` options with [`Operator::from_uri`] or
+[`Operator::via_iter`] to set a proxy, timeout, or user agent on an individual
+operator. On Wasm, only `user_agent` is supported, and the host Fetch API
+controls whether it is sent.
+
+The facade's `opendal::install_default()` registers the provider when a
+`http-transport-reqwest*` feature is enabled. The default
+`auto-register-services` feature uses a startup constructor to call it. Call
+`opendal::install_default()` explicitly before loading operators if you
+turn off this feature or your linker or target skips the constructor, as
+can happen with `staticlib` builds.
+
+With the split crates, call [`register_http_context`] with
+[`OperatorRegistry::get`] before loading the operator. The operator's
+configured layers wrap its resulting base context.
+
+[`Operator::from_uri`]: https://opendal.apache.org/docs/rust/opendal_core/struct.Operator.html#method.from_uri
+[`Operator::via_iter`]: https://opendal.apache.org/docs/rust/opendal_core/struct.Operator.html#method.via_iter
+[`register_http_context`]: https://opendal.apache.org/docs/rust/opendal_http_transport_reqwest/fn.register_http_context.html
+[`OperatorRegistry::get`]: https://opendal.apache.org/docs/rust/opendal_core/struct.OperatorRegistry.html#method.get
 
 ## Use with `opendal-core`
 
@@ -222,13 +245,72 @@ access to `www.iana.org` and the [AWS-LC FIPS build prerequisites](https://githu
 cargo run --locked --manifest-path examples/rust/fips-tls/Cargo.toml
 ```
 
-The example covers TLS only. Rustls's `fips` feature can include `aws-lc-sys`
-in the dependency graph even though the provider used here selects
-`aws-lc-fips-sys`. Verify the cryptographic module and version, target platform,
-build configuration, and approved operating mode for your deployment. OpenDAL's
-S3, Azure Blob Storage, and GCS request signing still uses Reqsign 3.x, and
-`opendal-core` still depends on `md-5`. See [#7592](https://github.com/apache/opendal/issues/7592)
-for crate-wide FIPS readiness.
+Rustls's `fips` feature can include `aws-lc-sys` in the dependency graph even
+though the provider used here selects `aws-lc-fips-sys`. Verify the cryptographic
+module and version, target platform, build configuration, and approved operating
+mode for your deployment.
+
+### Request signing with a custom crypto provider
+
+Reqsign 0.21 selects a separate crypto provider for request signing. To use S3
+with the TLS configuration above, keep OpenDAL's default features disabled,
+enable `services-s3`, and add `reqsign-crypto-boring = "1.0"` under
+`[dependencies]`. Install the signing provider before constructing the operator
+and attach the `OperationContext` containing your configured transport.
+
+```rust,ignore
+use opendal::Operator;
+use opendal::reqsign_core::crypto::install_default;
+use opendal::services::S3;
+use reqsign_crypto_boring::BoringCryptoProvider;
+
+install_default(BoringCryptoProvider::new()).expect("install the signing provider once");
+let op = Operator::new(S3::default().bucket("bucket").region("us-east-1"))?
+    .with_context(context);
+```
+
+With OpenDAL's default features disabled, enable `reqsign-rustcrypto` to use
+OpenDAL's default signing provider. When using a custom provider, inspect your
+resolved dependency graph if you need to exclude `reqsign-crypto-rustcrypto`.
+
+With the dependencies shown, Rustls uses its FIPS provider for TLS and BoringSSL
+signs requests with its FIPS mode disabled. In a live AWS S3 test on Linux
+x86-64, a SigV4 PUT and a presigned GET of the same object version both returned
+HTTP 200. The GET returned the bytes written by the PUT.
+
+Enabling `reqsign-crypto-boring/fips` with that TLS setup failed to link on
+Linux x86-64 with `boring-sys` 5.6.1 and `aws-lc-fips-sys` 0.14.4. Both static
+archives defined `BORINGSSL_integrity_test`.
+
+The standalone TLS example completed a live HTTPS read. An offline S3 presign
+exercised the BoringSSL signing provider. The live S3, Azure Blob, and GCS
+checks used OpenDAL's default RustCrypto signing provider for writes and
+presigned reads. [TLS example validation](https://github.com/apache/opendal/pull/8672)
+· [Offline S3 presign](https://github.com/apache/opendal/issues/7592#issuecomment-7208676319)
+· [Live storage checks](https://github.com/apache/opendal/pull/9271#testing)
+
+### Protocol checksums and customer-provided keys
+
+OpenDAL handles protocol checksums independently of the TLS and Reqsign
+providers. `opendal-core` includes `md-5` for shared `Content-MD5` helpers even
+with default features disabled.
+
+- **S3 batch delete.** OpenDAL calculates `Content-MD5` over the XML
+  `DeleteObjects` request body.
+- **GCS uploads and metadata.** When the service advertises `write_with_checksum`,
+  set `WriteOptions::checksum` to `Some(WriteChecksum::Algo(ChecksumAlgo::Crc32c))`
+  to send a CRC32C. OpenDAL checks the returned CRC32C against the sent value.
+  GCS object metadata exposes a returned CRC32C through `Metadata::checksum()`
+  and a returned `md5Hash` through `Metadata::content_md5()`.
+- **Optional checksum layer.** Enable `layers-checksum` and attach
+  `ChecksumLayer` to request native write checksums and locally verify supported
+  digests on single-response whole-object reads. [Checksum layer](https://github.com/apache/opendal/tree/main/core/layers/checksum)
+- **Customer-provided encryption keys.** The
+  `server_side_encryption_with_customer_key` builder helper computes a digest
+  directly over the raw key for a request header. S3 SSE-C uses MD5 and Azure
+  Blob CPK uses SHA-256.
+
+Follow the broader Rust source profile work in [#7592](https://github.com/apache/opendal/issues/7592).
 
 ## WASM targets
 

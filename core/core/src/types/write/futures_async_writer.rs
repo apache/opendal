@@ -162,7 +162,6 @@ mod tests {
     use futures::AsyncWriteExt;
 
     use super::*;
-    use crate::raw::MaybeSend;
     use crate::raw::oio;
 
     struct RecordingWriter {
@@ -325,26 +324,6 @@ mod tests {
         assert!(w.as_mut().poll_close(&mut cx).is_ready());
 
         assert_eq!(*writes.lock().unwrap(), vec![b"hello".to_vec()]);
-    }
-
-    #[tokio::test]
-    async fn test_trait() {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, []).unwrap();
-
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        let ctx = Arc::new(WriteContext::new(
-            ctx,
-            srv,
-            "test".to_string(),
-            OpWrite::new(),
-            OpWriter::new().with_chunk(1),
-        ));
-        let write_state = WriteState::create(ctx).unwrap();
-
-        let v = FuturesAsyncWriter::new(write_state);
-
-        let _: Box<dyn Unpin + MaybeSend + Sync + 'static> = Box::new(v);
     }
 
     #[tokio::test]

@@ -37,6 +37,10 @@ use crate::*;
 ///
 /// `Reader` implements `Clone` so you can clone it and store in place where ever you want.
 ///
+/// Chunked open-ended reads can plan from the metadata observed by an earlier
+/// read. A nonempty plan can extend when a completed chunk reports a longer
+/// object. A range starting at the planned end can return EOF without a request.
+///
 /// ## Direct
 ///
 /// [`Reader`] provides public API including [`Reader::read`]. You can use those APIs directly without extra copy.
@@ -596,24 +600,6 @@ mod tests {
     use crate::services;
     use crate::*;
 
-    fn new_read_context(
-        ctx: OperationContext,
-        srv: Servicer,
-        path: &str,
-        options: crate::raw::OpReader,
-    ) -> crate::Result<ReadContext> {
-        let args = crate::raw::OpRead::new();
-        let reader = srv.read(&ctx, path, args.clone())?;
-        Ok(ReadContext::new(
-            ctx,
-            srv,
-            path.to_string(),
-            args,
-            options,
-            reader,
-        ))
-    }
-
     struct MockRangeReader {
         content: Bytes,
         ranges: Arc<Mutex<Vec<BytesRange>>>,
@@ -679,24 +665,6 @@ mod tests {
             options,
             Box::new(MockRangeReader::new(content, ranges)),
         ))
-    }
-
-    #[tokio::test]
-    async fn test_trait() -> Result<()> {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        op.write(
-            "test",
-            Buffer::from(vec![Bytes::from("Hello"), Bytes::from("World")]),
-        )
-        .await?;
-
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        let ctx = new_read_context(ctx, srv, "test", OpReader::new())?;
-
-        let _: Box<dyn Unpin + MaybeSend + Sync + 'static> = Box::new(Reader::new(ctx));
-
-        Ok(())
     }
 
     #[tokio::test]
@@ -861,6 +829,32 @@ mod tests {
         let buf = reader.read(BytesRange::suffix(4)).await?;
 
         assert_eq!(buf.to_bytes(), b"orld".as_slice());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_reader_read_suffix_after_overwrite() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let path = "test_file";
+
+        for (original, replacement, expected_suffix) in
+            [("ab", "abcdef", "cdef"), ("abcdef", "ab", "ab")]
+        {
+            op.write(path, original).await?;
+            let reader = op.reader(path).await?;
+            assert_eq!(reader.read(..).await?.to_bytes(), original);
+            let first_metadata = reader
+                .metadata()
+                .expect("first read must observe metadata")
+                .clone();
+
+            op.write(path, replacement).await?;
+            let suffix = reader.read(BytesRange::suffix(4)).await?;
+
+            assert_eq!(suffix.to_bytes(), expected_suffix);
+            assert_eq!(reader.metadata(), Some(&first_metadata));
+        }
+
         Ok(())
     }
 

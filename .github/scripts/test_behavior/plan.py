@@ -36,7 +36,7 @@ LANGUAGE_BINDING = ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotne
 INTEGRATIONS = ["object_store"]
 
 SHARED_SERVICE_SCHEMES = {
-    "s3": {"s3", "minio", "r2"},
+    "s3": {"s3", "minio"},
 }
 
 VALID_MODES = ("pr", "nightly-local", "nightly-live")
@@ -60,6 +60,11 @@ BINDING_PR_SMOKE_SETUPS = {
     ("memory", "memory"),
     ("fs", "local_fs"),
     ("s3", "0_silo_s3"),
+}
+
+# Setups that need a Windows runner. Only the Windows core job runs them.
+WINDOWS_SETUPS = {
+    ("sftp", "windows_openssh"),
 }
 
 # Helper crates under core/services/ that are not standalone OpenDAL services.
@@ -202,9 +207,6 @@ def calculate_hint(changed_files: list[str]) -> Hint:
             hint.binding_smoke.add("c")
             hint.binding_smoke.add("go")
 
-        if p.startswith(".github/scripts/test_go_binding/"):
-            hint.binding_smoke.add("go")
-
         # Integrations.
         for integration in INTEGRATIONS:
             if p.startswith(f"integrations/{integration}/"):
@@ -271,13 +273,30 @@ def generate_core_cases(
 def _filter_binding_cases(
     cases: list[dict[str, str]], language: str
 ) -> list[dict[str, str]]:
+    # These suites use the operator's write and delete capabilities directly.
+    # RSilo supports writes and the byte ranges exercised by these suites.
+    if language in ("c", "cpp", "go"):
+        cases = [
+            case
+            for case in cases
+            if (case["service"], case["setup"]) != ("remotestorage", "armadietto")
+        ]
+
+    # Binding jobs run on Linux. Drop Windows setups before unique_cases picks
+    # one setup per service.
+    cases = [v for v in cases if (v["service"], v["setup"]) not in WINDOWS_SETUPS]
+
     cases = unique_cases(cases)
 
     # Disable aliyun_drive case for every language due to upstream rate limits.
     cases = [v for v in cases if v["service"] != "aliyun_drive"]
 
     # These fixtures target core services without enabling bindings.
-    cases = [v for v in cases if v["service"] not in ["github", "hf3fs", "smb"]]
+    cases = [v for v in cases if v["service"] not in ["github", "hf3fs"]]
+
+    # The default Java and .NET native libraries omit FTP and remoteStorage.
+    if language in ("java", "dotnet"):
+        cases = [v for v in cases if v["service"] not in {"ftp", "remotestorage"}]
 
     if language == "java":
         cases = [
@@ -307,19 +326,6 @@ def _filter_binding_cases(
             ]
         ]
 
-    if language == "go":
-        cases = [
-            v
-            for v in cases
-            if v["service"]
-            not in [
-                # opendal-go-services does not provide these services yet.
-                "tos",
-                "minio",
-                "r2",
-            ]
-        ]
-
     # Ruby binding only integrates a subset of services (see bindings/ruby/Cargo.toml).
     if language == "ruby":
         cases = [
@@ -339,7 +345,6 @@ def _filter_binding_cases(
                 "obs",
                 "oss",
                 "minio",
-                "r2",
                 "s3",
                 "webdav",
                 "webhdfs",
@@ -449,6 +454,20 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
     cases = provided_cases(mode=resolved_mode)
     hint = calculate_hint(changed_files)
 
+    selected_core_cases = generate_core_cases(cases, hint, mode=resolved_mode)
+    windows_core_cases = group_cases_by_service(
+        [
+            c
+            for c in selected_core_cases
+            if (c["service"], c["setup"]) in WINDOWS_SETUPS
+        ]
+    )
+    selected_core_cases = [
+        c
+        for c in selected_core_cases
+        if (c["service"], c["setup"]) not in WINDOWS_SETUPS
+    ]
+
     if resolved_mode == "nightly-live":
         core_cases = [
             {
@@ -457,12 +476,10 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
                 "setups": [c["setup"]],
                 "label": f"{c['service']} / {c['setup']}",
             }
-            for c in generate_core_cases(cases, hint, mode=resolved_mode)
+            for c in selected_core_cases
         ]
     else:
-        core_cases = group_cases_by_service(
-            generate_core_cases(cases, hint, mode=resolved_mode)
-        )
+        core_cases = group_cases_by_service(selected_core_cases)
 
     jobs: dict[str, Any] = {
         "components": {
@@ -472,7 +489,7 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
         "notes": _pr_coverage_notes(hint, cases) if resolved_mode == "pr" else [],
     }
 
-    if len(core_cases) > 0:
+    if len(core_cases) > 0 or len(windows_core_cases) > 0:
         jobs["components"]["core"] = True
         linux_cases = [v for v in core_cases if v["service"] != "hf3fs"]
         hf3fs_cases = [v for v in core_cases if v["service"] == "hf3fs"]
@@ -484,20 +501,18 @@ def plan(changed_files: list[str], mode: str | None = None) -> dict[str, Any]:
             # Ubuntu 22.04 leaves standard support in May 2027.
             jobs["core"].append({"os": "ubuntu-22.04", "cases": hf3fs_cases})
 
-        # fs is the only service tested on Windows core runners.
+        # Windows core runners test fs and the setups in WINDOWS_SETUPS.
         if "fs" in [v["service"] for v in core_cases]:
-            jobs["core"].append(
+            windows_core_cases.insert(
+                0,
                 {
-                    "os": "windows-latest",
-                    "cases": [
-                        {
-                            "setups": ["local_fs"],
-                            "service": "fs",
-                            "feature": "services-fs",
-                        }
-                    ],
-                }
+                    "setups": ["local_fs"],
+                    "service": "fs",
+                    "feature": "services-fs",
+                },
             )
+        if windows_core_cases:
+            jobs["core"].append({"os": "windows-latest", "cases": windows_core_cases})
     for language in LANGUAGE_BINDING:
         jobs[f"binding_{language}"] = []
         jobs["components"][f"binding_{language}"] = False

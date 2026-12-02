@@ -15,6 +15,34 @@ Depending on its configuration and the backing system, this service can expose:
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
 
+For signed full-object reads and stat requests, OSS can override the response
+`Cache-Control` and `Content-Disposition` headers. These options also apply to
+presigned requests and leave the stored object metadata unchanged.
+
+## Checksum format
+
+Alibaba Cloud OSS reports an unsigned decimal checksum named CRC64-ECMA in
+`x-oss-hash-crc64ecma`. Tencent Cloud COS uses the same checksum in
+`x-cos-hash-crc64ecma`. OpenDAL represents it as `ChecksumAlgo::Crc64Ecma`.
+
+CRC-64/XZ uses the canonical polynomial `0x42F0E1EBA9EA3693`, with
+`refin = true`, `refout = true`, and `init` and `xorout` both set to
+`0xFFFFFFFFFFFFFFFF`. The check value for the ASCII bytes `123456789` is
+`0x995DC9BBDF1939FA`. CRC-64/ECMA-182 (for example, `crc::CRC_64_ECMA_182`)
+yields `0x6C40DF5F0B497347` for the same input and is incompatible with
+these service digests.
+
+Signed writes to standard OSS regional HTTPS endpoints support
+`WriteChecksum::Any` and `WriteChecksum::Fast`. OSS returns a checksum for
+each uploaded part and for the complete object after PUT or multipart
+completion. A successful write with either intent returns the verified
+full-object checksum in `Metadata::checksum()`. If OpenDAL cannot confirm the
+final receipt, it returns a non-temporary `Unexpected` error. The object may
+already be visible.
+
+OSS rejects `Algo` and `Expected` and rejects checksum requests for append
+writes and presigned writes.
+
 ## Configuration
 
 Use [`crate::OssConfig`] for serializable configuration and this builder's
@@ -48,6 +76,16 @@ the additional AssumeRole provider. Explicit access keys,
 RAM Role settings do not override a custom chain. Set
 [`reqsign_aliyun_oss::Credential::expires_in`] for temporary credentials so that
 the reqsign signer can cache them and refresh them before expiration.
+
+## Copy operations
+
+OSS uses `CopyObject` by default. Set a copy chunk size to request server-side
+multipart copy. Multipart copy reads the source metadata and uses its ETag as
+an `UploadPartCopy` precondition on every part. It reads source tags through
+`GetObjectTagging` when HEAD does not report a tag count of zero. If OSS denies
+tag reads, OpenDAL uses `CopyObject` so OSS can apply its own tag-copy rules.
+Copying tags through multipart initiation also requires permission to write
+object tags.
 
 ## Example
 
@@ -127,3 +165,21 @@ let _builder = Oss::default()
     // This chain replaces, rather than extends, the default provider chain.
     .credential_provider_chain(chain);
 ```
+
+## Restore
+
+Enable versioning on the OSS bucket to recover deleted objects. `Operator::restore`
+lists object versions and deletes the current delete marker by version ID. An
+already-live object stays unchanged, and an unknown path returns `NotFound`.
+Each call removes one marker, so stacked delete markers can require multiple
+restore calls. The caller needs permission to list and delete object versions.
+
+`Operator::restore_with(...).version(...)` copies the selected version to the
+same key as a new current version. It requires read access to the selected
+version and write access to the destination. OSS does not support the atomic
+`if_not_exists` condition for restore. The provider's CopyObject limits apply,
+including limits when the copy changes storage class or encryption.
+
+If OSS fails to confirm a restore mutation, check the current state before
+retrying. The request might already have removed the marker or created a new
+version.

@@ -16,6 +16,7 @@
 # under the License.
 
 import contextlib
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -271,11 +272,18 @@ NONE_WRITE_OPTIONS = {
     "content_type": None,
     "content_disposition": None,
     "content_encoding": None,
+    "content_language": None,
     "if_match": None,
     "if_none_match": None,
     "if_not_exists": None,
     "user_metadata": None,
+    "expires": None,
+    "checksum": None,
     "offset": None,
+    "limit": None,
+    "if_version_match": None,
+    "if_version_not_match": None,
+    "content_length_hint": None,
 }
 
 NONE_READ_OPTIONS = {
@@ -286,15 +294,43 @@ NONE_READ_OPTIONS = {
     "offset": None,
     "prefetch": None,
     "size": None,
+    "limit": None,
     "if_match": None,
     "if_none_match": None,
+    "if_version_match": None,
+    "if_version_not_match": None,
     "if_modified_since": None,
     "if_unmodified_since": None,
+    "content_length_hint": None,
+    "if_not_changed": None,
     "append": None,
+    "checksum": None,
     "content_type": None,
     "cache_control": None,
     "content_disposition": None,
+    "content_language": None,
+    "expires": None,
 }
+
+
+@pytest.mark.parametrize(
+    ("mode", "option", "value"),
+    [
+        ("rb", "if_modified_since", datetime(2025, 1, 1, tzinfo=UTC)),
+        ("rb", "if_unmodified_since", datetime(2025, 1, 1, tzinfo=UTC)),
+        ("wb", "if_match", "etag"),
+        ("wb", "if_none_match", "etag"),
+    ],
+)
+def test_open_forwards_conditions(local_operator, mode, option, value):
+    operation = "read" if mode == "rb" else "write"
+    op = local_operator.layer(
+        opendal.layers.CapabilityOverrideLayer(f"{operation}_with_{option}=false")
+    )
+    op.write("data", b"before")
+    with pytest.raises(Unsupported, match=option):
+        op.open("data", mode, **{option: value})
+    assert op.read("data") == b"before"
 
 
 def test_sync_open_none_options(local_operator):
@@ -323,12 +359,18 @@ INVALID_OPEN_KWARGS = [
     ("rb", {"if_matches": None}, "if_matches"),
     ("wb", {"if_not_exist": True}, "if_not_exist"),
     ("rb", {"append": True}, "append"),
+    ("rb", {"checksum": "crc32c"}, "checksum"),
     ("rb", {"if_not_exists": True}, "if_not_exists"),
     ("rb", {"content_encoding": "gzip"}, "content_encoding"),
+    ("rb", {"content_language": "fr"}, "content_language"),
+    ("rb", {"expires": timedelta(seconds=1)}, "expires"),
     ("rb", {"user_metadata": {"a": "b"}}, "user_metadata"),
     ("rb", {"content_type": "text/plain"}, "content_type"),
     ("rb", {"cache_control": "no-cache"}, "cache_control"),
     ("rb", {"content_disposition": "inline"}, "content_disposition"),
+    ("rb", {"limit": 1}, "limit"),
+    ("wb", {"limit": 1}, "limit"),
+    ("wb", {"content_length_hint": 1}, "content_length_hint"),
     ("wb", {"offset": 0}, "offset"),
     ("wb", {"size": 10}, "size"),
     ("wb", {"gap": 4}, "gap"),

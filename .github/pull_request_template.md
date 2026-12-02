@@ -38,9 +38,9 @@ Migration:
 - Replace `old_api()` with `new_api()`.
 
 Use package names from dev/src/release/package.rs. You can also list bindings/zig
-for migration notes. Include bindings affected by behavior changes even when
-their source files are unchanged. Explain how users can migrate, or explain the
-removal and available alternatives.
+and, until it joins the ATR release inventory, bindings/go for migration notes.
+Include bindings affected by behavior changes even when their source files are
+unchanged. Explain how users can migrate or which alternatives are available.
 -->
 
 # AI Usage Statement

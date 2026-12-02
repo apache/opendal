@@ -60,13 +60,15 @@ const (
 	CodeConflict
 	// The operation was cancelled via a context.
 	CodeCancelled
+	// CodeChecksumMismatch indicates that a checksum did not match the expected value.
+	CodeChecksumMismatch
 )
 
-func parseError(ctx context.Context, err *opendalError) error {
+func parseError(ffi *bindings, err *opendalError) error {
 	if err == nil {
 		return nil
 	}
-	defer ffiErrorFree.symbol(ctx)(err)
+	defer ffi.cErrorFree(err)
 	return &Error{
 		code:    ErrorCode(err.code),
 		message: string(parseBytes(err.message)),
@@ -127,5 +129,3 @@ func wrapCanceledError(ctx context.Context, err error) error {
 		cause:   cause,
 	}
 }
-
-var ffiErrorFree = newDirectFFI[func(e *opendalError)]("opendal_error_free")

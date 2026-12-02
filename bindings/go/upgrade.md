@@ -4,6 +4,42 @@
 
 ### Breaking Changes
 
+#### Construct operators from a scheme or URI
+
+Remove imports and module dependencies from `github.com/apache/opendal-go-services`.
+Pass the service name directly to `NewOperator`, or pass a full URI to
+`NewOperatorFromURI`. Both constructors accept operator options and layers.
+`NewOperator` converts underscores in the scheme to hyphens.
+`NewOperatorFromURI` preserves the entire URI, including underscores.
+
+```go
+op, err := opendal.NewOperator("memory", nil)
+uriOp, err := opendal.NewOperatorFromURI("memory:///my_root/", nil)
+```
+
+When building from this checkout, build the matching native library and set
+`OPENDAL_C_LIB_PATH` to its path or install it for the system dynamic loader.
+Once v0.2.0 and the first platform companion modules ship, default builds on
+supported targets embed the library. A custom library can take priority through
+`OPENDAL_C_LIB_PATH`. Add the `opendal_external_lib` build tag to omit the bundle.
+The first operator initializes the library for the process. Restart the process
+to change the library or retry a failed load.
+See the [source build instructions](CONTRIBUTING.md#run-the-guide).
+
+#### `opendal_capability` layout
+
+The Go binding mirrors the native `opendal_capability` struct and reads it
+through `opendal_operator_info_get_capability`. In this release the struct
+appends new fields after the released ones and grows in size, and the function
+writes it into caller-provided storage instead of returning it by value.
+Existing `Capability` methods keep their names and signatures. See the
+[C upgrade guide](../c/upgrade.md#opendal_capability-abi-change) for the
+layout change.
+
+If you supply a native library, build it from the OpenDAL sources matching
+your Go binding. The binding checks the ABI version, capability layout size,
+and required symbols before using native handles.
+
 #### `context.Context` parameter on I/O operations
 
 All `Operator` I/O methods and non-stdlib handle methods now accept `context.Context` as their first parameter to support cooperative cancellation and deadlines via `opendal_cancel_token`:
@@ -36,4 +72,5 @@ for lister.Next(ctx) { ... }
 _, err = w.Close(ctx)
 ```
 
-Because the Go binding now calls the `opendal_cancel_token_*` and `*_with_cancel` C ABI symbols, rebuild or upgrade your `opendal-go-services` companion modules against an `opendal-c` version that includes these symbols.
+Custom native builds must provide the `opendal_cancel_token_*` and
+`*_with_cancel` symbols. Build from the matching OpenDAL sources.

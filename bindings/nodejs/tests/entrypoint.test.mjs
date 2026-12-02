@@ -143,10 +143,8 @@ describe('entrypoint exports parity', () => {
         assert.deepEqual(op.readSync('cjs-sync.bin'), expected)
 
         // Destroying a stream leaves the writer uncommitted.
-        for (const ws of [
-          (await op.writer('cjs-abort-async.bin')).createWriteStream(),
-          op.writerSync('cjs-abort-sync.bin').createWriteStream(),
-        ]) {
+        const abortedWriter = await op.writer('cjs-abort-async.bin')
+        for (const ws of [abortedWriter.createWriteStream(), op.writerSync('cjs-abort-sync.bin').createWriteStream()]) {
           const wsClosed = once(ws, 'close')
           ws.destroy()
           await wsClosed
@@ -154,6 +152,15 @@ describe('entrypoint exports parity', () => {
         }
         assert.equal(await op.exists('cjs-abort-async.bin'), false)
         assert.equal(op.existsSync('cjs-abort-sync.bin'), false)
+        await assert.rejects(abortedWriter.close(), { message: /^Unexpected\\b.*\\bafter abort has started\\b/ })
+
+        // A failed commit aborts the blocking writer.
+        op.writeSync('cjs-existing.bin', 'old')
+        const failedSyncWriter = op.writerSync('cjs-existing.bin', { ifNotExists: true })
+        const failedWs = failedSyncWriter.createWriteStream()
+        failedWs.end('new')
+        await assert.rejects(finished(failedWs), { message: /^ConditionNotMatch\\b/ })
+        assert.throws(() => failedSyncWriter.write('again'), { message: /^Unexpected\\b.*\\bafter abort has started\\b/ })
       })().catch((err) => {
         console.error(err)
         process.exit(1)

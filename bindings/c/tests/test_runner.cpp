@@ -157,7 +157,7 @@ int main(int argc, char* argv[])
     }
 
     printf("Service: %s\n", config->scheme);
-    if (config->random_root) {
+    if (config->random_root && strcmp(config->scheme, "b2") != 0) {
         printf("Random root: %s\n", config->random_root);
     }
 

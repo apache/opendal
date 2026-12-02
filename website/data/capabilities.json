@@ -216,6 +216,13 @@
       "doc": "Indicates if suffix read operations are supported."
     },
     {
+      "name": "read_with_checksum",
+      "short": "with_checksum",
+      "group": "read",
+      "kind": "bool",
+      "doc": "Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested."
+    },
+    {
       "name": "write",
       "short": "write",
       "group": "write",
@@ -249,7 +256,7 @@
       "short": "can_copy_from",
       "group": "write",
       "kind": "bool",
-      "doc": "Indicates if a non-append writer can natively copy source ranges into an in-progress write."
+      "doc": "Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability."
     },
     {
       "name": "write_with_content_type",
@@ -334,6 +341,13 @@
       "group": "write",
       "kind": "bool",
       "doc": "Indicates if writes can set a lifetime for the new file."
+    },
+    {
+      "name": "write_with_checksum",
+      "short": "with_checksum",
+      "group": "write",
+      "kind": "bool",
+      "doc": "Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O."
     },
     {
       "name": "write_multi_max_size",
@@ -853,19 +867,6 @@
       }
     },
     {
-      "name": "alluxio",
-      "scheme": "alluxio",
-      "native": {
-        "create_dir": true,
-        "delete": true,
-        "list": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_multi": true
-      }
-    },
-    {
       "name": "azblob",
       "scheme": "azblob",
       "native": {
@@ -879,8 +880,8 @@
         "delete_with_if_none_match": true,
         "list": true,
         "list_with_recursive": true,
-        "presign": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
-        "presign_read": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
+        "presign": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled",
+        "presign_read": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled",
         "presign_stat": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
         "presign_write": "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled",
         "read": true,
@@ -892,12 +893,15 @@
         "shared": true,
         "stat": true,
         "stat_with_if_match": true,
+        "stat_with_if_modified_since": true,
         "stat_with_if_none_match": true,
+        "stat_with_if_unmodified_since": true,
         "write": true,
         "write_can_append": true,
         "write_can_empty": true,
         "write_can_multi": true,
         "write_with_cache_control": true,
+        "write_with_checksum": "Standard Azure Blob endpoints (`https://<account>.blob.core.windows.net`)",
         "write_with_content_type": true,
         "write_with_if_match": true,
         "write_with_if_none_match": true,
@@ -972,20 +976,33 @@
         "copy": true,
         "delete": true,
         "list": true,
+        "list_with_deleted": true,
         "list_with_limit": true,
         "list_with_recursive": true,
         "list_with_start_after": true,
+        "list_with_versions": true,
         "presign": true,
         "presign_read": true,
         "presign_stat": true,
         "presign_write": true,
         "read": true,
+        "read_with_override_cache_control": true,
+        "read_with_override_content_disposition": true,
+        "read_with_override_content_type": true,
         "read_with_suffix": true,
+        "read_with_version": true,
+        "restore": true,
+        "restore_with_version": true,
         "shared": true,
         "stat": true,
+        "stat_with_override_cache_control": true,
+        "stat_with_override_content_disposition": true,
+        "stat_with_override_content_type": true,
+        "stat_with_version": true,
         "write": true,
         "write_can_empty": true,
         "write_can_multi": true,
+        "write_with_checksum": true,
         "write_with_content_type": true,
         "write_with_user_metadata": true
       },
@@ -1087,6 +1104,29 @@
       }
     },
     {
+      "name": "baidu-netdisk",
+      "scheme": "baidu-netdisk",
+      "native": {
+        "copy": true,
+        "create_dir": true,
+        "delete": true,
+        "delete_with_recursive": true,
+        "list": true,
+        "list_with_limit": true,
+        "read": true,
+        "read_with_suffix": true,
+        "shared": true,
+        "stat": true,
+        "write": true,
+        "write_can_empty": true
+      },
+      "limits": {
+        "write_total_max_size": {
+          "display": "16 MiB"
+        }
+      }
+    },
+    {
       "name": "cacache",
       "scheme": "cacache",
       "native": {
@@ -1151,6 +1191,7 @@
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_cache_control": true,
+        "write_with_checksum": true,
         "write_with_content_disposition": true,
         "write_with_content_encoding": "Standard S3 buckets (not S3 Express One Zone)",
         "write_with_content_language": true,
@@ -1237,6 +1278,7 @@
       "scheme": "cos",
       "native": {
         "copy": true,
+        "copy_can_multi": true,
         "copy_with_if_not_exists": true,
         "copy_with_source_version": true,
         "delete": true,
@@ -1254,6 +1296,9 @@
         "read_with_if_modified_since": true,
         "read_with_if_none_match": true,
         "read_with_if_unmodified_since": true,
+        "read_with_override_cache_control": true,
+        "read_with_override_content_disposition": true,
+        "read_with_override_content_type": true,
         "read_with_suffix": true,
         "read_with_version": true,
         "restore": true,
@@ -1261,19 +1306,29 @@
         "shared": true,
         "stat": true,
         "stat_with_if_match": true,
+        "stat_with_if_modified_since": true,
         "stat_with_if_none_match": true,
+        "stat_with_if_unmodified_since": true,
         "stat_with_version": true,
         "write": true,
         "write_can_append": true,
         "write_can_empty": true,
         "write_can_multi": true,
         "write_with_cache_control": true,
+        "write_with_checksum": true,
         "write_with_content_disposition": true,
         "write_with_content_type": true,
         "write_with_if_not_exists": true,
         "write_with_user_metadata": true
       },
       "limits": {
+        "copy_multi_max_size": {
+          "display": "5 GiB",
+          "condition": "64-bit targets (4,294,967,295 B on 32-bit)"
+        },
+        "copy_multi_min_size": {
+          "display": "1 MiB"
+        },
         "write_multi_max_size": {
           "display": "5 GiB",
           "condition": "64-bit targets (`usize::MAX` on 32-bit)"
@@ -1393,6 +1448,7 @@
       "native": {
         "delete": true,
         "list": true,
+        "list_with_recursive": true,
         "read": true,
         "stat": true,
         "write": true,
@@ -1440,6 +1496,7 @@
         "create_dir": true,
         "delete": true,
         "list": true,
+        "list_with_recursive": true,
         "read": true,
         "shared": true,
         "stat": true,
@@ -1656,6 +1713,7 @@
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_cache_control": true,
+        "write_with_checksum": true,
         "write_with_content_disposition": true,
         "write_with_content_encoding": "Standard S3 buckets (not S3 Express One Zone)",
         "write_with_content_language": true,
@@ -1711,6 +1769,7 @@
         "delete_with_if_version_not_match": true,
         "delete_with_version": true,
         "list": true,
+        "list_with_deleted": "Requires a bucket with a soft-delete policy at the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled. Entries requiring a hierarchical namespace restore token are unsupported",
         "list_with_limit": true,
         "list_with_recursive": true,
         "list_with_start_after": true,
@@ -1724,8 +1783,13 @@
         "read_with_if_none_match": true,
         "read_with_if_version_match": true,
         "read_with_if_version_not_match": true,
+        "read_with_override_content_disposition": true,
+        "read_with_override_content_type": true,
         "read_with_suffix": true,
         "read_with_version": true,
+        "restore": "Requires the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled",
+        "restore_with_if_not_exists": "Requires the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled",
+        "restore_with_version": "Requires the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled",
         "shared": true,
         "stat": true,
         "stat_with_if_match": true,
@@ -1737,6 +1801,7 @@
         "write_can_empty": true,
         "write_can_multi": true,
         "write_with_cache_control": true,
+        "write_with_checksum": "Requires the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled",
         "write_with_content_encoding": true,
         "write_with_content_type": true,
         "write_with_if_not_exists": true,
@@ -1787,6 +1852,7 @@
         "write_can_empty": true,
         "write_can_multi": true,
         "write_with_cache_control": true,
+        "write_with_checksum": "Requires authenticated writes to the default gRPC endpoint (`https://storage.googleapis.com`)",
         "write_with_content_disposition": true,
         "write_with_content_encoding": true,
         "write_with_content_type": true,
@@ -1893,9 +1959,11 @@
         "list_with_recursive": true,
         "read": true,
         "read_with_suffix": true,
+        "read_with_version": true,
         "rename": true,
         "shared": true,
         "stat": true,
+        "stat_with_version": true,
         "write": true,
         "write_can_multi": true
       }
@@ -1931,6 +1999,7 @@
         "list": true,
         "list_with_recursive": true,
         "read": true,
+        "read_with_if_none_match": true,
         "read_with_suffix": true,
         "shared": true,
         "stat": true,
@@ -2125,8 +2194,7 @@
         "stat": true,
         "write": true,
         "write_can_empty": true,
-        "write_can_multi": true,
-        "write_with_if_not_exists": true
+        "write_can_multi": true
       }
     },
     {
@@ -2596,6 +2664,7 @@
       "native": {
         "delete": true,
         "list": true,
+        "list_with_recursive": true,
         "read": true,
         "stat": true,
         "write": true,
@@ -2657,6 +2726,7 @@
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_cache_control": true,
+        "write_with_checksum": true,
         "write_with_content_disposition": true,
         "write_with_content_encoding": "Standard S3 buckets (not S3 Express One Zone)",
         "write_with_content_language": true,
@@ -2695,6 +2765,7 @@
       "native": {
         "delete": true,
         "list": true,
+        "list_with_recursive": true,
         "read": true,
         "stat": true,
         "write": true,
@@ -2875,6 +2946,93 @@
       }
     },
     {
+      "name": "obs-s3",
+      "scheme": "obs-s3",
+      "native": {
+        "copy": true,
+        "copy_can_multi": true,
+        "copy_with_content_language": true,
+        "copy_with_content_type": true,
+        "copy_with_if_match": true,
+        "copy_with_if_not_exists": true,
+        "copy_with_source_version": "Standard S3 buckets (not S3 Express One Zone)",
+        "copy_with_user_metadata": true,
+        "delete": true,
+        "delete_with_if_match": true,
+        "delete_with_version": "Standard S3 buckets (not S3 Express One Zone)",
+        "list": true,
+        "list_with_deleted": "Standard S3 buckets (not S3 Express One Zone)",
+        "list_with_limit": true,
+        "list_with_recursive": "Standard S3 buckets (not S3 Express One Zone)",
+        "list_with_start_after": "Standard S3 buckets (not S3 Express One Zone)",
+        "list_with_versions": "Standard S3 buckets (not S3 Express One Zone)",
+        "presign": true,
+        "presign_delete": true,
+        "presign_read": true,
+        "presign_stat": true,
+        "presign_write": true,
+        "read": true,
+        "read_with_if_match": true,
+        "read_with_if_modified_since": true,
+        "read_with_if_none_match": true,
+        "read_with_if_unmodified_since": true,
+        "read_with_override_cache_control": true,
+        "read_with_override_content_disposition": true,
+        "read_with_override_content_type": true,
+        "read_with_suffix": true,
+        "read_with_version": "Standard S3 buckets (not S3 Express One Zone)",
+        "restore": "Standard S3 buckets (not S3 Express One Zone)",
+        "restore_with_if_not_exists": "Standard S3 buckets (not S3 Express One Zone)",
+        "restore_with_version": "Standard S3 buckets (not S3 Express One Zone)",
+        "shared": true,
+        "stat": true,
+        "stat_with_if_match": true,
+        "stat_with_if_modified_since": true,
+        "stat_with_if_none_match": true,
+        "stat_with_if_unmodified_since": true,
+        "stat_with_override_cache_control": true,
+        "stat_with_override_content_disposition": true,
+        "stat_with_override_content_type": true,
+        "stat_with_version": "Standard S3 buckets (not S3 Express One Zone)",
+        "write": true,
+        "write_can_append": true,
+        "write_can_copy_from": "When `checksum_algorithm` is not set",
+        "write_can_empty": true,
+        "write_can_multi": "When `checksum_algorithm` is not `md5`",
+        "write_with_cache_control": true,
+        "write_with_content_disposition": true,
+        "write_with_content_encoding": "Standard S3 buckets (not S3 Express One Zone)",
+        "write_with_content_language": true,
+        "write_with_content_type": true,
+        "write_with_if_match": true,
+        "write_with_if_not_exists": true,
+        "write_with_user_metadata": true
+      },
+      "limits": {
+        "copy_multi_max_size": {
+          "display": "5 GiB",
+          "condition": "64-bit targets (`usize::MAX` on 32-bit)"
+        },
+        "copy_multi_min_size": {
+          "display": "5 MiB"
+        },
+        "delete_max_size": {
+          "display": "1,000"
+        },
+        "write_multi_max_size": {
+          "display": "5 GiB",
+          "condition": "64-bit targets (`usize::MAX` on 32-bit)"
+        },
+        "write_multi_min_size": {
+          "display": "5 MiB"
+        },
+        "write_total_max_size": {
+          "display": "50,000 GiB",
+          "condition": "64-bit targets (unset on 32-bit)"
+        }
+      }
+    },
+    {
       "name": "oci",
       "scheme": "oci",
       "native": {
@@ -3010,6 +3168,7 @@
       "scheme": "oss",
       "native": {
         "copy": true,
+        "copy_can_multi": true,
         "delete": true,
         "delete_with_version": true,
         "list": true,
@@ -3027,18 +3186,27 @@
         "read_with_if_modified_since": true,
         "read_with_if_none_match": true,
         "read_with_if_unmodified_since": true,
+        "read_with_override_cache_control": true,
+        "read_with_override_content_disposition": true,
         "read_with_suffix": true,
         "read_with_version": true,
+        "restore": true,
+        "restore_with_version": true,
         "shared": true,
         "stat": true,
         "stat_with_if_match": true,
+        "stat_with_if_modified_since": true,
         "stat_with_if_none_match": true,
+        "stat_with_if_unmodified_since": true,
+        "stat_with_override_cache_control": true,
+        "stat_with_override_content_disposition": true,
         "stat_with_version": true,
         "write": true,
         "write_can_append": true,
         "write_can_empty": true,
         "write_can_multi": true,
         "write_with_cache_control": true,
+        "write_with_checksum": "Standard OSS regional HTTPS endpoints for signed, non-append Any and Fast writes",
         "write_with_content_disposition": true,
         "write_with_content_encoding": true,
         "write_with_content_type": true,
@@ -3046,12 +3214,19 @@
         "write_with_user_metadata": true
       },
       "limits": {
+        "copy_multi_max_size": {
+          "display": "5 GiB",
+          "condition": "64-bit targets (4,294,967,295 B on 32-bit)"
+        },
+        "copy_multi_min_size": {
+          "display": "100 KiB"
+        },
         "delete_max_size": {
           "display": "1,000"
         },
         "write_multi_max_size": {
           "display": "5 GiB",
-          "condition": "64-bit targets (`usize::MAX` on 32-bit)"
+          "condition": "64-bit targets (4,294,967,295 B on 32-bit)"
         },
         "write_multi_min_size": {
           "display": "100 KiB"
@@ -3478,6 +3653,21 @@
       }
     },
     {
+      "name": "remotestorage",
+      "scheme": "remotestorage",
+      "native": {
+        "delete": true,
+        "list": true,
+        "read": true,
+        "read_with_if_none_match": true,
+        "read_with_suffix": true,
+        "shared": true,
+        "stat": true,
+        "write": true,
+        "write_with_content_type": true
+      }
+    },
+    {
       "name": "rocksdb",
       "scheme": "rocksdb",
       "native": {
@@ -3545,6 +3735,7 @@
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_cache_control": true,
+        "write_with_checksum": true,
         "write_with_content_disposition": true,
         "write_with_content_encoding": "Standard S3 buckets (not S3 Express One Zone)",
         "write_with_content_language": true,
@@ -3604,6 +3795,7 @@
         "presign_stat": true,
         "presign_write": true,
         "read": true,
+        "read_with_checksum": "Signed requests to standard AWS S3 endpoints for general-purpose buckets",
         "read_with_if_match": true,
         "read_with_if_modified_since": true,
         "read_with_if_none_match": true,
@@ -3632,6 +3824,7 @@
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_cache_control": true,
+        "write_with_checksum": "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets",
         "write_with_content_disposition": true,
         "write_with_content_encoding": "Standard S3 buckets (not S3 Express One Zone)",
         "write_with_content_language": true,
@@ -3820,6 +4013,7 @@
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_cache_control": true,
+        "write_with_checksum": true,
         "write_with_content_disposition": true,
         "write_with_content_encoding": "Standard S3 buckets (not S3 Express One Zone)",
         "write_with_content_language": true,
@@ -3880,26 +4074,6 @@
         "stat": true,
         "write": true,
         "write_can_empty": true
-      }
-    },
-    {
-      "name": "smb",
-      "scheme": "smb",
-      "native": {
-        "copy": true,
-        "copy_with_if_not_exists": true,
-        "create_dir": true,
-        "delete": true,
-        "list": true,
-        "read": true,
-        "rename": true,
-        "rename_with_if_not_exists": true,
-        "shared": true,
-        "stat": true,
-        "write": true,
-        "write_can_empty": true,
-        "write_can_multi": true,
-        "write_with_if_not_exists": true
       }
     },
     {
@@ -4291,6 +4465,7 @@
         "write_can_empty": true,
         "write_can_multi": "When `checksum_algorithm` is not `md5`",
         "write_with_cache_control": true,
+        "write_with_checksum": true,
         "write_with_content_disposition": true,
         "write_with_content_encoding": "Standard S3 buckets (not S3 Express One Zone)",
         "write_with_content_language": true,
@@ -4448,6 +4623,8 @@
         "read_with_if_unmodified_since": true,
         "read_with_suffix": true,
         "read_with_version": true,
+        "restore": true,
+        "restore_with_version": true,
         "shared": true,
         "stat": true,
         "stat_with_if_match": true,
@@ -4459,6 +4636,7 @@
         "write_can_empty": true,
         "write_can_multi": true,
         "write_with_cache_control": true,
+        "write_with_checksum": "When `skip_signature` is disabled",
         "write_with_content_encoding": true,
         "write_with_content_type": true,
         "write_with_if_match": true,

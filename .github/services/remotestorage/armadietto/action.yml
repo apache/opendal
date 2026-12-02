@@ -1,0 +1,50 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: armadietto
+description: "Behavior test for remoteStorage in armadietto"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup armadietto
+      shell: bash
+      working-directory: fixtures/remotestorage
+      run: docker compose -f docker-compose-armadietto.yml up -d --wait
+    - name: Seed read-only fixtures
+      shell: bash
+      working-directory: fixtures/remotestorage
+      run: |
+        # The shared writable suite includes tests that require native Range
+        # support. Core CI runs basic file operations separately.
+        # armadietto keeps each account in an S3 bucket named <user>-<host_identity>.
+        curl -sSf -o /dev/null -X PUT \
+          --aws-sigv4 "aws:amz:us-east-1:s3" --user minioadmin:minioadmin \
+          http://127.0.0.1:9000/opendal-localhost
+        origin=https://app.example.com
+        token=$(./mint_armadietto_token.py opendal-test-jwt-secret localhost opendal '*:rw' "$origin")
+        echo "::add-mask::$token"
+        ./seed.sh http://127.0.0.1:8000/storage/opendal "$token" /opendal/ "$origin"
+        cat << EOF >> $GITHUB_ENV
+        OPENDAL_REMOTESTORAGE_ENDPOINT=http://127.0.0.1:8000/storage/opendal
+        OPENDAL_REMOTESTORAGE_TOKEN=$token
+        OPENDAL_REMOTESTORAGE_ORIGIN=$origin
+        OPENDAL_REMOTESTORAGE_ROOT=/opendal/
+        OPENDAL_DISABLE_RANDOM_ROOT=true
+        OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE=true
+        OPENDAL_TEST_CAPABILITY_OVERRIDES=write=false,delete=false
+        EOF

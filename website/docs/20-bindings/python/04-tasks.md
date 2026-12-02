@@ -130,7 +130,20 @@ Both require a service that supports them; see
 ## Generate a presigned URL
 
 Hand a time-limited URL to a third party so they can access an object without
-your credentials. Presigning is part of the **async** API:
+your credentials. Use a service that supports presigning.
+
+Call `presign_read` on `opendal.Operator` to get the request directly.
+
+```python
+import opendal
+
+op = opendal.Operator("s3", bucket="my-bucket", region="us-east-1")
+req = op.presign_read("path/to/file", 3600)  # expires in 3600s
+print(req.method, req.url)
+print(req.headers)
+```
+
+With `opendal.AsyncOperator`, await `presign_read` to get the request.
 
 ```python
 import asyncio

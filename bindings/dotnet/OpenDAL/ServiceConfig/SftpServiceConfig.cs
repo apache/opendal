@@ -37,8 +37,9 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public string? ConnectTimeout { get; init; }
         /// <summary>
-        /// Directory for the SSH control socket. The SSH client creates a temporary directory holding the control socket here. Defaults to `$XDG_STATE_HOME` or `$HOME/.local/state`, falling back to the current directory.
+        /// Deprecated: the SSH client no longer uses a control socket.
         /// </summary>
+        [System.Obsolete("The SSH client no longer uses a control socket, so this option has no effect.")]
         public string? ControlDirectory { get; init; }
         /// <summary>
         /// Deprecated: SFTP copy capability is enabled by default.
@@ -57,6 +58,10 @@ namespace OpenDAL.ServiceConfig
         /// known_hosts_strategy of this backend
         /// </summary>
         public string? KnownHostsStrategy { get; init; }
+        /// <summary>
+        /// Password for SSH password authentication, including an empty string. Mutually exclusive with `key`.
+        /// </summary>
+        public string? Password { get; init; }
         /// <summary>
         /// root of this backend
         /// </summary>
@@ -79,10 +84,12 @@ namespace OpenDAL.ServiceConfig
             {
                 map["connect_timeout"] = Utilities.ToOptionString(ConnectTimeout);
             }
+#pragma warning disable CS0618
             if (ControlDirectory is not null)
             {
                 map["control_directory"] = Utilities.ToOptionString(ControlDirectory);
             }
+#pragma warning restore CS0618
 #pragma warning disable CS0618
             if (EnableCopy is not null)
             {
@@ -100,6 +107,10 @@ namespace OpenDAL.ServiceConfig
             if (KnownHostsStrategy is not null)
             {
                 map["known_hosts_strategy"] = Utilities.ToOptionString(KnownHostsStrategy);
+            }
+            if (Password is not null)
+            {
+                map["password"] = Utilities.ToOptionString(Password);
             }
             if (Root is not null)
             {

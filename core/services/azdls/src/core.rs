@@ -669,31 +669,21 @@ mod tests {
     }
 
     #[test]
-    fn encode_then_decode_roundtrips() {
-        let mut input = HashMap::new();
-        input.insert("location".to_string(), "everywhere".to_string());
-        input.insert("owner".to_string(), "opendal".to_string());
+    fn user_metadata_roundtrips_as_comma_separated_base64_values() {
+        let metadata = HashMap::from([
+            ("owner".to_string(), "opendal".to_string()),
+            ("tag".to_string(), "a=b,c".to_string()),
+            ("greeting".to_string(), "你好".to_string()),
+        ]);
 
-        let decoded = decode_user_metadata(&encode_user_metadata(&input));
-        assert_eq!(decoded, input);
-    }
-
-    #[test]
-    fn encoded_value_is_base64_so_special_characters_survive() {
-        let mut input = HashMap::new();
-        input.insert("k".to_string(), "a=b,c".to_string());
-
-        let decoded = decode_user_metadata(&encode_user_metadata(&input));
-        assert_eq!(decoded.get("k"), Some(&"a=b,c".to_string()));
-    }
-
-    #[test]
-    fn decode_preserves_utf8_multibyte_values() {
-        let mut input = HashMap::new();
-        input.insert("greeting".to_string(), "你好".to_string());
-
-        let decoded = decode_user_metadata(&encode_user_metadata(&input));
-        assert_eq!(decoded, input);
+        let encoded = encode_user_metadata(&metadata);
+        let mut entries: Vec<_> = encoded.split(',').collect();
+        entries.sort_unstable();
+        assert_eq!(
+            entries,
+            ["greeting=5L2g5aW9", "owner=b3BlbmRhbA==", "tag=YT1iLGM="]
+        );
+        assert_eq!(decode_user_metadata(&encoded), metadata);
     }
 
     #[test]

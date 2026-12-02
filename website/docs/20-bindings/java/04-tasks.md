@@ -78,10 +78,17 @@ try (OperatorReader reader = op.createReader("path/to/file", options)) {
 }
 ```
 
-A positive `chunk` enables internal range requests; `concurrent` limits those
-requests and `prefetch` counts completed chunks buffered ahead. Setting
-`concurrent` alone keeps unchunked streaming. A reader does not snapshot the
-file, so subsequent reads may observe changes.
+A positive `chunk` enables internal range requests, and `concurrent` limits
+how many run in parallel. Setting `concurrent` alone keeps unchunked streaming.
+
+During concurrent chunked reads, `prefetch` lets up to that many finished
+reads free slots for additional requests before OpenDAL collects their
+results. The default, `0`, disables these extra slots. Reads already
+submitted can still finish and wait to be collected. Serial reads collect
+each result before starting the next read. Higher values can increase memory
+use.
+
+A reader does not snapshot the file, so subsequent reads may observe changes.
 
 `ReaderOptions` omits `gap` because Java does not expose multi-range reads.
 
@@ -135,6 +142,43 @@ try (OutputStream out = op.createOutputStream("big.bin")) {
     out.write(secondChunk);
 }
 ```
+
+When copying from an input stream, a source failure still leaves the output
+stream open. Try-with-resources then closes it and can commit the prefix
+already written. To abandon the upload, catch the failure inside the resource
+block and call `OperatorOutputStream.abort()` before automatic close. Keep the
+original failure, including unchecked cancellation exceptions, and attach any
+abort failure as a suppressed exception. This example uses `transferTo` from
+JDK 9.
+
+```java
+import java.io.InputStream;
+import java.nio.file.Files;
+import org.apache.opendal.OperatorOutputStream;
+
+try (InputStream in = Files.newInputStream(source);
+        OperatorOutputStream out = op.createOutputStream("big.bin")) {
+    try {
+        in.transferTo(out);
+    } catch (Throwable failure) {
+        try {
+            out.abort();
+        } catch (Throwable cleanupFailure) {
+            if (cleanupFailure != failure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+        }
+        throw failure;
+    }
+}
+```
+
+`abort()` discards Java-side buffered bytes and asks the storage backend to
+clean up the unfinished write. The stream closes even if cleanup fails, so
+automatic `close()` never commits after abort. Inspect suppressed exceptions
+for cleanup failures. Cleanup depends on the backend and can leave already
+visible data in place. Restoring a previous object requires backend-specific
+support.
 
 ## Check metadata
 

@@ -86,8 +86,7 @@ jobs:
             target: aarch64-unknown-linux-musl
             manylinux: musllinux_1_1
             services: services-platform-linux
-          # ARMv7 lacks prebuilt io-uring bindings and cannot build SFTP's
-          # OpenSSH dependency chain at the supported Rust version.
+          # ARMv7 lacks prebuilt io-uring bindings.
           - os: ubuntu-latest
             target: armv7l
             services: services-platform-linux-armv7

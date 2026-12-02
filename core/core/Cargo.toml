@@ -49,13 +49,24 @@ blocking = ["internal-tokio-rt"]
 # Enable tokio runtime.
 internal-tokio-rt = ["tokio/rt-multi-thread"]
 
-# Enable reqsign integration.
-#
-# This wires OpenDAL's `HttpTransporter` into reqsign as an `HttpSend` backend,
-# so signing services (s3, gcs, azblob, ...) can load credentials over HTTP.
-# Services that need request signing enable it automatically; it is off by
-# default so local-only services (memory, fs, ...) don't pull in reqsign-core.
+# Expose Reqsign types and adapt OpenDAL HTTP transports for credential providers.
 reqsign = ["dep:reqsign-core"]
+
+# Signing services select the Reqsign integration for their protocol.
+reqsign-azure = ["reqsign-service", "reqsign/azure"]
+reqsign-google = ["reqsign-service", "reqsign/google"]
+reqsign-service = ["reqsign", "dep:reqsign"]
+
+# Facade defaults keep the Reqsign API and select RustCrypto only when a
+# signing service enables the optional reqsign dependency.
+reqsign-default-crypto = ["reqsign", "reqsign?/default-crypto"]
+
+# An explicit opt-in keeps all of RustCrypto's default algorithms.
+reqsign-rustcrypto = [
+  "reqsign-service",
+  "reqsign-default-crypto",
+  "dep:reqsign-crypto-rustcrypto",
+]
 
 # Deprecated: memory service is always enabled.
 services-memory = []
@@ -66,7 +77,7 @@ bench = false
 [dependencies]
 # Required dependencies
 anyhow = { version = "1.0.100", features = ["std"] }
-asyncband = { workspace = true, features = ["mutex", "once-cell"] }
+asyncband = { workspace = true, features = ["mutex", "once-cell", "semaphore"] }
 base64 = { workspace = true }
 bytes = { workspace = true }
 futures = { workspace = true, features = ["std", "async-await"] }
@@ -76,7 +87,9 @@ log = { workspace = true }
 md-5 = "0.11.0"
 percent-encoding = "2"
 quick-xml = { workspace = true, features = ["serialize", "overlapped-lists"] }
-reqsign-core = { version = "3.3.4", default-features = false, optional = true }
+reqsign = { version = "0.21.0", default-features = false, optional = true }
+reqsign-core = { version = "4.0.0", default-features = false, optional = true }
+reqsign-crypto-rustcrypto = { version = "1.0.0", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "io-util"] }

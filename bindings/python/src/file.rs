@@ -34,6 +34,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyIOError;
 use pyo3::exceptions::PyValueError;
 use pyo3::types::PyBytes;
+use pyo3::types::PyInt;
 
 use crate::runtime::{check_runtime_process, future_into_py, get_runtime, runtime_is_inherited};
 use crate::*;
@@ -267,6 +268,12 @@ impl File {
     /// -------
     /// int
     ///     The number of bytes written.
+    ///
+    /// Raises
+    /// ------
+    /// ChecksumMismatch
+    ///     If checksum verification fails during the write. This error also
+    ///     inherits from `OSError`.
     #[pyo3(signature = (bs: "bytes"))]
     pub fn write(&mut self, py: Python<'_>, bs: &Bound<PyBytes>) -> PyResult<usize> {
         let writer = match &mut self.0 {
@@ -425,6 +432,12 @@ impl File {
     /// Passes pending input to the core writer. Storage chunks can remain
     /// buffered until more data arrives or `close()` completes the write.
     /// Is a no-op if the file is not `writable`.
+    ///
+    /// Raises
+    /// ------
+    /// ChecksumMismatch
+    ///     If checksum verification fails while flushing. This error also
+    ///     inherits from `OSError`.
     pub fn flush(&mut self, py: Python<'_>) -> PyResult<()> {
         if matches!(self.0, FileState::Reader(_)) {
             Ok(())
@@ -640,6 +653,35 @@ impl BufferedReadDone {
     }
 }
 
+/// Bytes for `read_buffered`. A failed conversion unlocks the file and keeps the data unread.
+struct BufferedReadBytes(ocore::Buffer, Arc<StdMutex<BufferedReadDelivery>>);
+
+impl<'py> IntoPyObject<'py> for BufferedReadBytes {
+    type Target = PyBytes;
+    type Output = Bound<'py, PyBytes>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        buffer_into_py_bytes(py, self.0).inspect_err(|_| {
+            *self.1.lock().unwrap() = BufferedReadDelivery::Finished;
+        })
+    }
+}
+
+// Checksum errors need Python attachment. Convert the result on the blocking pool.
+struct AsyncFileWriteResult(ocore::Result<usize>);
+
+impl<'py> IntoPyObject<'py> for AsyncFileWriteResult {
+    type Target = PyInt;
+    type Output = Bound<'py, PyInt>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        let written = self.0.map_err(format_pyerr_from_write_error)?;
+        written.into_pyobject(py).map_err(Into::into)
+    }
+}
+
 impl AsyncFile {
     pub fn new_reader(reader: ocore::FuturesAsyncReader) -> Self {
         Self(Arc::new(Mutex::new(AsyncFileState::Reader(Box::new(
@@ -689,7 +731,7 @@ impl AsyncFile {
                 .await
                 .map_err(|err| PyIOError::new_err(err.to_string()))?;
 
-            Python::attach(|py| buffer_into_py_bytes(py, buffer).map(Bound::unbind))
+            Ok(PyBytesBuffer(buffer))
         })
     }
 
@@ -732,24 +774,21 @@ impl AsyncFile {
                 if let Some(err) = &reader.deferred_error {
                     Err(PyIOError::new_err(err.to_string()))
                 } else {
-                    return Python::attach(|py| {
-                        buffer_into_py_bytes(py, ocore::Buffer::new()).map(Bound::unbind)
-                    });
+                    return Ok(BufferedReadBytes(ocore::Buffer::new(), delivery));
                 }
             } else {
                 let mut buffer = reader.unread.clone();
                 buffer.truncate(len);
-                Python::attach(|py| buffer_into_py_bytes(py, buffer).map(Bound::unbind))
+                Ok(BufferedReadBytes(buffer, delivery.clone()))
             };
 
-            // Keep the file locked until Python either accepts or cancels this
-            // result. If the cancellation callback ran first, leave the data
-            // available for the next operation and release the lock here.
-            if len == 0 || result.is_ok() {
-                let mut delivery = delivery.lock().unwrap();
-                if matches!(*delivery, BufferedReadDelivery::Waiting) {
-                    *delivery = BufferedReadDelivery::Ready(guard, len);
-                }
+            // Keep the file locked until Python accepts or cancels this result,
+            // or its conversion fails. If the cancellation callback ran first,
+            // leave the data available for the next operation and release the
+            // lock here.
+            let mut delivery = delivery.lock().unwrap();
+            if matches!(*delivery, BufferedReadDelivery::Waiting) {
+                *delivery = BufferedReadDelivery::Ready(guard, len);
             }
             result
         })?;
@@ -768,6 +807,12 @@ impl AsyncFile {
     /// -------
     /// coroutine
     ///     An awaitable that returns the number of bytes written.
+    ///
+    /// Raises
+    /// ------
+    /// ChecksumMismatch
+    ///     If checksum verification fails during the write. This error also
+    ///     inherits from `OSError`.
     #[pyo3(signature = (bs: "bytes") -> "collections.abc.Awaitable[int]")]
     pub fn write<'p>(&'p self, py: Python<'p>, bs: &Bound<PyBytes>) -> PyResult<Bound<'p, PyAny>> {
         let state = self.0.clone();
@@ -790,14 +835,12 @@ impl AsyncFile {
             };
 
             let len = bs.len();
-            if len == 0 {
-                return Ok(0);
-            }
-            writer
-                .send(bs)
-                .await
-                .map(|_| len)
-                .map_err(format_pyerr_from_write_error)
+            let result = if len == 0 {
+                Ok(0)
+            } else {
+                writer.send(bs).await.map(|_| len)
+            };
+            Ok(AsyncFileWriteResult(result))
         })
     }
 
@@ -899,7 +942,7 @@ impl AsyncFile {
                 w.close().await.map_err(format_pyerr)?;
             }
             *state = AsyncFileState::Closed;
-            Ok(())
+            Ok(None::<()>)
         })
     }
 

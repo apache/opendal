@@ -20,6 +20,7 @@ use std::fmt::Debug;
 use http::Request;
 use http::StatusCode;
 use http::header;
+use reqsign_cloudflare::Credential;
 use serde_json::Value;
 
 use super::model::*;
@@ -28,7 +29,7 @@ use opendal_core::*;
 
 #[derive(Clone)]
 pub struct D1Core {
-    pub authorization: Option<String>,
+    pub(super) token: Option<String>,
     pub account_id: String,
     pub database_id: String,
 
@@ -74,8 +75,14 @@ impl D1Core {
         let url: String = format!("{}{}", CLOUDFLARE_API_BASE_URL, percent_encode_path(&p));
 
         let mut req = Request::post(&url);
-        if let Some(auth) = &self.authorization {
-            req = req.header(header::AUTHORIZATION, auth);
+        if let Some(token) = &self.token {
+            let authorization = Credential::new(token.as_str())
+                .and_then(|credential| credential.bearer_header_value())
+                .map_err(|err| {
+                    Error::new(ErrorKind::Unexpected, "building D1 authorization header")
+                        .set_source(err)
+                })?;
+            req = req.header(header::AUTHORIZATION, authorization);
         }
         req = req.header(header::CONTENT_TYPE, "application/json");
 
@@ -328,7 +335,7 @@ mod tests {
 
     fn test_core(table: &str, key_field: &str, value_field: &str) -> D1Core {
         D1Core {
-            authorization: Some("Bearer d1-sentinel-secret".to_string()),
+            token: Some("d1-sentinel-secret".to_string()),
             account_id: "acc123".to_string(),
             database_id: "db456".to_string(),
             table: table.to_string(),

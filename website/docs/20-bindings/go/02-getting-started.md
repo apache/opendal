@@ -9,44 +9,44 @@ description: Run your first OpenDAL program in Go, then point it at a real stora
 ## Your first program
 
 This program builds an operator, writes a file, reads it back, inspects its
-metadata, and deletes it. It runs against the in-memory service with no
-credentials, so you can run it right after installing.
+metadata, and deletes it. The memory service needs no credentials.
 
-Add the binding and the scheme package for the service you want:
+To run it from this checkout, build the C library and use the in-tree example
+module. [Run the guide from source](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide)
 
-```shell
-go get github.com/apache/opendal/bindings/go@latest
-go get github.com/apache/opendal-go-services/memory
+Once v0.2.0 and its companions are available, save the example below as
+`main.go` in your Go module on a [bundled platform](./01-overview.md#platforms).
+
+In Bash on Linux or macOS, run these commands.
+
+```bash
+go get github.com/apache/opendal/bindings/go@v0.2.0
+CGO_ENABLED=0 go run .
+```
+
+In PowerShell on Windows, set the environment variable before running Go.
+
+```powershell
+go get github.com/apache/opendal/bindings/go@v0.2.0
+$env:CGO_ENABLED = '0'
+go run .
 ```
 
 ```go file=bindings/go/examples/guide/getting_started.go region=quickstart
 ```
 
-Note that `Write` takes `[]byte` and `Read` returns `[]byte`. Every method
-returns an `error` as its last value — check it instead of expecting a panic.
+`Write` takes `[]byte` and `Read` returns `[]byte`. Check the error returned by
+each operation.
 
 ## Point it at a real backend
 
-Only the service changes; the operations stay identical. To use S3, import its
-scheme package and pass configuration through `OperatorOptions`, a
-`map[string]string` of configuration keys:
-
-```shell
-go get github.com/apache/opendal-go-services/s3
-```
+To use S3, pass its scheme and your configuration to `NewOperator`. The same
+operator methods work with either service.
 
 ```go
-import (
-	"context"
-	"log"
-
-	"github.com/apache/opendal-go-services/s3"
-	opendal "github.com/apache/opendal/bindings/go"
-)
-
-op, err := opendal.NewOperator(s3.Scheme, opendal.OperatorOptions{
+op, err := opendal.NewOperator("s3", opendal.OperatorOptions{
 	"bucket": "my-bucket",
-	"region": "us-east-1",
+	"region": "us-west-2",
 })
 if err != nil {
 	log.Fatal(err)
@@ -59,7 +59,6 @@ if _, err := op.Write(ctx, "hello.txt", []byte("Hello from S3!")); err != nil {
 }
 ```
 
-Each service is a separate `opendal-go-services` module, so add the ones you
-use. The next page, [Connecting to your storage](./03-connecting.md), covers
-configuration and credentials in depth; [Services](/services) lists every
-backend and its configuration keys.
+The operator needs a library with S3 enabled. Use the bundled library after
+publication or build one with the `opendal/services-s3` Cargo feature and set
+`OPENDAL_C_LIB_PATH`. See the [configuration and credentials guide](./03-connecting.md).

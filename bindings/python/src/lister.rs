@@ -381,11 +381,7 @@ impl AsyncLister {
         let fut = future_into_py(slf.py(), async move {
             let mut state = state.lock().await;
             match state.next(&requeued).await {
-                Some(Ok(entry)) => Python::attach(|py| {
-                    let entry = delivery_task.reserve(entry);
-                    let py_obj = Entry::new(entry).into_py_any(py)?;
-                    Ok(Some(py_obj))
-                }),
+                Some(Ok(entry)) => Ok(Entry::new(delivery_task.reserve(entry))),
                 Some(Err(err)) => Err(format_pyerr(err)),
                 None => Err(PyStopAsyncIteration::new_err("stream exhausted")),
             }

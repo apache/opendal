@@ -44,6 +44,24 @@ Website images are resolved locally by `plugins/local-images.js`. The resolver r
 
 Run `pnpm test` to check image paths in API HTML, independent package versions, and errors for unknown external images. To test a nested deployment path, run `OPENDAL_WEBSITE_BASE_URL=/opendal/opendal-docs-stable/ pnpm build`.
 
+## Contributors page
+
+`/community/contributors` and a page per contributor (`/community/contributors/<login>/`) are built from the repository's history and from GitHub: commits, reviews on merged pull requests, issues and discussions. Gather that data before building:
+
+```bash
+GITHUB_TOKEN=<token> pnpm contributors
+```
+
+It needs no special scopes, and a signed-in `gh` works in place of `GITHUB_TOKEN`. The data, and the pictures that are served with the site, go in `.cache/contributors/`; later runs fetch only what changed, and everything again once a week. Without the data the landing page is still built and says it has none. CI runs this step with the workflow's own token before `pnpm build`.
+
+The rules (which tags are releases, how a commit scope maps to a part of OpenDAL, the titles, and who asked to be left out) are in `scripts/contributors/config.mjs`.
+
+A number, once published, stays with its contributor. The production deploy sets `OPENDAL_CONTRIBUTORS_STRICT=true` and reads `community/contributors/numbers.json` from the latest `gh-pages` commit on `origin`. A successfully fetched tree without the file starts a new table. A failed fetch or an unreadable table stops the deploy. Local and preview builds use the live URL and fall back to their cached table. Someone added to `exclude` loses their card and picture in the next build, and their number is never reassigned.
+
+The numbering table records commits already shown on unlinked cards. A new build can use those commits to preserve a number when GitHub links their author to an account. Numbers with ambiguous ownership in an older table stay reserved.
+
+A name-based opt-out follows an account link when the build can tie the same author to a previously visible card or to the pre-link history cache. If both records are missing, use the contributor's GitHub login in `exclude` to remove the linked card.
+
 ## Dependencies
 
 Generate dependencies by `npx license-checker --production --excludePrivatePackages --csv > DEPENDENCIES.node.csv`

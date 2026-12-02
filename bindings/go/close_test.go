@@ -61,31 +61,28 @@ func TestOperatorCloseFreesOnceAndBlocksLaterOperations(t *testing.T) {
 	freed := 0
 	checks := 0
 
-	ctx := context.WithValue(context.Background(), ffiOperatorFree.sym, func(op *opendalOperator) {
+	ffi := &bindings{}
+	ffi.cOperatorFree = func(op *opendalOperator) {
 		if op != opInner {
 			t.Fatalf("freed operator = %p, want %p", op, opInner)
 		}
 		freed++
-	})
-	ctx = context.WithValue(ctx, ffiOperatorCheck.sym, func(op *opendalOperator, _ *opendalCancelToken) error {
+	}
+	ffi.cOperatorCheck = func(op *opendalOperator, _ *opendalCancelToken) *opendalError {
 		if op != opInner {
 			t.Fatalf("checked operator = %p, want %p", op, opInner)
 		}
 		checks++
 		return nil
-	})
+	}
 
-	cancelled := 0
-	op := &Operator{ctx: ctx, inner: opInner, cancel: func() { cancelled++ }}
+	op := &Operator{ffi: ffi, inner: opInner}
 	op.Close()
 	// The second Close is the deferred-call pattern: it must not touch the
 	// native library again.
 	op.Close()
 	if freed != 1 {
 		t.Fatalf("operator freed %d times, want 1", freed)
-	}
-	if cancelled != 1 {
-		t.Fatalf("cancel called %d times, want 1", cancelled)
 	}
 	if err := op.Check(context.Background()); !errors.Is(err, ErrOperatorClosed) {
 		t.Fatalf("Check after Close = %v, want ErrOperatorClosed", err)
@@ -102,13 +99,14 @@ func TestOperatorCloseFreesOnceAndBlocksLaterOperations(t *testing.T) {
 }
 
 // TestOperatorMethodsFailCleanlyAfterClose covers every Operator method that
-// reads op.ctx or op.inner: on a closed, zero-value, or nil Operator each must
+// uses the native handle: on a closed, zero-value, or nil Operator each must
 // return ErrOperatorClosed (or nil for Info) without resolving a single FFI
-// symbol. The context carries no symbols, so any method that regresses and
+// symbol. The fixture binds no operation symbols, so any method that regresses and
 // touches the native library panics instead of passing silently.
 func TestOperatorMethodsFailCleanlyAfterClose(t *testing.T) {
-	ctx := context.WithValue(context.Background(), ffiOperatorFree.sym, func(*opendalOperator) {})
-	closed := &Operator{ctx: ctx, inner: newTestOperatorHandle(), cancel: func() {}}
+	ffi := &bindings{}
+	ffi.cOperatorFree = func(*opendalOperator) {}
+	closed := &Operator{ffi: ffi, inner: newTestOperatorHandle()}
 	closed.Close()
 
 	operators := map[string]*Operator{
@@ -266,9 +264,10 @@ func TestNilHandleReceivers(t *testing.T) {
 }
 
 func TestReaderReadAfterCloseRejectsEmptyBuffer(t *testing.T) {
-	ctx := context.WithValue(context.Background(), ffiReaderFree.sym, func(*opendalReader) {})
+	ffi := &bindings{}
+	ffi.cReaderFree = func(*opendalReader) {}
 
-	r := &Reader{inner: newTestReaderHandle(), ctx: ctx}
+	r := &Reader{inner: newTestReaderHandle(), ffi: ffi}
 	if err := r.Close(); err != nil {
 		t.Fatalf("Close failed: %v", err)
 	}
@@ -283,17 +282,18 @@ func TestWriterReadFromAfterCloseReadsNothing(t *testing.T) {
 	wInner := newTestWriterHandle()
 	freed := 0
 
-	ctx := context.WithValue(context.Background(), ffiWriterFree.sym, func(*opendalWriter) { freed++ })
-	ctx = context.WithValue(ctx, ffiErrorFree.sym, func(err *opendalError) {})
-	ctx = context.WithValue(ctx, ffiWriterCloseWithMetadata.sym, ffiWriterCloseWithMetadata.withFunc(ctx, func(w *opendalWriter, _ *opendalCancelToken, out **opendalMetadata) *opendalError {
+	ffi := &bindings{}
+	ffi.cWriterFree = func(*opendalWriter) { freed++ }
+	ffi.cErrorFree = func(err *opendalError) {}
+	ffi.cWriterCloseWithMetadata = func(w *opendalWriter, _ *opendalCancelToken, out **opendalMetadata) *opendalError {
 		return &opendalError{code: int32(CodeUnexpected)}
-	}))
-	ctx = context.WithValue(ctx, ffiWriterWrite.sym, func(w *opendalWriter, buf []byte, _ *opendalCancelToken) (int, error) {
+	}
+	ffi.cWriterWrite = func(w *opendalWriter, buf *opendalBytes, _ *opendalCancelToken, size *uint) *opendalError {
 		t.Fatal("Write crossed into FFI on a closed writer")
-		return 0, nil
-	})
+		return nil
+	}
 
-	w := &Writer{inner: wInner, ctx: ctx}
+	w := &Writer{inner: wInner, ffi: ffi}
 	if _, err := w.Close(context.Background()); err == nil {
 		t.Fatal("Close succeeded, want the stubbed failure")
 	}
@@ -309,19 +309,20 @@ func TestCopierStaysQuietAfterClose(t *testing.T) {
 	cInner := newTestCopierHandle()
 	calls := 0
 
-	ctx := context.WithValue(context.Background(), ffiCopierFree.sym, func(c *opendalCopier) {
+	ffi := &bindings{}
+	ffi.cCopierFree = func(c *opendalCopier) {
 		calls++
-	})
-	ctx = context.WithValue(ctx, ffiCopierNext.sym, ffiCopierNext.withFunc(ctx, func(c *opendalCopier, _ *opendalCancelToken, size *uint, hasNext *bool) *opendalError {
+	}
+	ffi.cCopierNext = func(c *opendalCopier, _ *opendalCancelToken, size *uint, hasNext *bool) *opendalError {
 		t.Fatal("Next crossed into FFI on a closed copier")
 		return nil
-	}))
-	ctx = context.WithValue(ctx, ffiCopierAbort.sym, ffiCopierAbort.withFunc(ctx, func(c *opendalCopier, _ *opendalCancelToken) *opendalError {
+	}
+	ffi.cCopierAbort = func(c *opendalCopier, _ *opendalCancelToken) *opendalError {
 		t.Fatal("Abort crossed into FFI on a closed copier")
 		return nil
-	}))
+	}
 
-	c := &Copier{inner: cInner, ctx: ctx}
+	c := &Copier{inner: cInner, ffi: ffi}
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close failed: %v", err)
 	}
@@ -345,14 +346,15 @@ func TestOperatorCloseSerializesWithInFlightCall(t *testing.T) {
 	release := make(chan struct{})
 	freed := 0
 
-	ctx := context.WithValue(context.Background(), ffiOperatorCheck.sym, func(op *opendalOperator, _ *opendalCancelToken) error {
+	ffi := &bindings{}
+	ffi.cOperatorCheck = func(op *opendalOperator, _ *opendalCancelToken) *opendalError {
 		close(inFlight)
 		<-release
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiOperatorFree.sym, func(*opendalOperator) { freed++ })
+	}
+	ffi.cOperatorFree = func(*opendalOperator) { freed++ }
 
-	op := &Operator{ctx: ctx, inner: opInner, cancel: func() {}}
+	op := &Operator{ffi: ffi, inner: opInner}
 	done := make(chan error, 1)
 	go func() { done <- op.Check(context.Background()) }()
 	<-inFlight
@@ -374,22 +376,23 @@ func TestReaderCloseFreesOnceAndBlocksReuse(t *testing.T) {
 	freed := 0
 	reads := 0
 
-	ctx := context.WithValue(context.Background(), ffiReaderFree.sym, func(r *opendalReader) {
+	ffi := &bindings{}
+	ffi.cReaderFree = func(r *opendalReader) {
 		if r != rInner {
 			t.Fatalf("freed reader = %p, want %p", r, rInner)
 		}
 		freed++
-	})
-	ctx = context.WithValue(ctx, ffiReaderRead.sym, func(r *opendalReader, buf []byte, _ *opendalCancelToken) (uint, error) {
+	}
+	ffi.cReaderRead = func(r *opendalReader, buf *byte, length uint, _ *opendalCancelToken, size *uint) *opendalError {
 		reads++
-		return 0, nil
-	})
-	ctx = context.WithValue(ctx, ffiReaderSeek.sym, func(r *opendalReader, offset int64, whence int, _ *opendalCancelToken) (int64, error) {
+		return nil
+	}
+	ffi.cReaderSeek = func(r *opendalReader, offset int64, whence int32, _ *opendalCancelToken, pos *uint64) *opendalError {
 		reads++
-		return 0, nil
-	})
+		return nil
+	}
 
-	r := &Reader{inner: rInner, ctx: ctx}
+	r := &Reader{inner: rInner, ffi: ffi}
 	if err := r.Close(); err != nil {
 		t.Fatalf("Close failed: %v", err)
 	}
@@ -415,18 +418,19 @@ func TestListerCloseFreesOnceAndStopsIteration(t *testing.T) {
 	freed := 0
 	nexts := 0
 
-	ctx := context.WithValue(context.Background(), ffiListerFree.sym, func(l *opendalLister) {
+	ffi := &bindings{}
+	ffi.cListerFree = func(l *opendalLister) {
 		if l != lInner {
 			t.Fatalf("freed lister = %p, want %p", l, lInner)
 		}
 		freed++
-	})
-	ctx = context.WithValue(ctx, ffiListerNext.sym, ffiListerNext.withFunc(ctx, func(l *opendalLister, _ *opendalCancelToken, entry **opendalEntry) *opendalError {
+	}
+	ffi.cListerNext = func(l *opendalLister, _ *opendalCancelToken, entry **opendalEntry) *opendalError {
 		nexts++
 		return nil
-	}))
+	}
 
-	l := &Lister{inner: lInner, ctx: ctx}
+	l := &Lister{inner: lInner, ffi: ffi}
 	if err := l.Close(); err != nil {
 		t.Fatalf("Close failed: %v", err)
 	}
@@ -454,28 +458,29 @@ func TestWriterCloseClosesAndFreesOnce(t *testing.T) {
 	freed := 0
 	writes := 0
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiWriterCloseWithMetadata.sym, ffiWriterCloseWithMetadata.withFunc(ctx, func(w *opendalWriter, _ *opendalCancelToken, out **opendalMetadata) *opendalError {
+	ffi := &bindings{}
+	ffi.cWriterCloseWithMetadata = func(w *opendalWriter, _ *opendalCancelToken, out **opendalMetadata) *opendalError {
 		if w != wInner {
 			t.Fatalf("closed writer = %p, want %p", w, wInner)
 		}
 		closed++
 		*out = meta
 		return nil
-	}))
-	ctx = context.WithValue(ctx, ffiWriterFree.sym, func(w *opendalWriter) {
+	}
+	ffi.cWriterFree = func(w *opendalWriter) {
 		if w != wInner {
 			t.Fatalf("freed writer = %p, want %p", w, wInner)
 		}
 		freed++
-	})
-	ctx = context.WithValue(ctx, ffiWriterWrite.sym, func(w *opendalWriter, buf []byte, _ *opendalCancelToken) (int, error) {
+	}
+	ffi.cWriterWrite = func(w *opendalWriter, buf *opendalBytes, _ *opendalCancelToken, size *uint) *opendalError {
 		writes++
-		return len(buf), nil
-	})
-	ctx = minimalMetadataContext(ctx, t, meta)
+		*size = uint(buf.len)
+		return nil
+	}
+	setMinimalMetadataBindings(ffi, t, meta)
 
-	w := &Writer{inner: wInner, ctx: ctx}
+	w := &Writer{inner: wInner, ffi: ffi}
 	got, err := w.Close(context.Background())
 	if err != nil || got == nil {
 		t.Fatalf("Close = (%v, %v), want metadata and nil error", got, err)
@@ -502,16 +507,15 @@ func TestWriterCloseReleasesAndReportsFailedNativeClose(t *testing.T) {
 	closed := 0
 	freed := 0
 
-	// ffiErrorFree must precede the withFunc wrapper: the wrapper captures the
-	// context it is built with for parseError.
-	ctx := context.WithValue(context.Background(), ffiErrorFree.sym, func(err *opendalError) {})
-	ctx = context.WithValue(ctx, ffiWriterCloseWithMetadata.sym, ffiWriterCloseWithMetadata.withFunc(ctx, func(w *opendalWriter, _ *opendalCancelToken, out **opendalMetadata) *opendalError {
+	ffi := &bindings{}
+	ffi.cErrorFree = func(err *opendalError) {}
+	ffi.cWriterCloseWithMetadata = func(w *opendalWriter, _ *opendalCancelToken, out **opendalMetadata) *opendalError {
 		closed++
 		return &opendalError{code: int32(CodeUnexpected)}
-	}))
-	ctx = context.WithValue(ctx, ffiWriterFree.sym, func(w *opendalWriter) { freed++ })
+	}
+	ffi.cWriterFree = func(w *opendalWriter) { freed++ }
 
-	w := &Writer{inner: wInner, ctx: ctx}
+	w := &Writer{inner: wInner, ffi: ffi}
 	got, err := w.Close(context.Background())
 	var opErr *Error
 	if got != nil || !errors.As(err, &opErr) || opErr.Code() != CodeUnexpected {
@@ -536,25 +540,25 @@ func TestClosesRaceWithEachOther(t *testing.T) {
 	var freeMu sync.Mutex
 	count := func() { freeMu.Lock(); freed++; freeMu.Unlock() }
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiReaderFree.sym, func(*opendalReader) { count() })
-	ctx = context.WithValue(ctx, ffiListerFree.sym, func(*opendalLister) { count() })
-	ctx = context.WithValue(ctx, ffiCopierFree.sym, func(*opendalCopier) { count() })
-	ctx = context.WithValue(ctx, ffiWriterFree.sym, func(*opendalWriter) { count() })
-	ctx = context.WithValue(ctx, ffiErrorFree.sym, func(err *opendalError) {})
-	ctx = context.WithValue(ctx, ffiWriterCloseWithMetadata.sym, ffiWriterCloseWithMetadata.withFunc(ctx, func(w *opendalWriter, _ *opendalCancelToken, out **opendalMetadata) *opendalError {
+	ffi := &bindings{}
+	ffi.cReaderFree = func(*opendalReader) { count() }
+	ffi.cListerFree = func(*opendalLister) { count() }
+	ffi.cCopierFree = func(*opendalCopier) { count() }
+	ffi.cWriterFree = func(*opendalWriter) { count() }
+	ffi.cErrorFree = func(err *opendalError) {}
+	ffi.cWriterCloseWithMetadata = func(w *opendalWriter, _ *opendalCancelToken, out **opendalMetadata) *opendalError {
 		return &opendalError{code: int32(CodeUnexpected)}
-	}))
-	ctx = context.WithValue(ctx, ffiDeleterFree.sym, func(*opendalDeleter) { count() })
-	ctx = context.WithValue(ctx, ffiDeleterFlush.sym, func(*opendalDeleter, *opendalCancelToken) error { return nil })
-	ctx = context.WithValue(ctx, ffiOperatorFree.sym, func(*opendalOperator) { count() })
+	}
+	ffi.cDeleterFree = func(*opendalDeleter) { count() }
+	ffi.cDeleterFlush = func(*opendalDeleter, *opendalCancelToken) *opendalError { return nil }
+	ffi.cOperatorFree = func(*opendalOperator) { count() }
 
-	reader := &Reader{inner: newTestReaderHandle(), ctx: ctx}
-	lister := &Lister{inner: newTestListerHandle(), ctx: ctx}
-	copier := &Copier{inner: newTestCopierHandle(), ctx: ctx}
-	deleter := &Deleter{inner: newTestDeleterHandle(), ctx: ctx}
-	writer := &Writer{inner: newTestWriterHandle(), ctx: ctx}
-	operator := &Operator{inner: newTestOperatorHandle(), ctx: ctx, cancel: func() {}}
+	reader := &Reader{inner: newTestReaderHandle(), ffi: ffi}
+	lister := &Lister{inner: newTestListerHandle(), ffi: ffi}
+	copier := &Copier{inner: newTestCopierHandle(), ffi: ffi}
+	deleter := &Deleter{inner: newTestDeleterHandle(), ffi: ffi}
+	writer := &Writer{inner: newTestWriterHandle(), ffi: ffi}
+	operator := &Operator{inner: newTestOperatorHandle(), ffi: ffi}
 	closers := []func(){
 		func() { _ = reader.Close() },
 		func() { _ = lister.Close() },
@@ -580,10 +584,10 @@ func TestClosesRaceWithEachOther(t *testing.T) {
 	}
 }
 
-// minimalMetadataContext injects the symbols newMetadata needs with empty
+// setMinimalMetadataBindings injects the symbols newMetadata needs with empty
 // values so tests can exercise the Writer.Close success path without a native
 // library.
-func minimalMetadataContext(ctx context.Context, t *testing.T, want *opendalMetadata) context.Context {
+func setMinimalMetadataBindings(ffi *bindings, t *testing.T, want *opendalMetadata) {
 	t.Helper()
 
 	check := func(m *opendalMetadata) {
@@ -593,68 +597,71 @@ func minimalMetadataContext(ctx context.Context, t *testing.T, want *opendalMeta
 		}
 	}
 
-	ctx = context.WithValue(ctx, ffiMetadataFree.sym, func(m *opendalMetadata) {
+	ffi.cMetadataFree = func(m *opendalMetadata) {
 		check(m)
-	})
-	ctx = context.WithValue(ctx, ffiMetaLastModified.sym, func(m *opendalMetadata) int64 {
+	}
+	ffi.cMetaLastModified = func(m *opendalMetadata) int64 {
 		check(m)
 		return -1
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsCurrent.sym, func(m *opendalMetadata) uint8 {
+	}
+	ffi.cMetaIsCurrent = func(m *opendalMetadata) uint8 {
 		check(m)
 		return 0
-	})
-	ctx = context.WithValue(ctx, ffiMetaCacheControl.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaCacheControl = func(m *opendalMetadata) *byte {
 		check(m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentDisposition.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentDisposition = func(m *opendalMetadata) *byte {
 		check(m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentEncoding.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentEncoding = func(m *opendalMetadata) *byte {
 		check(m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentLength.sym, func(m *opendalMetadata) uint64 {
+	}
+	ffi.cMetaContentLanguage = func(m *opendalMetadata) *byte {
+		check(m)
+		return nil
+	}
+	ffi.cMetaContentLength = func(m *opendalMetadata) uint64 {
 		check(m)
 		return 0
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentMD5.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentMD5 = func(m *opendalMetadata) *byte {
 		check(m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentType.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentType = func(m *opendalMetadata) *byte {
 		check(m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaEtag.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaETag = func(m *opendalMetadata) *byte {
 		check(m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsDeleted.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsDeleted = func(m *opendalMetadata) bool {
 		check(m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsFile.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsFile = func(m *opendalMetadata) bool {
 		check(m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsDir.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsDir = func(m *opendalMetadata) bool {
 		check(m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaMode.sym, func(m *opendalMetadata) EntryMode {
+	}
+	ffi.cMetaMode = func(m *opendalMetadata) uint8 {
 		check(m)
-		return EntryModeUnknown
-	})
-	ctx = context.WithValue(ctx, ffiMetaVersion.sym, func(m *opendalMetadata) *string {
-		check(m)
-		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaUserMetadata.sym, func(m *opendalMetadata) map[string]string {
+		return uint8(EntryModeUnknown)
+	}
+	ffi.cMetaVersion = func(m *opendalMetadata) *byte {
 		check(m)
 		return nil
-	})
-	return ctx
+	}
+	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
+		check(m)
+		return nil
+	}
 }

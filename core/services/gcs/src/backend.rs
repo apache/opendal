@@ -21,7 +21,6 @@ use std::sync::Arc;
 use log::debug;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
-use reqsign_core::Context;
 use reqsign_core::OsEnv;
 use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
@@ -47,7 +46,7 @@ use super::core::*;
 use super::deleter::GcsDeleter;
 use super::lister::GcsLister;
 use super::reader::*;
-use super::writer::GcsConditionalWriter;
+use super::writer::GcsResumableWriter;
 use super::writer::GcsWriter;
 use super::writer::GcsWriters;
 use opendal_core::raw::*;
@@ -284,7 +283,9 @@ impl GcsBuilder {
             .clone()
             .unwrap_or_else(|| DEFAULT_GCS_SCOPE.to_string());
 
-        let ctx = Context::new().with_file_read(TokioFileRead).with_env(OsEnv);
+        let ctx = opendal_core::raw::reqsign_context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
         let ctx = ctx.with_command_execute(TokioCommandExecute);
 
@@ -336,6 +337,10 @@ impl GcsBuilder {
         let credential_provider = Arc::new(credential_chain);
         let request_signer = Arc::new(RequestSigner::new("storage").with_scope(&scope));
 
+        let authenticated_default_endpoint = endpoint == DEFAULT_GCS_ENDPOINT && !skip_signature;
+        let gcs_can_checksum = authenticated_default_endpoint;
+        let gcs_can_restore = authenticated_default_endpoint;
+        let gcs_can_list_deleted = authenticated_default_endpoint;
         let info = ServiceInfo::new(GCS_SCHEME, &root, bucket);
         let capability = Capability {
             stat: true,
@@ -353,6 +358,8 @@ impl GcsBuilder {
             read_with_if_none_match: true,
             read_with_if_version_match: true,
             read_with_if_version_not_match: true,
+            read_with_override_content_disposition: true,
+            read_with_override_content_type: true,
 
             write: true,
             write_can_empty: true,
@@ -364,6 +371,7 @@ impl GcsBuilder {
             write_with_if_not_exists: true,
             write_with_if_version_match: true,
             write_with_if_version_not_match: true,
+            write_with_checksum: gcs_can_checksum,
 
             // The min multipart size of Gcs is 5 MiB.
             //
@@ -396,6 +404,10 @@ impl GcsBuilder {
             copy_multi_min_size: Some(GCS_REWRITE_MIN_CHUNK_SIZE),
             copy_multi_max_size: Some(GCS_REWRITE_MAX_CHUNK_SIZE),
 
+            restore: gcs_can_restore,
+            restore_with_version: gcs_can_restore,
+            restore_with_if_not_exists: gcs_can_restore,
+
             compose: true,
             compose_with_content_type: true,
             compose_with_content_disposition: true,
@@ -411,6 +423,7 @@ impl GcsBuilder {
             list_with_start_after: true,
             list_with_recursive: true,
             list_with_versions: true,
+            list_with_deleted: gcs_can_list_deleted,
 
             presign: true,
             presign_stat: true,
@@ -460,7 +473,7 @@ pub struct GcsBackend {
 impl Service for GcsBackend {
     type Reader = oio::StreamReader<GcsReader>;
     type Writer = GcsWriters;
-    type Lister = oio::PageLister<GcsLister>;
+    type Lister = GcsLister;
     type Deleter = oio::BatchDeleter<GcsDeleter>;
     type Copier = GcsCopier;
     type Composer = GcsComposer;
@@ -483,6 +496,17 @@ impl Service for GcsBackend {
             ErrorKind::Unsupported,
             "operation is not supported",
         ))
+    }
+
+    async fn restore(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: OpRestore,
+    ) -> Result<RpRestore> {
+        args.check(&self.capability())?;
+        self.restore_object(ctx, path, args).await?;
+        Ok(RpRestore::new())
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -513,16 +537,23 @@ impl Service for GcsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        if args.if_not_exists() && args.if_version_match().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "GCS writes do not support combining if_not_exists with if_version_match",
+            ));
+        }
+
         let conditional = args.if_not_exists()
             || args.if_version_match().is_some()
             || args.if_version_not_match().is_some();
-        let output: GcsWriters = if conditional {
-            TwoWays::Two(GcsConditionalWriter::new(
+        let output: GcsWriters = if conditional || args.checksum().is_some() {
+            TwoWays::Two(GcsResumableWriter::new(
                 self.core.clone(),
                 ctx.clone(),
                 path,
                 args,
-            ))
+            )?)
         } else {
             let concurrent = args.concurrent();
             let w = GcsWriter::new(self.core.clone(), ctx.clone(), path, args);
@@ -547,13 +578,7 @@ impl Service for GcsBackend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<GcsLister> = {
-            let l = GcsLister::new(self.core.clone(), ctx.clone(), path, args);
-
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(GcsLister::new(self.core.clone(), ctx.clone(), path, args))
     }
 
     fn copy(
@@ -580,6 +605,14 @@ impl Service for GcsBackend {
                 ErrorKind::Unsupported,
                 "GCS compose does not support the requested destination option",
             ));
+        }
+        // Both destination conditions use the same ifGenerationMatch query parameter.
+        if args.if_not_exists() && args.if_version_match().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "GCS compose does not support combining if_not_exists with if_version_match",
+            )
+            .with_operation(Operation::Compose));
         }
         Ok(GcsComposer::new(self.core.clone(), ctx.clone(), to, args))
     }
@@ -609,6 +642,10 @@ impl Service for GcsBackend {
             PresignOperation::Read(range, v) => {
                 self.core.gcs_get_object_xml_request(path, *range, v)
             }
+            PresignOperation::Write(v) if v.checksum().is_some() => Err(Error::new(
+                ErrorKind::Unsupported,
+                "GCS presigned writes do not support checksum intents",
+            )),
             PresignOperation::Write(v) => {
                 self.core
                     .gcs_insert_object_xml_request(path, v, Buffer::new())
@@ -723,6 +760,105 @@ mod tests {
         assert!(capability.delete_with_version);
     }
 
+    #[derive(Clone, Default)]
+    struct RecordingComposeTransport(Arc<Mutex<Vec<(http::Method, http::Uri)>>>);
+
+    impl HttpTransport for RecordingComposeTransport {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+            let (parts, _) = req.into_parts();
+            self.0.lock().unwrap().push((parts.method, parts.uri));
+
+            let body = Buffer::from(r#"{"size":"1","generation":"44"}"#);
+            let size = body.len() as u64;
+            Ok(http::Response::new(HttpBody::new(
+                futures::stream::iter([Ok(body)]),
+                Some(size),
+            )))
+        }
+    }
+
+    fn test_compose_operator() -> (Operator, RecordingComposeTransport) {
+        let transport = RecordingComposeTransport::default();
+        let op = Operator::new(
+            GcsBuilder::default()
+                .endpoint("https://gcs.invalid")
+                .bucket("example-bucket")
+                .skip_signature(),
+        )
+        .unwrap()
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
+        );
+        (op, transport)
+    }
+
+    #[tokio::test]
+    async fn test_compose_rejects_combined_destination_conditions_before_dispatch() {
+        let (op, transport) = test_compose_operator();
+        let mut metadata = MetadataBuilder::file(1);
+        metadata.version("33");
+
+        for (condition, options) in [
+            (
+                "if_version_match",
+                options::ComposeOptions {
+                    if_not_exists: true,
+                    if_version_match: Some("33".to_string()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "if_not_changed",
+                options::ComposeOptions {
+                    if_not_exists: true,
+                    if_not_changed: Some(metadata.build()),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let err = op
+                .composer_options("target", options)
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("if_not_exists with {condition} must fail at creation"));
+            assert_eq!(err.kind(), ErrorKind::Unsupported, "{condition}: {err}");
+            assert!(transport.0.lock().unwrap().is_empty(), "{condition}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_compose_encodes_each_supported_destination_condition() {
+        let (op, transport) = test_compose_operator();
+
+        for (options, query) in [
+            (
+                options::ComposeOptions {
+                    if_not_exists: true,
+                    ..Default::default()
+                },
+                "ifGenerationMatch=0",
+            ),
+            (
+                options::ComposeOptions {
+                    if_version_match: Some("33".to_string()),
+                    ..Default::default()
+                },
+                "ifGenerationMatch=33",
+            ),
+        ] {
+            op.compose_options(["source"], "target", options)
+                .await
+                .unwrap();
+
+            let mut requests = transport.0.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            let (method, uri) = requests.pop().unwrap();
+            assert_eq!(method, http::Method::POST);
+            assert_eq!(uri.path(), "/storage/v1/b/example-bucket/o/target/compose");
+            assert_eq!(uri.query(), Some(query));
+        }
+    }
+
     #[test]
     fn test_invalid_base64_credential_returns_config_invalid() {
         for invalid in ["not-valid-base64!!!", "//4="] {
@@ -763,7 +899,7 @@ mod tests {
         );
 
         let http = MockHttpSend::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv::default())
             .with_http_send(http.clone());
         let (mut parts, ()) =
@@ -823,7 +959,7 @@ mod tests {
                 paths: Arc::default(),
             };
             let http = MockHttpSend::default();
-            let ctx = Context::new()
+            let ctx = opendal_core::raw::reqsign_context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs: HashMap::from([(env_key.to_string(), env_value.to_string())]),
@@ -880,7 +1016,7 @@ mod tests {
             paths: Arc::default(),
         };
         let http = MockHttpSend::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([

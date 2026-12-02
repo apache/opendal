@@ -176,7 +176,7 @@ mod tests {
 
     fn test_core(root: &str) -> Arc<CloudflareKvCore> {
         Arc::new(CloudflareKvCore {
-            api_token: "Bearer test-token".to_string(),
+            signer: CloudflareKvCore::new_signer("test-token"),
             account_id: "acc123".to_string(),
             namespace_id: "ns456".to_string(),
             expiration_ttl: None,

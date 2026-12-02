@@ -17,8 +17,8 @@
 
 use crate::raw::*;
 use crate::*;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::Capability;
 
@@ -30,6 +30,7 @@ use crate::raw::oio;
 struct MockService {
     capability: Capability,
     calls: Arc<AtomicUsize>,
+    checksum_hints: Arc<Mutex<Vec<(Operation, bool)>>>,
 }
 
 impl Builder for MockService {
@@ -68,13 +69,21 @@ impl Service for MockService {
         ))
     }
 
-    async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
+    async fn stat(&self, _: &OperationContext, _: &str, args: OpStat) -> Result<RpStat> {
         self.calls.fetch_add(1, Ordering::Relaxed);
+        self.checksum_hints
+            .lock()
+            .unwrap()
+            .push((Operation::Stat, args.checksum()));
         Ok(RpStat::new(MetadataBuilder::file(0).build()))
     }
 
-    fn read(&self, _ctx: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
+    fn read(&self, _ctx: &OperationContext, _: &str, args: OpRead) -> Result<Self::Reader> {
         self.calls.fetch_add(1, Ordering::Relaxed);
+        self.checksum_hints
+            .lock()
+            .unwrap()
+            .push((Operation::Read, args.checksum()));
         Ok(MockReader)
     }
 
@@ -99,7 +108,7 @@ impl Service for MockService {
     fn compose(&self, _: &OperationContext, _: &str, _: OpCompose) -> Result<Self::Composer> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(MockComposer {
-            accepted: 0,
+            sources: Vec::new(),
             calls: self.calls.clone(),
         })
     }
@@ -197,32 +206,34 @@ impl oio::Copy for MockCopier {
 }
 
 struct MockComposer {
-    accepted: usize,
+    sources: Vec<String>,
     calls: Arc<AtomicUsize>,
 }
 
 impl oio::Compose for MockComposer {
-    async fn compose(&mut self, _: &str, _: OpRead) -> Result<()> {
+    async fn compose(&mut self, path: &str, _: OpRead) -> Result<()> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        self.accepted += 1;
+        self.sources.push(path.to_string());
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        if self.accepted == 0 {
+        if self.sources.is_empty() {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
                 "compose requires at least one source object",
             ));
         }
-        Ok(MetadataBuilder::file(0).build())
+        let mut metadata = MetadataBuilder::file(self.sources.len() as u64);
+        metadata.etag(self.sources.join(","));
+        Ok(metadata.build())
     }
 }
 
 fn new_test_operator(capability: Capability) -> Operator {
     let srv = MockService {
         capability,
-        calls: Arc::default(),
+        ..Default::default()
     };
 
     Operator::from_parts(OperationContext::default(), Arc::new(srv))
@@ -237,6 +248,7 @@ async fn assert_override_rejects(
     let op = Operator::new(MockService {
         capability,
         calls: calls.clone(),
+        ..Default::default()
     })?;
     let overridden = op
         .clone()
@@ -301,6 +313,47 @@ async fn test_read_and_reader_honor_capability_override() -> Result<()> {
         op.reader_with("path").version("version").await.map(drop)
     })
     .await
+}
+
+#[tokio::test]
+async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<()> {
+    let hints = Arc::new(Mutex::new(Vec::new()));
+    let op = Operator::new(MockService {
+        capability: Capability {
+            stat: true,
+            read: true,
+            ..Default::default()
+        },
+        checksum_hints: hints.clone(),
+        ..Default::default()
+    })?;
+
+    let meta = op.stat_with("path").checksum(true).await?;
+    assert_eq!(meta.checksum(), None);
+    op.stat("path").await?;
+    op.read_with("path").checksum(true).await?;
+    op.read("path").await?;
+    let reader = op.reader_with("path").checksum(true).await?;
+    reader.read(..).await?;
+    op.reader("path").await?;
+    op.reader_with("path")
+        .checksum(true)
+        .checksum(false)
+        .await?;
+
+    assert_eq!(
+        *hints.lock().unwrap(),
+        [
+            (Operation::Stat, true),
+            (Operation::Stat, false),
+            (Operation::Read, true),
+            (Operation::Read, false),
+            (Operation::Read, true),
+            (Operation::Read, false),
+            (Operation::Read, false),
+        ]
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -407,6 +460,7 @@ async fn test_compose_source_honors_capability_override() -> Result<()> {
             ..Default::default()
         },
         calls: calls.clone(),
+        ..Default::default()
     })?;
     let overridden = op
         .clone()
@@ -562,16 +616,16 @@ async fn test_list() {
         list: true,
         ..Default::default()
     });
-    for recursive in [false, true] {
-        let err = op
-            .list_with("path/")
-            .recursive(recursive)
-            .start_after("path/key")
-            .await
-            .unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Unsupported);
-        assert!(err.message().contains("start_after"));
-    }
+    let err = op.list_with("path/").recursive(true).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(err.message().contains("recursive"));
+    let err = op
+        .list_with("path/")
+        .start_after("path/key")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(err.message().contains("start_after"));
     let err = op.list_with("path/").versions(true).await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
     assert!(err.message().contains("versions"));
@@ -583,6 +637,7 @@ async fn test_list() {
     assert!(err.message().contains("glob"));
     assert!(
         op.list_with("path/")
+            .recursive(false)
             .versions(false)
             .deleted(false)
             .await
@@ -591,26 +646,40 @@ async fn test_list() {
 
     let op = new_test_operator(Capability {
         list: true,
+        list_with_recursive: true,
+        ..Default::default()
+    });
+    let err = op
+        .list_with("path/")
+        .recursive(true)
+        .start_after("path/key")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(err.message().contains("start_after"));
+
+    let op = new_test_operator(Capability {
+        list: true,
+        list_with_recursive: true,
         list_with_start_after: true,
         list_with_versions: true,
         list_with_deleted: true,
         ..Default::default()
     });
+    assert!(op.list_with("path/").recursive(true).await.is_ok());
     assert!(op.list_with("path/").start_after("path/key").await.is_ok());
     assert!(op.list_with("path/").versions(true).await.is_ok());
     assert!(op.list_with("path/").deleted(true).await.is_ok());
 }
 
-/// `limit` is a backend hint and `recursive` is simulated by `SimulateLayer`,
-/// so neither is gated on a capability.
+/// `limit` is a backend hint, so it is not gated on a capability.
 #[tokio::test]
-async fn test_list_limit_and_recursive_need_no_capability() {
+async fn test_list_limit_needs_no_capability() {
     let op = new_test_operator(Capability {
         list: true,
         ..Default::default()
     });
     assert!(op.list_with("path/").limit(1).await.is_ok());
-    assert!(op.list_with("path/").recursive(true).await.is_ok());
 }
 
 #[tokio::test]
@@ -684,6 +753,58 @@ async fn test_compose() {
     .content_type("text/plain")
     .await
     .expect("supported compose options must be forwarded");
+}
+
+#[cfg(feature = "blocking")]
+#[test]
+fn test_blocking_compose_forwards_inputs_and_options() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let op = {
+        let _guard = rt.enter();
+        crate::blocking::Operator::new(new_test_operator(Capability {
+            compose: true,
+            ..Default::default()
+        }))
+        .unwrap()
+    };
+
+    let metadata = op
+        .compose(["a", "a", "b"], "to")
+        .expect("compose capability must compose");
+    assert_eq!(
+        metadata.etag(),
+        Some("a,a,b"),
+        "mock lists sources in order"
+    );
+
+    let err = op
+        .compose(
+            [(
+                "a",
+                options::ComposeSourceOptions {
+                    version: Some("version".to_string()),
+                    ..Default::default()
+                },
+            )],
+            "to",
+        )
+        .expect_err("source version must require a capability");
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+    let err = op
+        .compose_options(
+            ["a"],
+            "to",
+            options::ComposeOptions {
+                content_type: Some("text/plain".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect_err("destination content type must require a capability");
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
 }
 
 #[tokio::test]

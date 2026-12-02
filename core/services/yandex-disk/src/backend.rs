@@ -21,6 +21,8 @@ use std::sync::Arc;
 use bytes::Buf;
 use http::StatusCode;
 use log::debug;
+use reqsign_core::Signer;
+use reqsign_yandex_disk::{RequestSigner, StaticCredentialProvider};
 
 use super::YANDEX_DISK_SCHEME;
 use super::config::YandexDiskConfig;
@@ -119,7 +121,11 @@ impl Builder for YandexDiskBuilder {
                     ..Default::default()
                 },
                 root,
-                access_token: self.config.access_token.clone(),
+                signer: Signer::new(
+                    reqsign_context(),
+                    StaticCredentialProvider::new(self.config.access_token),
+                    RequestSigner,
+                ),
             }),
         })
     }

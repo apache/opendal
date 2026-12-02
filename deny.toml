@@ -40,8 +40,8 @@ exceptions = [
   ] },
 
   # colored and option-ext are runtime dependencies of the Hugging Face Xet
-  # client enabled by the Java, .NET, Node.js, and Python release builds. Their
-  # source is not bundled in ASF source releases.
+  # client enabled by the Java, .NET, Node.js, and Python release builds and Go
+  # companion builds. Their source is not bundled in ASF source releases.
   { crate = "colored", allow = [
     "MPL-2.0",
   ] },
@@ -50,7 +50,8 @@ exceptions = [
   ] },
 
   # persy implements the Persy service enabled by the Java, .NET, Node.js, and
-  # Python release builds. Its source is not bundled in ASF source releases.
+  # Python release builds and Go companion builds. Its source is not bundled
+  # in ASF source releases.
   { crate = "persy", allow = [
     "MPL-2.0",
   ] },

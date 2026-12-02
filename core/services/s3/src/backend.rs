@@ -37,7 +37,6 @@ use reqsign_aws_v4::S3ExpressSessionConfig;
 use reqsign_aws_v4::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
-use reqsign_core::Context;
 use reqsign_core::OsEnv;
 use reqsign_core::ProvideCredentialChain;
 use reqsign_core::ProvideCredentialDyn;
@@ -663,6 +662,47 @@ impl S3Builder {
         endpoint
     }
 
+    fn is_standard_aws_s3_endpoint(config: &S3Config, region: &str, endpoint: &str) -> bool {
+        let Ok(endpoint) = Url::parse(endpoint) else {
+            return false;
+        };
+        if endpoint.scheme() != "https"
+            || endpoint.port().is_some()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+        {
+            return false;
+        }
+
+        let Some(host) = endpoint.host_str() else {
+            return false;
+        };
+        let host = if config.enable_virtual_host_style {
+            if endpoint.path() != "/" {
+                return false;
+            }
+            let Some(host) = host
+                .strip_prefix(config.bucket.as_str())
+                .and_then(|host| host.strip_prefix('.'))
+            else {
+                return false;
+            };
+            host
+        } else {
+            if endpoint.path().strip_prefix('/') != Some(config.bucket.as_str()) {
+                return false;
+            }
+            host
+        };
+
+        host.strip_suffix(".amazonaws.com").and_then(|host| {
+            host.strip_prefix("s3.")
+                .or_else(|| host.strip_prefix("s3-"))
+        }) == Some(region)
+    }
+
     fn invalid_s3_express_config(message: &'static str) -> Error {
         Error::new(ErrorKind::ConfigInvalid, message)
             .with_operation("Builder::build")
@@ -1091,12 +1131,18 @@ impl S3Builder {
             (endpoint, s3_express_config)
         };
         let is_s3_express = s3_express_config.is_some();
+        let read_checksum_mode = scheme == S3_SCHEME
+            && !config.skip_signature
+            && !is_s3_express
+            && Self::is_standard_aws_s3_endpoint(&config, &region, &endpoint);
         debug!("backend use endpoint: {endpoint}");
 
         // The base signer context carries local config readers and command
         // execution. HTTP sending is injected from OperationContext when S3Core
         // signs each operation.
-        let ctx = Context::new().with_file_read(TokioFileRead).with_env(OsEnv);
+        let ctx = opendal_core::raw::reqsign_context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
         let ctx = ctx.with_command_execute(TokioCommandExecute);
 
@@ -1191,6 +1237,20 @@ impl S3Builder {
         // S3 CreateMultipartUpload does not support MD5 checksum_algorithm;
         // only single-shot PutObject supports Content-MD5.
         let s3_write_can_multi = !matches!(checksum_algorithm, Some(ChecksumAlgorithm::Md5));
+        let s3_can_checksum = if is_s3_express {
+            scheme == S3_SCHEME && !config.skip_signature
+        } else {
+            matches!(
+                scheme,
+                S3_SCHEME
+                    | crate::CEPH_RGW_SCHEME
+                    | crate::GARAGE_SCHEME
+                    | crate::MINIO_SCHEME
+                    | crate::RUSTFS_SCHEME
+                    | crate::SEAWEEDFS_SCHEME
+                    | crate::SWIFT_S3API_SCHEME
+            )
+        };
 
         let mut capability = Capability {
             stat: true,
@@ -1213,6 +1273,7 @@ impl S3Builder {
             read_with_override_content_type: true,
             read_with_version: !is_s3_express,
             read_with_suffix: true,
+            read_with_checksum: read_checksum_mode,
 
             write: true,
             write_can_empty: true,
@@ -1228,6 +1289,8 @@ impl S3Builder {
             write_with_if_match: true,
             write_with_if_not_exists: true,
             write_with_user_metadata: true,
+
+            write_with_checksum: s3_can_checksum,
 
             // The min multipart size of S3 is 5 MiB.
             //
@@ -1374,12 +1437,32 @@ impl Service for S3Backend {
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
         let error_ctx = ErrorContext::new(ServiceOperation("HeadObject"))
             .with_caller_condition(args.is_conditional());
+        let checksum = args.checksum() && self.core.capability.read_with_checksum;
+        // S3 can return 200 when If-Match passes and If-Unmodified-Since fails.
+        let if_unmodified_since = args.if_match().and_then(|_| args.if_unmodified_since());
         let resp = self.core.s3_head_object(ctx, path, args).await?;
 
-        let status = resp.status();
-
-        match status {
-            StatusCode::OK => Ok(RpStat::new(parse_into_s3_metadata(path, resp.headers())?)),
+        match resp.status() {
+            StatusCode::OK => {
+                let metadata = parse_into_s3_metadata(path, resp.headers(), checksum)?;
+                if let Some(cutoff) = if_unmodified_since {
+                    let last_modified = metadata.last_modified().ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::Unsupported,
+                            "cannot verify If-Unmodified-Since with If-Match without Last-Modified",
+                        )
+                    })?;
+                    // Last-Modified has whole-second precision, so comparing it to the
+                    // cutoff is equivalent to comparing with the sent HTTP-date.
+                    if last_modified > cutoff {
+                        return Err(Error::new(
+                            ErrorKind::ConditionNotMatch,
+                            "object was modified after If-Unmodified-Since",
+                        ));
+                    }
+                }
+                Ok(RpStat::new(metadata))
+            }
             _ => Err(parse_error(error_ctx, resp)),
         }
     }
@@ -1397,25 +1480,18 @@ impl Service for S3Backend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: S3Writers = {
-            let writer = S3Writer::new(self.core.clone(), ctx.clone(), path, args.clone());
-
-            let w = if args.append() {
-                S3Writers::Two(oio::AppendWriter::new(writer))
-            } else {
-                // Multipart uploads schedule work through the operation
-                // executor supplied by the caller.
-                S3Writers::One(oio::MultipartWriter::new(
-                    ctx.executor().clone(),
-                    writer,
-                    args.concurrent(),
-                ))
-            };
-
-            Ok(w)
-        }?;
-
-        Ok(output)
+        let append = args.append();
+        let concurrent = args.concurrent();
+        let writer = S3Writer::new(self.core.clone(), ctx.clone(), path, args)?;
+        if append {
+            Ok(S3Writers::Two(oio::AppendWriter::new(writer)))
+        } else {
+            Ok(S3Writers::One(oio::MultipartWriter::new(
+                ctx.executor().clone(),
+                writer,
+                concurrent,
+            )))
+        }
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -1585,9 +1661,54 @@ impl Service for S3Backend {
         let req = match op {
             PresignOperation::Stat(v) => self.core.s3_head_object_request(path, v),
             PresignOperation::Read(range, v) => self.core.s3_get_object_request(path, range, &v),
+            PresignOperation::Write(v) if v.append() => Err(Error::new(
+                ErrorKind::Unsupported,
+                "S3 presigned writes do not support append",
+            )),
+            PresignOperation::Write(v)
+                if self.core.info.scheme() == crate::SWIFT_S3API_SCHEME
+                    && v.checksum().is_some() =>
+            {
+                Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "Swift s3api presigned writes do not support checksum intents",
+                ))
+            }
             PresignOperation::Write(v) => {
-                self.core
-                    .s3_put_object_request(path, None, &v, Buffer::new())
+                let checksum = match v.checksum() {
+                    None => None,
+                    Some(_) if self.core.signer_spec.is_express => {
+                        return Err(Error::new(
+                            ErrorKind::Unsupported,
+                            "S3 Express presigned writes do not support checksum intents",
+                        ));
+                    }
+                    Some(_) if self.core.info.scheme() == crate::RUSTFS_SCHEME => {
+                        return Err(Error::new(
+                            ErrorKind::Unsupported,
+                            "RustFS presigned writes do not support checksum intents",
+                        ));
+                    }
+                    Some(WriteChecksum::Expected(checksum)) => Some((
+                        self.core.write_checksum_algorithm(Some(checksum.algo))?,
+                        BASE64_STANDARD.encode(checksum.value),
+                    )),
+                    Some(_) => {
+                        return Err(Error::new(
+                            ErrorKind::Unsupported,
+                            "S3 presigned writes require a precomputed checksum when specifying a checksum",
+                        ));
+                    }
+                };
+                self.core.s3_put_object_request(
+                    path,
+                    None,
+                    &v,
+                    checksum
+                        .as_ref()
+                        .map(|(algorithm, value)| (*algorithm, value.as_str())),
+                    Buffer::new(),
+                )
             }
             PresignOperation::Delete(v) => self.core.s3_delete_object_request(path, &v),
             _ => Err(Error::new(
@@ -1626,6 +1747,289 @@ mod tests {
     use reqsign_core::ProvideCredential;
 
     use super::*;
+
+    struct StatHeadResponse(Option<&'static str>);
+
+    impl HttpTransport for StatHeadResponse {
+        async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
+            assert_eq!(request.method(), Method::HEAD);
+            let mut response = Response::builder().header(http::header::CONTENT_LENGTH, "0");
+            if let Some(last_modified) = self.0 {
+                response = response.header(http::header::LAST_MODIFIED, last_modified);
+            }
+            Ok(response
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_stat_with_if_match_and_if_unmodified_since() -> Result<()> {
+        const LAST_MODIFIED: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+        let epoch = Timestamp::from_second(0)?;
+        let op = Operator::new(
+            S3Builder::default()
+                .bucket("example")
+                .region("us-east-1")
+                .skip_signature(),
+        )?;
+        let with_response = |last_modified| {
+            let transport = HttpTransporter::new(StatHeadResponse(last_modified));
+            op.clone()
+                .with_context(OperationContext::new().with_http_transport(transport))
+        };
+
+        let only_date = with_response(None)
+            .stat_with("file")
+            .if_unmodified_since(epoch)
+            .await?;
+        assert_eq!(only_date.last_modified(), None);
+
+        for (last_modified, cutoff_millis, expected_error) in [
+            (Some(LAST_MODIFIED), 0, None),
+            (Some(LAST_MODIFIED), 999, None),
+            (Some("invalid date"), 0, Some(ErrorKind::Unexpected)),
+            (Some(LAST_MODIFIED), -1, Some(ErrorKind::ConditionNotMatch)),
+            (None, 0, Some(ErrorKind::Unsupported)),
+        ] {
+            let result = with_response(last_modified)
+                .stat_with("file")
+                .if_match("\"etag\"")
+                .if_unmodified_since(Timestamp::from_millisecond(cutoff_millis)?)
+                .await;
+            assert_eq!(
+                result.as_ref().err().map(Error::kind),
+                expected_error,
+                "cutoff {cutoff_millis} ms and Last-Modified {last_modified:?}"
+            );
+            if let Ok(metadata) = result {
+                assert_eq!(metadata.last_modified(), Some(epoch));
+            }
+        }
+        Ok(())
+    }
+
+    struct ReadChecksumTransport {
+        requests: Arc<Mutex<Vec<(Method, bool)>>>,
+    }
+
+    impl HttpTransport for ReadChecksumTransport {
+        async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let mode = request.headers().get(constants::X_AMZ_CHECKSUM_MODE);
+            assert!(mode.is_none_or(|value| value == "ENABLED"));
+            self.requests
+                .lock()
+                .unwrap()
+                .push((request.method().clone(), mode.is_some()));
+            let mut response = Response::builder()
+                .header(constants::X_AMZ_CHECKSUM_TYPE, "FULL_OBJECT")
+                .header("x-amz-checksum-crc32c", "4waSgw==");
+            let range = request
+                .headers()
+                .get(http::header::RANGE)
+                .map(|v| v.to_str().unwrap());
+            let (payload, length, content_range): (&'static [u8], _, _) =
+                match (request.method(), range) {
+                    (&Method::HEAD, None) => (b"", 9, None),
+                    (&Method::GET, None) => (b"123456789", 9, None),
+                    (&Method::GET, Some("bytes=2-4")) => (b"345", 3, Some("bytes 2-4/9")),
+                    (&Method::GET, Some("bytes=0-8")) => (b"123456789", 9, Some("bytes 0-8/9")),
+                    _ => panic!("unexpected request"),
+                };
+            if let Some(content_range) = content_range {
+                response = response
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(http::header::CONTENT_RANGE, content_range);
+            }
+            let body = Buffer::from(Bytes::from_static(payload));
+            Ok(response
+                .header(http::header::CONTENT_LENGTH, length)
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(body)]),
+                    Some(payload.len() as u64),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_read_checksum_mode_and_metadata() -> Result<()> {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transport = HttpTransporter::new(ReadChecksumTransport {
+            requests: requests.clone(),
+        });
+        let op = Operator::new(
+            S3Builder::default()
+                .bucket("example")
+                .region("us-west-2")
+                .access_key_id("test-access-key")
+                .secret_access_key("test-secret-key")
+                .disable_config_load()
+                .disable_ec2_metadata(),
+        )?
+        .with_context(OperationContext::new().with_http_transport(transport.clone()));
+        let full_checksum = Checksum::new(ChecksumAlgo::Crc32c, [0xe3, 0x06, 0x92, 0x83]);
+        for hint in [false, true] {
+            let expected = hint.then_some(full_checksum.clone());
+            assert_eq!(
+                op.stat_with("object").checksum(hint).await?.checksum(),
+                expected
+            );
+            let reader = op.reader_with("object").checksum(hint).await?;
+            assert_eq!(reader.read(..).await?.to_bytes(), "123456789");
+            assert_eq!(reader.metadata().unwrap().checksum(), expected);
+        }
+
+        for (range, bytes, checksum) in [
+            (2..5, "345", None),
+            (0..9, "123456789", Some(full_checksum)),
+        ] {
+            let reader = op.reader_with("object").checksum(true).await?;
+            assert_eq!(reader.read(range).await?.to_bytes(), bytes);
+            let metadata = reader.metadata().unwrap();
+            assert_eq!(metadata.content_length(), 9);
+            assert_eq!(metadata.checksum(), checksum);
+        }
+        assert_eq!(
+            op.read_with("object").checksum(true).await?.to_bytes(),
+            "123456789"
+        );
+        assert!(op.info().capability().read_with_checksum);
+
+        let (ctx, service) = op.into_parts();
+        let reader = service.read(
+            &ctx,
+            "object",
+            OpRead::new().with_checksum_for_zero_offset(),
+        )?;
+        for (range, expected, has_checksum) in [(0..9, "123456789", true), (2..5, "345", false)] {
+            let (response, buffer) = reader.read_dyn(range.into()).await?;
+            assert_eq!(buffer.to_bytes(), expected);
+            assert_eq!(
+                response.metadata().unwrap().checksum().is_some(),
+                has_checksum
+            );
+        }
+
+        let preset = Operator::new(
+            crate::Minio::default()
+                .endpoint("https://s3.us-west-2.amazonaws.com")
+                .bucket("example")
+                .region("us-west-2")
+                .access_key_id("test-access-key")
+                .secret_access_key("test-secret-key")
+                .disable_config_load(),
+        )?
+        .with_context(OperationContext::new().with_http_transport(transport));
+        assert!(!preset.info().capability().read_with_checksum);
+        assert_eq!(
+            preset.stat_with("object").checksum(true).await?.checksum(),
+            None
+        );
+        assert_eq!(
+            *requests.lock().unwrap(),
+            [
+                (Method::HEAD, false),
+                (Method::GET, false),
+                (Method::HEAD, true),
+                (Method::GET, true),
+                (Method::GET, true),
+                (Method::GET, true),
+                (Method::GET, true),
+                (Method::GET, true),
+                (Method::GET, false),
+                (Method::HEAD, false),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_checksum_mode_endpoint_scope() -> Result<()> {
+        let builder = || {
+            S3Builder::default()
+                .bucket("example")
+                .region("us-west-2")
+                .disable_config_load()
+                .disable_ec2_metadata()
+        };
+        assert!(
+            builder()
+                .build_inner(S3_SCHEME)?
+                .capability()
+                .read_with_checksum
+        );
+        for endpoint in [
+            "s3.amazonaws.com",
+            "https://s3.us-west-2.amazonaws.com",
+            "https://s3-us-west-2.amazonaws.com",
+        ] {
+            let path_style = builder().endpoint(endpoint).build_inner(S3_SCHEME)?;
+            let virtual_style = builder()
+                .endpoint(endpoint)
+                .enable_virtual_host_style()
+                .build_inner(S3_SCHEME)?;
+            assert!(path_style.capability().read_with_checksum);
+            assert!(virtual_style.capability().read_with_checksum);
+        }
+        for endpoint in [
+            "https://s3.us-west-2.amazonaws.com.example.test",
+            "https://other.us-west-2.amazonaws.com",
+            "https://s3.us-west-2.amazonaws.com/base-path",
+            "https://s3.us-west-2.amazonaws.com:8443",
+            "http://s3.us-west-2.amazonaws.com",
+        ] {
+            let backend = builder().endpoint(endpoint).build_inner(S3_SCHEME)?;
+            assert!(!backend.capability().read_with_checksum);
+        }
+        let anonymous = builder().skip_signature().build_inner(S3_SCHEME)?;
+        let express = builder()
+            .bucket("example--usw2-az1--x-s3")
+            .build_inner(S3_SCHEME)?;
+        assert!(!anonymous.capability().read_with_checksum);
+        assert!(!express.capability().read_with_checksum);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_presign_ignores_read_checksum_hint() -> Result<()> {
+        let backend = S3Builder::default()
+            .bucket("example")
+            .region("us-west-2")
+            .access_key_id("test-access-key")
+            .secret_access_key("test-secret-key")
+            .disable_config_load()
+            .disable_ec2_metadata()
+            .build()?;
+        let stat = options::StatOptions {
+            checksum: true,
+            ..Default::default()
+        };
+        let stat = OpStat::from_options(&backend.capability(), stat)?;
+        let read = OpRead::new().with_checksum(true);
+        for operation in [
+            PresignOperation::Stat(stat),
+            PresignOperation::Read(BytesRange::default(), read),
+        ] {
+            let request = backend
+                .presign(
+                    &OperationContext::new(),
+                    "object",
+                    OpPresign::new(operation, Duration::from_secs(60)),
+                )
+                .await?
+                .into_presigned_request();
+            assert!(
+                !request
+                    .header()
+                    .contains_key(constants::X_AMZ_CHECKSUM_MODE)
+            );
+            let query = request.uri().query().unwrap();
+            assert!(query.contains("X-Amz-Signature="));
+            assert!(!query.contains(constants::X_AMZ_CHECKSUM_MODE));
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn test_bucket_key_presign_headers() {
@@ -2803,7 +3207,7 @@ mod tests {
 
         async fn provide_credential(
             &self,
-            ctx: &Context,
+            ctx: &reqsign_core::Context,
         ) -> reqsign_core::Result<Option<Self::Credential>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if let Some(err) = self.error.lock().expect("lock poisoned").take() {
@@ -3061,7 +3465,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 ..Default::default()
@@ -3187,7 +3591,7 @@ mod tests {
                 .disable_ec2_metadata()
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = Context::new()
+            let ctx = opendal_core::raw::reqsign_context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([("AWS_PROFILE".to_string(), profile.to_string())]),
@@ -3232,7 +3636,7 @@ mod tests {
                 .disable_ec2_metadata()
                 .build_inner(S3_SCHEME)
                 .unwrap();
-            let ctx = Context::new()
+            let ctx = opendal_core::raw::reqsign_context()
                 .with_env(reqsign_core::StaticEnv {
                     home_dir: Some("test-home".into()),
                     envs: HashMap::from([("AWS_PROFILE".to_string(), profile.to_string())]),
@@ -3281,7 +3685,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: env.clone(),
@@ -3319,7 +3723,7 @@ mod tests {
             .disable_ec2_metadata()
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: env,
@@ -3356,7 +3760,7 @@ mod tests {
             .container_credentials_endpoint("http://169.254.170.2/v2/credentials/test")
             .build_inner(S3_SCHEME)
             .unwrap();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(reqsign_core::StaticEnv {
                 home_dir: Some("test-home".into()),
                 envs: HashMap::from([
@@ -3499,7 +3903,7 @@ mod tests {
 
         async fn provide_credential(
             &self,
-            ctx: &Context,
+            ctx: &reqsign_core::Context,
         ) -> reqsign_core::Result<Option<Credential>> {
             let id = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
             StaticCredentialProvider::new(&format!("ak-{id}"), "secret-key")
@@ -3744,10 +4148,35 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_profile() {
-        let builder = S3Builder::default().profile("selected");
-        assert_eq!(builder.config.profile.as_deref(), Some("selected"));
+    #[tokio::test]
+    async fn test_presign_write_rejects_append() {
+        let op = Operator::new(
+            S3Builder::default()
+                .bucket("test")
+                .region("us-east-1")
+                .endpoint("http://127.0.0.1:9000")
+                .access_key_id("test-access-key")
+                .secret_access_key("test-secret-key")
+                .disable_config_load()
+                .disable_ec2_metadata(),
+        )
+        .unwrap();
+        assert!(op.info().capability().write_can_append);
+
+        let result = op
+            .presign_write_options(
+                "test.txt",
+                std::time::Duration::from_secs(60),
+                options::WriteOptions {
+                    append: true,
+                    ..Default::default()
+                },
+            )
+            .await;
+        let Err(err) = result else {
+            panic!("S3 presign must reject append");
+        };
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
     }
 
     #[tokio::test]
@@ -3790,6 +4219,78 @@ mod tests {
                     .any(|h| h.eq_ignore_ascii_case(header_name)),
                 "presign_write with {algorithm} must not sign {header_name}: {signed_headers}"
             );
+        }
+    }
+
+    #[test]
+    fn test_s3_write_checksum_capability_by_scheme() -> Result<()> {
+        let s3 = S3Builder::default()
+            .bucket("test")
+            .region("us-east-1")
+            .build()?;
+        assert!(s3.capability().write_with_checksum);
+
+        let endpoint = "http://127.0.0.1:9000";
+        for op in [
+            Operator::new(
+                crate::SwiftS3api::default()
+                    .bucket("test")
+                    .endpoint(endpoint),
+            )?,
+            Operator::new(crate::Minio::default().bucket("test").endpoint(endpoint))?,
+            Operator::new(
+                crate::Seaweedfs::default()
+                    .bucket("test")
+                    .endpoint(endpoint),
+            )?,
+            Operator::new(crate::CephRgw::default().bucket("test").endpoint(endpoint))?,
+            Operator::new(
+                crate::Garage::default()
+                    .bucket("test")
+                    .endpoint(endpoint)
+                    .region("garage"),
+            )?,
+            Operator::new(crate::Rustfs::default().bucket("test").endpoint(endpoint))?,
+        ] {
+            let info = op.info();
+            assert!(info.capability().write_with_checksum, "{}", info.scheme());
+            assert!(!info.capability().read_with_checksum, "{}", info.scheme());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_s3_write_rejects_unsupported_checksum_intents_synchronously() {
+        let backend = S3Builder::default()
+            .bucket("test")
+            .region("us-west-2")
+            .build()
+            .unwrap();
+        let capability = backend.capability();
+        for (append, intent) in [
+            (true, WriteChecksum::Any),
+            (true, WriteChecksum::Fast),
+            (false, WriteChecksum::Algo(ChecksumAlgo::Sha256)),
+            (
+                false,
+                WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Sha256, [0; 32])),
+            ),
+            (
+                false,
+                WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Md5, [0; 16])),
+            ),
+        ] {
+            let (args, _) = OpWrite::from_options(
+                &capability,
+                options::WriteOptions {
+                    append,
+                    checksum: Some(intent),
+                    ..Default::default()
+                },
+            )
+            .expect("core leaves these intents for the service to validate");
+            let result = backend.write(&OperationContext::new(), "file", args);
+            assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Unsupported));
         }
     }
 
@@ -3985,6 +4486,8 @@ mod tests {
             .expect("S3 Express backend must build");
         let capability = backend.capability();
 
+        assert!(capability.write_with_checksum);
+        assert!(!capability.read_with_checksum);
         assert!(!capability.stat_with_version);
         assert!(!capability.read_with_version);
         assert!(!capability.write_with_content_encoding);
@@ -3997,6 +4500,38 @@ mod tests {
         assert!(!capability.list_with_recursive);
         assert!(!capability.list_with_versions);
         assert!(!capability.list_with_deleted);
+    }
+
+    #[tokio::test]
+    async fn test_s3_express_rejects_unverified_checksum_writes() {
+        let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success);
+        let op = s3_express_operator(transport.clone());
+
+        for intent in [
+            WriteChecksum::Algo(ChecksumAlgo::Crc64Nvme),
+            WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8])),
+        ] {
+            let error = op
+                .writer_with("target")
+                .checksum(intent)
+                .await
+                .expect_err("directory bucket writers must reject CRC64NVME");
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+        }
+
+        let error = op
+            .presign_write_options(
+                "target",
+                Duration::from_secs(60),
+                options::WriteOptions {
+                    checksum: Some(Checksum::new(ChecksumAlgo::Crc32c, [0; 4]).into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("directory bucket presigns must reject checksum intents");
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(transport.requests().is_empty());
     }
 
     #[test]

@@ -36,7 +36,7 @@ use log::debug;
 
 use super::ONEDRIVE_SCHEME;
 use super::config::OnedriveConfig;
-use super::core::OneDriveSigner;
+use super::core::OneDriveSession;
 
 /// Microsoft [OneDrive](https://onedrive.com) backend support.
 #[doc = include_str!("docs.md")]
@@ -158,8 +158,7 @@ impl Builder for OnedriveBuilder {
             ..Default::default()
         };
 
-        let accessor_info = info;
-        let mut signer = OneDriveSigner::new();
+        let mut session = OneDriveSession::new();
 
         // Requires OAuth 2.0 tokens:
         // - `access_token` (the short-lived token)
@@ -167,8 +166,8 @@ impl Builder for OnedriveBuilder {
         // to be mutually exclusive for setting up for implementation simplicity
         match (self.config.access_token, self.config.refresh_token) {
             (Some(access_token), None) => {
-                signer.access_token = access_token;
-                signer.expires_in = Timestamp::MAX;
+                session.access_token = access_token;
+                session.refresh_at = Timestamp::MAX;
             }
             (None, Some(refresh_token)) => {
                 let client_id = self.config.client_id.ok_or_else(|| {
@@ -179,10 +178,10 @@ impl Builder for OnedriveBuilder {
                     .with_context("service", ONEDRIVE_SCHEME)
                 })?;
 
-                signer.refresh_token = refresh_token;
-                signer.client_id = client_id;
+                session.refresh_token = refresh_token;
+                session.client_id = client_id;
                 if let Some(client_secret) = self.config.client_secret {
-                    signer.client_secret = client_secret;
+                    session.client_secret = client_secret;
                 }
             }
             (Some(_), Some(_)) => {
@@ -202,10 +201,10 @@ impl Builder for OnedriveBuilder {
         };
 
         let core = Arc::new(OneDriveCore {
-            info: accessor_info,
+            info,
             capability,
             root,
-            signer: Arc::new(Mutex::new(signer)),
+            session: Mutex::new(session),
         });
 
         Ok(OnedriveBackend { core })

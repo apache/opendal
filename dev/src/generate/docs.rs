@@ -33,6 +33,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use toml_edit::{DocumentMut, Item};
 
 /// A binding we can render copy-paste snippets for.
 struct Binding {
@@ -84,7 +85,7 @@ const BINDINGS: &[Binding] = &[
         id: "go",
         label: "Go",
         language: "go",
-        cargo: None,
+        cargo: Some("bindings/c/Cargo.toml"),
     },
     Binding {
         id: "c",
@@ -161,10 +162,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     // Resolve, per binding, the set of schemes it enables.
     let support: Vec<Option<HashSet<String>>> = BINDINGS
         .iter()
-        .map(|b| match b.cargo {
-            None => Ok(None),
-            Some(rel) => supported_schemes(&workspace_dir, rel).map(Some),
-        })
+        .map(|binding| supported_schemes(&workspace_dir, binding))
         .collect::<Result<_>>()?;
 
     let mut service_docs = Vec::with_capacity(services.len());
@@ -202,17 +200,7 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 
         let mut examples = Vec::new();
         for (binding, support) in BINDINGS.iter().zip(support.iter()) {
-            let enabled = match support {
-                // Go needs a published opendal-go-services package for each scheme.
-                None if binding.id == "go" => {
-                    let s3_preset = scheme != "s3"
-                        && service.source_dir == workspace_dir.join("core/services/s3/src");
-                    !s3_preset && !matches!(scheme.as_str(), "hf3fs" | "smb")
-                }
-                None => true,
-                Some(set) => set.contains(&scheme),
-            };
-            if !enabled {
+            if support.as_ref().is_some_and(|set| !set.contains(&scheme)) {
                 continue;
             }
             let (minimal, full) = render_examples(binding.id, &scheme, &required, &grouped);
@@ -268,11 +256,42 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 /// `features` list (Java), so a textual scan over non-comment text covers both
 /// layouts and naturally skips `# "services-foo"` lines that are turned off.
 /// Feature names are kebab-case and map directly to a scheme once the
-/// `services-` prefix is stripped.
-fn supported_schemes(workspace: &Path, cargo_rel: &str) -> Result<HashSet<String>> {
+/// `services-` prefix is stripped. Go examples use the service set shared by
+/// all Go companions. The C service examples exclude those companion features.
+fn supported_schemes(workspace: &Path, binding: &Binding) -> Result<Option<HashSet<String>>> {
+    let Some(cargo_rel) = binding.cargo else {
+        return Ok(None);
+    };
     let path = workspace.join(cargo_rel);
-    let content =
+    let mut content =
         fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
+
+    if matches!(binding.id, "c" | "go") {
+        let mut manifest = content
+            .parse::<DocumentMut>()
+            .with_context(|| format!("failed to parse {}", path.display()))?;
+        if binding.id == "go" {
+            let common = manifest
+                .get("features")
+                .and_then(|features| features.get("services-go-common"))
+                .and_then(Item::as_array)
+                .context("bindings/c/Cargo.toml is missing the services-go-common feature array")?;
+            let mut schemes = HashSet::from(["memory".to_string()]);
+            for feature in common {
+                if let Some(scheme) = feature
+                    .as_str()
+                    .and_then(|feature| feature.strip_prefix("opendal/services-"))
+                {
+                    schemes.insert(scheme.to_string());
+                }
+            }
+            return Ok(Some(schemes));
+        }
+        if let Some(features) = manifest.get_mut("features").and_then(Item::as_table_mut) {
+            features.retain(|name, _| !name.starts_with("services-go-"));
+        }
+        content = manifest.to_string();
+    }
 
     let re = Regex::new(r"services-([a-z0-9-]+)").expect("valid regex");
     let mut set = HashSet::new();
@@ -284,7 +303,7 @@ fn supported_schemes(workspace: &Path, cargo_rel: &str) -> Result<HashSet<String
             set.insert(cap[1].to_string());
         }
     }
-    Ok(set)
+    Ok(Some(set))
 }
 
 /// A single config field reduced to what the renderers need.
@@ -363,10 +382,12 @@ fn friendly_type(ty: ConfigType) -> &'static str {
 /// falls back to a per-type placeholder. Every binding here passes config as a
 /// `String -> String` map, so even non-string types are quoted strings that
 /// OpenDAL's `ConfigDeserializer` parses (e.g. `"true"`, `"10s"`, `"a,b"`).
+/// Map options take a JSON object string such as `{"key":"value"}`.
 fn value_of<'a>(f: &Field<'a>) -> &'a str {
     let placeholder = match f.value {
         ConfigType::Bool => "true",
-        ConfigType::String | ConfigType::HashMap => "...",
+        ConfigType::String => "...",
+        ConfigType::HashMap => r#"{"key":"value"}"#,
         ConfigType::Duration => "10s",
         ConfigType::Usize
         | ConfigType::U64
@@ -376,6 +397,12 @@ fn value_of<'a>(f: &Field<'a>) -> &'a str {
         ConfigType::Vec => "value1,value2",
     };
     f.default.or(f.example).unwrap_or(placeholder)
+}
+
+/// Double-quoted string literal for `value`, escaping `\` and `"`. The result
+/// is valid in every binding's double-quoted string syntax.
+fn string_literal(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Per-binding syntax used by the generic snippet builder.
@@ -463,9 +490,9 @@ fn render_examples(
             comment: "// ",
             assign: |f| {
                 format!(
-                    "(\"{}\".to_string(), \"{}\".to_string()),",
+                    "(\"{}\".to_string(), {}.to_string()),",
                     f.name,
-                    value_of(f)
+                    string_literal(value_of(f))
                 )
             },
         },
@@ -474,7 +501,7 @@ fn render_examples(
             close: ")".to_string(),
             indent: "    ",
             comment: "# ",
-            assign: |f| format!("{}=\"{}\",", f.name, value_of(f)),
+            assign: |f| format!("{}={},", f.name, string_literal(value_of(f))),
         },
         "nodejs" => Syntax {
             open: format!(
@@ -483,23 +510,23 @@ fn render_examples(
             close: "});".to_string(),
             indent: "  ",
             comment: "// ",
-            assign: |f| format!("{}: \"{}\",", f.name, value_of(f)),
+            assign: |f| format!("{}: {},", f.name, string_literal(value_of(f))),
         },
         "java" => Syntax {
             open: "import java.util.HashMap;\nimport java.util.Map;\nimport org.apache.opendal.Operator;\n\nMap<String, String> config = new HashMap<>();\n".to_string(),
             close: format!("Operator operator = Operator.of(\"{scheme}\", config);"),
             indent: "",
             comment: "// ",
-            assign: |f| format!("config.put(\"{}\", \"{}\");", f.name, value_of(f)),
+            assign: |f| format!("config.put(\"{}\", {});", f.name, string_literal(value_of(f))),
         },
         "go" => Syntax {
             open: format!(
-                "import (\n	\"github.com/apache/opendal-go-services/{scheme}\"\n	opendal \"github.com/apache/opendal/bindings/go\"\n)\n\noperator, err := opendal.NewOperator({scheme}.Scheme, opendal.OperatorOptions{{\n",
+                "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"{scheme}\", opendal.OperatorOptions{{\n",
             ),
             close: "})".to_string(),
             indent: "	",
             comment: "// ",
-            assign: |f| format!("\"{}\": \"{}\",", f.name, value_of(f)),
+            assign: |f| format!("\"{}\": {},", f.name, string_literal(value_of(f))),
         },
         "c" => Syntax {
             open: "#include \"opendal.h\"\n\nopendal_operator_options *options = opendal_operator_options_new();\n".to_string(),
@@ -510,9 +537,9 @@ fn render_examples(
             comment: "// ",
             assign: |f| {
                 format!(
-                    "opendal_operator_options_set(options, \"{}\", \"{}\");",
+                    "opendal_operator_options_set(options, \"{}\", {});",
                     f.name,
-                    value_of(f)
+                    string_literal(value_of(f))
                 )
             },
         },
@@ -521,7 +548,7 @@ fn render_examples(
             close: format!("}};\nopendal::Operator operator(\"{scheme}\", config);"),
             indent: "    ",
             comment: "// ",
-            assign: |f| format!("{{\"{}\", \"{}\"}},", f.name, value_of(f)),
+            assign: |f| format!("{{\"{}\", {}}},", f.name, string_literal(value_of(f))),
         },
         "ruby" => Syntax {
             open: format!(
@@ -530,7 +557,14 @@ fn render_examples(
             close: "})".to_string(),
             indent: "  ",
             comment: "# ",
-            assign: |f| format!("\"{}\" => \"{}\",", f.name, value_of(f)),
+            // `\#` is a literal `#` in Ruby and prevents `#{...}` interpolation.
+            assign: |f| {
+                format!(
+                    "\"{}\" => {},",
+                    f.name,
+                    string_literal(value_of(f)).replace('#', "\\#")
+                )
+            },
         },
         other => unreachable!("no renderer for binding {other}"),
     };
@@ -541,6 +575,18 @@ fn render_examples(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn go_examples_use_the_scheme_string() {
+        let (minimal, full) = render_examples("go", "aliyun-drive", &[], &[]);
+
+        for example in [minimal, full] {
+            assert_eq!(
+                example,
+                "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"aliyun-drive\", opendal.OperatorOptions{\n})"
+            );
+        }
+    }
 
     #[test]
     fn minimal_optional_fields_stay_active_in_full_examples() {
@@ -563,5 +609,92 @@ mod tests {
         assert!(minimal.contains(assignment));
         assert!(full.contains(&format!("    {assignment}")));
         assert!(!full.contains(&format!("// {assignment}")));
+    }
+
+    fn map_field() -> Field<'static> {
+        Field {
+            name: "options",
+            value: ConfigType::HashMap,
+            required: false,
+            minimal: false,
+            comments: "Extra options.",
+            group: DEFAULT_GROUP,
+            default: None,
+            example: None,
+        }
+    }
+
+    fn render_full(binding: &str, field: &Field) -> String {
+        let grouped = vec![(DEFAULT_GROUP, vec![field])];
+        render_examples(binding, "demo", &[], &grouped).1
+    }
+
+    #[test]
+    fn map_fields_render_json_object_literals() {
+        let field = map_field();
+        let cases = [
+            (
+                "rust",
+                r#"    // ("options".to_string(), "{\"key\":\"value\"}".to_string()),"#,
+            ),
+            (
+                "java",
+                r#"// config.put("options", "{\"key\":\"value\"}");"#,
+            ),
+            ("python", r#"    # options="{\"key\":\"value\"}","#),
+            ("nodejs", r#"  // options: "{\"key\":\"value\"}","#),
+            ("go", "\t// \"options\": \"{\\\"key\\\":\\\"value\\\"}\","),
+            (
+                "c",
+                r#"// opendal_operator_options_set(options, "options", "{\"key\":\"value\"}");"#,
+            ),
+            ("cpp", r#"    // {"options", "{\"key\":\"value\"}"},"#),
+            ("ruby", r#"  # "options" => "{\"key\":\"value\"}","#),
+        ];
+        for (binding, line) in cases {
+            let full = render_full(binding, &field);
+            assert!(
+                full.lines().any(|l| l == line),
+                "{binding}: expected line {line:?} in:\n{full}"
+            );
+        }
+    }
+
+    #[test]
+    fn rust_map_example_is_a_valid_json_object() {
+        let full = render_full("rust", &map_field());
+        let line = full
+            .lines()
+            .find(|l| l.contains("\"options\""))
+            .expect("options line");
+        let start = line.find(", ").expect("value separator") + 2;
+        let end = line.rfind(".to_string()").expect("value end");
+        let lit: syn::LitStr =
+            syn::parse_str(&line[start..end]).expect("valid Rust string literal");
+        let value: std::collections::HashMap<String, String> =
+            serde_json::from_str(&lit.value()).expect("JSON object of strings");
+        assert_eq!(
+            value,
+            std::collections::HashMap::from([("key".to_string(), "value".to_string())])
+        );
+    }
+
+    #[test]
+    fn ruby_literal_escapes_interpolation() {
+        let field = Field {
+            name: "prefix",
+            value: ConfigType::String,
+            required: true,
+            minimal: false,
+            comments: "",
+            group: DEFAULT_GROUP,
+            default: Some("a#{b}"),
+            example: None,
+        };
+        let full = render_full("ruby", &field);
+        assert!(
+            full.lines().any(|l| l == r#"  "prefix" => "a\#{b}","#),
+            "{full}"
+        );
     }
 }

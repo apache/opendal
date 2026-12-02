@@ -28,6 +28,10 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
+    if cap.stat {
+        tests.extend(async_trials!(op, test_stat_root, test_stat_not_exist));
+    }
+
     if cap.stat && cap.write {
         tests.extend(async_trials!(
             op,
@@ -36,7 +40,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_stat_nested_parent_dir,
             test_stat_with_special_chars,
             test_stat_not_cleaned_path,
-            test_stat_not_exist,
             test_stat_with_if_match,
             test_stat_with_if_none_match,
             test_stat_with_version_conditions,
@@ -45,7 +48,6 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_stat_with_override_cache_control,
             test_stat_with_override_content_disposition,
             test_stat_with_override_content_type,
-            test_stat_root,
             test_stat_with_version,
             stat_with_not_existing_version
         ))
@@ -57,10 +59,8 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_read_only_stat_file_and_dir,
             test_read_only_stat_special_chars,
             test_read_only_stat_not_cleaned_path,
-            test_read_only_stat_not_exist,
             test_read_only_stat_with_if_match,
-            test_read_only_stat_with_if_none_match,
-            test_read_only_stat_root
+            test_read_only_stat_with_if_none_match
         ))
     }
 }
@@ -567,17 +567,6 @@ pub async fn test_read_only_stat_not_cleaned_path(op: Operator) -> Result<()> {
     Ok(())
 }
 
-/// Stat not exist file should return NotFound
-pub async fn test_read_only_stat_not_exist(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
-
-    let meta = op.stat(&path).await;
-    assert!(meta.is_err());
-    assert_eq!(meta.unwrap_err().kind(), ErrorKind::NotFound);
-
-    Ok(())
-}
-
 /// Stat with if_match should succeed, else get a ConditionNotMatch error.
 pub async fn test_read_only_stat_with_if_match(op: Operator) -> Result<()> {
     if !op.info().capability().stat_with_if_match {
@@ -625,17 +614,6 @@ pub async fn test_read_only_stat_with_if_none_match(op: Operator) -> Result<()> 
     let res = op.stat_with(path).if_none_match("invalid_etag").await?;
     assert_eq!(res.mode(), meta.mode());
     assert_eq!(res.content_length(), meta.content_length());
-
-    Ok(())
-}
-
-/// Root should be able to stat and returns DIR.
-pub async fn test_read_only_stat_root(op: Operator) -> Result<()> {
-    let meta = op.stat("").await?;
-    assert_eq!(meta.mode(), EntryMode::DIR);
-
-    let meta = op.stat("/").await?;
-    assert_eq!(meta.mode(), EntryMode::DIR);
 
     Ok(())
 }

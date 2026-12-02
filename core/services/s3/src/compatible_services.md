@@ -31,6 +31,8 @@ shared S3 implementation. Check the provider guides for endpoint-specific limits
 Presets built on the shared credential chain accept a provider's key pair
 explicitly or load it from the standard AWS environment variables or shared
 credentials file. Explicit credentials take precedence.
+If a preset points to a third-party endpoint and your process also holds AWS
+credentials, set `disable_config_load = true` to use only explicitly configured keys.
 Use the generic [`crate::S3`] builder for AWS S3, for compatible services without
 a built-in preset, or when an application requires S3 options outside a preset's
 contract.
@@ -53,6 +55,7 @@ corresponding preset feature to select an S3 API explicitly.
 - Use [`crate::CosS3`] or the `cos-s3` scheme for Tencent Cloud COS.
 - Use [`crate::GcsS3`] or the `gcs-s3` scheme for Google Cloud Storage.
 - Use [`crate::LakefsS3`] or the `lakefs-s3` scheme for the lakeFS S3 Gateway.
+- Use [`crate::ObsS3`] or the `obs-s3` scheme for Huawei Cloud OBS in the China public cloud.
 - Use [`crate::OssS3`] or the `oss-s3` scheme for Alibaba Cloud OSS.
 - Use [`crate::SwiftS3api`] or the `swift-s3api` scheme for OpenStack Swift s3api.
 - Use [`crate::TosS3`] or the `tos-s3` scheme for Volcengine and BytePlus TOS.
@@ -73,6 +76,30 @@ After an override, URIs use the selected preset's fields and URI syntax.
 In particular, the Swift and lakeFS presets use the URI authority for the
 bucket and take the gateway URL in the `endpoint` option. The native Swift
 and lakeFS schemes use the authority for the endpoint.
+
+### Destination conditions on copy
+
+A single `CopyObject` request can succeed without enforcing the destination
+existence or ETag condition on these releases:
+
+- MinIO Community Edition `RELEASE.2024-09-22T00-33-43Z`
+- Silo `RELEASE.2026-09-16T00-00-00Z`
+
+For an operator connected to one of these releases, disable both destination
+copy capabilities. With this override, `copy_with` and `copier_with` return
+[`ErrorKind::Unsupported`](opendal_core::ErrorKind::Unsupported) before sending
+a request when `if_not_exists` is enabled or `if_match` is set.
+
+```rust
+# fn disable_destination_copy_conditions(op: opendal_core::Operator) -> opendal_core::Result<opendal_core::Operator> {
+use opendal_core::layers::CapabilityOverrideLayer;
+
+let op = op.layer(CapabilityOverrideLayer::from_overrides(
+    "copy_with_if_not_exists=false,copy_with_if_match=false",
+)?);
+# Ok(op)
+# }
+```
 
 ### Copy with metadata replacement
 

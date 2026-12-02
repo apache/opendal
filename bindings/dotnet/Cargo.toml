@@ -24,7 +24,7 @@ edition = "2024"
 homepage = "https://opendal.apache.org/"
 license = "Apache-2.0"
 repository = "https://github.com/apache/opendal"
-rust-version = "1.91"
+rust-version = "1.95"
 
 [lib]
 crate-type = ["cdylib"]
@@ -87,6 +87,7 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-cos-s3",
   "services-gcs-s3",
   "services-lakefs-s3",
+  "services-obs-s3",
   "services-oss-s3",
   "services-swift-s3api",
   "services-tos-s3",
@@ -122,6 +123,7 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-redis",
   # FIXME: rocksdb will lead to "cannot allocate memory in static TLS block" while linking.
   # "services-rocksdb",
+  "services-sftp",
   "services-sled",
   "services-tikv",
   "services-vercel-artifacts",
@@ -130,9 +132,9 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-sqlite",
   "services-azfile",
   "services-swift",
-  "services-alluxio",
   "services-goosefs",
   "services-b2",
+  "services-baidu-netdisk",
   "services-seafile",
   "services-upyun",
   "services-yandex-disk",
@@ -145,7 +147,6 @@ tokio = { version = "1.49.0", features = ["full"] }
 features = [
   # Depend on unix-only dependency stacks in current implementations.
   "services-monoiofs",
-  "services-sftp",
 ]
 path = "../../core"
 

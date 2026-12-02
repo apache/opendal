@@ -32,7 +32,8 @@ Released and stable, published to [PyPI](https://pypi.org/project/opendal/),
   read/write/seek file you can stream through.
 - **Services** — PyPI wheels include S3, GCS, and the other services in the
   [release feature group](./02-getting-started.md#build-with-additional-services).
-- **Presigned URLs** for services that support them (async API).
+- **Presigned URLs** — use [`Operator`] or [`AsyncOperator`] with a service that
+  supports presigning.
 
 ## Installation
 

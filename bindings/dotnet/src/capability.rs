@@ -76,6 +76,8 @@ pub struct Capability {
     pub read_with_version: bool,
     /// Indicates if suffix read operations are supported.
     pub read_with_suffix: bool,
+    /// Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested.
+    pub read_with_checksum: bool,
     /// Indicates if the operator supports write operations.
     pub write: bool,
     /// Indicates if multiple write operations can be performed on the same object.
@@ -84,7 +86,7 @@ pub struct Capability {
     pub write_can_empty: bool,
     /// Indicates if append operations are supported.
     pub write_can_append: bool,
-    /// Indicates if a non-append writer can natively copy source ranges into an in-progress write. `Writer::copy_from` remains available through streaming fallback when false or when appending.
+    /// Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability.
     pub write_can_copy_from: bool,
     /// Indicates if Content-Type can be specified during write operations.
     pub write_with_content_type: bool,
@@ -110,6 +112,8 @@ pub struct Capability {
     pub write_with_user_metadata: bool,
     /// Indicates if writes can set a lifetime for the new file.
     pub write_with_expires: bool,
+    /// Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O.
+    pub write_with_checksum: bool,
     /// Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
     pub write_multi_max_size: usize,
     /// Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part.
@@ -251,6 +255,7 @@ impl Capability {
             read_with_override_content_type: cap.read_with_override_content_type,
             read_with_version: cap.read_with_version,
             read_with_suffix: cap.read_with_suffix,
+            read_with_checksum: cap.read_with_checksum,
             write: cap.write,
             write_can_multi: cap.write_can_multi,
             write_can_empty: cap.write_can_empty,
@@ -268,6 +273,7 @@ impl Capability {
             write_with_if_not_exists: cap.write_with_if_not_exists,
             write_with_user_metadata: cap.write_with_user_metadata,
             write_with_expires: cap.write_with_expires,
+            write_with_checksum: cap.write_with_checksum,
             write_multi_max_size: cap.write_multi_max_size.unwrap_or(usize::MAX),
             write_multi_min_size: cap.write_multi_min_size.unwrap_or(usize::MAX),
             write_total_max_size: cap.write_total_max_size.unwrap_or(usize::MAX),

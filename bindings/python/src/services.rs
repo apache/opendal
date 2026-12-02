@@ -33,8 +33,6 @@ pub enum Scheme {
     Akamai,
     #[cfg(feature = "services-aliyun-drive")]
     AliyunDrive,
-    #[cfg(feature = "services-alluxio")]
-    Alluxio,
     #[cfg(feature = "services-azblob")]
     Azblob,
     #[cfg(feature = "services-azdls")]
@@ -45,6 +43,8 @@ pub enum Scheme {
     B2,
     #[cfg(feature = "services-b2-s3")]
     B2S3,
+    #[cfg(feature = "services-baidu-netdisk")]
+    BaiduNetdisk,
     #[cfg(feature = "services-cacache")]
     Cacache,
     #[cfg(feature = "services-ceph-rgw")]
@@ -121,6 +121,8 @@ pub enum Scheme {
     Neon,
     #[cfg(feature = "services-obs")]
     Obs,
+    #[cfg(feature = "services-obs-s3")]
+    ObsS3,
     #[cfg(feature = "services-oci")]
     Oci,
     #[cfg(feature = "services-onedrive")]
@@ -233,8 +235,6 @@ impl_enum_to_str!(
         Akamai => "akamai",
         #[cfg(feature = "services-aliyun-drive")]
         AliyunDrive => "aliyun-drive",
-        #[cfg(feature = "services-alluxio")]
-        Alluxio => "alluxio",
         #[cfg(feature = "services-azblob")]
         Azblob => "azblob",
         #[cfg(feature = "services-azdls")]
@@ -245,6 +245,8 @@ impl_enum_to_str!(
         B2 => "b2",
         #[cfg(feature = "services-b2-s3")]
         B2S3 => "b2-s3",
+        #[cfg(feature = "services-baidu-netdisk")]
+        BaiduNetdisk => "baidu-netdisk",
         #[cfg(feature = "services-cacache")]
         Cacache => "cacache",
         #[cfg(feature = "services-ceph-rgw")]
@@ -321,6 +323,8 @@ impl_enum_to_str!(
         Neon => "neon",
         #[cfg(feature = "services-obs")]
         Obs => "obs",
+        #[cfg(feature = "services-obs-s3")]
+        ObsS3 => "obs-s3",
         #[cfg(feature = "services-oci")]
         Oci => "oci",
         #[cfg(feature = "services-onedrive")]
@@ -389,3 +393,16 @@ impl_enum_to_str!(
         YandexDisk => "yandex-disk",
     }
 );
+
+/// Return the config fields of `scheme` that core reads as a map from a JSON
+/// object string. `from_config` converts a `dict` to that string only for
+/// these fields.
+pub(crate) fn map_config_fields(scheme: &str) -> &'static [&'static str] {
+    match scheme {
+        #[cfg(feature = "services-hdfs-native")]
+        "hdfs-native" => &["options"],
+        #[cfg(feature = "services-s3")]
+        "s3" => &["assume_role_session_tags"],
+        _ => &[],
+    }
+}

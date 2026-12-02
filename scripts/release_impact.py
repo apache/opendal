@@ -26,7 +26,8 @@ import tempfile
 from pathlib import Path
 
 PLAN_PATH = ".release/plan.json"
-NON_STANDALONE_COMPONENTS = {"bindings/zig"}
+# Go reports migrations here until it joins the ATR package inventory.
+NON_STANDALONE_COMPONENTS = {"bindings/go", "bindings/zig"}
 
 
 def package_names():

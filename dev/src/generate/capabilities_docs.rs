@@ -343,6 +343,24 @@ fn parse_capability_literal(
                     loc(rel_path, fv.span())
                 );
             }
+            // S3 presets share the S3 capability literal but have separate checksum support.
+            if rel_path == "core/services/s3/src/backend.rs"
+                && name != "s3"
+                && matches!(
+                    field_name.as_str(),
+                    "read_with_checksum" | "write_with_checksum"
+                )
+            {
+                if field_name == "write_with_checksum"
+                    && matches!(
+                        name,
+                        "ceph-rgw" | "garage" | "minio" | "rustfs" | "seaweedfs" | "swift-s3api"
+                    )
+                {
+                    native.insert(field_name, NativeBoolDoc::Supported(true));
+                }
+                continue;
+            }
             if let Some(doc) = eval_bool_field(&fv.expr, platform_cond, rel_path)? {
                 native.insert(field_name, doc);
             }
@@ -676,14 +694,62 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
         }
         Expr::Path(ExprPath { path, .. }) => {
             if let Some(ident) = path.get_ident().map(ToString::to_string) {
+                if ident == "oss_can_checksum" {
+                    return Ok(
+                        "Standard OSS regional HTTPS endpoints for signed, non-append Any and Fast writes"
+                            .to_string(),
+                    );
+                }
+                if ident == "azblob_can_checksum" {
+                    return Ok(
+                        "Standard Azure Blob endpoints (`https://<account>.blob.core.windows.net`)"
+                            .to_string(),
+                    );
+                }
+                if ident == "azblob_can_presign_read" {
+                    return Ok(
+                        "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled"
+                            .to_string(),
+                    );
+                }
                 if ident == "azblob_can_presign" {
                     return Ok(
                         "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled"
                             .to_string(),
                     );
                 }
+                if ident == "gcs_can_restore" || ident == "gcs_can_checksum" {
+                    return Ok(
+                        "Requires the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled"
+                            .to_string(),
+                    );
+                }
+                if ident == "gcs_grpc_can_checksum" {
+                    return Ok(
+                        "Requires authenticated writes to the default gRPC endpoint (`https://storage.googleapis.com`)"
+                            .to_string(),
+                    );
+                }
+                if ident == "gcs_can_list_deleted" {
+                    return Ok(
+                        "Requires a bucket with a soft-delete policy at the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled. Entries requiring a hierarchical namespace restore token are unsupported"
+                            .to_string(),
+                    );
+                }
                 if ident == "s3_write_can_multi" {
                     return Ok("When `checksum_algorithm` is not `md5`".to_string());
+                }
+                if ident == "read_checksum_mode" {
+                    return Ok(
+                        "Signed requests to standard AWS S3 endpoints for general-purpose buckets"
+                            .to_string(),
+                    );
+                }
+                if ident == "s3_can_checksum" {
+                    return Ok(
+                        "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
+                            .to_string(),
+                    );
                 }
                 if let Some(rest) = ident.strip_prefix("has_") {
                     return Ok(format!("Requires `{rest}`"));
@@ -1091,7 +1157,9 @@ mod tests {
 
         let out = extract_all(&workspace, &services).expect("all service capabilities must parse");
         assert_eq!(out.services.len(), services.len());
-        assert!(out.fields.len() >= 96);
+        let core_fields =
+            capability::parse(&workspace.join("core/core/src/types/capability.rs")).unwrap();
+        assert_eq!(out.fields.len(), core_fields.len());
         for f in &out.fields {
             assert!(
                 !f.doc.contains("::"),
@@ -1103,6 +1171,10 @@ mod tests {
 
         let s3 = out.services.iter().find(|s| s.scheme == "s3").unwrap();
         assert_eq!(s3.native.get("read"), Some(&NativeBoolDoc::Supported(true)));
+        assert!(matches!(
+            s3.native.get("read_with_checksum"),
+            Some(NativeBoolDoc::Conditional(_))
+        ));
         assert_eq!(
             s3.native.get("stat_with_version"),
             Some(&NativeBoolDoc::Conditional(
@@ -1115,6 +1187,32 @@ mod tests {
                 "When `checksum_algorithm` is not set".to_string()
             ))
         );
+        assert_eq!(
+            s3.native.get("write_with_checksum"),
+            Some(&NativeBoolDoc::Conditional(
+                "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
+                    .to_string()
+            ))
+        );
+        for scheme in [
+            "ceph-rgw",
+            "garage",
+            "minio",
+            "rustfs",
+            "seaweedfs",
+            "swift-s3api",
+        ] {
+            let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
+            assert!(
+                !preset.native.contains_key("read_with_checksum"),
+                "{scheme}"
+            );
+            assert_eq!(
+                preset.native.get("write_with_checksum"),
+                Some(&NativeBoolDoc::Supported(true)),
+                "{scheme}"
+            );
+        }
         assert!(!s3.native.contains_key("create_dir"));
         assert_eq!(
             s3.limits.get("write_multi_min_size"),
@@ -1163,6 +1261,24 @@ mod tests {
         );
 
         let gcs = out.services.iter().find(|s| s.scheme == "gcs").unwrap();
+        let gcs_restore = NativeBoolDoc::Conditional(
+            "Requires the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled"
+                .to_string(),
+        );
+        for flag in [
+            "restore",
+            "restore_with_version",
+            "restore_with_if_not_exists",
+        ] {
+            assert_eq!(gcs.native.get(flag), Some(&gcs_restore), "{flag}");
+        }
+        assert_eq!(
+            gcs.native.get("list_with_deleted"),
+            Some(&NativeBoolDoc::Conditional(
+                "Requires a bucket with a soft-delete policy at the default endpoint (`https://storage.googleapis.com`) with `skip_signature` and `allow_anonymous` disabled. Entries requiring a hierarchical namespace restore token are unsupported"
+                    .to_string(),
+            ))
+        );
         assert_eq!(
             gcs.limits.get("copy_multi_max_size"),
             Some(&LimitValueDoc {
@@ -1193,13 +1309,20 @@ mod tests {
         );
 
         let azblob = out.services.iter().find(|s| s.scheme == "azblob").unwrap();
-        assert_eq!(
-            azblob.native.get("presign"),
-            Some(&NativeBoolDoc::Conditional(
-                "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled"
-                    .to_string()
-            ))
+        let delegation = azblob.native.get("presign_read").unwrap();
+        assert_eq!(azblob.native.get("presign"), Some(delegation));
+        assert!(
+            matches!(delegation, NativeBoolDoc::Conditional(value) if value.contains("service principal"))
         );
+        for operation in ["presign_stat", "presign_write"] {
+            assert_eq!(
+                azblob.native.get(operation),
+                Some(&NativeBoolDoc::Conditional(
+                    "Requires `sas_token` or a host-style endpoint with `account_key` (and `account_name`), with `skip_signature` disabled"
+                        .to_string()
+                ))
+            );
+        }
     }
 
     #[test]

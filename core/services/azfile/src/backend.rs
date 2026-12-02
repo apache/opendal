@@ -27,7 +27,6 @@ use reqsign_azure_storage::RequestSigner;
 use reqsign_azure_storage::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
-use reqsign_core::Context;
 use reqsign_core::OsEnv;
 use reqsign_core::ProvideCredentialChain;
 use reqsign_file_read_tokio::TokioFileRead;
@@ -36,7 +35,7 @@ use super::AZFILE_SCHEME;
 use super::config::AzfileConfig;
 use super::core::X_MS_META_PREFIX;
 use super::core::parse_error;
-use super::core::{AzfileCore, ErrorContext, normalize_sas_token};
+use super::core::{AzfileCore, ErrorContext};
 use super::deleter::AzfileDeleter;
 use super::lister::AzfileLister;
 use super::reader::*;
@@ -275,7 +274,9 @@ impl AzfileBuilder {
             .clone()
             .or_else(|| azure_account_name_from_endpoint(endpoint.as_str()));
 
-        let ctx = Context::new().with_file_read(TokioFileRead).with_env(OsEnv);
+        let ctx = opendal_core::raw::reqsign_context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
         #[cfg(not(target_arch = "wasm32"))]
         let ctx = ctx.with_command_execute(TokioCommandExecute);
 
@@ -331,8 +332,14 @@ impl AzfileBuilder {
             );
         }
 
-        let sas_token = normalize_sas_token(self.config.sas_token.as_deref());
-        if let Some(sas_token) = sas_token {
+        // Empty placeholders, such as `SharedAccessSignature=` in a connection
+        // string, must not shadow the remaining credentials.
+        if let Some(sas_token) = self
+            .config
+            .sas_token
+            .as_deref()
+            .filter(|token| !token.trim_start_matches('?').is_empty())
+        {
             credential_providers =
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
@@ -601,6 +608,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn placeholder_sas_token_falls_back_to_shared_key() {
+        for sas_token in ["", "?"] {
+            let backend = AzfileBuilder {
+                config: AzfileConfig {
+                    endpoint: Some("http://127.0.0.1:10002".to_string()),
+                    share_name: "share".to_string(),
+                    account_name: Some("account".to_string()),
+                    account_key: Some("a2V5".to_string()),
+                    sas_token: Some(sas_token.to_string()),
+                    ..Default::default()
+                },
+                credential_providers: None,
+            }
+            .build_backend()
+            .unwrap();
+            let signer = backend.core.signer_with_context(
+                opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+            );
+            let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
+                .body(())
+                .unwrap()
+                .into_parts();
+            signer.sign(&mut parts, None).await.unwrap();
+
+            assert!(
+                parts.headers[http::header::AUTHORIZATION]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("SharedKey account:"),
+                "{sas_token:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn build_with_sas_token_without_account_name_signs_requests() {
         let backend = AzfileBuilder::default()
             .endpoint("http://127.0.0.1:10002")
@@ -609,9 +651,9 @@ mod tests {
             .build_backend()
             .unwrap();
 
-        let signer = backend
-            .core
-            .signer_with_context(Context::new().with_env(reqsign_core::StaticEnv::default()));
+        let signer = backend.core.signer_with_context(
+            opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+        );
         let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
             .body(())
             .unwrap()
@@ -666,9 +708,9 @@ mod tests {
             .build_backend()
             .unwrap();
 
-        let signer = backend
-            .core
-            .signer_with_context(Context::new().with_env(reqsign_core::StaticEnv::default()));
+        let signer = backend.core.signer_with_context(
+            opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+        );
         let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
             .body(())
             .unwrap()
@@ -694,7 +736,7 @@ mod tests {
             .unwrap();
 
         let http = MockTokenHttpSend::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_http_send(http.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -789,7 +831,7 @@ mod tests {
             .unwrap();
 
         let az_cli = MockAzCli::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_command_execute(az_cli.clone());
         let signer = backend.core.signer_with_context(ctx);
@@ -822,7 +864,7 @@ mod tests {
 
         let http = MockTokenHttpSend::default();
         let az_cli = MockAzCli::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(reqsign_core::StaticEnv::default())
             .with_http_send(http.clone())
             .with_command_execute(az_cli.clone());

@@ -24,7 +24,7 @@ edition = "2024"
 homepage = "https://opendal.apache.org/"
 license = "Apache-2.0"
 repository = "https://github.com/apache/opendal"
-rust-version = "1.91"
+rust-version = "1.95"
 # Release candidate builds derive prerelease versions from tags in release_python.yml.
 version = "0.47.12"
 
@@ -68,6 +68,7 @@ default = [
   "services-cos-s3",
   "services-gcs-s3",
   "services-lakefs-s3",
+  "services-obs-s3",
   "services-oss-s3",
   "services-swift-s3api",
   "services-tos-s3",
@@ -81,9 +82,9 @@ default = [
 services-all = [
   'default',
   'services-aliyun-drive',
-  'services-alluxio',
   'services-azfile',
   'services-b2',
+  'services-baidu-netdisk',
   'services-cacache',
   'services-dashmap',
   'services-dropbox',
@@ -106,6 +107,7 @@ services-all = [
   'services-redb',
   'services-redis',
   'services-seafile',
+  'services-sftp',
   'services-sled',
   'services-sqlite',
   'services-swift',
@@ -120,20 +122,20 @@ services-all = [
 # dev/src/generate/python.rs unions all of them via `cargo metadata` to derive
 # the generated service list, so it does not need to know which platform a
 # wheel is built for.
-services-platform-linux = ['services-all', 'services-foyer', 'services-sftp']
+services-platform-linux = ['services-all', 'services-foyer']
 services-platform-linux-armv7 = ['services-all']
-services-platform-macos = ['services-all', 'services-foyer', 'services-sftp']
+services-platform-macos = ['services-all', 'services-foyer']
 services-platform-windows = ['services-all', 'services-foyer']
 
 # List of feature-flags for all services provided by opendal.
 services-akamai = ["opendal/services-akamai"]
 services-aliyun-drive = ["opendal/services-aliyun-drive"]
-services-alluxio = ["opendal/services-alluxio"]
 services-azblob = ["opendal/services-azblob"]
 services-azdls = ["opendal/services-azdls"]
 services-azfile = ["opendal/services-azfile"]
 services-b2 = ["opendal/services-b2"]
 services-b2-s3 = ["opendal/services-b2-s3"]
+services-baidu-netdisk = ["opendal/services-baidu-netdisk"]
 services-cacache = ["opendal/services-cacache"]
 services-ceph-rgw = ["opendal/services-ceph-rgw"]
 services-cloudflare-kv = [
@@ -201,6 +203,7 @@ services-monoiofs = [
 services-mysql = ["opendal/services-mysql"]
 services-neon = ["opendal/services-neon"]
 services-obs = ["opendal/services-obs"]
+services-obs-s3 = ["opendal/services-obs-s3"]
 services-oci = ["opendal/services-oci"]
 services-onedrive = ["opendal/services-onedrive"]
 services-opfs = [
@@ -218,6 +221,7 @@ services-qingstor = ["opendal/services-qingstor"]
 services-r2 = ["opendal/services-r2"]
 services-redb = ["opendal/services-redb"]
 services-redis = ["opendal/services-redis"]
+services-remotestorage = ["opendal/services-remotestorage"]
 services-rocksdb = [
   "opendal/services-rocksdb",
 ] # FIXME EXCLUDED: how to support rocksdb services in bindings?
@@ -277,6 +281,7 @@ pyo3 = { version = "0.30.1", features = [
   "jiff-02",
 ] }
 pyo3-async-runtimes = { version = "0.30.0", features = ["tokio-runtime"] }
+serde_json = "1"
 tokio = "1"
 
 [profile.release]

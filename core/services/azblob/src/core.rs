@@ -23,6 +23,8 @@ use base64::prelude::BASE64_STANDARD;
 use bytes::Buf;
 use bytes::Bytes;
 use constants::X_MS_META_PREFIX;
+use crc_fast::CrcAlgorithm;
+use crc_fast::Digest as CrcDigest;
 use http::HeaderValue;
 use http::Request;
 use http::Response;
@@ -36,8 +38,11 @@ use http::header::IF_NONE_MATCH;
 use http::header::IF_UNMODIFIED_SINCE;
 use opendal_service_azure_common::with_azure_error_response_context;
 use quick_xml::de;
-use reqsign_azure_storage::{Credential, RequestSigner};
-use reqsign_core::{Context, ProvideCredentialDyn, Signer};
+use reqsign_azure_storage::{
+    Credential, RequestSigner, UserDelegationSasGrant, UserDelegationSasGranter,
+    UserDelegationSasPermissions,
+};
+use reqsign_core::{Context, Granter, ProvideCredentialDyn, SignRequest, Signer};
 use serde::Deserialize;
 use serde::Serialize;
 use uuid::Uuid;
@@ -63,6 +68,7 @@ pub mod constants {
     pub const X_MS_BLOB_CONTENT_TYPE: &str = "x-ms-blob-content-type";
     pub const X_MS_BLOB_CONDITION_APPENDPOS: &str = "x-ms-blob-condition-appendpos";
     pub const X_MS_META_PREFIX: &str = "x-ms-meta-";
+    pub(crate) const X_MS_CONTENT_CRC64: &str = "x-ms-content-crc64";
 
     // indicates the version of the blob, and it can be used in subsequent requests to access the blob.
     pub const X_MS_VERSION_ID: &str = "x-ms-version-id";
@@ -71,6 +77,14 @@ pub mod constants {
     pub const X_MS_ENCRYPTION_KEY: &str = "x-ms-encryption-key";
     pub const X_MS_ENCRYPTION_KEY_SHA256: &str = "x-ms-encryption-key-sha256";
     pub const X_MS_ENCRYPTION_ALGORITHM: &str = "x-ms-encryption-algorithm";
+}
+
+fn format_crc64(body: &Buffer) -> String {
+    let mut digest = CrcDigest::new(CrcAlgorithm::Crc64Nvme);
+    body.clone().for_each(|part| digest.update(&part));
+
+    // Azure Blob encodes the CRC64 as eight little-endian bytes.
+    BASE64_STANDARD.encode(digest.finalize().to_le_bytes())
 }
 
 pub struct AzblobCore {
@@ -86,7 +100,10 @@ pub struct AzblobCore {
     pub sign_ctx: Context,
     pub credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
     pub request_signer: Arc<RequestSigner>,
+    pub user_delegation_account: Option<String>,
     pub signers: HttpTransportCache<Signer<Credential>>,
+    pub user_delegation_granters:
+        HttpTransportCache<(Granter<Credential>, UserDelegationSasGranter)>,
 }
 
 impl Debug for AzblobCore {
@@ -136,6 +153,54 @@ impl AzblobCore {
             .await
             .map_err(|e| new_request_sign_error(e.into()))?;
 
+        Ok(Request::from_parts(parts, body))
+    }
+
+    pub async fn sign_read_with_user_delegation(
+        &self,
+        ctx: &OperationContext,
+        req: Request<Buffer>,
+        account: &str,
+        path: &str,
+        duration: Duration,
+    ) -> Result<Request<Buffer>> {
+        // Reqsign's typed grant signs the blob name without response query overrides.
+        if req.uri().query().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "azblob user delegation presign does not support read query options",
+            ));
+        }
+
+        let grant = UserDelegationSasGrant::for_blob(
+            &self.container,
+            build_absolute_path(&self.root, path),
+            UserDelegationSasPermissions::READ,
+        );
+        let (granter, operation) =
+            self.user_delegation_granters
+                .get_or_init(ctx.http_transport(), |transport| {
+                    let operation = UserDelegationSasGranter::new(account, grant.clone())
+                        .with_trusted_endpoint(&self.endpoint);
+                    let granter = Granter::new(
+                        self.sign_ctx.clone().with_http_send(transport),
+                        self.credential_provider.clone(),
+                        operation.clone(),
+                    );
+                    (granter, operation)
+                });
+        // Bind the request's blob while retaining both Reqsign caches.
+        let credential = granter
+            .with_credential_granter(operation.with_grant(grant))
+            .grant(Some(duration))
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+
+        let (mut parts, body) = req.into_parts();
+        self.request_signer
+            .sign_request(&self.sign_ctx, &mut parts, Some(&credential), None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
         Ok(Request::from_parts(parts, body))
     }
 
@@ -316,6 +381,18 @@ impl AzblobCore {
             req = req.header(CONTENT_TYPE, ty)
         }
 
+        if let Some(disposition) = args.content_disposition() {
+            req = req.header("x-ms-blob-content-disposition", disposition);
+        }
+
+        if let Some(encoding) = args.content_encoding() {
+            req = req.header("x-ms-blob-content-encoding", encoding);
+        }
+
+        if let Some(language) = args.content_language() {
+            req = req.header("x-ms-blob-content-language", language);
+        }
+
         // Specify the wildcard character (*) to perform the operation only if
         // the resource does not exist, and fail the operation if it does exist.
         if args.if_not_exists() {
@@ -339,6 +416,10 @@ impl AzblobCore {
             for (key, value) in user_metadata {
                 req = req.header(format!("{X_MS_META_PREFIX}{key}"), value)
             }
+        }
+
+        if args.checksum().is_some() {
+            req = req.header(constants::X_MS_CONTENT_CRC64, format_crc64(&body));
         }
 
         let req = req
@@ -477,6 +558,10 @@ impl AzblobCore {
             }
         }
 
+        if args.checksum().is_some() {
+            req = req.header(constants::X_MS_CONTENT_CRC64, format_crc64(&body));
+        }
+
         let req = req
             .extension(Operation::Write)
             .extension(ServiceOperation("AppendBlock"))
@@ -534,6 +619,10 @@ impl AzblobCore {
 
         if let Some(ty) = args.content_type() {
             req = req.header(CONTENT_TYPE, ty)
+        }
+
+        if args.checksum().is_some() {
+            req = req.header(constants::X_MS_CONTENT_CRC64, format_crc64(&body));
         }
 
         let req = req
@@ -747,6 +836,15 @@ impl AzblobCore {
     }
 
     pub fn azblob_head_blob_request(&self, path: &str, args: &OpStat) -> Result<Request<Buffer>> {
+        // Azure succeeds when either condition holds. OpenDAL requires both to hold.
+        if args.if_none_match().is_some() && args.if_modified_since().is_some() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "azblob does not support stat with both if_none_match and if_modified_since",
+            )
+            .with_operation(Operation::Stat));
+        }
+
         let mut url = self.build_path_url(path);
         if let Some(version) = args.version() {
             url = QueryPairsWriter::new(&url)
@@ -765,6 +863,14 @@ impl AzblobCore {
 
         if let Some(if_match) = args.if_match() {
             req = req.header(IF_MATCH, if_match);
+        }
+
+        if let Some(if_modified_since) = args.if_modified_since() {
+            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+        }
+
+        if let Some(if_unmodified_since) = args.if_unmodified_since() {
+            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
         }
 
         let req = req
@@ -1019,10 +1125,12 @@ mod tests {
             encryption_key_sha256: None,
             encryption_algorithm: None,
             skip_signature: true,
-            sign_ctx: Context::new(),
+            sign_ctx: opendal_core::raw::reqsign_context(),
             credential_provider: Arc::new(StaticCredentialProvider::new_shared_key("acc", "a2V5")),
             request_signer: Arc::new(RequestSigner::new()),
+            user_delegation_account: None,
             signers: HttpTransportCache::new(),
+            user_delegation_granters: HttpTransportCache::new(),
         }
     }
 
@@ -1560,6 +1668,7 @@ pub struct ErrorContext {
     caller_condition: bool,
     if_not_exists: bool,
     is_append_blob_initialization: bool,
+    request_crc64: bool,
 }
 
 impl ErrorContext {
@@ -1569,7 +1678,13 @@ impl ErrorContext {
             caller_condition: false,
             if_not_exists: false,
             is_append_blob_initialization: false,
+            request_crc64: false,
         }
+    }
+
+    pub(crate) const fn with_request_crc64(mut self, request_crc64: bool) -> Self {
+        self.request_crc64 = request_crc64;
+        self
     }
 
     pub const fn with_caller_condition(mut self, caller_condition: bool) -> Self {
@@ -1690,6 +1805,10 @@ fn parse_azblob_error_code(
     status: StatusCode,
 ) -> Option<(ErrorKind, bool)> {
     match code {
+        "Crc64Mismatch" if status == StatusCode::BAD_REQUEST && ctx.request_crc64 => {
+            // Azure rejected the data before accepting the block or committing the write.
+            Some((ErrorKind::ChecksumMismatch, true))
+        }
         "ConditionNotMet" | "SourceConditionNotMet" | "TargetConditionNotMet"
             if ctx.caller_condition
                 && matches!(

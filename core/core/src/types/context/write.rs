@@ -15,8 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::sync::Arc;
-
 use bytes::Buf;
 use futures::TryStreamExt;
 
@@ -110,6 +108,18 @@ impl WriteContext {
 
         (chunk_size, exact)
     }
+
+    fn reader(&self, path: &str, args: OpRead, options: OpReader) -> Result<Reader> {
+        let reader = self.service().read(self.context(), path, args.clone())?;
+        Ok(Reader::new(ReadContext::new(
+            self.context().clone(),
+            self.service().clone(),
+            path.to_string(),
+            args,
+            options,
+            reader,
+        )))
+    }
 }
 
 /// A source copy that has already appended part of its range.
@@ -148,8 +158,6 @@ impl PendingCopy {
 pub struct WriteState {
     w: oio::Writer,
 
-    ctx: Option<Arc<WriteContext>>,
-
     /// The size for buffer, we will flush the underlying storage at the size of this buffer.
     chunk_size: Option<usize>,
     /// If `exact` is true, the size of the data written to the underlying storage is
@@ -157,10 +165,12 @@ pub struct WriteState {
     exact: bool,
     /// Whether the composed writer can copy source ranges directly.
     can_copy_from: bool,
-    /// Whether a logical write stopped after the inner writer accepted part of its input.
+    /// Whether a failed write or copy left accepted data that requires aborting.
     requires_abort: bool,
-    /// Whether abort discarded local data but the underlying cleanup is still pending.
-    abort_pending: bool,
+    /// Abort discards buffered data immediately and permanently disables writes and close.
+    abort_started: bool,
+    /// Close has completed successfully and permanently disables writes, copies, and close.
+    closed: bool,
     /// A source copy that stopped after accepting part of its range.
     pending_copy: Option<Box<PendingCopy>>,
     buffer: oio::QueueBuf,
@@ -168,19 +178,24 @@ pub struct WriteState {
 
 impl WriteState {
     /// Create the write state for the given write context.
-    pub fn create(ctx: Arc<WriteContext>) -> Result<Self> {
+    pub fn create(ctx: &WriteContext) -> Result<Self> {
         let (chunk_size, exact) = ctx.calculate_chunk_size();
-        let can_copy_from = ctx.service().capability().write_can_copy_from && !ctx.args().append();
+        // A native copy assembles the source range on the service without
+        // passing it through the writer, so a full-file checksum write streams
+        // copied ranges like any other content.
+        let can_copy_from = ctx.service().capability().write_can_copy_from
+            && !ctx.args().append()
+            && ctx.args().checksum().is_none();
         let w = ctx.srv.write(&ctx.ctx, ctx.path(), ctx.args().clone())?;
 
         Ok(Self {
             w,
-            ctx: Some(ctx),
             chunk_size,
             exact,
             can_copy_from,
             requires_abort: false,
-            abort_pending: false,
+            abort_started: false,
+            closed: false,
             pending_copy: None,
             buffer: oio::QueueBuf::new(),
         })
@@ -191,15 +206,21 @@ impl WriteState {
     pub(crate) fn new(w: oio::Writer, chunk_size: Option<usize>, exact: bool) -> Self {
         Self {
             w,
-            ctx: None,
             chunk_size,
             exact,
             can_copy_from: false,
             requires_abort: false,
-            abort_pending: false,
+            abort_started: false,
+            closed: false,
             pending_copy: None,
             buffer: oio::QueueBuf::new(),
         }
+    }
+
+    /// Return whether this writer has already reached a terminal state via close or abort.
+    #[inline]
+    pub(crate) fn is_terminal(&self) -> bool {
+        self.closed || self.abort_started
     }
 
     /// Write as much of the buffer as the next chunk can accept.
@@ -209,6 +230,9 @@ impl WriteState {
     }
 
     pub(crate) async fn write_all(&mut self, mut bs: Buffer) -> Result<()> {
+        if bs.is_empty() && self.closed && !self.abort_started {
+            return Ok(());
+        }
         self.check_writable()?;
         while !bs.is_empty() {
             let n = self
@@ -237,16 +261,22 @@ impl WriteState {
     }
 
     fn check_not_aborted(&self) -> Result<()> {
-        if self.abort_pending {
+        if self.closed {
             return Err(Error::new(
                 ErrorKind::Unexpected,
-                "writer cannot accept data or close while abort is pending",
+                "writer cannot accept data or close after close has succeeded",
+            ));
+        }
+        if self.abort_started {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "writer cannot accept data or close after abort has started",
             ));
         }
         if self.requires_abort {
             return Err(Error::new(
                 ErrorKind::Unexpected,
-                "writer must be aborted after a partially accepted write",
+                "writer must be aborted after accepting data from a failed write or copy",
             ));
         }
         Ok(())
@@ -298,33 +328,24 @@ impl WriteState {
         Ok(())
     }
 
-    fn reader(&self, path: &str, args: OpRead, options: OpReader) -> Result<Reader> {
-        let ctx = self
-            .ctx
-            .as_ref()
-            .expect("write context must exist outside tests");
-        let reader = ctx.service().read(ctx.context(), path, args.clone())?;
-        Ok(Reader::new(ReadContext::new(
-            ctx.context().clone(),
-            ctx.service().clone(),
-            path.to_string(),
-            args,
-            options,
-            reader,
-        )))
-    }
-
     async fn stream_range(
         &mut self,
+        ctx: &WriteContext,
         path: &str,
         args: OpRead,
         options: OpReader,
         range: BytesRange,
         limit: Option<u64>,
     ) -> Result<()> {
-        let reader = self.reader(path, args, options)?;
+        let reader = ctx
+            .reader(path, args, options)
+            .map_err(|err| self.copy_source_error(err))?;
         let mut stream = reader.into_stream_with_limit(range, limit).await?;
-        while let Some(mut bs) = stream.try_next().await? {
+        while let Some(mut bs) = stream
+            .try_next()
+            .await
+            .map_err(|err| self.copy_source_error(err))?
+        {
             while !bs.is_empty() {
                 // The caller already admitted this copy, and a retry must be
                 // able to continue it even though `pending_copy` is set.
@@ -334,6 +355,19 @@ impl WriteState {
             }
         }
         Ok(())
+    }
+
+    fn copy_source_error(&mut self, err: Error) -> Error {
+        if err.kind() == ErrorKind::ChecksumMismatch
+            && self
+                .pending_copy
+                .as_ref()
+                .is_some_and(|copy| copy.has_accepted_bytes())
+        {
+            // Resuming past the accepted prefix would bypass source verification.
+            self.requires_abort = true;
+        }
+        err
     }
 
     fn advance_copy_offset(&mut self, n: u64) {
@@ -355,6 +389,7 @@ impl WriteState {
     /// Copy a source range into this writer, using native execution when possible.
     pub async fn copy_from(
         &mut self,
+        ctx: &WriteContext,
         path: &str,
         args: OpRead,
         options: OpReader,
@@ -378,7 +413,7 @@ impl WriteState {
                 .set_persistent());
             }
         } else {
-            let reader = self.reader(path, args.clone(), options.clone())?;
+            let reader = ctx.reader(path, args.clone(), options.clone())?;
             // A zero limit reads nothing. Opening the reader still validates
             // the read options and capabilities, matching `read_options`.
             if limit == Some(0) || range.size() == Some(0) {
@@ -474,10 +509,10 @@ impl WriteState {
             }));
         }
 
-        self.drive_copy().await
+        self.drive_copy(ctx).await
     }
 
-    async fn drive_copy(&mut self) -> Result<()> {
+    async fn drive_copy(&mut self, ctx: &WriteContext) -> Result<()> {
         let (path, args, options, range, end, mut offset, limit) = {
             let copy = self
                 .pending_copy
@@ -511,6 +546,7 @@ impl WriteState {
             && (limit.is_none() || (!bounded_forward && args.content_length_hint().is_none()));
         let Some(chunk_size) = self.chunk_size.filter(|_| can_copy_native) else {
             self.stream_range(
+                ctx,
                 &path,
                 args,
                 options,
@@ -530,6 +566,7 @@ impl WriteState {
             let boundary_size = (chunk_size as u64 - self.buffer.len() as u64).min(remaining);
             let expected_offset = offset + boundary_size;
             self.stream_range(
+                ctx,
                 &path,
                 args.clone(),
                 options.clone(),
@@ -570,6 +607,7 @@ impl WriteState {
 
         if remaining > 0 {
             self.stream_range(
+                ctx,
                 &path,
                 args,
                 options,
@@ -588,23 +626,29 @@ impl WriteState {
         if !self.buffer.is_empty() {
             self.flush_buffer(None).await?;
         }
-        self.w.close().await
+        let meta = self.w.close().await?;
+        self.closed = true;
+        Ok(meta)
     }
 
     /// Abort the write process.
     pub async fn abort(&mut self) -> Result<()> {
-        // A failed or canceled abort cannot restore the buffered bytes or copy offset.
-        self.abort_pending = true;
+        if self.closed {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "writer cannot be aborted after close has succeeded",
+            ));
+        }
+        self.abort_started = true;
         self.buffer.clear();
         self.pending_copy = None;
-        self.w.abort().await?;
-        self.abort_pending = false;
-        Ok(())
+        self.w.abort().await
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering;
 
@@ -665,6 +709,10 @@ mod tests {
     #[derive(Debug, Clone, Copy)]
     struct WriteFaults {
         fail_on_write: usize,
+        write_error_kind: ErrorKind,
+        /// Faults for `source`, keyed by open offset and followed by the number
+        /// of bytes to yield before returning the error.
+        stream_read_faults: &'static [(u64, usize, ErrorKind)],
         fail_on_copy: usize,
         pending_on_copy: usize,
         fail_first_abort: bool,
@@ -678,6 +726,8 @@ mod tests {
         fn default() -> Self {
             Self {
                 fail_on_write: usize::MAX,
+                write_error_kind: ErrorKind::Unexpected,
+                stream_read_faults: &[],
                 fail_on_copy: usize::MAX,
                 pending_on_copy: usize::MAX,
                 fail_first_abort: false,
@@ -740,7 +790,12 @@ mod tests {
         }
 
         fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-            self.inner.read(ctx, path, args)
+            let reader = self.inner.read(ctx, path, args)?;
+            let faults = self.faults.stream_read_faults;
+            if path == "source" && !faults.is_empty() {
+                return Ok(Box::new(CopyReadFault { reader, faults }));
+            }
+            Ok(reader)
         }
 
         fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -783,6 +838,57 @@ mod tests {
         }
     }
 
+    struct CopyReadFault {
+        reader: oio::Reader,
+        faults: &'static [(u64, usize, ErrorKind)],
+    }
+
+    impl oio::Read for CopyReadFault {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            let (rp, stream) = self.reader.open(range).await?;
+            if let BytesRange::Range { offset, .. } = range
+                && let Some(&(_, bytes_until_error, kind)) =
+                    self.faults.iter().find(|(start, ..)| *start == offset)
+            {
+                return Ok((
+                    rp,
+                    Box::new(CopyStreamFault {
+                        stream,
+                        bytes_until_error,
+                        kind,
+                    }),
+                ));
+            }
+            Ok((rp, stream))
+        }
+
+        async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+            self.reader.read(range).await
+        }
+    }
+
+    struct CopyStreamFault {
+        stream: Box<dyn oio::ReadStreamDyn>,
+        bytes_until_error: usize,
+        kind: ErrorKind,
+    }
+
+    impl oio::ReadStream for CopyStreamFault {
+        async fn read(&mut self) -> Result<Buffer> {
+            if self.bytes_until_error == 0 {
+                let err = Error::new(self.kind, "injected source stream failure");
+                return Err(match self.kind {
+                    ErrorKind::ChecksumMismatch => err.set_persistent(),
+                    _ => err.set_temporary(),
+                });
+            }
+            let mut buf = self.stream.read_dyn().await?;
+            buf.truncate(buf.len().min(self.bytes_until_error));
+            self.bytes_until_error -= buf.len();
+            Ok(buf)
+        }
+    }
+
     struct WriteFault {
         writer: oio::Writer,
         source: Servicer,
@@ -799,7 +905,8 @@ mod tests {
             self.write_attempts += 1;
             if self.write_attempts == self.faults.fail_on_write {
                 return Err(
-                    Error::new(ErrorKind::Unexpected, "injected flush failure").set_temporary()
+                    Error::new(self.faults.write_error_kind, "injected flush failure")
+                        .set_temporary(),
                 );
             }
             self.writer.write(bs).await
@@ -1036,37 +1143,209 @@ mod tests {
     /// A streaming fallback must also resume after a failed chunk without
     /// replaying source bytes.
     #[tokio::test]
-    async fn test_retry_copy_from_resumes_after_stream_failure() -> Result<()> {
+    async fn test_retry_copy_from_resumes_after_destination_write_failure() -> Result<()> {
+        for kind in [ErrorKind::Unexpected, ErrorKind::ChecksumMismatch] {
+            let op = Operator::new(services::Memory::default())?;
+            op.write("source", "0123456789abcdefghijklmnopqrst").await?;
+            let (fault_op, _, _) = with_write_faults(
+                &op,
+                WriteFaults {
+                    fail_on_write: 2,
+                    write_error_kind: kind,
+                    can_copy_from: false,
+                    ..Default::default()
+                },
+            );
+            let mut writer = fault_op.writer_with("target").chunk(10).await?;
+            let options = crate::options::ReadOptions {
+                range: (0..30).into(),
+                chunk: Some(5),
+                ..Default::default()
+            };
+
+            let err = writer
+                .copy_from_options("source", options.clone())
+                .await
+                .expect_err("second streamed chunk fails");
+            assert_eq!(err.kind(), kind);
+            assert_eq!(err.message(), "injected flush failure");
+            assert!(err.is_temporary());
+
+            writer.copy_from_options("source", options).await?;
+            writer.close().await?;
+
+            assert_eq!(
+                op.read("target").await?.to_vec(),
+                b"0123456789abcdefghijklmnopqrst"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_source_checksum_mismatch_after_flushing_copy_bytes() -> Result<()> {
+        assert_source_checksum_mismatch_requires_abort(10, &[(0, 15, ErrorKind::ChecksumMismatch)])
+            .await
+    }
+
+    #[tokio::test]
+    async fn test_source_checksum_mismatch_with_only_queued_copy_bytes() -> Result<()> {
+        // All 20 bytes fit in one exact chunk and remain queued until close.
+        assert_source_checksum_mismatch_requires_abort(20, &[(0, 20, ErrorKind::ChecksumMismatch)])
+            .await
+    }
+
+    async fn assert_source_checksum_mismatch_requires_abort(
+        chunk: usize,
+        stream_read_faults: &'static [(u64, usize, ErrorKind)],
+    ) -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
-        op.write("source", "0123456789abcdefghijklmnopqrst").await?;
-        let (op, _, _) = with_write_faults(
+        op.write("source", "0123456789abcdefghij").await?;
+        let (fault_op, _, _) = with_write_faults(
             &op,
             WriteFaults {
-                fail_on_write: 2,
                 can_copy_from: false,
+                stream_read_faults,
                 ..Default::default()
             },
         );
-        let mut writer = op.writer_with("target").chunk(10).await?;
-        let options = crate::options::ReadOptions {
-            range: (0..30).into(),
-            chunk: Some(5),
-            ..Default::default()
-        };
+        let mut writer = fault_op.writer_with("target").chunk(chunk).await?;
 
         let err = writer
-            .copy_from_options("source", options.clone())
+            .copy_from("source", 0..20)
             .await
-            .expect_err("second streamed chunk fails");
-        assert_eq!(err.message(), "injected flush failure");
+            .expect_err("source reports a mismatch after yielding bytes");
+        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch);
+        assert_eq!(err.message(), "injected source stream failure");
+        assert!(err.is_persistent());
+        assert_copy_requires_abort(&op, &mut writer).await
+    }
 
-        writer.copy_from_options("source", options).await?;
-        writer.close().await?;
-
+    async fn assert_copy_requires_abort(op: &Operator, writer: &mut Writer) -> Result<()> {
+        let retry = writer.copy_from("source", 0..20).await;
+        let close = writer.close().await;
         assert_eq!(
-            op.read("target").await?.to_vec(),
-            b"0123456789abcdefghijklmnopqrst"
+            (retry.is_err(), close.is_err(), op.exists("target").await?),
+            (true, true, false),
+            "an accepted but unverified copy must require abort"
         );
+        assert_eq!(retry.unwrap_err().kind(), ErrorKind::Unexpected);
+        assert_eq!(close.unwrap_err().kind(), ErrorKind::Unexpected);
+        assert_eq!(
+            writer.write("extra").await.unwrap_err().kind(),
+            ErrorKind::Unexpected
+        );
+        writer.abort().await?;
+        assert!(!op.exists("target").await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_source_checksum_mismatch_at_zero_progress_preserves_existing_prefix() -> Result<()>
+    {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("source", "0123456789").await?;
+        op.write("replacement", "valid-data").await?;
+        let (fault_op, _, _) = with_write_faults(
+            &op,
+            WriteFaults {
+                can_copy_from: false,
+                stream_read_faults: &[(0, 0, ErrorKind::ChecksumMismatch)],
+                ..Default::default()
+            },
+        );
+
+        let mut writer = fault_op.writer("target").await?;
+        writer.write("known-good:").await?;
+        let err = writer.copy_from("source", 0..10).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch);
+        writer.copy_from("replacement", 0..10).await?;
+        writer.close().await?;
+        assert_eq!(op.read("target").await?.to_vec(), b"known-good:valid-data");
+
+        let mut writer = fault_op.writer("prefix-only").await?;
+        writer.write("known-good:").await?;
+        let err = writer.copy_from("source", 0..10).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch);
+        writer.close().await?;
+        assert_eq!(op.read("prefix-only").await?.to_vec(), b"known-good:");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_source_checksum_mismatch_on_retry_after_accepting_copy_bytes() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("source", "0123456789abcdefghij").await?;
+        let (fault_op, _, _) = with_write_faults(
+            &op,
+            WriteFaults {
+                can_copy_from: false,
+                stream_read_faults: &[
+                    (0, 10, ErrorKind::Unexpected),
+                    (10, 0, ErrorKind::ChecksumMismatch),
+                ],
+                ..Default::default()
+            },
+        );
+        let mut writer = fault_op.writer_with("target").chunk(20).await?;
+        let err = writer.copy_from("source", 0..20).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_temporary());
+
+        let err = writer.copy_from("source", 0..20).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ChecksumMismatch);
+        assert_eq!(err.message(), "injected source stream failure");
+        assert!(err.is_persistent());
+        assert_copy_requires_abort(&op, &mut writer).await
+    }
+
+    #[tokio::test]
+    async fn test_retry_copy_from_resumes_after_temporary_source_read_failure() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        op.write("source", "0123456789abcdefghij").await?;
+        let (fault_op, _, _) = with_write_faults(
+            &op,
+            WriteFaults {
+                can_copy_from: false,
+                stream_read_faults: &[(0, 10, ErrorKind::Unexpected)],
+                ..Default::default()
+            },
+        );
+        let mut writer = fault_op.writer_with("target").chunk(20).await?;
+        let err = writer.copy_from("source", 0..20).await.unwrap_err();
+        assert_eq!(err.message(), "injected source stream failure");
+        assert!(err.is_temporary());
+
+        writer.copy_from("source", 0..20).await?;
+        writer.close().await?;
+        assert_eq!(op.read("target").await?.to_vec(), b"0123456789abcdefghij");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_write_checksum_disables_native_copy_from() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let data = b"0123456789abcdefghij";
+        op.write("source", data.to_vec()).await?;
+        let (fault_op, copy_ranges, _) = with_write_faults(&op, WriteFaults::default());
+        // Override checksum admission to exercise copy dispatch with the Memory writer.
+        let fault_op = fault_op.layer(layers::CapabilityOverrideLayer::new(|mut capability| {
+            capability.write_with_checksum = true;
+            capability
+        }));
+        let mut writer = fault_op
+            .writer_with("target")
+            .checksum(Checksum::new(
+                ChecksumAlgo::Sha256,
+                Sha256::digest(data).to_vec(),
+            ))
+            .chunk(10)
+            .await?;
+
+        writer.copy_from("source", 0..20).await?;
+        writer.close().await?;
+        assert!(copy_ranges.lock().unwrap().is_empty());
+        assert_eq!(op.read("target").await?.to_vec(), data);
         Ok(())
     }
 
@@ -1953,153 +2232,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_exact_buf_writer_short_write() -> Result<()> {
+    async fn test_inexact_buf_writer_accepts_entire_writes() -> Result<()> {
         setup();
 
-        let mut rng = rng();
-        let mut expected = vec![0; 5];
-        rng.fill_bytes(&mut expected);
+        let data = b"abcdefghijklmnopqrstuvwxyz0123456789AB";
+        for sizes in [&[15][..], &[15, 5, 15], &[15, 5, 3, 15]] {
+            let buf = Arc::new(Mutex::new(vec![]));
+            let mut writer = WriteState::new(
+                Box::new(MockWriter {
+                    buf: buf.clone(),
+                    write_sizes: Arc::new(Mutex::new(vec![])),
+                }),
+                Some(10),
+                false,
+            );
 
-        let buf = Arc::new(Mutex::new(vec![]));
-        let mut w = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: Arc::new(Mutex::new(vec![])),
-            }),
-            Some(10),
-            true,
-        );
-
-        let mut bs = Bytes::from(expected.clone());
-        while !bs.is_empty() {
-            let n = w.write(bs.clone().into()).await?;
-            bs.advance(n);
+            let mut offset = 0;
+            for &size in sizes {
+                let end = offset + size;
+                assert_eq!(writer.write(Buffer::from(&data[offset..end])).await?, size);
+                offset = end;
+            }
+            writer.close().await?;
+            assert_eq!(buf.lock().await.as_slice(), &data[..offset]);
         }
-
-        w.close().await?;
-
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_inexact_buf_writer_large_write() -> Result<()> {
-        setup();
-
-        let buf = Arc::new(Mutex::new(vec![]));
-        let mut w = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: Arc::new(Mutex::new(vec![])),
-            }),
-            Some(10),
-            false,
-        );
-
-        let mut rng = rng();
-        let mut expected = vec![0; 15];
-        rng.fill_bytes(&mut expected);
-
-        let bs = Bytes::from(expected.clone());
-        // The MockWriter always returns the first chunk size.
-        let n = w.write(bs.into()).await?;
-        assert_eq!(expected.len(), n);
-
-        w.close().await?;
-
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_inexact_buf_writer_combine_small() -> Result<()> {
-        setup();
-
-        let buf = Arc::new(Mutex::new(vec![]));
-        let mut w = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: Arc::new(Mutex::new(vec![])),
-            }),
-            Some(10),
-            false,
-        );
-
-        let mut rng = rng();
-        let mut expected = vec![];
-
-        let mut new_content = |size| {
-            let mut content = vec![0; size];
-            rng.fill_bytes(&mut content);
-            expected.extend_from_slice(&content);
-            Bytes::from(content)
-        };
-
-        // content > chunk size.
-        let content = new_content(15);
-        assert_eq!(15, w.write(content.into()).await?);
-        // content < chunk size.
-        let content = new_content(5);
-        assert_eq!(5, w.write(content.into()).await?);
-        // content > chunk size, but 5 bytes in queue.
-        let content = new_content(15);
-        // The MockWriter can send all 15 bytes together, so we can only advance 5 bytes.
-        assert_eq!(15, w.write(content.clone().into()).await?);
-
-        w.close().await?;
-
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_inexact_buf_writer_queue_remaining() -> Result<()> {
-        setup();
-
-        let buf = Arc::new(Mutex::new(vec![]));
-        let mut w = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: Arc::new(Mutex::new(vec![])),
-            }),
-            Some(10),
-            false,
-        );
-
-        let mut rng = rng();
-        let mut expected = vec![];
-
-        let mut new_content = |size| {
-            let mut content = vec![0; size];
-            rng.fill_bytes(&mut content);
-            expected.extend_from_slice(&content);
-            Bytes::from(content)
-        };
-
-        // content > chunk size.
-        let content = new_content(15);
-        assert_eq!(15, w.write(content.into()).await?);
-        // content < chunk size.
-        let content = new_content(5);
-        assert_eq!(5, w.write(content.into()).await?);
-        // content < chunk size.
-        let content = new_content(3);
-        assert_eq!(3, w.write(content.into()).await?);
-        // content > chunk size, but can send all chunks in the queue.
-        let content = new_content(15);
-        assert_eq!(15, w.write(content.clone().into()).await?);
-
-        w.close().await?;
-
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
         Ok(())
     }
 
@@ -2144,82 +2300,35 @@ mod tests {
         Ok(())
     }
 
-    /// Test that when writing a large buffer in exact mode, it gets split into chunks.
-    ///
-    /// This test verifies that WriteState correctly handles large buffers by
-    /// splitting them into chunks of the configured chunk size, rather than writing
-    /// everything at once.
     #[tokio::test]
-    async fn test_exact_buf_writer_large_buffer_splits_into_chunks() -> Result<()> {
+    async fn test_exact_buf_writer_chunk_sizes() -> Result<()> {
         setup();
 
-        let chunk_size = 10;
-        let large_buffer_size = 25; // 2.5x chunk_size
+        for (data, expected_sizes) in [
+            ("abcde", &[5][..]),
+            ("abcdefghijklmnopqrstuvwxy", &[10, 10, 5]),
+        ] {
+            let buf = Arc::new(Mutex::new(vec![]));
+            let write_sizes = Arc::new(Mutex::new(vec![]));
+            let mut writer = WriteState::new(
+                Box::new(MockWriter {
+                    buf: buf.clone(),
+                    write_sizes: write_sizes.clone(),
+                }),
+                Some(10),
+                true,
+            );
 
-        let buf = Arc::new(Mutex::new(vec![]));
-        let write_sizes = Arc::new(Mutex::new(vec![]));
-        let mut writer = WriteState::new(
-            Box::new(MockWriter {
-                buf: buf.clone(),
-                write_sizes: write_sizes.clone(),
-            }),
-            Some(chunk_size),
-            true, // exact mode
-        );
-
-        let mut rng = rng();
-        let mut expected = vec![0; large_buffer_size];
-        rng.fill_bytes(&mut expected);
-
-        let bs = Bytes::from(expected.clone());
-        // In exact mode, a large buffer should be written in chunks.
-        // We need to call write multiple times until all data is written.
-        let mut remaining = bs.clone();
-        while !remaining.is_empty() {
-            let n = writer.write(remaining.clone().into()).await?;
-            remaining.advance(n);
-        }
-
-        writer.close().await?;
-
-        // Verify all data was written
-        let buf = buf.lock().await;
-        assert_eq!(buf.len(), expected.len());
-        assert_eq!(sha256_digest(&*buf), sha256_digest(&expected));
-
-        // Verify that writes were split into chunks (except possibly the last one)
-        let write_sizes = write_sizes.lock().await;
-        // In exact mode, all writes except the last should be exactly chunk_size
-        // The last write might be smaller if there's a remainder
-        for (i, &size) in write_sizes.iter().enumerate() {
-            if i < write_sizes.len() - 1 {
-                // All writes except the last should be exactly chunk_size
-                assert_eq!(
-                    size, chunk_size,
-                    "Write {} should be exactly chunk_size {}, but was {}",
-                    i, chunk_size, size
-                );
-            } else {
-                // Last write should be <= chunk_size
-                assert!(
-                    size <= chunk_size,
-                    "Last write should be <= chunk_size {}, but was {}",
-                    chunk_size,
-                    size
-                );
+            let mut remaining = Buffer::from(data);
+            while !remaining.is_empty() {
+                let consumed = writer.write(remaining.clone()).await?;
+                assert!(consumed > 0);
+                remaining.advance(consumed);
             }
+            writer.close().await?;
+            assert_eq!(buf.lock().await.as_slice(), data.as_bytes());
+            assert_eq!(write_sizes.lock().await.as_slice(), expected_sizes);
         }
-
-        // Verify we got the expected number of writes
-        let expected_writes = large_buffer_size.div_ceil(chunk_size);
-        assert_eq!(
-            write_sizes.len(),
-            expected_writes,
-            "Expected {} writes, but got {}",
-            expected_writes,
-            write_sizes.len()
-        );
-
         Ok(())
     }
 

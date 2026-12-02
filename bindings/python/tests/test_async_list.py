@@ -163,3 +163,20 @@ async def test_async_list_with_start_after(service_name, operator, async_operato
     )
     # 6. Cleanup
     await async_operator.remove_all(test_dir)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("write", "list", "list_with_glob")
+async def test_async_list_with_glob(service_name, operator, async_operator):
+    test_dir = f"test_async_list_glob_dir_{uuid4()}/"
+    for path in ["a.txt", "b.log", "sub/c.txt"]:
+        await async_operator.write(f"{test_dir}{path}", b"test_content")
+
+    lister = await async_operator.list(test_dir, glob="**/*.txt")
+    entries = sorted([entry.path async for entry in lister])
+    assert entries == [f"{test_dir}a.txt", f"{test_dir}sub/c.txt"]
+
+    with pytest.raises(opendal.exceptions.ConfigInvalid):
+        await async_operator.list(test_dir, glob="")
+
+    await async_operator.remove_all(test_dir)

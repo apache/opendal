@@ -603,6 +603,76 @@ impl Operator {
         Ok(blocking::Copier::new(self.handle.clone(), copier))
     }
 
+    /// Compose complete source objects into `to` in iteration order.
+    ///
+    /// The input must be non-empty, and `to` must not be one of the inputs.
+    /// Composition preserves every source object. It does not read source bytes
+    /// through the client when the service supports native composition.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Unsupported`] if the service does not support
+    ///   [`Capability::compose`] or a source option that is set.
+    /// - [`ErrorKind::ConfigInvalid`] if `inputs` is empty, or if a source
+    ///   `if_not_changed` has no version and no non-weak ETag.
+    /// - [`ErrorKind::ConditionNotMatch`] if a source `if_not_changed` conflicts
+    ///   with its `version` or `if_match`.
+    /// - [`ErrorKind::IsSameFile`] if `to` is one of the inputs.
+    /// - [`ErrorKind::IsADirectory`] if `to` or an input is a directory path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use opendal_core::Result;
+    /// use opendal_core::blocking;
+    ///
+    /// # fn test(op: blocking::Operator) -> Result<()> {
+    /// let _metadata = op.compose(["parts/0", "parts/1", "parts/2"], "result")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn compose<I, D>(&self, inputs: I, to: &str) -> Result<Metadata>
+    where
+        I: IntoIterator<Item = D>,
+        D: IntoComposeInput,
+    {
+        self.compose_options(inputs, to, options::ComposeOptions::default())
+    }
+
+    /// Compose complete source objects into `to` with explicit options.
+    ///
+    /// Visit [`options::ComposeOptions`] for all available options.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Operator::compose`], and also:
+    ///
+    /// - [`ErrorKind::Unsupported`] if the service does not support a
+    ///   destination option that is set.
+    /// - [`ErrorKind::ConfigInvalid`] if `if_not_changed` has no version and no
+    ///   non-weak ETag.
+    /// - [`ErrorKind::ConditionNotMatch`] if a destination condition is false,
+    ///   or if `if_not_changed` conflicts with an explicit `if_match` or
+    ///   `if_version_match`.
+    pub fn compose_options<I, D>(
+        &self,
+        inputs: I,
+        to: &str,
+        opts: options::ComposeOptions,
+    ) -> Result<Metadata>
+    where
+        I: IntoIterator<Item = D>,
+        D: IntoComposeInput,
+    {
+        let op = self.op.clone();
+        let inputs: Vec<_> = inputs
+            .into_iter()
+            .map(IntoComposeInput::into_compose_input)
+            .collect();
+        let to = to.to_string();
+        self.spawn_block(async move { op.compose_options(inputs, &to, opts).await })?
+    }
+
     /// Rename a file from `from` to `to`.
     ///
     /// # Notes
@@ -743,9 +813,16 @@ impl Operator {
     /// Use [`blocking::Deleter`] directly for more control over the deletion
     /// process.
     pub fn deleter(&self) -> Result<blocking::Deleter> {
+        self.deleter_options(options::DeleterOptions::default())
+    }
+
+    /// Create a [`blocking::Deleter`] with extra options.
+    ///
+    /// Refer to [`options::DeleterOptions`] for details on each option.
+    pub fn deleter_options(&self, opts: options::DeleterOptions) -> Result<blocking::Deleter> {
         blocking::Deleter::create(
             self.handle.clone(),
-            self.handle.block_on(self.op.deleter())?,
+            self.handle.block_on(self.op.deleter_options(opts))?,
         )
     }
 

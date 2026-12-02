@@ -83,7 +83,7 @@ class ImpactTests(unittest.TestCase):
             ("", True),
             ("# Breaking changes\nNone.", True),
             (valid, False),
-            (valid.replace("core", "bindings/go"), True),
+            (valid.replace("core", "bindings/unknown"), True),
             (valid.replace("core", "core, core"), True),
             (valid.replace("Use the new API.", ""), True),
             (valid.replace("Use the new API.", "TODO"), True),
@@ -102,9 +102,10 @@ class ImpactTests(unittest.TestCase):
             for pull, error in (
                 (self.pull(), None),
                 (self.pull(declaration.format("bindings/zig"), True), None),
+                (self.pull(declaration.format("bindings/go"), True), None),
                 (
-                    self.pull(declaration.format("bindings/go"), True),
-                    "invalid affected packages: bindings/go",
+                    self.pull(declaration.format("bindings/unknown"), True),
+                    "invalid affected packages: bindings/unknown",
                 ),
                 (
                     self.pull(labeled=True),
@@ -195,13 +196,19 @@ class ImpactTests(unittest.TestCase):
                         impact.source_commits(baseline, sync), (sync, [fix, sync])
                     )
 
-    def test_prepare_collects_zig_and_scopes_breaking_versions(self):
+    def test_prepare_collects_migrations_and_scopes_breaking_versions(self):
         sha = "a" * 40
-        migration = "- Update imports.\n\n```zig\nconst od = @import(\"opendal\");\n```"
-        for affected, breaking_args in (
-            ("bindings/zig", []),
-            ("bindings/zig, bindings/python", ["--breaking", "bindings/python"]),
-            ("bindings/go", None),
+        zig_migration = "- Update imports.\n\n```zig\nconst od = @import(\"opendal\");\n```"
+        go_migration = '- Update constructors.\n\n```go\nop, err := NewOperator("memory", nil)\n```'
+        for affected, migration, breaking_args in (
+            ("bindings/zig", zig_migration, []),
+            ("bindings/go", go_migration, []),
+            (
+                "bindings/go, bindings/zig, bindings/python",
+                go_migration,
+                ["--breaking", "bindings/python"],
+            ),
+            ("bindings/unknown", go_migration, None),
         ):
             pull = self.pull(
                 f"# Breaking changes\nAffected packages: {affected}\nMigration:\n{migration}",
@@ -231,7 +238,7 @@ class ImpactTests(unittest.TestCase):
                 path = Path(impact.PLAN_PATH)
                 if breaking_args is None:
                     with self.assertRaisesRegex(
-                        ValueError, "PR #7: invalid affected packages: bindings/go"
+                        ValueError, "PR #7: invalid affected packages: bindings/unknown"
                     ):
                         impact.prepare("v0.59.1", sha)
                     update.assert_not_called()
@@ -245,6 +252,7 @@ class ImpactTests(unittest.TestCase):
                     plan["pulls"][0]["breaking"],
                     {"packages": sorted(affected.split(", ")), "migration": migration},
                 )
+                self.assertIn(migration, impact.render_plan(plan))
 
     def test_prepare_passes_scoped_breaking_and_reuses_frozen_declarations(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -307,8 +315,8 @@ class ImpactTests(unittest.TestCase):
                     "number": 12,
                     "url": "https://github.com/apache/opendal/pull/12",
                     "breaking": {
-                        "packages": ["bindings/zig", "core"],
-                        "migration": "Use `new()` instead.",
+                        "packages": ["bindings/go", "bindings/zig", "core"],
+                        "migration": 'Use `NewOperator("memory", nil)` for Go.',
                     },
                 }
             ],
@@ -323,14 +331,21 @@ class ImpactTests(unittest.TestCase):
         ):
             release.notice(
                 candidate,
-                {"phase": "release_candidate_draft", "latest_revision_number": "00001"},
+                {
+                    "version": candidate.version,
+                    "phase": "release_candidate_draft",
+                    "latest_revision_number": "00001",
+                },
             )
             body = discussion.call_args.args[1]
             self.assertIn("0.60.0", body)
-            self.assertIn("Use `new()` instead.", body)
-            self.assertIn(
-                "`bindings/zig` (no standalone artifact in this release), `core`", body
+            self.assertIn('Use `NewOperator("memory", nil)` for Go.', body)
+            components = ("bindings/go", "bindings/zig")
+            affected = ", ".join(
+                f"`{component}` (no standalone artifact in this release)"
+                for component in components
             )
+            self.assertIn(f"{affected}, `core`", body)
             self.assertIn(candidate.sha, api.call_args.args[0])
 
 

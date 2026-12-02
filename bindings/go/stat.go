@@ -20,7 +20,6 @@ package opendal
 import (
 	"context"
 	"runtime"
-	"time"
 )
 
 // Stat retrieves metadata for the specified path.
@@ -72,155 +71,20 @@ func (op *Operator) Stat(ctx context.Context, path string, opts ...WithStatFn) (
 	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseStatOptions(opts...)
-		cOpts, keepAlive, err = newOpendalStatOptions(op.ctx, o)
+		cOpts, keepAlive, err = newOpendalStatOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
-		defer ffiStatOptionsFree.symbol(op.ctx)(cOpts)
+		defer op.ffi.cStatOptionsFree(cOpts)
 	}
-	meta, err := withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
-		return ffiOperatorStat.symbol(op.ctx)(inner, path, cOpts, token)
+	meta, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
+		return op.ffi.operatorStat(inner, path, cOpts, token)
 	})
 	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}
-	return newMetadata(op.ctx, meta), nil
-}
-
-// WithStatFn is a functional option for stat operations.
-type WithStatFn func(*statOptions)
-
-// StatWithVersion sets the version of the object to stat.
-func StatWithVersion(version string) WithStatFn {
-	return func(o *statOptions) {
-		o.version = version
-	}
-}
-
-// StatWithIfMatch sets the If-Match condition for the stat operation.
-func StatWithIfMatch(ifMatch string) WithStatFn {
-	return func(o *statOptions) {
-		o.ifMatch = ifMatch
-	}
-}
-
-// StatWithIfNoneMatch sets the If-None-Match condition for the stat operation.
-func StatWithIfNoneMatch(ifNoneMatch string) WithStatFn {
-	return func(o *statOptions) {
-		o.ifNoneMatch = ifNoneMatch
-	}
-}
-
-// StatWithIfModifiedSince sets the If-Modified-Since condition for the stat operation.
-func StatWithIfModifiedSince(t time.Time) WithStatFn {
-	return func(o *statOptions) {
-		o.ifModifiedSince = &t
-	}
-}
-
-// StatWithIfUnmodifiedSince sets the If-Unmodified-Since condition for the stat operation.
-func StatWithIfUnmodifiedSince(t time.Time) WithStatFn {
-	return func(o *statOptions) {
-		o.ifUnmodifiedSince = &t
-	}
-}
-
-// StatWithOverrideContentType sets the response Content-Type header override.
-//
-// This option is only meaningful when used along with presign.
-func StatWithOverrideContentType(contentType string) WithStatFn {
-	return func(o *statOptions) {
-		o.overrideContentType = contentType
-	}
-}
-
-// StatWithOverrideCacheControl sets the response Cache-Control header override.
-//
-// This option is only meaningful when used along with presign.
-func StatWithOverrideCacheControl(cacheControl string) WithStatFn {
-	return func(o *statOptions) {
-		o.overrideCacheControl = cacheControl
-	}
-}
-
-// StatWithOverrideContentDisposition sets the response Content-Disposition header override.
-//
-// This option is only meaningful when used along with presign.
-func StatWithOverrideContentDisposition(contentDisposition string) WithStatFn {
-	return func(o *statOptions) {
-		o.overrideContentDisposition = contentDisposition
-	}
-}
-
-type statOptions struct {
-	version                    string
-	ifMatch                    string
-	ifNoneMatch                string
-	ifModifiedSince            *time.Time
-	ifUnmodifiedSince          *time.Time
-	overrideContentType        string
-	overrideCacheControl       string
-	overrideContentDisposition string
-}
-
-func parseStatOptions(opts ...WithStatFn) *statOptions {
-	o := &statOptions{}
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(o)
-	}
-	return o
-}
-
-func newOpendalStatOptions(ctx context.Context, o *statOptions) (*opendalStatOptions, [][]byte, error) {
-	cOpts := ffiStatOptionsNew.symbol(ctx)()
-	var keepAlive [][]byte
-
-	fail := func(err error) (*opendalStatOptions, [][]byte, error) {
-		ffiStatOptionsFree.symbol(ctx)(cOpts)
-		return nil, nil, err
-	}
-
-	setString := func(value string, set func(*opendalStatOptions, string) ([]byte, error)) error {
-		if value == "" {
-			return nil
-		}
-		data, err := set(cOpts, value)
-		if err != nil {
-			return err
-		}
-		keepAlive = append(keepAlive, data)
-		return nil
-	}
-
-	if err := setString(o.version, ffiStatOptionsSetVersion.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.ifMatch, ffiStatOptionsSetIfMatch.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.ifNoneMatch, ffiStatOptionsSetIfNoneMatch.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.overrideContentType, ffiStatOptionsSetOverrideContentType.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.overrideCacheControl, ffiStatOptionsSetOverrideCacheControl.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if err := setString(o.overrideContentDisposition, ffiStatOptionsSetOverrideContentDisposition.symbol(ctx)); err != nil {
-		return fail(err)
-	}
-	if o.ifModifiedSince != nil {
-		ffiStatOptionsSetIfModifiedSince.symbol(ctx)(cOpts, o.ifModifiedSince.UnixMilli())
-	}
-	if o.ifUnmodifiedSince != nil {
-		ffiStatOptionsSetIfUnmodifiedSince.symbol(ctx)(cOpts, o.ifUnmodifiedSince.UnixMilli())
-	}
-	return cOpts, keepAlive, nil
+	return newMetadata(op.ffi, meta), nil
 }
 
 // IsExist checks if a file or directory exists at the specified path.
@@ -256,76 +120,35 @@ func (op *Operator) IsExist(ctx context.Context, path string) (bool, error) {
 		return false, err
 	}
 	defer release()
-	return withCancelTokenValue(op.ctx, ctx, func(token *opendalCancelToken) (bool, error) {
-		return ffiOperatorIsExist.symbol(op.ctx)(inner, path, token)
+	return withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (bool, error) {
+		return op.ffi.operatorIsExist(inner, path, token)
 	})
 }
 
-var ffiOperatorStat = newFFI(
-	"opendal_operator_stat_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, opts *opendalStatOptions, cancel *opendalCancelToken, meta **opendalMetadata) *opendalError) func(op *opendalOperator, path string, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
-		return func(op *opendalOperator, path string, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return nil, err
-			}
-			var meta *opendalMetadata
-			e := cFunc(op, bytePath, opts, cancel, &meta)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return nil, parseError(ctx, e)
-			}
-			return meta, nil
-		}
-	},
-)
-
-var ffiOperatorIsExist = newFFI(
-	"opendal_operator_exists_with_cancel",
-	func(ctx context.Context, cFunc func(op *opendalOperator, path *byte, cancel *opendalCancelToken, isExist *bool) *opendalError) func(op *opendalOperator, path string, cancel *opendalCancelToken) (bool, error) {
-		return func(op *opendalOperator, path string, cancel *opendalCancelToken) (bool, error) {
-			bytePath, err := BytePtrFromString(path)
-			if err != nil {
-				return false, err
-			}
-			var isExist bool
-			e := cFunc(op, bytePath, cancel, &isExist)
-			runtime.KeepAlive(bytePath)
-			if e != nil {
-				return false, parseError(ctx, e)
-			}
-			return isExist, nil
-		}
-	},
-)
-
-var ffiStatOptionsNew = newDirectFFI[func() *opendalStatOptions]("opendal_stat_options_new")
-
-var ffiStatOptionsFree = newDirectFFI[func(opts *opendalStatOptions)]("opendal_stat_options_free")
-
-func newStatOptionsSetStringFFI(sym string) *FFI[func(*opendalStatOptions, string) ([]byte, error), func(*opendalStatOptions, *byte)] {
-	return newFFI(
-		contextKey(sym),
-		func(_ context.Context, cFunc func(opts *opendalStatOptions, value *byte)) func(*opendalStatOptions, string) ([]byte, error) {
-			return func(opts *opendalStatOptions, value string) ([]byte, error) {
-				data, err := byteSliceFromString(value)
-				if err != nil {
-					return nil, err
-				}
-				cFunc(opts, &data[0])
-				return data, nil
-			}
-		},
-	)
+func (ffi *bindings) operatorStat(op *opendalOperator, path string, opts *opendalStatOptions, cancel *opendalCancelToken) (*opendalMetadata, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var meta *opendalMetadata
+	e := ffi.cOperatorStat(op, bytePath, opts, cancel, &meta)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return nil, parseError(ffi, e)
+	}
+	return meta, nil
 }
 
-var ffiStatOptionsSetVersion = newStatOptionsSetStringFFI("opendal_stat_options_set_version")
-var ffiStatOptionsSetIfMatch = newStatOptionsSetStringFFI("opendal_stat_options_set_if_match")
-var ffiStatOptionsSetIfNoneMatch = newStatOptionsSetStringFFI("opendal_stat_options_set_if_none_match")
-var ffiStatOptionsSetOverrideContentType = newStatOptionsSetStringFFI("opendal_stat_options_set_override_content_type")
-var ffiStatOptionsSetOverrideCacheControl = newStatOptionsSetStringFFI("opendal_stat_options_set_override_cache_control")
-var ffiStatOptionsSetOverrideContentDisposition = newStatOptionsSetStringFFI("opendal_stat_options_set_override_content_disposition")
-
-var ffiStatOptionsSetIfModifiedSince = newDirectFFI[func(opts *opendalStatOptions, ms int64)]("opendal_stat_options_set_if_modified_since")
-
-var ffiStatOptionsSetIfUnmodifiedSince = newDirectFFI[func(opts *opendalStatOptions, ms int64)]("opendal_stat_options_set_if_unmodified_since")
+func (ffi *bindings) operatorIsExist(op *opendalOperator, path string, cancel *opendalCancelToken) (bool, error) {
+	bytePath, err := BytePtrFromString(path)
+	if err != nil {
+		return false, err
+	}
+	var isExist bool
+	e := ffi.cOperatorIsExist(op, bytePath, cancel, &isExist)
+	runtime.KeepAlive(bytePath)
+	if e != nil {
+		return false, parseError(ffi, e)
+	}
+	return isExist, nil
+}

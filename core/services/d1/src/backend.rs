@@ -122,11 +122,13 @@ impl Builder for D1Builder {
     type Config = D1Config;
 
     fn build(self) -> Result<impl Service> {
-        let mut authorization = None;
         let config = self.config;
-
-        if let Some(token) = config.token {
-            authorization = Some(format_authorization_by_bearer(&token)?)
+        // Preserve the build-time error for an explicitly empty token.
+        if config.token.as_deref() == Some("") {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "can't build authorization header with empty token",
+            ));
         }
 
         let Some(account_id) = config.account_id else {
@@ -168,7 +170,7 @@ impl Builder for D1Builder {
                 .as_str(),
         );
         Ok(D1Backend::new(D1Core {
-            authorization,
+            token: config.token,
             account_id,
             database_id,
             table,

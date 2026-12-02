@@ -35,7 +35,12 @@ all-features = true
 asyncband = { workspace = true, features = ["mutex"] }
 bytes = { workspace = true }
 http = { workspace = true }
-opendal-core = { path = "../../core", version = "0.59.5", default-features = false }
+opendal-core = { path = "../../core", version = "0.59.5", default-features = false, features = [
+  "reqsign",
+] }
+reqsign-core = { version = "4.0.0", default-features = false }
+reqsign-dropbox = { version = "1.0.0", default-features = false }
+reqsign-oauth2 = { version = "1.0.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

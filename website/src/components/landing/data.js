@@ -111,13 +111,12 @@ data = op.read("hello.txt")`,
     code: `import (
     "context"
 
-    "github.com/apache/opendal-go-services/s3"
     opendal "github.com/apache/opendal/bindings/go"
 )
 
 // Configure a backend once, then use one operator.
 opts := opendal.OperatorOptions{"bucket": "data"}
-op, _ := opendal.NewOperator(s3.Scheme, opts)
+op, _ := opendal.NewOperator("s3", opts)
 defer op.Close()
 
 ctx := context.Background()
@@ -336,7 +335,6 @@ export const serviceGroups = [
     services: [
       { name: "fs", icon: "/img/services/opendal.svg" },
       { name: "hdfs", icon: "/img/services/hadoop.ico" },
-      { name: "alluxio", icon: "/img/services/alluxio.svg" },
       { name: "goosefs", icon: "/img/services/goosefs.svg" },
       { name: "lakefs", icon: "/img/services/lakefs.ico" },
       { name: "ipfs", icon: "/img/services/ipfs.ico" },

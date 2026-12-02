@@ -3,7 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "test": "node --test plugins/local-images.test.js",
+    "test": "node --test plugins/local-images.test.js plugins/contributors.test.js",
+    "contributors": "node scripts/contributors/index.mjs",
     "docusaurus": "docusaurus",
     "start": "docusaurus start",
     "build": "docusaurus build",
@@ -21,7 +22,13 @@
     "@docusaurus/plugin-client-redirects": "^3.10.2",
     "@docusaurus/preset-classic": "^3.10.2",
     "@docusaurus/theme-common": "^3.10.2",
+    "@fontsource-variable/noto-sans-devanagari": "5.3.0",
+    "@fontsource-variable/noto-sans-kr": "5.3.1",
+    "@fontsource-variable/noto-sans-sc": "5.3.1",
+    "@fontsource-variable/noto-sans-telugu": "5.3.0",
+    "@fontsource/noto-sans-math": "5.3.0",
     "@mdx-js/react": "^3.1.1",
+    "@napi-rs/canvas": "1.2.1",
     "badge-maker": "6.0.0",
     "cheerio": "1.2.0",
     "docusaurus-lunr-search": "^3.6.0",
@@ -34,6 +41,7 @@
     "remark-parse": "^11.0.0",
     "semver": "^7.8.5",
     "smol-toml": "^1.9.0",
+    "three": "^0.187.0",
     "unified": "^11.0.5"
   },
   "devDependencies": {

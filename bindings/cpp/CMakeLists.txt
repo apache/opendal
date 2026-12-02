@@ -111,8 +111,8 @@ set(CARGO_MANIFEST ${PROJECT_SOURCE_DIR}/Cargo.toml)
 
 # Keep bridge files with the CMake build that selected their Cargo features.
 set(CXX_BRIDGE_DIR ${CMAKE_CURRENT_BINARY_DIR}/cxxbridge)
-set(RUST_BRIDGE_CPP ${CXX_BRIDGE_DIR}/opendal-cpp/src/lib.rs.cc)
-set(RUST_HEADER_FILE ${CXX_BRIDGE_DIR}/opendal-cpp/src/lib.rs.h ${CXX_BRIDGE_DIR}/rust/cxx.h)
+set(RUST_BRIDGE_CPP ${CXX_BRIDGE_DIR}/opendal-cpp/src/lib.rs.cc ${CXX_BRIDGE_DIR}/opendal-cpp/src/capability.rs.cc ${CXX_BRIDGE_DIR}/opendal-cpp/src/metadata.rs.cc ${CXX_BRIDGE_DIR}/opendal-cpp/src/options.rs.cc)
+set(RUST_HEADER_FILE ${CXX_BRIDGE_DIR}/opendal-cpp/src/lib.rs.h ${CXX_BRIDGE_DIR}/opendal-cpp/src/capability.rs.h ${CXX_BRIDGE_DIR}/opendal-cpp/src/metadata.rs.h ${CXX_BRIDGE_DIR}/opendal-cpp/src/options.rs.h ${CXX_BRIDGE_DIR}/rust/cxx.h)
 if (OPENDAL_ENABLE_ASYNC)
     list(APPEND RUST_BRIDGE_CPP ${CXX_BRIDGE_DIR}/opendal-cpp/src/async.rs.cc)
     list(APPEND RUST_HEADER_FILE ${CXX_BRIDGE_DIR}/opendal-cpp/src/async.rs.h ${CXX_BRIDGE_DIR}/rust/cxx_async.h)
@@ -160,11 +160,18 @@ if (OPENDAL_FEATURES)
     list(APPEND CARGO_BUILD_FLAGS "--features" "${OPENDAL_FEATURES}")
 endif ()
 
+set(CARGO_BUILD_COMMAND cargo build)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(RUST_LINK_RESPONSE "${CMAKE_CURRENT_BINARY_DIR}/rust-link.rsp")
+    set(CARGO_BUILD_COMMAND ${CMAKE_COMMAND} "-DRUST_LINK_RESPONSE=${RUST_LINK_RESPONSE}"
+        -P "${PROJECT_SOURCE_DIR}/cargo-link.cmake" --)
+endif()
+
 add_custom_target(cargo_build
         COMMAND ${CMAKE_COMMAND} -E env ${CARGO_BUILD_ENV} "OPENDAL_CPP_BRIDGE_DIR=${CXX_BRIDGE_DIR}"
-                cargo build --manifest-path ${CARGO_MANIFEST} ${CARGO_BUILD_FLAGS}
+                ${CARGO_BUILD_COMMAND} --manifest-path ${CARGO_MANIFEST} ${CARGO_BUILD_FLAGS}
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-        BYPRODUCTS ${RUST_BRIDGE_CPP} ${RUST_LIB} ${RUST_HEADER_FILE}
+        BYPRODUCTS ${RUST_BRIDGE_CPP} ${RUST_LIB} ${RUST_HEADER_FILE} ${RUST_LINK_RESPONSE}
         USES_TERMINAL
         VERBATIM
         COMMENT "Running cargo..."
@@ -178,7 +185,13 @@ if (OPENDAL_ENABLE_ASYNC)
     target_compile_options(opendal_cpp PUBLIC -include ${PROJECT_SOURCE_DIR}/include/async_defs.hpp)
 endif()
 target_link_libraries(opendal_cpp PUBLIC ${RUST_LIB})
-target_link_libraries(opendal_cpp PRIVATE ${CMAKE_DL_LIBS})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Consumers need the native libraries after the Rust static archive.
+    target_link_libraries(opendal_cpp PRIVATE "-Xlinker \"@${RUST_LINK_RESPONSE}\"")
+    set_property(TARGET opendal_cpp APPEND PROPERTY INTERFACE_LINK_DEPENDS "${RUST_LINK_RESPONSE}")
+else()
+    target_link_libraries(opendal_cpp PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 add_dependencies(opendal_cpp cargo_build)
 
@@ -222,7 +235,7 @@ if (OPENDAL_ENABLE_TESTING)
         )
     endif()
 
-    list(APPEND TEST_SOURCE_FILE tests/basic_test.cpp tests/layer_test.cpp tests/metadata_test.cpp tests/timestamp_test.cpp tests/test_main.cpp)
+    list(APPEND TEST_SOURCE_FILE tests/basic_test.cpp tests/capability_test.cpp tests/layer_test.cpp tests/metadata_test.cpp tests/options_test.cpp tests/timestamp_test.cpp tests/test_main.cpp)
     if (OPENDAL_ENABLE_ASYNC)
         list(APPEND TEST_SOURCE_FILE tests/async_test.cpp)
     endif()

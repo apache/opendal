@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestCopyCStringAndFreeNil(t *testing.T) {
@@ -52,42 +53,42 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 	capability := opendalCapability{stat: 1}
 	infoFreed := 0
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiStringFree.sym, freeCString)
-	ctx = context.WithValue(ctx, ffiOperatorInfoNew.sym, func(op *opendalOperator) *opendalOperatorInfo {
+	ffi := &bindings{}
+	ffi.cStringFree = freeCString
+	ffi.cOperatorInfoNew = func(op *opendalOperator) *opendalOperatorInfo {
 		if op == nil {
 			t.Fatal("Info() passed nil operator")
 		}
 		return infoInner
-	})
-	ctx = context.WithValue(ctx, ffiOperatorInfoFree.sym, func(info *opendalOperatorInfo) {
+	}
+	ffi.cOperatorInfoFree = func(info *opendalOperatorInfo) {
 		if info != infoInner {
 			t.Fatalf("Info() freed unexpected operator info: %p", info)
 		}
 		infoFreed++
-	})
-	ctx = context.WithValue(ctx, ffiOperatorInfoGetScheme.sym, ffiOperatorInfoGetScheme.withFunc(ctx, func(info *opendalOperatorInfo) *byte {
+	}
+	ffi.cOperatorInfoGetScheme = func(info *opendalOperatorInfo) *byte {
 		assertOperatorInfoPointer(t, infoInner, info)
 		return schemePtr
-	}))
-	ctx = context.WithValue(ctx, ffiOperatorInfoGetRoot.sym, ffiOperatorInfoGetRoot.withFunc(ctx, func(info *opendalOperatorInfo) *byte {
+	}
+	ffi.cOperatorInfoGetRoot = func(info *opendalOperatorInfo) *byte {
 		assertOperatorInfoPointer(t, infoInner, info)
 		return rootPtr
-	}))
-	ctx = context.WithValue(ctx, ffiOperatorInfoGetName.sym, ffiOperatorInfoGetName.withFunc(ctx, func(info *opendalOperatorInfo) *byte {
+	}
+	ffi.cOperatorInfoGetName = func(info *opendalOperatorInfo) *byte {
 		assertOperatorInfoPointer(t, infoInner, info)
 		return namePtr
-	}))
-	ctx = context.WithValue(ctx, ffiOperatorInfoGetCapability.sym, ffiOperatorInfoGetCapability.withFunc(ctx, func(info *opendalOperatorInfo, cap *opendalCapability) {
+	}
+	ffi.cOperatorInfoGetCapability = func(info *opendalOperatorInfo, cap *opendalCapability) {
 		assertOperatorInfoPointer(t, infoInner, info)
 		if cap == nil {
 			t.Fatal("Info() passed nil capability output pointer")
 		}
 		*cap = capability
-	}))
+	}
 
 	op := &Operator{
-		ctx:   ctx,
+		ffi:   ffi,
 		inner: &opendalOperator{},
 	}
 
@@ -121,101 +122,105 @@ func TestNewEntryCopiesAndFreesOwnedStrings(t *testing.T) {
 	entryInner := &opendalEntry{}
 	entryFreed := 0
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiStringFree.sym, freeCString)
-	ctx = context.WithValue(ctx, ffiEntryFree.sym, func(entry *opendalEntry) {
+	ffi := &bindings{}
+	ffi.cStringFree = freeCString
+	ffi.cEntryFree = func(entry *opendalEntry) {
 		if entry != entryInner {
 			t.Fatalf("newEntry() freed unexpected entry: %p", entry)
 		}
 		entryFreed++
-	})
-	ctx = context.WithValue(ctx, ffiEntryName.sym, ffiEntryName.withFunc(ctx, func(entry *opendalEntry) *byte {
+	}
+	ffi.cEntryName = func(entry *opendalEntry) *byte {
 		assertEntryPointer(t, entryInner, entry)
 		return namePtr
-	}))
-	ctx = context.WithValue(ctx, ffiEntryPath.sym, ffiEntryPath.withFunc(ctx, func(entry *opendalEntry) *byte {
+	}
+	ffi.cEntryPath = func(entry *opendalEntry) *byte {
 		assertEntryPointer(t, entryInner, entry)
 		return pathPtr
-	}))
+	}
 
 	// Mock the metadata path exercised by newEntry()
 	metaInner := &opendalMetadata{}
 	metaFreed := 0
-	ctx = context.WithValue(ctx, ffiEntryMetadata.sym, func(e *opendalEntry) *opendalMetadata {
+	ffi.cEntryMetadata = func(e *opendalEntry) *opendalMetadata {
 		if e != entryInner {
 			t.Fatalf("ffiEntryMetadata called with unexpected entry")
 		}
 		return metaInner
-	})
-	ctx = context.WithValue(ctx, ffiMetadataFree.sym, func(m *opendalMetadata) {
+	}
+	ffi.cMetadataFree = func(m *opendalMetadata) {
 		if m != metaInner {
 			t.Fatalf("metadata freed unexpected pointer: %p", m)
 		}
 		metaFreed++
-	})
-	ctx = context.WithValue(ctx, ffiMetaCacheControl.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaCacheControl = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentDisposition.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentDisposition = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentEncoding.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentEncoding = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentLength.sym, func(m *opendalMetadata) uint64 {
+	}
+	ffi.cMetaContentLanguage = func(m *opendalMetadata) *byte {
+		assertMetadataPointer(t, metaInner, m)
+		return nil
+	}
+	ffi.cMetaContentLength = func(m *opendalMetadata) uint64 {
 		assertMetadataPointer(t, metaInner, m)
 		return 4096
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentMD5.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentMD5 = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
-	})
-	contentType := "text/plain"
-	ctx = context.WithValue(ctx, ffiMetaContentType.sym, func(m *opendalMetadata) *string {
+	}
+	contentType := mustBytePtrFromString(t, "text/plain")
+	ffi.cMetaContentType = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metaInner, m)
-		return &contentType
-	})
-	ctx = context.WithValue(ctx, ffiMetaEtag.sym, func(m *opendalMetadata) *string {
+		return contentType
+	}
+	ffi.cMetaETag = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsCurrent.sym, func(m *opendalMetadata) uint8 {
+	}
+	ffi.cMetaIsCurrent = func(m *opendalMetadata) uint8 {
 		assertMetadataPointer(t, metaInner, m)
 		return 2
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsDeleted.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsDeleted = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metaInner, m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsFile.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsFile = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metaInner, m)
 		return true
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsDir.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsDir = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metaInner, m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaLastModified.sym, func(m *opendalMetadata) int64 {
+	}
+	ffi.cMetaLastModified = func(m *opendalMetadata) int64 {
 		assertMetadataPointer(t, metaInner, m)
 		return 1700000000000
-	})
-	ctx = context.WithValue(ctx, ffiMetaMode.sym, func(m *opendalMetadata) EntryMode {
+	}
+	ffi.cMetaMode = func(m *opendalMetadata) uint8 {
 		assertMetadataPointer(t, metaInner, m)
-		return EntryModeFile
-	})
-	ctx = context.WithValue(ctx, ffiMetaVersion.sym, func(m *opendalMetadata) *string {
-		assertMetadataPointer(t, metaInner, m)
-		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaUserMetadata.sym, func(m *opendalMetadata) map[string]string {
+		return uint8(EntryModeFile)
+	}
+	ffi.cMetaVersion = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metaInner, m)
 		return nil
-	})
+	}
+	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
+		assertMetadataPointer(t, metaInner, m)
+		return nil
+	}
 
-	entry := newEntry(ctx, entryInner)
+	entry := newEntry(ffi, entryInner)
 	if entry.Name() != "file.txt" {
 		t.Fatalf("newEntry().Name() = %q, want file.txt", entry.Name())
 	}
@@ -225,7 +230,7 @@ func TestNewEntryCopiesAndFreesOwnedStrings(t *testing.T) {
 	if entryFreed != 1 {
 		t.Fatalf("newEntry() freed entry %d times, want 1", entryFreed)
 	}
-	assertFreedPointers(t, freed, namePtr, pathPtr)
+	assertFreedPointers(t, freed, namePtr, pathPtr, contentType)
 
 	// Verify Metadata() support
 	meta := entry.Metadata()
@@ -267,6 +272,7 @@ func TestNewMetadataCopiesAllFieldsAndFreesOwnedValues(t *testing.T) {
 	cacheControlPtr := mustBytePtrFromString(t, "max-age=60")
 	contentDispositionPtr := mustBytePtrFromString(t, "attachment")
 	contentEncodingPtr := mustBytePtrFromString(t, "gzip")
+	contentLanguagePtr := mustBytePtrFromString(t, "en-US")
 	contentMD5Ptr := mustBytePtrFromString(t, "1B2M2Y8AsgTpgAmY7PhCfg==")
 	contentTypePtr := mustBytePtrFromString(t, "application/json")
 	etagPtr := mustBytePtrFromString(t, `"etag"`)
@@ -281,68 +287,70 @@ func TestNewMetadataCopiesAllFieldsAndFreesOwnedValues(t *testing.T) {
 	metadataFreed := 0
 	userMetadataFreed := 0
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiStringFree.sym, freeCString)
-	ctx = context.WithValue(ctx, ffiMetadataFree.sym, func(m *opendalMetadata) {
+	ffi := &bindings{}
+	ffi.cStringFree = freeCString
+	ffi.cMetadataFree = func(m *opendalMetadata) {
 		assertMetadataPointer(t, metadataInner, m)
 		metadataFreed++
-	})
-	ctx = context.WithValue(ctx, ffiMetaCacheControl.sym, ffiMetaCacheControl.withFunc(ctx, metadataStringFunc(t, metadataInner, cacheControlPtr)))
-	ctx = context.WithValue(ctx, ffiMetaContentDisposition.sym, ffiMetaContentDisposition.withFunc(ctx, metadataStringFunc(t, metadataInner, contentDispositionPtr)))
-	ctx = context.WithValue(ctx, ffiMetaContentEncoding.sym, ffiMetaContentEncoding.withFunc(ctx, metadataStringFunc(t, metadataInner, contentEncodingPtr)))
-	ctx = context.WithValue(ctx, ffiMetaContentLength.sym, func(m *opendalMetadata) uint64 {
+	}
+	ffi.cMetaCacheControl = metadataStringFunc(t, metadataInner, cacheControlPtr)
+	ffi.cMetaContentDisposition = metadataStringFunc(t, metadataInner, contentDispositionPtr)
+	ffi.cMetaContentEncoding = metadataStringFunc(t, metadataInner, contentEncodingPtr)
+	ffi.cMetaContentLanguage = metadataStringFunc(t, metadataInner, contentLanguagePtr)
+	ffi.cMetaContentLength = func(m *opendalMetadata) uint64 {
 		assertMetadataPointer(t, metadataInner, m)
 		return 4096
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentMD5.sym, ffiMetaContentMD5.withFunc(ctx, metadataStringFunc(t, metadataInner, contentMD5Ptr)))
-	ctx = context.WithValue(ctx, ffiMetaContentType.sym, ffiMetaContentType.withFunc(ctx, metadataStringFunc(t, metadataInner, contentTypePtr)))
-	ctx = context.WithValue(ctx, ffiMetaEtag.sym, ffiMetaEtag.withFunc(ctx, metadataStringFunc(t, metadataInner, etagPtr)))
-	ctx = context.WithValue(ctx, ffiMetaIsCurrent.sym, func(m *opendalMetadata) uint8 {
+	}
+	ffi.cMetaContentMD5 = metadataStringFunc(t, metadataInner, contentMD5Ptr)
+	ffi.cMetaContentType = metadataStringFunc(t, metadataInner, contentTypePtr)
+	ffi.cMetaETag = metadataStringFunc(t, metadataInner, etagPtr)
+	ffi.cMetaIsCurrent = func(m *opendalMetadata) uint8 {
 		assertMetadataPointer(t, metadataInner, m)
 		return 1
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsDeleted.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsDeleted = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metadataInner, m)
 		return true
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsFile.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsFile = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metadataInner, m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsDir.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsDir = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metadataInner, m)
 		return true
-	})
-	ctx = context.WithValue(ctx, ffiMetaLastModified.sym, func(m *opendalMetadata) int64 {
+	}
+	ffi.cMetaLastModified = func(m *opendalMetadata) int64 {
 		assertMetadataPointer(t, metadataInner, m)
 		return 1700000000000
-	})
-	ctx = context.WithValue(ctx, ffiMetaMode.sym, func(m *opendalMetadata) EntryMode {
+	}
+	ffi.cMetaMode = func(m *opendalMetadata) uint8 {
 		assertMetadataPointer(t, metadataInner, m)
-		return EntryModeDir
-	})
-	ctx = context.WithValue(ctx, ffiMetaVersion.sym, ffiMetaVersion.withFunc(ctx, metadataStringFunc(t, metadataInner, versionPtr)))
-	ctx = context.WithValue(ctx, ffiMetaUserMetadataPairs.sym, func(m *opendalMetadataUserMetadata) *opendalMetadataUserMetadataPair {
+		return uint8(EntryModeDir)
+	}
+	ffi.cMetaVersion = metadataStringFunc(t, metadataInner, versionPtr)
+	ffi.cMetaUserMetadataPairs = func(m *opendalMetadataUserMetadata) *opendalMetadataUserMetadataPair {
 		assertUserMetadataPointer(t, userMetadataInner, m)
 		return &pairs[0]
-	})
-	ctx = context.WithValue(ctx, ffiMetaUserMetadataLen.sym, func(m *opendalMetadataUserMetadata) uintptr {
+	}
+	ffi.cMetaUserMetadataLen = func(m *opendalMetadataUserMetadata) uintptr {
 		assertUserMetadataPointer(t, userMetadataInner, m)
 		return uintptr(len(pairs))
-	})
-	ctx = context.WithValue(ctx, ffiMetaUserMetadataFree.sym, func(m *opendalMetadataUserMetadata) {
+	}
+	ffi.cMetaUserMetadataFree = func(m *opendalMetadataUserMetadata) {
 		assertUserMetadataPointer(t, userMetadataInner, m)
 		userMetadataFreed++
-	})
-	ctx = context.WithValue(ctx, ffiMetaUserMetadata.sym, ffiMetaUserMetadata.withFunc(ctx, func(m *opendalMetadata) *opendalMetadataUserMetadata {
+	}
+	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
 		assertMetadataPointer(t, metadataInner, m)
 		return userMetadataInner
-	}))
+	}
 
-	meta := newMetadata(ctx, metadataInner)
+	meta := newMetadata(ffi, metadataInner)
 	assertOptionalString(t, "CacheControl", meta.CacheControl, "max-age=60")
 	assertOptionalString(t, "ContentDisposition", meta.ContentDisposition, "attachment")
 	assertOptionalString(t, "ContentEncoding", meta.ContentEncoding, "gzip")
+	assertOptionalString(t, "ContentLanguage", meta.ContentLanguage, "en-US")
 	assertOptionalString(t, "ContentMD5", meta.ContentMD5, "1B2M2Y8AsgTpgAmY7PhCfg==")
 	assertOptionalString(t, "ContentType", meta.ContentType, "application/json")
 	assertOptionalString(t, "ETag", meta.ETag, `"etag"`)
@@ -384,80 +392,84 @@ func TestNewMetadataCopiesAllFieldsAndFreesOwnedValues(t *testing.T) {
 	if userMetadataFreed != 1 {
 		t.Fatalf("user metadata freed %d times, want 1", userMetadataFreed)
 	}
-	assertFreedPointers(t, freed, cacheControlPtr, contentDispositionPtr, contentEncodingPtr, contentMD5Ptr, contentTypePtr, etagPtr, versionPtr)
+	assertFreedPointers(t, freed, cacheControlPtr, contentMD5Ptr, contentTypePtr, contentEncodingPtr, contentLanguagePtr, etagPtr, contentDispositionPtr, versionPtr)
 }
 
 func TestNewMetadataOptionalValuesCanBeAbsent(t *testing.T) {
 	metadataInner := &opendalMetadata{}
 	metadataFreed := 0
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiMetadataFree.sym, func(m *opendalMetadata) {
+	ffi := &bindings{}
+	ffi.cMetadataFree = func(m *opendalMetadata) {
 		assertMetadataPointer(t, metadataInner, m)
 		metadataFreed++
-	})
-	ctx = context.WithValue(ctx, ffiMetaCacheControl.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaCacheControl = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentDisposition.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentDisposition = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentEncoding.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentEncoding = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentLength.sym, func(m *opendalMetadata) uint64 {
+	}
+	ffi.cMetaContentLanguage = func(m *opendalMetadata) *byte {
+		assertMetadataPointer(t, metadataInner, m)
+		return nil
+	}
+	ffi.cMetaContentLength = func(m *opendalMetadata) uint64 {
 		assertMetadataPointer(t, metadataInner, m)
 		return 0
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentMD5.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentMD5 = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaContentType.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaContentType = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaEtag.sym, func(m *opendalMetadata) *string {
+	}
+	ffi.cMetaETag = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsCurrent.sym, func(m *opendalMetadata) uint8 {
+	}
+	ffi.cMetaIsCurrent = func(m *opendalMetadata) uint8 {
 		assertMetadataPointer(t, metadataInner, m)
 		return 2
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsDeleted.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsDeleted = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metadataInner, m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsFile.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsFile = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metadataInner, m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaIsDir.sym, func(m *opendalMetadata) bool {
+	}
+	ffi.cMetaIsDir = func(m *opendalMetadata) bool {
 		assertMetadataPointer(t, metadataInner, m)
 		return false
-	})
-	ctx = context.WithValue(ctx, ffiMetaLastModified.sym, func(m *opendalMetadata) int64 {
+	}
+	ffi.cMetaLastModified = func(m *opendalMetadata) int64 {
 		assertMetadataPointer(t, metadataInner, m)
 		return -1
-	})
-	ctx = context.WithValue(ctx, ffiMetaMode.sym, func(m *opendalMetadata) EntryMode {
+	}
+	ffi.cMetaMode = func(m *opendalMetadata) uint8 {
 		assertMetadataPointer(t, metadataInner, m)
-		return EntryModeUnknown
-	})
-	ctx = context.WithValue(ctx, ffiMetaVersion.sym, func(m *opendalMetadata) *string {
-		assertMetadataPointer(t, metadataInner, m)
-		return nil
-	})
-	ctx = context.WithValue(ctx, ffiMetaUserMetadata.sym, func(m *opendalMetadata) map[string]string {
+		return uint8(EntryModeUnknown)
+	}
+	ffi.cMetaVersion = func(m *opendalMetadata) *byte {
 		assertMetadataPointer(t, metadataInner, m)
 		return nil
-	})
+	}
+	ffi.cMetaUserMetadata = func(m *opendalMetadata) *opendalMetadataUserMetadata {
+		assertMetadataPointer(t, metadataInner, m)
+		return nil
+	}
 
-	meta := newMetadata(ctx, metadataInner)
+	meta := newMetadata(ffi, metadataInner)
 	if _, ok := meta.CacheControl(); ok {
 		t.Fatal("CacheControl() ok = true, want false")
 	}
@@ -466,6 +478,9 @@ func TestNewMetadataOptionalValuesCanBeAbsent(t *testing.T) {
 	}
 	if _, ok := meta.ContentEncoding(); ok {
 		t.Fatal("ContentEncoding() ok = true, want false")
+	}
+	if _, ok := meta.ContentLanguage(); ok {
+		t.Fatal("ContentLanguage() ok = true, want false")
 	}
 	if _, ok := meta.ContentMD5(); ok {
 		t.Fatal("ContentMD5() ok = true, want false")
@@ -596,322 +611,43 @@ func assertFreedPointers(t *testing.T, got []*byte, want ...*byte) {
 	}
 }
 
-func TestWriteWithOptions(t *testing.T) {
-	o := &writeOptions{}
-	WriteWithAppend(true)(o)
-	WriteWithCacheControl("max-age=60")(o)
-	WriteWithContentType("text/plain")(o)
-	WriteWithContentDisposition("attachment")(o)
-	WriteWithContentEncoding("gzip")(o)
-	WriteWithUserMetadata(map[string]string{"foo": "bar"})(o)
-	WriteWithIfMatch("etag-a")(o)
-	WriteWithIfNoneMatch("etag-b")(o)
-	WriteWithIfNotExists(true)(o)
-	WriteWithConcurrent(4)(o)
-	WriteWithChunk(1024)(o)
-
-	if !o.append {
-		t.Fatalf("append = false, want true")
-	}
-	if o.cacheControl != "max-age=60" {
-		t.Fatalf("cacheControl = %q, want max-age=60", o.cacheControl)
-	}
-	if o.contentType != "text/plain" {
-		t.Fatalf("contentType = %q, want text/plain", o.contentType)
-	}
-	if o.contentDisposition != "attachment" {
-		t.Fatalf("contentDisposition = %q, want attachment", o.contentDisposition)
-	}
-	if o.contentEncoding != "gzip" {
-		t.Fatalf("contentEncoding = %q, want gzip", o.contentEncoding)
-	}
-	assertStringMap(t, o.userMetadata, map[string]string{"foo": "bar"})
-	if o.ifMatch != "etag-a" {
-		t.Fatalf("ifMatch = %q, want etag-a", o.ifMatch)
-	}
-	if o.ifNoneMatch != "etag-b" {
-		t.Fatalf("ifNoneMatch = %q, want etag-b", o.ifNoneMatch)
-	}
-	if !o.ifNotExists {
-		t.Fatalf("ifNotExists = false, want true")
-	}
-	if o.concurrent != 4 {
-		t.Fatalf("concurrent = %d, want 4", o.concurrent)
-	}
-	if o.chunk != 1024 {
-		t.Fatalf("chunk = %d, want 1024", o.chunk)
-	}
-}
-
-func TestListWithRecursiveDefaultNotRecursive(t *testing.T) {
-	o := &listOptions{}
-	if o.recursive {
-		t.Fatalf("default listOptions.recursive = true, want false")
-	}
-}
-
-func TestListWithRecursiveTrue(t *testing.T) {
-	o := &listOptions{}
-	ListWithRecursive(true)(o)
-	if !o.recursive {
-		t.Fatalf("ListWithRecursive(true): recursive = false, want true")
-	}
-}
-
-func TestListWithRecursiveFalse(t *testing.T) {
-	o := &listOptions{}
-	ListWithRecursive(true)(o)
-	ListWithRecursive(false)(o)
-	if o.recursive {
-		t.Fatalf("ListWithRecursive(false): recursive = true, want false")
-	}
-}
-
-func TestListWithLimitSetsValue(t *testing.T) {
-	o := &listOptions{}
-	ListWithLimit(100)(o)
-	if o.limit != 100 {
-		t.Fatalf("ListWithLimit(100): limit = %d, want 100", o.limit)
-	}
-}
-
-func TestListWithLimitOverwrite(t *testing.T) {
-	o := &listOptions{}
-	ListWithLimit(50)(o)
-	ListWithLimit(200)(o)
-	if o.limit != 200 {
-		t.Fatalf("ListWithLimit overwrite: limit = %d, want 200", o.limit)
-	}
-}
-
-func TestListWithStartAfterSetsValue(t *testing.T) {
-	o := &listOptions{}
-	ListWithStartAfter("some/key")(o)
-	if o.startAfter == nil {
-		t.Fatal("ListWithStartAfter: startAfter = nil, want non-nil")
-	}
-	if *o.startAfter != "some/key" {
-		t.Fatalf("ListWithStartAfter: startAfter = %q, want some/key", *o.startAfter)
-	}
-}
-
-func TestListWithStartAfterEmptyString(t *testing.T) {
-	o := &listOptions{}
-	ListWithStartAfter("")(o)
-	if o.startAfter == nil {
-		t.Fatal("ListWithStartAfter(empty): startAfter = nil, want non-nil pointer to empty string")
-	}
-}
-
-func TestListWithVersionsTrue(t *testing.T) {
-	o := &listOptions{}
-	ListWithVersions(true)(o)
-	if !o.versions {
-		t.Fatalf("ListWithVersions(true): versions = false, want true")
-	}
-}
-
-func TestListWithVersionsFalse(t *testing.T) {
-	o := &listOptions{}
-	ListWithVersions(true)(o)
-	ListWithVersions(false)(o)
-	if o.versions {
-		t.Fatalf("ListWithVersions(false): versions = true, want false")
-	}
-}
-
-func TestListWithDeletedTrue(t *testing.T) {
-	o := &listOptions{}
-	ListWithDeleted(true)(o)
-	if !o.deleted {
-		t.Fatalf("ListWithDeleted(true): deleted = false, want true")
-	}
-}
-
-func TestListWithDeletedFalse(t *testing.T) {
-	o := &listOptions{}
-	ListWithDeleted(true)(o)
-	ListWithDeleted(false)(o)
-	if o.deleted {
-		t.Fatalf("ListWithDeleted(false): deleted = true, want false")
-	}
-}
-
-func TestReadWithOptions(t *testing.T) {
-	modified := time.Unix(1700000000, 0)
-	unmodified := time.Unix(1700000123, 0)
-
-	o := &readOptions{}
-	ReadWithRange(1024, 2048)(o)
-	ReadWithVersion("v1")(o)
-	ReadWithIfMatch("etag-a")(o)
-	ReadWithIfNoneMatch("etag-b")(o)
-	ReadWithIfModifiedSince(modified)(o)
-	ReadWithIfUnmodifiedSince(unmodified)(o)
-	ReadWithConcurrent(4)(o)
-	ReadWithChunk(1024)(o)
-	ReadWithGap(512)(o)
-	ReadWithContentLengthHint(4096)(o)
-	ReadWithOverrideContentType("text/plain")(o)
-	ReadWithOverrideCacheControl("max-age=60")(o)
-	ReadWithOverrideContentDisposition("attachment")(o)
-
-	if !o.hasRange {
-		t.Fatalf("hasRange = false, want true")
-	}
-	if !o.hasRangeLength {
-		t.Fatalf("hasRangeLength = false, want true")
-	}
-	if o.rangeOffset != 1024 {
-		t.Fatalf("rangeOffset = %d, want 1024", o.rangeOffset)
-	}
-	if o.rangeLength != 2048 {
-		t.Fatalf("rangeLength = %d, want 2048", o.rangeLength)
-	}
-	if o.version != "v1" {
-		t.Fatalf("version = %q, want v1", o.version)
-	}
-	if o.ifMatch != "etag-a" {
-		t.Fatalf("ifMatch = %q, want etag-a", o.ifMatch)
-	}
-	if o.ifNoneMatch != "etag-b" {
-		t.Fatalf("ifNoneMatch = %q, want etag-b", o.ifNoneMatch)
-	}
-	if o.ifModifiedSince == nil || *o.ifModifiedSince != modified.UnixMilli() {
-		t.Fatalf("ifModifiedSince = %v, want %d", o.ifModifiedSince, modified.UnixMilli())
-	}
-	if o.ifUnmodifiedSince == nil || *o.ifUnmodifiedSince != unmodified.UnixMilli() {
-		t.Fatalf("ifUnmodifiedSince = %v, want %d", o.ifUnmodifiedSince, unmodified.UnixMilli())
-	}
-	if o.concurrent != 4 {
-		t.Fatalf("concurrent = %d, want 4", o.concurrent)
-	}
-	if o.chunk != 1024 {
-		t.Fatalf("chunk = %d, want 1024", o.chunk)
-	}
-	if o.gap != 512 {
-		t.Fatalf("gap = %d, want 512", o.gap)
-	}
-	if o.contentLengthHint == nil || *o.contentLengthHint != 4096 {
-		t.Fatalf("contentLengthHint = %v, want 4096", o.contentLengthHint)
-	}
-	if o.overrideContentType != "text/plain" {
-		t.Fatalf("overrideContentType = %q, want text/plain", o.overrideContentType)
-	}
-	if o.overrideCacheControl != "max-age=60" {
-		t.Fatalf("overrideCacheControl = %q, want max-age=60", o.overrideCacheControl)
-	}
-	if o.overrideContentDisposition != "attachment" {
-		t.Fatalf("overrideContentDisposition = %q, want attachment", o.overrideContentDisposition)
-	}
-}
-
-func TestReadWithRangeFrom(t *testing.T) {
-	o := &readOptions{}
-	ReadWithRangeFrom(1024)(o)
-
-	if !o.hasRange {
-		t.Fatalf("hasRange = false, want true")
-	}
-	if o.hasRangeLength {
-		t.Fatalf("hasRangeLength = true, want false")
-	}
-	if o.rangeOffset != 1024 {
-		t.Fatalf("rangeOffset = %d, want 1024", o.rangeOffset)
-	}
-
-	// ReadWithRangeFrom overrides a previously set bounded range.
-	o = &readOptions{}
-	ReadWithRange(0, 2048)(o)
-	ReadWithRangeFrom(512)(o)
-	if o.hasRangeLength || o.rangeOffset != 512 || o.rangeLength != 0 {
-		t.Fatalf("after override: hasRangeLength=%v offset=%d length=%d, want false 512 0",
-			o.hasRangeLength, o.rangeOffset, o.rangeLength)
-	}
-}
-
-func TestReaderWithOptions(t *testing.T) {
-	modified := time.Unix(1700000000, 0)
-	unmodified := time.Unix(1700000123, 0)
-
-	o := &readerOptions{}
-	ReaderWithVersion("v1")(o)
-	ReaderWithIfMatch("etag-a")(o)
-	ReaderWithIfNoneMatch("etag-b")(o)
-	ReaderWithIfModifiedSince(modified)(o)
-	ReaderWithIfUnmodifiedSince(unmodified)(o)
-	ReaderWithContentLengthHint(4096)(o)
-	ReaderWithConcurrent(4)(o)
-	ReaderWithChunk(1024)(o)
-	ReaderWithGap(512)(o)
-	ReaderWithPrefetch(8)(o)
-
-	if o.version != "v1" {
-		t.Fatalf("version = %q, want v1", o.version)
-	}
-	if o.ifMatch != "etag-a" {
-		t.Fatalf("ifMatch = %q, want etag-a", o.ifMatch)
-	}
-	if o.ifNoneMatch != "etag-b" {
-		t.Fatalf("ifNoneMatch = %q, want etag-b", o.ifNoneMatch)
-	}
-	if o.ifModifiedSince == nil || *o.ifModifiedSince != modified.UnixMilli() {
-		t.Fatalf("ifModifiedSince = %v, want %d", o.ifModifiedSince, modified.UnixMilli())
-	}
-	if o.ifUnmodifiedSince == nil || *o.ifUnmodifiedSince != unmodified.UnixMilli() {
-		t.Fatalf("ifUnmodifiedSince = %v, want %d", o.ifUnmodifiedSince, unmodified.UnixMilli())
-	}
-	if o.contentLengthHint == nil || *o.contentLengthHint != 4096 {
-		t.Fatalf("contentLengthHint = %v, want 4096", o.contentLengthHint)
-	}
-	if o.concurrent != 4 {
-		t.Fatalf("concurrent = %d, want 4", o.concurrent)
-	}
-	if o.chunk != 1024 {
-		t.Fatalf("chunk = %d, want 1024", o.chunk)
-	}
-	if o.gap != 512 {
-		t.Fatalf("gap = %d, want 512", o.gap)
-	}
-	if o.prefetch != 8 {
-		t.Fatalf("prefetch = %d, want 8", o.prefetch)
-	}
-}
-
 func TestPresignWithoutOptionsUsesSimpleSymbols(t *testing.T) {
-	ctx, reqInner, freeCount := presignTestContext(t, "GET", "https://example.com/simple")
+	ffi, reqInner, freeCount := presignTestBindings(t, "GET", "https://example.com/simple")
 	opInner := &opendalOperator{}
-	op := &Operator{ctx: ctx, inner: opInner}
+	op := &Operator{ffi: ffi, inner: opInner}
 
-	ctx = context.WithValue(ctx, ffiOperatorPresignRead.sym, func(op *opendalOperator, path string, expire uint64, opts *opendalReadOptions, _ *opendalCancelToken) (*opendalPresignedRequest, error) {
-		assertPresignCall(t, opInner, op, "file.txt", path, uint64(60), expire)
+	ffi.cOperatorPresignRead = func(op *opendalOperator, path *byte, expire uint64, opts *opendalReadOptions, _ *opendalCancelToken, out **opendalPresignedRequest) *opendalError {
+		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		if opts != nil {
 			t.Fatalf("expected nil read options, got %p", opts)
 		}
-		return reqInner, nil
-	})
-	ctx = context.WithValue(ctx, ffiOperatorPresignWrite.sym, func(op *opendalOperator, path string, expire uint64, opts *opendalWriteOptions, _ *opendalCancelToken) (*opendalPresignedRequest, error) {
-		assertPresignCall(t, opInner, op, "file.txt", path, uint64(60), expire)
+		*out = reqInner
+		return nil
+	}
+	ffi.cOperatorPresignWrite = func(op *opendalOperator, path *byte, expire uint64, opts *opendalWriteOptions, _ *opendalCancelToken, out **opendalPresignedRequest) *opendalError {
+		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		if opts != nil {
 			t.Fatalf("expected nil write options, got %p", opts)
 		}
-		return reqInner, nil
-	})
-	ctx = context.WithValue(ctx, ffiOperatorPresignDelete.sym, func(op *opendalOperator, path string, expire uint64, opts *opendalDeleteOptions, _ *opendalCancelToken) (*opendalPresignedRequest, error) {
-		assertPresignCall(t, opInner, op, "file.txt", path, uint64(60), expire)
+		*out = reqInner
+		return nil
+	}
+	ffi.cOperatorPresignDelete = func(op *opendalOperator, path *byte, expire uint64, opts *opendalDeleteOptions, _ *opendalCancelToken, out **opendalPresignedRequest) *opendalError {
+		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		if opts != nil {
 			t.Fatalf("expected nil delete options, got %p", opts)
 		}
-		return reqInner, nil
-	})
-	ctx = context.WithValue(ctx, ffiOperatorPresignStat.sym, func(op *opendalOperator, path string, expire uint64, opts *opendalStatOptions, _ *opendalCancelToken) (*opendalPresignedRequest, error) {
-		assertPresignCall(t, opInner, op, "file.txt", path, uint64(60), expire)
+		*out = reqInner
+		return nil
+	}
+	ffi.cOperatorPresignStat = func(op *opendalOperator, path *byte, expire uint64, opts *opendalStatOptions, _ *opendalCancelToken, out **opendalPresignedRequest) *opendalError {
+		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		if opts != nil {
 			t.Fatalf("expected nil stat options, got %p", opts)
 		}
-		return reqInner, nil
-	})
-	op.ctx = ctx
+		*out = reqInner
+		return nil
+	}
 
 	bg := context.Background()
 	for name, call := range map[string]func() (*http.Request, error){
@@ -934,35 +670,35 @@ func TestPresignWithoutOptionsUsesSimpleSymbols(t *testing.T) {
 }
 
 func TestPresignReadWithOptionsKeepsStringsUntilCall(t *testing.T) {
-	ctx, reqInner, _ := presignTestContext(t, "GET", "https://example.com/read")
+	ffi, reqInner, _ := presignTestBindings(t, "GET", "https://example.com/read")
 	opInner := &opendalOperator{}
 	cOpts := &opendalReadOptions{}
 	var versionPtr *byte
 	var overrideContentTypePtr *byte
 	var rangeOffset, rangeLength uint64
 
-	ctx = context.WithValue(ctx, ffiReadOptionsNew.sym, func() *opendalReadOptions { return cOpts })
-	ctx = context.WithValue(ctx, ffiReadOptionsFree.sym, func(opts *opendalReadOptions) {
+	ffi.cReadOptionsNew = func() *opendalReadOptions { return cOpts }
+	ffi.cReadOptionsFree = func(opts *opendalReadOptions) {
 		assertReadOptionsPointer(t, cOpts, opts)
-	})
-	ctx = context.WithValue(ctx, ffiReadOptionsSetRange.sym, func(opts *opendalReadOptions, offset, length uint64) {
+	}
+	ffi.cReadOptionsSetRange = func(opts *opendalReadOptions, offset, length uint64) {
 		assertReadOptionsPointer(t, cOpts, opts)
 		rangeOffset = offset
 		rangeLength = length
-	})
-	ctx = context.WithValue(ctx, ffiReadOptionsSetVersion.sym, ffiReadOptionsSetVersion.withFunc(ctx, func(opts *opendalReadOptions, value *byte) {
+	}
+	ffi.cReadOptionsSetVersion = func(opts *opendalReadOptions, value *byte) {
 		assertReadOptionsPointer(t, cOpts, opts)
 		versionPtr = value
-	}))
-	ctx = context.WithValue(ctx, ffiReadOptionsSetIfMatch.sym, noopReadOptionsSetString)
-	ctx = context.WithValue(ctx, ffiReadOptionsSetIfNoneMatch.sym, noopReadOptionsSetString)
-	ctx = context.WithValue(ctx, ffiReadOptionsSetOverrideContentType.sym, ffiReadOptionsSetOverrideContentType.withFunc(ctx, func(opts *opendalReadOptions, value *byte) {
+	}
+	ffi.cReadOptionsSetIfMatch = noopReadOptionsSetString
+	ffi.cReadOptionsSetIfNoneMatch = noopReadOptionsSetString
+	ffi.cReadOptionsSetOverrideContentType = func(opts *opendalReadOptions, value *byte) {
 		assertReadOptionsPointer(t, cOpts, opts)
 		overrideContentTypePtr = value
-	}))
-	ctx = context.WithValue(ctx, ffiReadOptionsSetOverrideCacheControl.sym, noopReadOptionsSetString)
-	ctx = context.WithValue(ctx, ffiReadOptionsSetOverrideContentDisposition.sym, noopReadOptionsSetString)
-	ctx = context.WithValue(ctx, ffiOperatorPresignRead.sym, ffiOperatorPresignRead.withFunc(ctx, func(op *opendalOperator, path *byte, expire uint64, opts *opendalReadOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
+	}
+	ffi.cReadOptionsSetOverrideCacheControl = noopReadOptionsSetString
+	ffi.cReadOptionsSetOverrideContentDisposition = noopReadOptionsSetString
+	ffi.cOperatorPresignRead = func(op *opendalOperator, path *byte, expire uint64, opts *opendalReadOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		assertReadOptionsPointer(t, cOpts, opts)
 		if rangeOffset != 1 || rangeLength != 2 {
@@ -976,9 +712,9 @@ func TestPresignReadWithOptionsKeepsStringsUntilCall(t *testing.T) {
 		}
 		*req = reqInner
 		return nil
-	}))
+	}
 
-	op := &Operator{ctx: ctx, inner: opInner}
+	op := &Operator{ffi: ffi, inner: opInner}
 	_, err := op.PresignRead(context.Background(), "file.txt", time.Minute,
 		ReadWithRange(1, 2),
 		ReadWithVersion("v1"),
@@ -990,36 +726,36 @@ func TestPresignReadWithOptionsKeepsStringsUntilCall(t *testing.T) {
 }
 
 func TestPresignWriteWithOptionsKeepsStringsUntilCall(t *testing.T) {
-	ctx, reqInner, _ := presignTestContext(t, "PUT", "https://example.com/write")
+	ffi, reqInner, _ := presignTestBindings(t, "PUT", "https://example.com/write")
 	opInner := &opendalOperator{}
 	cOpts := &opendalWriteOptions{}
 	var contentTypePtr *byte
 	var userMetadata []opendalWriteUserMetadataPair
 
-	ctx = context.WithValue(ctx, ffiWriteOptionsNew.sym, func() *opendalWriteOptions { return cOpts })
-	ctx = context.WithValue(ctx, ffiWriteOptionsFree.sym, func(opts *opendalWriteOptions) {
+	ffi.cWriteOptionsNew = func() *opendalWriteOptions { return cOpts }
+	ffi.cWriteOptionsFree = func(opts *opendalWriteOptions) {
 		assertWriteOptionsPointer(t, cOpts, opts)
-	})
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetAppend.sym, func(opts *opendalWriteOptions, append bool) {
+	}
+	ffi.cWriteOptionsSetAppend = func(opts *opendalWriteOptions, append bool) {
 		assertWriteOptionsPointer(t, cOpts, opts)
-	})
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetIfNotExists.sym, func(opts *opendalWriteOptions, ifNotExists bool) {
+	}
+	ffi.cWriteOptionsSetIfNotExists = func(opts *opendalWriteOptions, ifNotExists bool) {
 		assertWriteOptionsPointer(t, cOpts, opts)
-	})
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetContentType.sym, ffiWriteOptionsSetContentType.withFunc(ctx, func(opts *opendalWriteOptions, value *byte) {
+	}
+	ffi.cWriteOptionsSetContentType = func(opts *opendalWriteOptions, value *byte) {
 		assertWriteOptionsPointer(t, cOpts, opts)
 		contentTypePtr = value
-	}))
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetCacheControl.sym, noopWriteOptionsSetString)
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetContentDisposition.sym, noopWriteOptionsSetString)
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetContentEncoding.sym, noopWriteOptionsSetString)
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetIfMatch.sym, noopWriteOptionsSetString)
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetIfNoneMatch.sym, noopWriteOptionsSetString)
-	ctx = context.WithValue(ctx, ffiWriteOptionsSetUserMetadata.sym, func(opts *opendalWriteOptions, pairs []opendalWriteUserMetadataPair) {
+	}
+	ffi.cWriteOptionsSetCacheControl = noopWriteOptionsSetString
+	ffi.cWriteOptionsSetContentDisposition = noopWriteOptionsSetString
+	ffi.cWriteOptionsSetContentEncoding = noopWriteOptionsSetString
+	ffi.cWriteOptionsSetIfMatch = noopWriteOptionsSetString
+	ffi.cWriteOptionsSetIfNoneMatch = noopWriteOptionsSetString
+	ffi.cWriteOptionsSetUserMetadata = func(opts *opendalWriteOptions, pairs *opendalWriteUserMetadataPair, length uint) {
 		assertWriteOptionsPointer(t, cOpts, opts)
-		userMetadata = pairs
-	})
-	ctx = context.WithValue(ctx, ffiOperatorPresignWrite.sym, ffiOperatorPresignWrite.withFunc(ctx, func(op *opendalOperator, path *byte, expire uint64, opts *opendalWriteOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
+		userMetadata = unsafe.Slice(pairs, length)
+	}
+	ffi.cOperatorPresignWrite = func(op *opendalOperator, path *byte, expire uint64, opts *opendalWriteOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		assertWriteOptionsPointer(t, cOpts, opts)
 		if got := BytePtrToString(contentTypePtr); got != "text/plain" {
@@ -1036,9 +772,9 @@ func TestPresignWriteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 		}
 		*req = reqInner
 		return nil
-	}))
+	}
 
-	op := &Operator{ctx: ctx, inner: opInner}
+	op := &Operator{ffi: ffi, inner: opInner}
 	_, err := op.PresignWrite(context.Background(), "file.txt", time.Minute,
 		WriteWithContentType("text/plain"),
 		WriteWithUserMetadata(map[string]string{"foo": "bar"}),
@@ -1049,29 +785,29 @@ func TestPresignWriteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 }
 
 func TestPresignStatWithOptionsKeepsStringsUntilCall(t *testing.T) {
-	ctx, reqInner, _ := presignTestContext(t, "HEAD", "https://example.com/stat")
+	ffi, reqInner, _ := presignTestBindings(t, "HEAD", "https://example.com/stat")
 	opInner := &opendalOperator{}
 	cOpts := &opendalStatOptions{}
 	var versionPtr *byte
 	var overrideContentTypePtr *byte
 
-	ctx = context.WithValue(ctx, ffiStatOptionsNew.sym, func() *opendalStatOptions { return cOpts })
-	ctx = context.WithValue(ctx, ffiStatOptionsFree.sym, func(opts *opendalStatOptions) {
+	ffi.cStatOptionsNew = func() *opendalStatOptions { return cOpts }
+	ffi.cStatOptionsFree = func(opts *opendalStatOptions) {
 		assertStatOptionsPointer(t, cOpts, opts)
-	})
-	ctx = context.WithValue(ctx, ffiStatOptionsSetVersion.sym, ffiStatOptionsSetVersion.withFunc(ctx, func(opts *opendalStatOptions, value *byte) {
+	}
+	ffi.cStatOptionsSetVersion = func(opts *opendalStatOptions, value *byte) {
 		assertStatOptionsPointer(t, cOpts, opts)
 		versionPtr = value
-	}))
-	ctx = context.WithValue(ctx, ffiStatOptionsSetIfMatch.sym, noopStatOptionsSetString)
-	ctx = context.WithValue(ctx, ffiStatOptionsSetIfNoneMatch.sym, noopStatOptionsSetString)
-	ctx = context.WithValue(ctx, ffiStatOptionsSetOverrideContentType.sym, ffiStatOptionsSetOverrideContentType.withFunc(ctx, func(opts *opendalStatOptions, value *byte) {
+	}
+	ffi.cStatOptionsSetIfMatch = noopStatOptionsSetString
+	ffi.cStatOptionsSetIfNoneMatch = noopStatOptionsSetString
+	ffi.cStatOptionsSetOverrideContentType = func(opts *opendalStatOptions, value *byte) {
 		assertStatOptionsPointer(t, cOpts, opts)
 		overrideContentTypePtr = value
-	}))
-	ctx = context.WithValue(ctx, ffiStatOptionsSetOverrideCacheControl.sym, noopStatOptionsSetString)
-	ctx = context.WithValue(ctx, ffiStatOptionsSetOverrideContentDisposition.sym, noopStatOptionsSetString)
-	ctx = context.WithValue(ctx, ffiOperatorPresignStat.sym, ffiOperatorPresignStat.withFunc(ctx, func(op *opendalOperator, path *byte, expire uint64, opts *opendalStatOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
+	}
+	ffi.cStatOptionsSetOverrideCacheControl = noopStatOptionsSetString
+	ffi.cStatOptionsSetOverrideContentDisposition = noopStatOptionsSetString
+	ffi.cOperatorPresignStat = func(op *opendalOperator, path *byte, expire uint64, opts *opendalStatOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		assertStatOptionsPointer(t, cOpts, opts)
 		if got := BytePtrToString(versionPtr); got != "v1" {
@@ -1082,9 +818,9 @@ func TestPresignStatWithOptionsKeepsStringsUntilCall(t *testing.T) {
 		}
 		*req = reqInner
 		return nil
-	}))
+	}
 
-	op := &Operator{ctx: ctx, inner: opInner}
+	op := &Operator{ffi: ffi, inner: opInner}
 	_, err := op.PresignStat(context.Background(), "file.txt", time.Minute,
 		StatWithVersion("v1"),
 		StatWithOverrideContentType("text/plain"),
@@ -1095,25 +831,25 @@ func TestPresignStatWithOptionsKeepsStringsUntilCall(t *testing.T) {
 }
 
 func TestPresignDeleteWithOptionsKeepsStringsUntilCall(t *testing.T) {
-	ctx, reqInner, _ := presignTestContext(t, "DELETE", "https://example.com/delete")
+	ffi, reqInner, _ := presignTestBindings(t, "DELETE", "https://example.com/delete")
 	opInner := &opendalOperator{}
 	cOpts := &opendalDeleteOptions{}
 	var versionPtr *byte
 	var recursive bool
 
-	ctx = context.WithValue(ctx, ffiDeleteOptionsNew.sym, func() *opendalDeleteOptions { return cOpts })
-	ctx = context.WithValue(ctx, ffiDeleteOptionsFree.sym, func(opts *opendalDeleteOptions) {
+	ffi.cDeleteOptionsNew = func() *opendalDeleteOptions { return cOpts }
+	ffi.cDeleteOptionsFree = func(opts *opendalDeleteOptions) {
 		assertDeleteOptionsPointer(t, cOpts, opts)
-	})
-	ctx = context.WithValue(ctx, ffiDeleteOptionsSetRecursive.sym, func(opts *opendalDeleteOptions, value bool) {
+	}
+	ffi.cDeleteOptionsSetRecursive = func(opts *opendalDeleteOptions, value bool) {
 		assertDeleteOptionsPointer(t, cOpts, opts)
 		recursive = value
-	})
-	ctx = context.WithValue(ctx, ffiDeleteOptionsSetVersion.sym, ffiDeleteOptionsSetVersion.withFunc(ctx, func(opts *opendalDeleteOptions, value *byte) {
+	}
+	ffi.cDeleteOptionsSetVersion = func(opts *opendalDeleteOptions, value *byte) {
 		assertDeleteOptionsPointer(t, cOpts, opts)
 		versionPtr = value
-	}))
-	ctx = context.WithValue(ctx, ffiOperatorPresignDelete.sym, ffiOperatorPresignDelete.withFunc(ctx, func(op *opendalOperator, path *byte, expire uint64, opts *opendalDeleteOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
+	}
+	ffi.cOperatorPresignDelete = func(op *opendalOperator, path *byte, expire uint64, opts *opendalDeleteOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		assertDeleteOptionsPointer(t, cOpts, opts)
 		if !recursive {
@@ -1124,9 +860,9 @@ func TestPresignDeleteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 		}
 		*req = reqInner
 		return nil
-	}))
+	}
 
-	op := &Operator{ctx: ctx, inner: opInner}
+	op := &Operator{ffi: ffi, inner: opInner}
 	_, err := op.PresignDelete(context.Background(), "file.txt", time.Minute,
 		DeleteWithVersion("v1"),
 		DeleteWithRecursive(true),
@@ -1136,7 +872,7 @@ func TestPresignDeleteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	}
 }
 
-func presignTestContext(t *testing.T, method, uri string) (context.Context, *opendalPresignedRequest, *int) {
+func presignTestBindings(t *testing.T, method, uri string) (*bindings, *opendalPresignedRequest, *int) {
 	t.Helper()
 
 	methodData, err := byteSliceFromString(method)
@@ -1150,28 +886,28 @@ func presignTestContext(t *testing.T, method, uri string) (context.Context, *ope
 	reqInner := &opendalPresignedRequest{}
 	freeCount := 0
 
-	ctx := context.Background()
-	ctx = context.WithValue(ctx, ffiPresignedRequestMethod.sym, func(req *opendalPresignedRequest) *byte {
+	ffi := &bindings{}
+	ffi.cPresignedRequestMethod = func(req *opendalPresignedRequest) *byte {
 		assertPresignedRequestPointer(t, reqInner, req)
 		return &methodData[0]
-	})
-	ctx = context.WithValue(ctx, ffiPresignedRequestUri.sym, func(req *opendalPresignedRequest) *byte {
+	}
+	ffi.cPresignedRequestUri = func(req *opendalPresignedRequest) *byte {
 		assertPresignedRequestPointer(t, reqInner, req)
 		return &uriData[0]
-	})
-	ctx = context.WithValue(ctx, ffiPresignedRequestHeaders.sym, func(req *opendalPresignedRequest) *opendalHttpHeaderPair {
+	}
+	ffi.cPresignedRequestHeaders = func(req *opendalPresignedRequest) *opendalHttpHeaderPair {
 		assertPresignedRequestPointer(t, reqInner, req)
 		return nil
-	})
-	ctx = context.WithValue(ctx, ffiPresignedRequestHeadersLen.sym, func(req *opendalPresignedRequest) uintptr {
+	}
+	ffi.cPresignedRequestHeadersLen = func(req *opendalPresignedRequest) uintptr {
 		assertPresignedRequestPointer(t, reqInner, req)
 		return 0
-	})
-	ctx = context.WithValue(ctx, ffiPresignedRequestFree.sym, func(req *opendalPresignedRequest) {
+	}
+	ffi.cPresignedRequestFree = func(req *opendalPresignedRequest) {
 		assertPresignedRequestPointer(t, reqInner, req)
 		freeCount++
-	})
-	return ctx, reqInner, &freeCount
+	}
+	return ffi, reqInner, &freeCount
 }
 
 func assertPresignCall(t *testing.T, wantOp *opendalOperator, gotOp *opendalOperator, wantPath, gotPath string, wantExpire, gotExpire uint64) {
@@ -1201,9 +937,7 @@ func assertReadOptionsPointer(t *testing.T, want *opendalReadOptions, got *opend
 	}
 }
 
-func noopReadOptionsSetString(*opendalReadOptions, string) ([]byte, error) {
-	return nil, nil
-}
+func noopReadOptionsSetString(*opendalReadOptions, *byte) {}
 
 func assertWriteOptionsPointer(t *testing.T, want *opendalWriteOptions, got *opendalWriteOptions) {
 	t.Helper()
@@ -1212,9 +946,7 @@ func assertWriteOptionsPointer(t *testing.T, want *opendalWriteOptions, got *ope
 	}
 }
 
-func noopWriteOptionsSetString(*opendalWriteOptions, string) ([]byte, error) {
-	return nil, nil
-}
+func noopWriteOptionsSetString(*opendalWriteOptions, *byte) {}
 
 func assertStatOptionsPointer(t *testing.T, want *opendalStatOptions, got *opendalStatOptions) {
 	t.Helper()
@@ -1223,9 +955,7 @@ func assertStatOptionsPointer(t *testing.T, want *opendalStatOptions, got *opend
 	}
 }
 
-func noopStatOptionsSetString(*opendalStatOptions, string) ([]byte, error) {
-	return nil, nil
-}
+func noopStatOptionsSetString(*opendalStatOptions, *byte) {}
 
 func assertDeleteOptionsPointer(t *testing.T, want *opendalDeleteOptions, got *opendalDeleteOptions) {
 	t.Helper()

@@ -17,28 +17,28 @@
 
 // Package opendal provides a Go binding for Apache OpenDAL (Open Data Access Layer).
 //
-// OpenDAL is a data access layer that allows users to easily interact with various
-// storage services using a unified API. This Go binding enables Go developers to
-// leverage OpenDAL's capabilities without the need for CGO.
+// The binding loads the OpenDAL C library at runtime using purego.
 //
-// Key features:
-//   - Unified interface for multiple storage backends (e.g., S3, Azure Blob, local filesystem)
-//   - Native Go implementation using purego (no CGO or libffi required)
-//   - No CGO dependency, ensuring better portability and easier cross-compilation
-//   - Supports common operations like read, write, delete, list, and metadata retrieval
+// # Native library
 //
-// Basic usage:
+// The first constructor selects one library for the process. Set
+// OPENDAL_C_LIB_PATH to use a compatible library at an absolute or relative
+// path. Otherwise the binding uses a bundled library when available, or
+// searches for the system library by name. The opendal_external_lib build
+// tag disables bundled libraries. Restart the process to retry a failed load
+// or choose a different library.
+//
+// # Example
 //
 //	import (
 //		"context"
 //		"log"
 //
-//		"github.com/apache/opendal-go-services/memory"
 //		opendal "github.com/apache/opendal/bindings/go"
 //	)
 //
 //	func main() {
-//		op, err := opendal.NewOperator(memory.Scheme, opendal.OperatorOptions{
+//		op, err := opendal.NewOperator("memory", opendal.OperatorOptions{
 //			"root": "/path/to/root",
 //		})
 //		if err != nil {
@@ -53,41 +53,17 @@
 //			log.Fatal(err)
 //		}
 //	}
-//
-// This package aims to provide a seamless experience for Go developers working with
-// various storage systems, combining the flexibility of OpenDAL with the performance
-// and simplicity of native Go code.
 package opendal
 
 import (
-	"context"
 	"errors"
+	"strings"
 	"sync"
 )
 
 // ErrOperatorClosed reports that an Operator method ran after Close released
 // the operator.
 var ErrOperatorClosed = errors.New("opendal: operator is closed")
-
-// Scheme defines the interface for storage scheme implementations.
-//
-// A Scheme represents a specific storage backend (e.g., S3, filesystem, memory)
-// and provides methods to identify and initialize the scheme.
-//
-// Implementations of this interface should be thread-safe, especially the LoadOnce method.
-type Scheme interface {
-	// Name returns the unique identifier of the scheme.
-	Name() string
-
-	// Path returns the filesystem path where the scheme's shared library (.so) is located.
-	Path() string
-
-	// LoadOnce initializes the scheme. It ensures that initialization occurs only once,
-	// even if called multiple times. Subsequent calls after the first should be no-ops.
-	//
-	// Returns an error if initialization fails.
-	LoadOnce() error
-}
 
 // OperatorOptions contains configuration parameters for creating an Operator.
 //
@@ -123,7 +99,7 @@ type OperatorOptions map[string]string
 //
 //	func main() {
 //		// Create a new operator for the memory backend
-//		op, err := opendal.NewOperator(memory.Scheme, opendal.OperatorOptions{})
+//		op, err := opendal.NewOperator("memory", nil)
 //		if err != nil {
 //			log.Fatal(err)
 //		}
@@ -157,8 +133,7 @@ type OperatorOptions map[string]string
 //
 // Refer to the individual method documentation for detailed usage information.
 type Operator struct {
-	ctx    context.Context
-	cancel context.CancelFunc
+	ffi *bindings
 
 	// mu guards inner. Operations hold a read lock while they cross into the
 	// native library, so Close cannot free the operator underneath them.
@@ -166,44 +141,31 @@ type Operator struct {
 	inner *opendalOperator
 }
 
-// NewOperator creates and initializes a new Operator for the specified storage scheme.
-//
-// Parameters:
-//   - scheme: The storage scheme (e.g., "memory", "s3", "fs").
-//   - options: Configuration options for the operator.
-//
-// Returns:
-//   - *Operator: A new Operator instance.
-//   - error: An error if initialization fails, or nil if successful.
-//
-// Note: Remember to call Close() on the returned Operator when it's no longer needed.
-func NewOperator(scheme Scheme, opts OperatorOptions, operatorOptions ...OperatorOption) (op *Operator, err error) {
-	err = scheme.LoadOnce()
+// NewOperator creates an operator for a storage scheme such as "memory" or "fs".
+// It converts underscores in the scheme to hyphens. Call Close on the operator
+// when it is no longer needed.
+func NewOperator(scheme string, opts OperatorOptions, operatorOptions ...OperatorOption) (*Operator, error) {
+	return newOperator(strings.ReplaceAll(scheme, "_", "-"), opts, operatorOptions)
+}
+
+// NewOperatorFromURI creates an operator from a URI such as "memory:///data/".
+// It passes the URI to OpenDAL unchanged. Explicit options override URI options.
+// Call Close on the operator when it is no longer needed.
+func NewOperatorFromURI(uri string, opts OperatorOptions, operatorOptions ...OperatorOption) (*Operator, error) {
+	return newOperator(uri, opts, operatorOptions)
+}
+
+func newOperator(source string, opts OperatorOptions, operatorOptions []OperatorOption) (*Operator, error) {
+	ffi, err := processBindings()
 	if err != nil {
-		return
+		return nil, err
 	}
 
-	ctx, cancel, err := newContext(scheme.Path())
-	if err != nil {
-		return
-	}
-	defer func() {
-		if err != nil {
-			// cancel must be called after all ffi calls
-			// to prevent `use after free` panics.
-			cancel()
-		}
-	}()
-
-	options := ffiOperatorOptionsNew.symbol(ctx)()
-	setOptions := ffiOperatorOptionsSet.symbol(ctx)
-
-	defer ffiOperatorOptionsFree.symbol(ctx)(options)
-
+	options := ffi.cOperatorOptionsNew()
+	defer ffi.cOperatorOptionsFree(options)
 	for key, value := range opts {
-		err = setOptions(options, key, value)
-		if err != nil {
-			return
+		if err := ffi.operatorOptionsSet(options, key, value); err != nil {
+			return nil, err
 		}
 	}
 
@@ -212,33 +174,23 @@ func NewOperator(scheme Scheme, opts OperatorOptions, operatorOptions ...Operato
 		if operatorOption == nil {
 			continue
 		}
-		err = operatorOption.apply(config)
-		if err != nil {
-			return
+		if err := operatorOption.apply(config); err != nil {
+			return nil, err
 		}
 	}
 
-	var inner *opendalOperator
-	layers := ffiOperatorLayersNew.symbol(ctx)()
-	defer ffiOperatorLayersFree.symbol(ctx)(layers)
+	layers := ffi.cOperatorLayersNew()
+	defer ffi.cOperatorLayersFree(layers)
 	for _, layer := range config.layers {
-		err = layer.apply(ctx, layers)
-		if err != nil {
-			return
+		if err := layer.apply(ffi, layers); err != nil {
+			return nil, err
 		}
 	}
-	inner, err = ffiOperatorNewWithLayers.symbol(ctx)(scheme, options, layers)
+	inner, err := ffi.operatorNewWithLayers(source, options, layers)
 	if err != nil {
-		return
+		return nil, err
 	}
-
-	op = &Operator{
-		inner:  inner,
-		ctx:    ctx,
-		cancel: cancel,
-	}
-
-	return
+	return &Operator{inner: inner, ffi: ffi}, nil
 }
 
 // acquire takes the operator read lock and returns the native handle, or an
@@ -275,9 +227,6 @@ func (op *Operator) Close() {
 	if op.inner == nil {
 		return
 	}
-	ffiOperatorFree.symbol(op.ctx)(op.inner)
+	op.ffi.cOperatorFree(op.inner)
 	op.inner = nil
-	if op.cancel != nil {
-		op.cancel()
-	}
 }

@@ -20,6 +20,8 @@ use std::fmt::Debug;
 use http::Request;
 use http::Response;
 use http::header;
+use reqsign_core::Signer;
+use reqsign_vercel::ArtifactsCredential;
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -27,7 +29,7 @@ use opendal_core::*;
 pub struct VercelArtifactsCore {
     pub info: ServiceInfo,
     pub capability: Capability,
-    pub(crate) access_token: String,
+    pub(crate) signer: Signer<ArtifactsCredential>,
     pub(crate) endpoint: String,
     pub(crate) query_string: String,
 }
@@ -40,6 +42,15 @@ impl Debug for VercelArtifactsCore {
 }
 
 impl VercelArtifactsCore {
+    async fn sign(&self, req: Request<Buffer>) -> Result<Request<Buffer>> {
+        let (mut parts, body) = req.into_parts();
+        self.signer
+            .sign(&mut parts, None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        Ok(Request::from_parts(parts, body))
+    }
+
     pub(crate) async fn vercel_artifacts_get(
         &self,
         ctx: &OperationContext,
@@ -60,14 +71,12 @@ impl VercelArtifactsCore {
             req = req.header(header::RANGE, range.to_header());
         }
 
-        let auth_header_content = format!("Bearer {}", self.access_token);
-        req = req.header(header::AUTHORIZATION, auth_header_content);
-
         req = req
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadArtifact"));
 
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         ctx.http_transport().fetch(req).await
     }
@@ -88,9 +97,7 @@ impl VercelArtifactsCore {
 
         let mut req = Request::put(&url);
 
-        let auth_header_content = format!("Bearer {}", self.access_token);
         req = req.header(header::CONTENT_TYPE, "application/octet-stream");
-        req = req.header(header::AUTHORIZATION, auth_header_content);
         req = req.header(header::CONTENT_LENGTH, size);
 
         req = req
@@ -98,6 +105,7 @@ impl VercelArtifactsCore {
             .extension(ServiceOperation("UploadArtifact"));
 
         let req = req.body(body).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         ctx.http_transport().send(req).await
     }
@@ -116,8 +124,6 @@ impl VercelArtifactsCore {
 
         let mut req = Request::head(&url);
 
-        let auth_header_content = format!("Bearer {}", self.access_token);
-        req = req.header(header::AUTHORIZATION, auth_header_content);
         req = req.header(header::CONTENT_LENGTH, 0);
 
         req = req
@@ -125,6 +131,7 @@ impl VercelArtifactsCore {
             .extension(ServiceOperation("ArtifactExists"));
 
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(req).await?;
 
         ctx.http_transport().send(req).await
     }

@@ -38,6 +38,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_list_prefix,
             test_list_rich_dir,
             test_list_empty_dir,
+            test_list_empty_hidden_dir,
             test_list_non_exist_dir,
             test_list_sub_dir,
             test_list_nested_dir,
@@ -66,6 +67,13 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
 
     if cap.write && cap.list && op.info().scheme() == "redis" {
         tests.extend(async_trials!(op, test_redis_list_literal_prefix));
+    }
+
+    if op.info().scheme() == "etcd" {
+        tests.extend(async_trials!(
+            op,
+            test_etcd_recursive_list_without_simulation
+        ));
     }
 
     if cap.read && !cap.write && cap.list {
@@ -253,6 +261,28 @@ pub async fn test_redis_list_literal_prefix(op: Operator) -> Result<()> {
     Ok(())
 }
 
+/// Native etcd listings include descendants and stored directory markers.
+pub async fn test_etcd_recursive_list_without_simulation(op: Operator) -> Result<()> {
+    let native = Operator::from_parts(op.base_context().clone(), op.base_service().clone());
+    let prefix = format!("{}/", uuid::Uuid::new_v4());
+    let empty_dir = format!("{prefix}empty/");
+    let nested_file = format!("{prefix}implicit/file.txt");
+    TEST_FIXTURE.add_path(empty_dir.clone());
+    TEST_FIXTURE.add_path(nested_file.clone());
+    op.create_dir(&empty_dir).await?;
+    op.write(&nested_file, "data").await?;
+
+    let mut entries = native.list_with(&prefix).recursive(true).await?;
+    entries.sort_unstable_by(|left, right| left.path().cmp(right.path()));
+    assert_eq!(
+        entries.iter().map(Entry::path).collect::<Vec<_>>(),
+        [empty_dir.as_str(), nested_file.as_str()]
+    );
+    assert_eq!(entries[0].metadata().mode(), EntryMode::DIR);
+    assert!(native.info().capability().list_with_recursive);
+    Ok(())
+}
+
 /// listing a directory, which contains more objects than a single page can take.
 pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
     if !op.info().capability().create_dir {
@@ -289,6 +319,32 @@ pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
     assert_eq!(actual, expected);
 
     op.delete_with(parent).recursive(true).await?;
+    Ok(())
+}
+
+/// List an empty directory whose name starts with a dot should return the
+/// directory itself. Some servers hide dot entries from their parent's
+/// listing, so the directory must be confirmed without it.
+pub async fn test_list_empty_hidden_dir(op: Operator) -> Result<()> {
+    if !op.info().capability().create_dir {
+        return Ok(());
+    }
+    if skip_cos_create_dir_list_check(&op) {
+        return Ok(());
+    }
+    let dir = format!(".{}/", uuid::Uuid::new_v4());
+
+    op.create_dir(&dir).await.expect("create dir must succeed");
+
+    let objects: Vec<_> = op.lister(&dir).await?.try_collect().await?;
+    assert_eq!(
+        objects.iter().map(|e| e.path()).collect::<Vec<_>>(),
+        vec![dir.as_str()],
+        "only return the dir itself"
+    );
+    assert_eq!(objects[0].metadata().mode(), EntryMode::DIR);
+
+    op.delete(&dir).await.expect("delete must succeed");
     Ok(())
 }
 
@@ -828,17 +884,47 @@ pub async fn test_list_files_with_deleted(op: Operator) -> Result<()> {
     );
 
     op.write(file_path.as_str(), "2").await?;
+    let gcs_generation = if op.info().scheme() == "gcs" {
+        let metadata = op.stat(&file_path).await?;
+        Some(metadata.version().expect("GCS generation").to_string())
+    } else {
+        None
+    };
     op.delete(file_path.as_str()).await?;
 
-    // This file has been deleted, list with deleted should contain its versions and delete marker.
+    let mut gcs_archives = Vec::new();
+    if let Some(generation) = &gcs_generation {
+        // A versioned GCS bucket archives a name-deleted generation. Delete
+        // it explicitly only when the ordinary version listing still finds it.
+        for entry in op.list_with(&file_path).versions(true).await? {
+            if entry.path() == file_path {
+                let version = entry.metadata().version().expect("GCS generation");
+                if version == generation {
+                    op.delete_with(&file_path).version(version).await?;
+                } else {
+                    gcs_archives.push(version.to_string());
+                }
+            }
+        }
+    }
+
     let mut ds = op.list_with(&file_path).deleted(true).await?;
-    ds.retain(|de| de.path() == file_path && de.metadata().is_deleted());
+    ds.retain(|de| {
+        de.path() == file_path
+            && de.metadata().is_deleted()
+            && gcs_generation
+                .as_deref()
+                .is_none_or(|generation| de.metadata().version() == Some(generation))
+    });
 
     assert_eq!(
         ds.len(),
         1,
         "deleted file should be found and only have one"
     );
+    for version in gcs_archives {
+        op.delete_with(&file_path).version(&version).await?;
+    }
 
     Ok(())
 }

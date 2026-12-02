@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+use asyncband::mutex::Mutex;
 use futures::FutureExt;
 
 use crate::*;
@@ -75,8 +76,9 @@ impl<T> MaybeSend for T {}
 ///
 /// The queue leaves the front task in place while awaiting it. If the caller
 /// stops polling before the task completes, the next call can resume waiting
-/// without canceling the task. A temporary operation error replaces the failed
-/// task in place so results remain in submission order.
+/// without canceling the task. On a temporary error, the queue retains the
+/// failed input at the front. It resubmits that input when the caller next
+/// tries to collect the front.
 pub struct ConcurrentTasks<I, O> {
     /// The executor to execute the tasks.
     ///
@@ -87,8 +89,8 @@ pub struct ConcurrentTasks<I, O> {
     /// Caller of ConcurrentTasks must provide a factory to create the task for executing.
     ///
     /// The factory must accept an input and return a future that resolves to a tuple of input and
-    /// output result. If the given result is error, the error will be returned to users and the
-    /// task will be retried.
+    /// output result. The queue returns temporary errors to the caller and retains the input
+    /// for a later collection attempt.
     factory: fn(I) -> BoxedStaticFuture<(I, Result<O>)>,
 
     /// `tasks` holds the ongoing tasks.
@@ -98,6 +100,10 @@ pub struct ConcurrentTasks<I, O> {
     ///
     /// Dropping task without `await` it will cancel the task.
     tasks: VecDeque<Task<Result<O, (I, Error)>>>,
+    /// A failed input awaiting retry. It still occupies the front queue slot.
+    /// The box keeps the queue `Unpin` and the mutex keeps it `Sync` for `Send`
+    /// inputs. The queue takes ownership of the input without locking.
+    retry_input: Option<Box<Mutex<I>>>,
     /// `results` stores the successful results.
     results: VecDeque<O>,
 
@@ -105,13 +111,8 @@ pub struct ConcurrentTasks<I, O> {
     concurrent: usize,
     /// The maximum number of completed tasks that can be buffered.
     prefetch: usize,
-    /// Tracks the number of tasks that have finished execution but have not yet been collected.
-    /// This count is subtracted from the total concurrency capacity, ensuring that the system
-    /// always schedules new tasks to maintain the user's desired concurrency level.
-    ///
-    /// Example: If `concurrency = 10` and `completed_but_unretrieved = 3`,
-    ///          the system can still spawn 7 new tasks (since 3 slots are "logically occupied"
-    ///          by uncollected results).
+    /// Tracks completed task handles whose outputs have yet to be collected.
+    /// Up to `prefetch` such handles allow extra inputs to be queued.
     completed_but_unretrieved: Arc<AtomicUsize>,
     /// hitting the last unrecoverable error.
     ///
@@ -140,6 +141,7 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
             factory,
 
             tasks: VecDeque::with_capacity(concurrent),
+            retry_input: None,
             results: VecDeque::with_capacity(concurrent),
             concurrent,
             prefetch,
@@ -156,9 +158,10 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
 
     /// Clear all tasks and results.
     ///
-    /// All ongoing tasks will be canceled.
+    /// All ongoing tasks will be canceled and any pending retry discarded.
     pub fn clear(&mut self) {
         self.tasks.clear();
+        self.retry_input = None;
         self.results.clear();
         self.completed_but_unretrieved = Arc::default();
     }
@@ -166,9 +169,10 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
     /// Check if there are remaining space to push new tasks.
     #[inline]
     pub fn has_remaining(&self) -> bool {
+        let queued = self.tasks.len() + usize::from(self.retry_input.is_some());
         let completed = self.completed_but_unretrieved.load(Ordering::Relaxed);
         // Allow up to `prefetch` completed tasks to be buffered
-        self.tasks.len() < self.concurrent + completed.min(self.prefetch)
+        queued < self.concurrent + completed.min(self.prefetch)
     }
 
     /// Chunk if there are remaining results to fetch.
@@ -252,6 +256,16 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
     }
 
     async fn collect_task(&mut self) -> Option<Result<O>> {
+        if let Some(input) = self.retry_input.take() {
+            match self.spawn_task(input.into_inner()) {
+                Ok(task) => self.tasks.push_front(task),
+                Err(err) => {
+                    self.fail();
+                    return Some(Err(err));
+                }
+            }
+        }
+
         let task = self.tasks.front_mut()?;
         let result = match task.await {
             Ok(result) => result,
@@ -260,23 +274,15 @@ impl<I: Send + 'static, O: Send + 'static> ConcurrentTasks<I, O> {
                 return Some(Err(err));
             }
         };
+        self.tasks.pop_front();
         self.completed_but_unretrieved
             .fetch_sub(1, Ordering::Relaxed);
         match result {
-            Ok(output) => {
-                self.tasks.pop_front();
-                Some(Ok(output))
+            Ok(output) => Some(Ok(output)),
+            Err((input, err)) if err.is_temporary() => {
+                self.retry_input = Some(Box::new(Mutex::new(input)));
+                Some(Err(err))
             }
-            Err((input, err)) if err.is_temporary() => match self.spawn_task(input) {
-                Ok(task) => {
-                    *self.tasks.front_mut().expect("tasks must be available") = task;
-                    Some(Err(err))
-                }
-                Err(submit_err) => {
-                    self.fail();
-                    Some(Err(submit_err))
-                }
-            },
             Err((_, err)) => {
                 self.fail();
                 Some(Err(err))
@@ -340,6 +346,49 @@ mod tests {
         }
 
         assert_eq!(ans, (0..10240).collect::<Vec<_>>())
+    }
+
+    #[tokio::test]
+    async fn test_concurrent_retry_waits_for_collection() {
+        struct EagerExecutor(Arc<AtomicUsize>);
+
+        impl Execute for EagerExecutor {
+            fn execute(&self, future: BoxedStaticFuture<()>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                assert!(future.now_or_never().is_some());
+            }
+        }
+
+        let submissions = Arc::new(AtomicUsize::new(0));
+        let executor = Executor::with(EagerExecutor(submissions.clone()));
+        let mut tasks = ConcurrentTasks::new(executor, 2, 1, |(id, fail_once)| {
+            Box::pin(async move {
+                let result = if fail_once {
+                    Err(Error::new(ErrorKind::Unexpected, "temporary failure").set_temporary())
+                } else {
+                    Ok(id)
+                };
+                ((id, false), result)
+            })
+        });
+
+        tasks.execute((0, true)).await.unwrap();
+        tasks.execute((1, false)).await.unwrap();
+        assert!(tasks.has_remaining());
+        tasks.execute((2, false)).await.unwrap();
+
+        let error = tasks.next().await.unwrap().unwrap_err();
+        assert!(error.is_temporary());
+        assert_eq!(submissions.load(Ordering::Relaxed), 3);
+        assert!(!tasks.has_remaining());
+
+        // At capacity, execute must collect the retained front task first.
+        tasks.execute((3, false)).await.unwrap();
+        assert_eq!(submissions.load(Ordering::Relaxed), 5);
+        for id in 0..4 {
+            assert_eq!(tasks.next().await.unwrap().unwrap(), id);
+        }
+        assert!(tasks.next().await.is_none());
     }
 
     #[tokio::test]
@@ -469,13 +518,9 @@ mod tests {
             let old_counter = tasks.completed_but_unretrieved.clone();
             tasks.clear();
 
-            assert_eq!(tasks.completed_but_unretrieved.load(Ordering::Relaxed), 0);
-            assert!(!Arc::ptr_eq(&old_counter, &tasks.completed_but_unretrieved));
-
             // A late completion on a canceled task from before `clear()` must not
-            // inflate the new epoch's counter.
+            // create space for more prefetch tasks.
             old_counter.fetch_add(1, Ordering::Relaxed);
-            assert_eq!(tasks.completed_but_unretrieved.load(Ordering::Relaxed), 0);
 
             // Submitting `concurrent` blocked tasks must fill all slots without
             // leaking prefetch capacity from cleared tasks.

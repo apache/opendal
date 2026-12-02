@@ -18,6 +18,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use bytes::Buf;
 use http::StatusCode;
 use http::Uri;
 use log::debug;
@@ -28,13 +29,13 @@ use reqsign_aliyun_oss::DefaultCredentialProvider;
 use reqsign_aliyun_oss::EcsRamRoleCredentialProvider;
 use reqsign_aliyun_oss::RequestSigner;
 use reqsign_aliyun_oss::StaticCredentialProvider;
-use reqsign_core::Context;
 use reqsign_core::OsEnv;
 use reqsign_core::ProvideCredentialChain;
 use reqsign_file_read_tokio::TokioFileRead;
 
 use super::OSS_SCHEME;
 use super::config::OssConfig;
+use super::copier::OssCopier;
 use super::core::parse_error;
 use super::core::*;
 use super::deleter::OssDeleter;
@@ -48,6 +49,12 @@ use opendal_core::raw::*;
 use opendal_core::*;
 
 const DEFAULT_BATCH_MAX_OPERATIONS: usize = 1000;
+// OSS multipart uploads use 100 KiB to 5 GiB parts, with a smaller final part allowed.
+const MIN_MULTIPART_PART_SIZE: usize = 100 * 1024;
+#[cfg(target_pointer_width = "64")]
+const MAX_MULTIPART_PART_SIZE: usize = 5 * 1024 * 1024 * 1024;
+#[cfg(not(target_pointer_width = "64"))]
+const MAX_MULTIPART_PART_SIZE: usize = usize::MAX;
 
 /// Aliyun Object Storage Service (OSS) support
 #[doc = include_str!("docs.md")]
@@ -407,6 +414,7 @@ impl OssBuilder {
     }
 }
 
+#[derive(Clone, Copy)]
 enum AddressingStyle {
     Path,
     Cname,
@@ -452,13 +460,31 @@ impl Builder for OssBuilder {
             ),
         }?;
 
-        // Use the operation endpoint for signing unless a separate endpoint is configured.
-        let (endpoint, host) = self.parse_endpoint(
-            &self.config.endpoint,
-            bucket,
-            (&self.config.addressing_style).try_into()?,
-        )?;
+        let addressing_style = AddressingStyle::try_from(&self.config.addressing_style)?;
+        let (endpoint, host) =
+            self.parse_endpoint(&self.config.endpoint, bucket, addressing_style)?;
         debug!("backend use bucket {}, endpoint: {}", bucket, endpoint);
+
+        // Scope write receipt verification to native OSS regional endpoints.
+        let endpoint_host = match addressing_style {
+            AddressingStyle::Virtual => host
+                .strip_prefix(bucket)
+                .and_then(|host| host.strip_prefix('.')),
+            AddressingStyle::Path => Some(host.as_str()),
+            AddressingStyle::Cname => None,
+        };
+        let oss_can_checksum = !skip_signature
+            && endpoint.starts_with("https://")
+            && endpoint_host
+                .map(|host| host.strip_suffix(":443").unwrap_or(host))
+                .and_then(|host| host.strip_prefix("oss-"))
+                .and_then(|host| host.strip_suffix(".aliyuncs.com"))
+                .is_some_and(|region| {
+                    !region.is_empty()
+                        && region
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                });
 
         let presign_endpoint = if self.config.presign_endpoint.is_some() {
             self.parse_endpoint(
@@ -492,7 +518,9 @@ impl Builder for OssBuilder {
         // Alibaba Cloud files) and ambient environment variables through this
         // context. `OperationContext` supplies the HTTP sender for STS and
         // metadata requests when requests are signed.
-        let ctx = Context::new().with_file_read(TokioFileRead).with_env(OsEnv);
+        let ctx = opendal_core::raw::reqsign_context()
+            .with_file_read(TokioFileRead)
+            .with_env(OsEnv);
 
         let static_provider = if let (Some(ak), Some(sk)) =
             (&self.config.access_key_id, &self.config.access_key_secret)
@@ -603,6 +631,10 @@ impl Builder for OssBuilder {
             stat: true,
             stat_with_if_match: true,
             stat_with_if_none_match: true,
+            stat_with_if_modified_since: true,
+            stat_with_if_unmodified_since: true,
+            stat_with_override_cache_control: true,
+            stat_with_override_content_disposition: true,
             stat_with_version: true,
 
             read: true,
@@ -613,6 +645,8 @@ impl Builder for OssBuilder {
             read_with_version: true,
             read_with_if_modified_since: true,
             read_with_if_unmodified_since: true,
+            read_with_override_cache_control: true,
+            read_with_override_content_disposition: true,
 
             write: true,
             write_can_empty: true,
@@ -623,19 +657,10 @@ impl Builder for OssBuilder {
             write_with_content_disposition: true,
             write_with_content_encoding: true,
             write_with_if_not_exists: true,
+            write_with_checksum: oss_can_checksum,
 
-            // The min multipart size of OSS is 100 KiB.
-            //
-            // ref: <https://www.alibabacloud.com/help/en/oss/user-guide/multipart-upload-12>
-            write_multi_min_size: Some(100 * 1024),
-            // The max multipart size of OSS is 5 GiB.
-            //
-            // ref: <https://www.alibabacloud.com/help/en/oss/user-guide/multipart-upload-12>
-            write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                Some(5 * 1024 * 1024 * 1024)
-            } else {
-                Some(usize::MAX)
-            },
+            write_multi_min_size: Some(MIN_MULTIPART_PART_SIZE),
+            write_multi_max_size: Some(MAX_MULTIPART_PART_SIZE),
             write_with_user_metadata: true,
 
             delete: true,
@@ -643,6 +668,12 @@ impl Builder for OssBuilder {
             delete_max_size: Some(DEFAULT_BATCH_MAX_OPERATIONS),
 
             copy: true,
+            copy_can_multi: true,
+            copy_multi_min_size: Some(MIN_MULTIPART_PART_SIZE),
+            copy_multi_max_size: Some(MAX_MULTIPART_PART_SIZE),
+
+            restore: true,
+            restore_with_version: true,
 
             list: true,
             list_with_limit: true,
@@ -693,7 +724,7 @@ impl Service for OssBackend {
     type Writer = OssWriters;
     type Lister = OssListers;
     type Deleter = oio::BatchDeleter<OssDeleter>;
-    type Copier = oio::OneShotCopier;
+    type Copier = OssCopier;
     type Composer = ();
 
     fn info(&self) -> ServiceInfo {
@@ -745,7 +776,7 @@ impl Service for OssBackend {
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         let output: OssWriters = {
-            let writer = OssWriter::new(self.core.clone(), ctx.clone(), path, args.clone());
+            let writer = OssWriter::new(self.core.clone(), ctx.clone(), path, args.clone())?;
 
             let w = if args.append() {
                 OssWriters::Two(oio::AppendWriter::new(writer))
@@ -807,44 +838,17 @@ impl Service for OssBackend {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let core = self.core.clone();
-        let ctx = ctx.clone();
-        let from = from.to_string();
-        let to = to.to_string();
-        Ok(oio::OneShotCopier::new(async move {
-            let source_size = match args.source_content_length_hint() {
-                Some(size) => size,
-                None => {
-                    let stat_args: OpStat = options::StatOptions {
-                        version: args.source_version().map(str::to_owned),
-                        ..Default::default()
-                    }
-                    .into();
-                    let resp = core.oss_head_object(&ctx, &from, &stat_args).await?;
-                    match resp.status() {
-                        StatusCode::OK => {
-                            parse_into_metadata(&from, resp.headers())?.content_length()
-                        }
-                        _ => {
-                            return Err(parse_error(
-                                ErrorContext::new(ServiceOperation("HeadObject")),
-                                resp,
-                            ));
-                        }
-                    }
-                }
-            };
-            let resp = core.oss_copy_object(&ctx, &from, &to).await?;
-            let status = resp.status();
-
-            match status {
-                StatusCode::OK => Ok(MetadataBuilder::file(source_size).build()),
-                _ => Err(parse_error(
-                    ErrorContext::new(ServiceOperation("CopyObject")),
-                    resp,
-                )),
-            }
-        }))
+        let part_size = args
+            .chunk()
+            .map(|chunk| chunk.clamp(MIN_MULTIPART_PART_SIZE, MAX_MULTIPART_PART_SIZE) as u64);
+        Ok(OssCopier::new(
+            self.core.clone(),
+            ctx.clone(),
+            from,
+            to,
+            args,
+            part_size,
+        ))
     }
 
     async fn rename(
@@ -860,6 +864,93 @@ impl Service for OssBackend {
         ))
     }
 
+    async fn restore(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: OpRestore,
+    ) -> Result<RpRestore> {
+        args.check(&self.capability())?;
+
+        if let Some(version) = args.version() {
+            let req = self
+                .core
+                .oss_copy_object_request(path, path, Some(version))?;
+            let req = self.core.sign(ctx, req).await?;
+            // Replaying after a lost confirmation can create a second version.
+            let resp = self
+                .core
+                .send(ctx, req)
+                .await
+                .map_err(Error::set_permanent)?;
+            return match resp.status() {
+                StatusCode::OK => Ok(RpRestore::new()),
+                status => Err(
+                    parse_error(ErrorContext::new(ServiceOperation("CopyObject")), resp)
+                        .with_permanent(status.is_server_error()),
+                ),
+            };
+        }
+
+        let resp = self
+            .core
+            .oss_list_object_versions(ctx, path, "", Some(1), "", "")
+            .await?;
+        if resp.status() != StatusCode::OK {
+            return Err(parse_error(
+                ErrorContext::new(ServiceOperation("ListObjectVersions")),
+                resp,
+            ));
+        }
+
+        let output: ListObjectVersionsOutput =
+            quick_xml::de::from_reader(resp.into_body().reader())
+                .map_err(new_xml_deserialize_error)
+                .map_err(Error::set_temporary)?;
+        let key = build_absolute_path(&self.core.root, path);
+        if output
+            .version
+            .iter()
+            .any(|version| version.key == key && version.is_latest)
+        {
+            return Ok(RpRestore::new());
+        }
+        let Some(marker) = output
+            .delete_marker
+            .into_iter()
+            .find(|marker| marker.key == key && marker.is_latest)
+        else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "no live object or current delete marker exists",
+            ));
+        };
+        if marker.version_id.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "current delete marker has no version ID",
+            ));
+        }
+
+        let args = OpDelete::new().into_version(&marker.version_id);
+        let req = self.core.oss_delete_object_request(path, &args)?;
+        let req = self.core.sign(ctx, req).await?;
+        // An uncertain DELETE may already have removed this marker. Replaying
+        // restore would look up the next marker and could remove it as well.
+        let resp = self
+            .core
+            .send(ctx, req)
+            .await
+            .map_err(Error::set_permanent)?;
+        match resp.status() {
+            StatusCode::NO_CONTENT => Ok(RpRestore::new()),
+            status => Err(
+                parse_error(ErrorContext::new(ServiceOperation("DeleteObject")), resp)
+                    .with_permanent(status.is_server_error()),
+            ),
+        }
+    }
+
     async fn presign(
         &self,
         ctx: &OperationContext,
@@ -873,6 +964,12 @@ impl Service for OssBackend {
                 self.core.oss_get_object_request(path, true, *range, v)
             }
             PresignOperation::Write(v) => {
+                if v.checksum().is_some() {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "OSS cannot verify a presigned write checksum",
+                    ));
+                }
                 self.core
                     .oss_put_object_request(path, None, v, Buffer::new(), true)
             }
@@ -965,7 +1062,7 @@ mod tests {
 
         async fn provide_credential(
             &self,
-            _ctx: &Context,
+            _ctx: &reqsign_core::Context,
         ) -> reqsign_core::Result<Option<Credential>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(Some(
@@ -1084,7 +1181,7 @@ mod tests {
                 ]);
             }
             let http = CredentialHttpSend::default();
-            let ctx = Context::new()
+            let ctx = opendal_core::raw::reqsign_context()
                 .with_env(StaticEnv {
                     home_dir: None,
                     envs,
@@ -1181,7 +1278,7 @@ mod tests {
             ),
         ]);
         let http = CredentialHttpSend::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs,
@@ -1408,7 +1505,7 @@ mod tests {
         // No `ALIBABA_CLOUD_OIDC_*` or `ALIBABA_CLOUD_ROLE_ARN` variables: the
         // STS request can only be built when every OIDC option comes from the
         // builder.
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([(
@@ -1456,7 +1553,7 @@ mod tests {
             "/mock/oss-credentials",
             "[default]\naccess_key_id = profile-ak\naccess_key_secret = profile-secret\nsecurity_token = profile-token\n",
         )]);
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -1491,7 +1588,7 @@ mod tests {
 
         // Explicit access keys still take precedence over the profile file.
         let static_file_read = TestFileRead::new([]);
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -1534,7 +1631,7 @@ mod tests {
             "[default]\naccess_key_id = profile-ak\naccess_key_secret = profile-secret\n",
         )]);
         let http = CredentialHttpSend::default();
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([
@@ -1588,6 +1685,28 @@ mod tests {
         assert_eq!(err.to_string(), "failed to load signing credential");
         assert!(file_read.reads().is_empty());
         assert!(http.requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_write_checksum_uses_the_operation_endpoint() {
+        const NATIVE: &str = "https://oss-cn-hangzhou.aliyuncs.com";
+        const CUSTOM: &str = "https://oss.example.com";
+        let builder = || OssBuilder::default().bucket("test-bucket");
+        for operator in [
+            builder().endpoint(NATIVE).presign_endpoint(CUSTOM),
+            builder().endpoint(NATIVE).addressing_style("path"),
+        ] {
+            assert!(operator.build().unwrap().capability().write_with_checksum);
+        }
+        for operator in [
+            builder().endpoint(CUSTOM).presign_endpoint(NATIVE),
+            builder().endpoint(NATIVE).addressing_style("cname"),
+            builder().endpoint(NATIVE).skip_signature(),
+            builder().endpoint("http://oss-cn-hangzhou.aliyuncs.com"),
+            builder().endpoint("https://oss-cn-hangzhou.aliyuncs.com.example.org"),
+        ] {
+            assert!(!operator.build().unwrap().capability().write_with_checksum);
+        }
     }
 
     #[tokio::test]

@@ -23,7 +23,7 @@ from plan import (
     CORE_PR_SMOKE_SETUPS,
     INTEGRATIONS,
     LANGUAGE_BINDING,
-    group_cases_by_service,
+    _filter_binding_cases,
     plan,
     provided_cases,
     validate_nightly_plan,
@@ -87,27 +87,13 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertFalse(result["components"]["core"])
         self.assertTrue(any("github" in note for note in result["notes"]))
 
-    def test_smb_fixture_is_core_only(self):
-        result = plan([
-            ".github/services/smb/samba/action.yml",
-            "core/services/fs/src/lib.rs",
-        ])
-        core = {
-            case["service"]
-            for target in result["core"]
-            for case in target["cases"]
-        }
-        self.assertEqual(core, {"smb", "fs"})
-        for language in LANGUAGE_BINDING:
-            self.assertFalse(result["components"][f"binding_{language}"], language)
-
     def test_core_services_hdfs_native_mapping(self):
         result = plan(["core/services/hdfs-native/src/lib.rs"])
         self.assertTrue(result["components"]["core"])
         cases = [v["service"] for v in result["core"][0]["cases"]]
         self.assertEqual(cases, ["hdfs_native"])
 
-    def test_s3_crate_schedules_local_presets_and_reports_live_coverage(self):
+    def test_s3_crate_schedules_local_presets(self):
         result = plan(["core/services/s3/src/lib.rs"])
         core_cases = {
             (case["service"], case["feature"])
@@ -117,9 +103,6 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertEqual(
             core_cases,
             {("s3", "services-s3"), ("minio", "services-minio")},
-        )
-        self.assertTrue(
-            any("'r2'" in note and "Nightly Tier B" in note for note in result["notes"])
         )
         for language in LANGUAGE_BINDING:
             self.assertFalse(result["components"][f"binding_{language}"], language)
@@ -147,11 +130,12 @@ class BehaviorTestPlan(unittest.TestCase):
             {
                 ("s3", "services-s3"),
                 ("minio", "services-minio"),
-                ("r2", "services-r2"),
             },
         )
-        self.assertTrue({"minio", "r2"}.isdisjoint(go_services))
-        self.assertTrue({"minio", "r2"} <= ruby_services)
+        self.assertTrue({"minio", "tos"}.issubset(go_services))
+        self.assertNotIn("r2", go_services)
+        self.assertIn("minio", ruby_services)
+        self.assertNotIn("r2", ruby_services)
 
     def test_hf3fs_uses_ubuntu_22(self):
         result = plan(["core/services/hf3fs/src/lib.rs"])
@@ -166,48 +150,39 @@ class BehaviorTestPlan(unittest.TestCase):
         for language in ["java", "python", "ruby", "nodejs", "go", "c", "cpp", "dotnet"]:
             self.assertEqual(result[f"binding_{language}"], [])
 
-    def test_group_core_cases_by_service(self):
-        cases = [
-            {
-                "service": "webdav",
-                "setup": "nginx_with_empty_password",
-                "feature": "services-webdav",
-            },
-            {
-                "service": "webdav",
-                "setup": "nginx_with_password",
-                "feature": "services-webdav",
-            },
-            {
-                "service": "memory",
-                "setup": "memory",
-                "feature": "services-memory",
-            },
-        ]
-
+    def test_sftp_runs_windows_openssh_only_on_windows(self):
+        result = plan(["core/services/sftp/src/lib.rs"])
+        setups_by_os = {
+            target["os"]: {
+                (case["service"], setup)
+                for case in target["cases"]
+                for setup in case["setups"]
+            }
+            for target in result["core"]
+        }
         self.assertEqual(
-            group_cases_by_service(cases),
-            [
-                {
-                    "service": "webdav",
-                    "feature": "services-webdav",
-                    "setups": [
-                        "nginx_with_empty_password",
-                        "nginx_with_password",
-                    ],
+            setups_by_os,
+            {
+                "ubuntu-latest": {
+                    ("sftp", "sftp"),
+                    ("sftp", "sftp_with_default_root"),
                 },
-                {
-                    "service": "memory",
-                    "feature": "services-memory",
-                    "setups": ["memory"],
-                },
-            ],
+                "windows-latest": {("sftp", "windows_openssh")},
+            },
         )
+
+        windows_only = [
+            {"service": "sftp", "setup": "windows_openssh", "feature": "services-sftp"}
+        ]
+        for language in LANGUAGE_BINDING:
+            with self.subTest(language=language):
+                self.assertEqual(_filter_binding_cases(windows_only, language), [])
 
     def test_core_groups_multiple_setups(self):
         result = plan(["core/services/webdav/src/lib.rs"])
         cases = result["core"][0]["cases"]
         webdav = next(v for v in cases if v["service"] == "webdav")
+        self.assertEqual(webdav["feature"], "services-webdav")
 
         self.assertIn("nginx_with_empty_password", webdav["setups"])
         self.assertIn("nginx_with_password", webdav["setups"])
@@ -257,6 +232,17 @@ class BehaviorTestPlan(unittest.TestCase):
         self.assertFalse(result["components"]["binding_java"])
         go_oses = {target["os"] for target in result["binding_go"]}
         self.assertEqual(go_oses, {"ubuntu-latest", "windows-latest", "macos-latest"})
+
+    def test_go_behavior_action_triggers_the_local_smoke_set(self):
+        result = plan([".github/actions/test_behavior_binding_go/action.yaml"])
+        self.assertTrue(result["components"]["binding_go"])
+        linux = next(
+            target for target in result["binding_go"] if target["os"] == "ubuntu-latest"
+        )
+        self.assertEqual(
+            {(case["service"], case["setup"]) for case in linux["cases"]},
+            BINDING_PR_SMOKE_SETUPS,
+        )
 
     def test_dependency_union_combines_core_and_service_and_binding(self):
         result = plan([
@@ -325,6 +311,54 @@ class BehaviorTestPlan(unittest.TestCase):
 
         go_oses = {target["os"] for target in result["binding_go"]}
         self.assertEqual(go_oses, {"ubuntu-latest", "windows-latest", "macos-latest"})
+
+    def test_nightly_local_keeps_ftp_for_core_and_respects_native_binding_support(self):
+        result = plan([], mode="nightly-local")
+        core_setups = {
+            (case["service"], setup)
+            for target in result["core"]
+            for case in target["cases"]
+            for setup in case["setups"]
+        }
+        self.assertIn(("ftp", "vsftpd"), core_setups)
+
+        for language in ("java", "dotnet"):
+            with self.subTest(language=language):
+                binding_services = {
+                    case["service"]
+                    for target in result[f"binding_{language}"]
+                    for case in target["cases"]
+                }
+                self.assertNotIn("ftp", binding_services)
+
+    def test_nightly_local_keeps_remotestorage_for_bindings_that_enable_it(self):
+        result = plan([], mode="nightly-local")
+        core_setups = {
+            setup
+            for target in result["core"]
+            for case in target["cases"]
+            if case["service"] == "remotestorage"
+            for setup in case["setups"]
+        }
+        self.assertEqual(core_setups, {"armadietto", "rsilo"})
+
+        binding_setups = {
+            (language, case["setup"])
+            for language in LANGUAGE_BINDING
+            for target in result[f"binding_{language}"]
+            for case in target["cases"]
+            if case["service"] == "remotestorage"
+        }
+        self.assertEqual(
+            binding_setups,
+            {
+                ("c", "rsilo"),
+                ("cpp", "rsilo"),
+                ("go", "rsilo"),
+                ("nodejs", "armadietto"),
+                ("python", "armadietto"),
+            },
+        )
 
     def test_nightly_live_ignores_empty_diff_and_excludes_local_setups(self):
         result = plan([], mode="nightly-live")

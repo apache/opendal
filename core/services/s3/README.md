@@ -24,11 +24,17 @@ feature. See the links below for provider configuration and examples.
 
 ## Use with `opendal-core`
 
-Add the split crates directly:
+For OpenDAL versions using Reqsign 0.21, enable `reqsign-rustcrypto` on
+`opendal-core` to sign S3 requests with RustCrypto.
 
 ```shell
-cargo add opendal-core opendal-service-s3
+cargo add opendal-core --features reqsign-rustcrypto
+cargo add opendal-service-s3
 ```
+
+To choose your own crypto provider, omit `reqsign-rustcrypto` and call
+`opendal_core::reqsign_core::crypto::install_default(provider)` once before
+building operators.
 
 Pass a configured service builder to `Operator::new`:
 
@@ -86,6 +92,7 @@ Services that send HTTP requests also require an HTTP transport in
 - [Volcengine and BytePlus TOS S3 preset](https://opendal.apache.org/services/tos-s3)
 - [OpenStack Swift s3api preset](https://opendal.apache.org/services/swift-s3api)
 - [lakeFS S3 Gateway preset](https://opendal.apache.org/services/lakefs-s3)
+- [Huawei Cloud OBS S3 preset](https://opendal.apache.org/services/obs-s3)
 - [Rust API documentation](https://docs.rs/opendal-service-s3)
 - [Apache OpenDAL documentation](https://opendal.apache.org/docs/)
 

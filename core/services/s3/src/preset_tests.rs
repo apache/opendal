@@ -17,9 +17,12 @@
 
 use std::time::Duration;
 
+use http::{Method, Request, Response, StatusCode};
 use opendal_core::Configurator;
 use opendal_core::ErrorKind;
+use opendal_core::Operator;
 use opendal_core::OperatorRegistry;
+use opendal_core::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext, Result};
 use url::Url;
 
 use super::*;
@@ -34,6 +37,8 @@ fn registry() -> &'static OperatorRegistry {
         register_cos_s3_service,
         register_gcs_s3_service,
         register_lakefs_s3_service,
+        register_minio_service,
+        register_obs_s3_service,
         register_oss_s3_service,
         register_swift_s3api_service,
         register_tos_s3_service,
@@ -48,6 +53,7 @@ fn registry() -> &'static OperatorRegistry {
         register_oci_service,
         register_ovhcloud_service,
         register_qingstor_service,
+        register_r2_service,
         register_rustfs_service,
         register_scaleway_service,
         register_seaweedfs_service,
@@ -67,8 +73,8 @@ async fn presign(uri: &str, options: &[(&str, &str)]) -> (Url, String) {
         ("access_key_id", "test-access"),
         ("secret_access_key", "test-secret"),
     ];
-    let op = registry()
-        .load((uri, options.iter().copied().chain(credentials)))
+    registry();
+    let op = Operator::from_uri((uri, options.iter().copied().chain(credentials)))
         .unwrap_or_else(|error| panic!("{uri}: {error}"));
     let provider_uri = Url::parse(uri).unwrap();
     assert_eq!(op.info().scheme(), provider_uri.scheme());
@@ -149,6 +155,13 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "br-example.storage.c-6.us-east-2.aws.neon.tech",
             "/bucket/root/file",
             "us-east-2",
+        ),
+        (
+            "r2://bucket/root?account_id=example-account&jurisdiction=us&disable_config_load=true",
+            &[],
+            "example-account.us.r2.cloudflarestorage.com",
+            "/bucket/root/file",
+            "auto",
         ),
         (
             "rustfs://bucket/root",
@@ -256,6 +269,20 @@ async fn provider_uris_use_documented_endpoints_and_signing_regions() {
             "auto",
         ),
         (
+            "obs-s3://bucket/root?region=cn-north-1",
+            &[],
+            "bucket.obs.cn-north-1.myhuaweicloud.com",
+            "/root/file",
+            "cn-north-1",
+        ),
+        (
+            "obs-s3://bucket/root",
+            &[("region", "cn-north-4")],
+            "bucket.obs.cn-north-4.myhuaweicloud.com",
+            "/root/file",
+            "cn-north-4",
+        ),
+        (
             "oss-s3://bucket/root",
             &[("region", "cn-hangzhou")],
             "bucket.s3.oss-cn-hangzhou.aliyuncs.com",
@@ -349,6 +376,16 @@ async fn explicit_endpoint_addressing_and_signing_options_take_precedence() {
     .await;
     assert_eq!(url.host_str(), Some("s3.example.test"));
     assert_eq!(region, "custom-region");
+
+    let (url, region) = presign(
+        "obs-s3://bucket/root?region=cn-north-4",
+        &[("endpoint", "https://obs.example.test:8443")],
+    )
+    .await;
+    assert_eq!(url.host_str(), Some("bucket.obs.example.test"));
+    assert_eq!(url.port(), Some(8443));
+    assert_eq!(url.path(), "/root/file");
+    assert_eq!(region, "cn-north-4");
 }
 
 #[tokio::test]
@@ -475,6 +512,16 @@ async fn presets_presign_with_the_supplied_session_token() {
         ),
         ("tigris://bucket/root", &[][..], "auto"),
         (
+            "r2://bucket/root",
+            &[("account_id", "example-account")][..],
+            "auto",
+        ),
+        (
+            "minio://bucket/root",
+            &[("endpoint", "https://minio.example.test")][..],
+            "auto",
+        ),
+        (
             "wasabi://bucket/root",
             &[("region", "us-east-1")][..],
             "us-east-1",
@@ -483,6 +530,11 @@ async fn presets_presign_with_the_supplied_session_token() {
             "cos-s3://bucket-1250000000/root",
             &[("region", "ap-guangzhou")][..],
             "ap-guangzhou",
+        ),
+        (
+            "obs-s3://bucket/root",
+            &[("region", "cn-north-1")][..],
+            "cn-north-1",
         ),
         (
             "oss-s3://bucket/root",
@@ -496,7 +548,10 @@ async fn presets_presign_with_the_supplied_session_token() {
         ),
     ] {
         let mut options = options.to_vec();
-        options.push(("session_token", "test-token"));
+        options.extend([
+            ("session_token", "test-token"),
+            ("disable_config_load", "true"),
+        ]);
         let (url, region) = presign(uri, &options).await;
         assert_eq!(region, expected_region, "{uri}");
         assert!(
@@ -506,6 +561,149 @@ async fn presets_presign_with_the_supplied_session_token() {
             "{uri}"
         );
     }
+}
+
+#[tokio::test]
+async fn obs_s3_put_uses_sigv4_with_unsigned_payload() -> Result<()> {
+    struct CheckObsPut;
+
+    impl HttpTransport for CheckObsPut {
+        async fn fetch(&self, request: Request<Buffer>) -> Result<Response<HttpBody>> {
+            assert_eq!(request.method(), Method::PUT);
+            assert_eq!(
+                request.uri(),
+                "https://example-bucket.obs.cn-north-1.myhuaweicloud.com/prefix/file"
+            );
+            assert_eq!(request.body().to_vec(), b"test payload");
+            let headers = request.headers();
+            assert_eq!(headers["x-amz-content-sha256"], "UNSIGNED-PAYLOAD");
+            assert_eq!(headers["x-amz-security-token"], "test-token");
+            assert!(
+                headers
+                    .keys()
+                    .all(|name| !name.as_str().starts_with("x-amz-checksum-"))
+            );
+            assert!(!headers.contains_key("x-amz-sdk-checksum-algorithm"));
+
+            let auth = headers[http::header::AUTHORIZATION].to_str().unwrap();
+            let (credential, signature_fields) = auth
+                .strip_prefix("AWS4-HMAC-SHA256 Credential=")
+                .unwrap()
+                .split_once(", SignedHeaders=")
+                .unwrap();
+            let (access_key, scope) = credential.split_once('/').unwrap();
+            assert_eq!(access_key, "test-access");
+            let (_, region_service) = scope.split_once('/').unwrap();
+            assert_eq!(region_service, "cn-north-1/s3/aws4_request");
+            let (signed_headers, _) = signature_fields.split_once(", Signature=").unwrap();
+            assert!(
+                signed_headers
+                    .split(';')
+                    .any(|name| name == "x-amz-security-token")
+            );
+
+            Ok(Response::builder()
+                .status(StatusCode::OK)
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    let op = registry()
+        .load((
+            "obs-s3://example-bucket/prefix?region=cn-north-1",
+            [
+                ("access_key_id", "test-access"),
+                ("secret_access_key", "test-secret"),
+                ("session_token", "test-token"),
+            ],
+        ))?
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(CheckObsPut)),
+        );
+    op.write("file", "test payload").await?;
+    Ok(())
+}
+
+#[test]
+fn provider_uris_require_explicit_credentials_when_config_loading_is_disabled() {
+    for uri in [
+        "tigris://bucket/root?disable_config_load=true",
+        "r2://bucket/root?account_id=example-account&disable_config_load=true",
+        "minio://bucket/root?endpoint=https%3A%2F%2Fminio.example.test&disable_config_load=true",
+    ] {
+        let error = registry().load(uri).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid, "{uri}");
+        assert!(
+            error.to_string().contains(
+                "access_key_id and secret_access_key are required when disable_config_load is true"
+            ),
+            "{error}"
+        );
+
+        let error = registry()
+            .load((uri, [("access_key_id", "test-access")]))
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid, "{uri}");
+        assert!(
+            error.to_string().contains("must be provided together"),
+            "{error}"
+        );
+
+        registry()
+            .load((
+                uri,
+                [
+                    ("access_key_id", "test-access"),
+                    ("secret_access_key", "test-secret"),
+                ],
+            ))
+            .unwrap_or_else(|error| panic!("{uri}: {error}"));
+    }
+}
+
+#[test]
+fn provider_builders_require_explicit_credentials_when_config_loading_is_disabled() {
+    for (scheme, result) in [
+        (
+            "tigris",
+            Operator::new(Tigris::default().bucket("bucket").disable_config_load()),
+        ),
+        (
+            "r2",
+            Operator::new(
+                R2::default()
+                    .bucket("bucket")
+                    .account_id("example-account")
+                    .disable_config_load(),
+            ),
+        ),
+        (
+            "minio",
+            Operator::new(
+                Minio::default()
+                    .bucket("bucket")
+                    .endpoint("https://minio.example.test")
+                    .disable_config_load(),
+            ),
+        ),
+    ] {
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid, "{scheme}");
+        assert!(
+            error.to_string().contains(
+                "access_key_id and secret_access_key are required when disable_config_load is true"
+            ),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn minio_uri_can_disable_config_loading_in_anonymous_mode() {
+    registry()
+        .load("minio://bucket/root?endpoint=https%3A%2F%2Fminio.example.test&skip_signature=true&disable_config_load=true")
+        .unwrap();
 }
 
 #[test]
@@ -638,6 +836,21 @@ fn native_coexisting_presets_reject_incomplete_or_incompatible_options() {
                 ("enable_virtual_host_style", "false"),
             ],
             "unknown field `enable_virtual_host_style`",
+        ),
+        (
+            "obs-s3://bucket/root",
+            &[("endpoint", "https://obs.example.test")],
+            "region must not be empty",
+        ),
+        (
+            "obs-s3://bucket/root",
+            &[("region", "cn-north-1.example.test")],
+            "expected a lowercase DNS label",
+        ),
+        (
+            "obs-s3://bucket/root",
+            &[("region", "cn-north-1"), ("session_token", "test-token")],
+            "session_token requires both",
         ),
     ];
     for &(uri, options, message) in cases {

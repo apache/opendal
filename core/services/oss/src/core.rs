@@ -28,13 +28,17 @@ use http::Response;
 use http::header::CACHE_CONTROL;
 use http::header::CONTENT_DISPOSITION;
 use http::header::CONTENT_ENCODING;
+use http::header::CONTENT_LANGUAGE;
 use http::header::CONTENT_LENGTH;
 use http::header::CONTENT_TYPE;
+use http::header::EXPIRES;
 use http::header::IF_MATCH;
 use http::header::IF_MODIFIED_SINCE;
 use http::header::IF_NONE_MATCH;
 use http::header::IF_UNMODIFIED_SINCE;
 use http::header::RANGE;
+use percent_encoding::NON_ALPHANUMERIC;
+use percent_encoding::utf8_percent_encode;
 use reqsign_aliyun_oss::{Credential, RequestSigner};
 use reqsign_core::{Context, ProvideCredentialDyn, Signer};
 use serde::Deserialize;
@@ -53,11 +57,18 @@ pub mod constants {
 
     pub const X_OSS_VERSION_ID: &str = "x-oss-version-id";
 
+    pub const X_OSS_HASH_CRC64_ECMA: &str = "x-oss-hash-crc64ecma";
+
+    pub const RESPONSE_CACHE_CONTROL: &str = "response-cache-control";
     pub const RESPONSE_CONTENT_DISPOSITION: &str = "response-content-disposition";
 
     pub const OSS_QUERY_VERSION_ID: &str = "versionId";
 
     pub const X_OSS_META_PREFIX: &str = "x-oss-meta-";
+
+    pub const X_OSS_TAGGING: &str = "x-oss-tagging";
+
+    pub const X_OSS_TAGGING_COUNT: &str = "x-oss-tagging-count";
 }
 
 pub struct OssCore {
@@ -333,8 +344,14 @@ impl OssCore {
         let endpoint = self.get_endpoint(is_presign);
         let mut url = format!("{}/{}", endpoint, percent_encode_path(&p));
 
-        // Add query arguments to the URL based on response overrides
         let mut query_args = Vec::new();
+        if let Some(cache_control) = args.override_cache_control() {
+            query_args.push(format!(
+                "{}={}",
+                constants::RESPONSE_CACHE_CONTROL,
+                percent_encode_path(cache_control)
+            ));
+        }
         if let Some(override_content_disposition) = args.override_content_disposition() {
             query_args.push(format!(
                 "{}={}",
@@ -387,7 +404,11 @@ impl OssCore {
         Ok(req)
     }
 
-    fn oss_delete_object_request(&self, path: &str, args: &OpDelete) -> Result<Request<Buffer>> {
+    pub(super) fn oss_delete_object_request(
+        &self,
+        path: &str,
+        args: &OpDelete,
+    ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
         let endpoint = self.get_endpoint(false);
         let mut url = format!("{}/{}", endpoint, percent_encode_path(&p));
@@ -428,7 +449,20 @@ impl OssCore {
         let mut url = format!("{}/{}", endpoint, percent_encode_path(&p));
 
         let mut query_args = Vec::new();
-
+        if let Some(cache_control) = args.override_cache_control() {
+            query_args.push(format!(
+                "{}={}",
+                constants::RESPONSE_CACHE_CONTROL,
+                percent_encode_path(cache_control)
+            ));
+        }
+        if let Some(content_disposition) = args.override_content_disposition() {
+            query_args.push(format!(
+                "{}={}",
+                constants::RESPONSE_CONTENT_DISPOSITION,
+                percent_encode_path(content_disposition)
+            ));
+        }
         if let Some(version) = args.version() {
             query_args.push(format!(
                 "{}={}",
@@ -447,6 +481,12 @@ impl OssCore {
         }
         if let Some(if_none_match) = args.if_none_match() {
             req = req.header(IF_NONE_MATCH, if_none_match);
+        }
+        if let Some(if_modified_since) = args.if_modified_since() {
+            req = req.header(IF_MODIFIED_SINCE, if_modified_since.format_http_date());
+        }
+        if let Some(if_unmodified_since) = args.if_unmodified_since() {
+            req = req.header(IF_UNMODIFIED_SINCE, if_unmodified_since.format_http_date());
         }
 
         let req = req
@@ -526,12 +566,12 @@ impl OssCore {
         self.send(ctx, req).await
     }
 
-    pub async fn oss_copy_object(
+    pub(super) fn oss_copy_object_request(
         &self,
-        ctx: &OperationContext,
         from: &str,
         to: &str,
-    ) -> Result<Response<Buffer>> {
+        source_version: Option<&str>,
+    ) -> Result<Request<Buffer>> {
         let source = build_absolute_path(&self.root, from);
         let target = build_absolute_path(&self.root, to);
 
@@ -540,7 +580,13 @@ impl OssCore {
             self.get_endpoint(false),
             percent_encode_path(&target)
         );
-        let source = format!("/{}/{}", self.bucket, percent_encode_path(&source));
+        let mut source = format!("/{}/{}", self.bucket, percent_encode_path(&source));
+        if let Some(version) = source_version {
+            source.push('?');
+            source.push_str(constants::OSS_QUERY_VERSION_ID);
+            source.push('=');
+            source.push_str(&percent_encode_path(version));
+        }
 
         let mut req = Request::put(&url);
 
@@ -552,7 +598,16 @@ impl OssCore {
             .extension(Operation::Copy)
             .extension(ServiceOperation("CopyObject"));
 
-        let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        req.body(Buffer::new()).map_err(new_request_build_error)
+    }
+
+    pub async fn oss_copy_object(
+        &self,
+        ctx: &OperationContext,
+        from: &str,
+        to: &str,
+    ) -> Result<Response<Buffer>> {
+        let req = self.oss_copy_object_request(from, to, None)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -668,6 +723,13 @@ impl OssCore {
         }
     }
 
+    fn initiate_upload_request(&self, path: &str, is_presign: bool) -> http::request::Builder {
+        let path = build_absolute_path(&self.root, path);
+        let endpoint = self.get_endpoint(is_presign);
+        let url = format!("{}/{}?uploads", endpoint, percent_encode_path(&path));
+        self.insert_sse_headers(Request::post(&url))
+    }
+
     pub async fn oss_initiate_upload(
         &self,
         ctx: &OperationContext,
@@ -675,10 +737,7 @@ impl OssCore {
         args: &OpWrite,
         is_presign: bool,
     ) -> Result<Response<Buffer>> {
-        let path = build_absolute_path(&self.root, path);
-        let endpoint = self.get_endpoint(is_presign);
-        let url = format!("{}/{}?uploads", endpoint, percent_encode_path(&path));
-        let mut req = Request::post(&url);
+        let mut req = self.initiate_upload_request(path, is_presign);
         if let Some(mime) = args.content_type() {
             req = req.header(CONTENT_TYPE, mime);
         }
@@ -698,13 +757,78 @@ impl OssCore {
         if args.if_not_exists() {
             req = req.header(X_OSS_FORBID_OVERWRITE, "true");
         }
-        req = self.insert_sse_headers(req);
 
         let req = req
             .extension(Operation::Write)
             .extension(ServiceOperation("InitiateMultipartUpload"));
 
         let req = req.body(Buffer::new()).map_err(new_request_build_error)?;
+        let req = self.sign(ctx, req).await?;
+        self.send(ctx, req).await
+    }
+
+    pub async fn oss_get_copy_tags(&self, ctx: &OperationContext, path: &str) -> Result<String> {
+        let path = build_absolute_path(&self.root, path);
+        let url = format!("{}/{}?tagging", self.endpoint, percent_encode_path(&path));
+        let req = Request::get(url)
+            .extension(Operation::Copy)
+            .extension(ServiceOperation("GetObjectTagging"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let req = self.sign(ctx, req).await?;
+        let resp = self.send(ctx, req).await?;
+        if resp.status() != StatusCode::OK {
+            return Err(parse_error(
+                ErrorContext::new(ServiceOperation("GetObjectTagging")),
+                resp,
+            ));
+        }
+        let result: ObjectTagging = quick_xml::de::from_reader(resp.into_body().reader())
+            .map_err(new_xml_deserialize_error)?;
+        Ok(result
+            .tag_set
+            .tags
+            .iter()
+            .map(|tag| {
+                let key = utf8_percent_encode(&tag.key, NON_ALPHANUMERIC);
+                let value = utf8_percent_encode(&tag.value, NON_ALPHANUMERIC);
+                format!("{key}={value}")
+            })
+            .collect::<Vec<_>>()
+            .join("&"))
+    }
+
+    pub async fn oss_initiate_copy(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        source_headers: &HeaderMap,
+        tags: &str,
+    ) -> Result<Response<Buffer>> {
+        let mut req = self.initiate_upload_request(path, false);
+        // UploadPartCopy copies bytes. Set the source's object metadata on initiation.
+        for (name, value) in source_headers {
+            if matches!(
+                *name,
+                CACHE_CONTROL
+                    | CONTENT_DISPOSITION
+                    | CONTENT_ENCODING
+                    | CONTENT_LANGUAGE
+                    | CONTENT_TYPE
+                    | EXPIRES
+            ) || name.as_str().starts_with(X_OSS_META_PREFIX)
+            {
+                req = req.header(name, value);
+            }
+        }
+        if !tags.is_empty() {
+            req = req.header(constants::X_OSS_TAGGING, tags);
+        }
+        let req = req
+            .extension(Operation::Copy)
+            .extension(ServiceOperation("InitiateMultipartUpload"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -744,30 +868,58 @@ impl OssCore {
         self.send(ctx, req).await
     }
 
-    pub async fn oss_complete_multipart_upload_request(
+    #[allow(clippy::too_many_arguments)]
+    pub async fn oss_upload_part_copy(
         &self,
         ctx: &OperationContext,
+        from: &str,
+        to: &str,
+        upload_id: &str,
+        part_number: usize,
+        range: BytesRange,
+        etag: &str,
+    ) -> Result<Response<Buffer>> {
+        let source = build_absolute_path(&self.root, from);
+        let target = build_absolute_path(&self.root, to);
+        let url = format!(
+            "{}/{}?partNumber={}&uploadId={}",
+            self.get_endpoint(false),
+            percent_encode_path(&target),
+            part_number,
+            percent_encode_path(upload_id),
+        );
+        let source = format!("/{}/{}", self.bucket, percent_encode_path(&source));
+        let req = Request::put(&url)
+            .header("x-oss-copy-source", source)
+            .header("x-oss-copy-source-range", range.to_header())
+            .header("x-oss-copy-source-if-match", etag)
+            .extension(Operation::Copy)
+            .extension(ServiceOperation("UploadPartCopy"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let req = self.sign(ctx, req).await?;
+        self.send(ctx, req).await
+    }
+
+    pub fn oss_complete_multipart_upload_request(
+        &self,
         path: &str,
         upload_id: &str,
-        is_presign: bool,
         parts: Vec<MultipartUploadPart>,
         args: &OpWrite,
-    ) -> Result<Response<Buffer>> {
+    ) -> Result<Request<Buffer>> {
         let p = build_absolute_path(&self.root, path);
-        let endpoint = self.get_endpoint(is_presign);
         let url = format!(
             "{}/{}?uploadId={}",
-            endpoint,
+            self.endpoint,
             percent_encode_path(&p),
             percent_encode_path(upload_id)
         );
 
         let mut req = Request::post(&url);
 
-        let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest {
-            part: parts.to_vec(),
-        })
-        .map_err(new_xml_serialize_error)?;
+        let content = quick_xml::se::to_string(&CompleteMultipartUploadRequest { part: parts })
+            .map_err(new_xml_serialize_error)?;
         // Make sure content length has been set to avoid post with chunked encoding.
         req = req.header(CONTENT_LENGTH, content.len());
         // Set content-type to `application/xml` to avoid mixed with form post.
@@ -784,11 +936,8 @@ impl OssCore {
             .extension(Operation::Write)
             .extension(ServiceOperation("CompleteMultipartUpload"));
 
-        let req = req
-            .body(Buffer::from(Bytes::from(content)))
-            .map_err(new_request_build_error)?;
-        let req = self.sign(ctx, req).await?;
-        self.send(ctx, req).await
+        req.body(Buffer::from(Bytes::from(content)))
+            .map_err(new_request_build_error)
     }
 
     /// Abort an ongoing multipart upload.
@@ -816,6 +965,25 @@ impl OssCore {
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ObjectTagging {
+    tag_set: ObjectTagSet,
+}
+
+#[derive(Deserialize)]
+struct ObjectTagSet {
+    #[serde(default, rename = "Tag")]
+    tags: Vec<ObjectTag>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ObjectTag {
+    key: String,
+    value: String,
 }
 
 /// Request of DeleteObjects.

@@ -205,14 +205,21 @@ def validate_bundle(release, bundle):
     return identity
 
 
-def release_assets(tag):
+def release_assets(tag, *, include_incomplete=False):
     release = lifecycle.api(f"repos/{REPO}/releases/tags/{tag}")
     if release["draft"] or release["prerelease"] or release["tag_name"] != tag:
         raise ValueError(f"expected a final GitHub Release at {tag}")
     assets = lifecycle.pages(
         f"repos/{REPO}/releases/{release['id']}/assets?per_page=100"
     )
-    return {asset["name"]: asset for asset in assets if asset["state"] == "uploaded"}
+    by_name = {}
+    for asset in assets:
+        if include_incomplete or asset["state"] == "uploaded":
+            name = asset["name"]
+            if name in by_name:
+                raise ValueError(f"ambiguous GitHub release asset name: {name}")
+            by_name[name] = asset
+    return by_name
 
 
 def asset_digest(asset):
@@ -315,6 +322,18 @@ def sign(release, bundle, output):
             )
 
 
+def asset_is_published(asset, digest):
+    if asset["state"] == "uploaded":
+        if asset_digest(asset) != digest:
+            raise ValueError(f"immutable Go release asset differs: {asset['name']}")
+        return True
+    if (asset["state"], asset["size"]) != ("starter", 0):
+        raise ValueError(
+            f"unexpected GitHub release asset state for {asset['name']}: {asset['state']}"
+        )
+    return False
+
+
 def upload(release, bundle, signatures):
     identity = validate_bundle(release, bundle)
     if {path.name for path in signatures.iterdir()} != signature_files(release):
@@ -337,15 +356,42 @@ def upload(release, bundle, signatures):
         name = asset_name(target, release.core_tag, "list")
         assets[name] = bundle / name
 
-    existing = release_assets(release.core_tag)
+    existing = release_assets(release.core_tag, include_incomplete=True)
+    digests = {name: file_hash(path) for name, path in assets.items()}
+    completed = {
+        name
+        for name in assets
+        if name in existing and asset_is_published(existing[name], digests[name])
+    }
     for name, path in assets.items():
-        if name in existing and asset_digest(existing[name]) != file_hash(path):
-            raise ValueError(f"immutable Go release asset differs: {name}")
-    for name, path in assets.items():
-        if name not in existing:
+        if name in completed:
+            continue
+        digest = digests[name]
+        starter = existing.get(name)
+        if starter is not None:
+            # Publication runs share a concurrency group. Recheck this exact
+            # placeholder before deleting it, and keep any completed upload.
+            asset_id = starter["id"]
+            resource = f"repos/{REPO}/releases/assets/{asset_id}"
+            current = lifecycle.api(resource, optional=True)
+            if current is not None:
+                if (current["id"], current["name"]) != (asset_id, name):
+                    raise ValueError(f"GitHub release asset identity changed: {name}")
+                if asset_is_published(current, digest):
+                    continue
+                lifecycle.api(resource, optional=True, method="DELETE")
+        try:
             lifecycle.gh(
                 "release", "upload", release.core_tag, str(path), "--repo", REPO
             )
+        except RuntimeError:
+            # An upload can fail after GitHub has stored the asset, or another
+            # writer can win the name. Only accept the frozen bytes on readback.
+            current = release_assets(release.core_tag, include_incomplete=True).get(
+                name
+            )
+            if current is None or not asset_is_published(current, digest):
+                raise
 
 
 def published_identity(release, assets):

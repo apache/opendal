@@ -22,7 +22,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 import urllib.error
@@ -31,6 +30,7 @@ from unittest.mock import patch
 
 import release_go as go
 import release_lifecycle as lifecycle
+from release_test_signing import local_signing_identity
 
 
 class GoReleaseTests(unittest.TestCase):
@@ -142,7 +142,7 @@ class GoReleaseTests(unittest.TestCase):
         go.freeze(self.release, proxy, bundle, previous)
         return bundle
 
-    def test_retry_upload_uses_frozen_identity_and_signatures(self):
+    def test_retry_upload_uses_frozen_identity_and_recovers_only_empty_starters(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             bundle = self.make_bundle(root)
@@ -158,17 +158,63 @@ class GoReleaseTests(unittest.TestCase):
                 )
             remote = root / "github-release"
             remote.mkdir()
-            uploaded = []
+            asset_ids = {}
+            starters = set()
+            completed = []
+            deleted = []
+            failed_name = go.asset_name("darwin-arm64", self.release.core_tag, "zip")
+            raced_name = go.asset_name("windows-arm64", self.release.core_tag, "zip")
 
-            def assets(tag):
+            def start_upload(name):
+                path = remote / name
+                self.assertFalse(path.exists())
+                asset_ids[name] = max(asset_ids.values(), default=0) + 1
+                path.touch()
+                starters.add(name)
+                return path
+
+            def finish_upload(path):
+                shutil.copyfile(path, remote / path.name)
+                starters.remove(path.name)
+                completed.append(path.name)
+
+            def asset(path):
+                return {
+                    "id": asset_ids[path.name],
+                    "name": path.name,
+                    "size": path.stat().st_size,
+                    "state": "starter" if path.name in starters else "uploaded",
+                    "digest": "sha256:" + go.file_hash(path),
+                    "browser_download_url": path.as_uri(),
+                }
+
+            def assets(tag, *, include_incomplete=False):
                 self.assertEqual(tag, self.release.core_tag)
                 return {
-                    p.name: {
-                        "digest": "sha256:" + go.file_hash(p),
-                        "browser_download_url": p.as_uri(),
-                    }
-                    for p in remote.iterdir()
+                    path.name: asset(path)
+                    for path in remote.iterdir()
+                    if include_incomplete or path.name not in starters
                 }
+
+            def api(resource, *, optional, method=None):
+                prefix = f"repos/{go.REPO}/releases/assets/"
+                self.assertTrue(resource.startswith(prefix))
+                self.assertTrue(optional)
+                asset_id = int(resource.removeprefix(prefix))
+                name = next(
+                    name for name, number in asset_ids.items() if number == asset_id
+                )
+                path = remote / name
+                if method == "DELETE":
+                    self.assertEqual((name, path.stat().st_size), (failed_name, 0))
+                    path.unlink()
+                    starters.remove(name)
+                    deleted.append(asset_id)
+                    return None
+                if name == raced_name:
+                    # This placeholder becomes a complete upload after the list read.
+                    finish_upload(bundle / name)
+                return asset(path)
 
             def gh(action, subcommand, tag, path, repo_flag, repo):
                 self.assertEqual(
@@ -176,22 +222,27 @@ class GoReleaseTests(unittest.TestCase):
                     ("release", "upload", self.release.core_tag, "--repo", go.REPO),
                 )
                 file = Path(path)
-                self.assertFalse((remote / file.name).exists())
-                shutil.copyfile(file, remote / file.name)
-                uploaded.append(file.name)
-                if len(uploaded) == 7:
-                    raise RuntimeError(
-                        "connection dropped after GitHub stored an asset"
-                    )
+                first_attempt = file.name not in asset_ids
+                start_upload(file.name)
+                if file.name == failed_name and first_attempt:
+                    raise RuntimeError("upstream 502 left an empty starter")
+                finish_upload(file)
+                if file.name == failed_name:
+                    raise RuntimeError("response lost after GitHub completed the retry")
 
             with (
                 patch.object(go, "release_assets", side_effect=assets),
                 patch.object(lifecycle, "gh", side_effect=gh),
+                patch.object(lifecycle, "api", side_effect=api),
             ):
-                with self.assertRaisesRegex(RuntimeError, "connection dropped"):
+                with self.assertRaisesRegex(RuntimeError, "upstream 502"):
                     go.upload(self.release, bundle, signatures)
-                self.assertEqual(uploaded[0], go.IDENTITY)
-                self.assertEqual(len(list(remote.iterdir())), 7)
+                self.assertEqual(completed[0], go.IDENTITY)
+                failed_id = asset_ids[failed_name]
+                preserved_ids = {name: asset_ids[name] for name in completed}
+                raced = start_upload(raced_name)
+                raced_id = asset_ids[raced.name]
+
                 # A rebuild can differ only in an asset the partial upload did not reach.
                 unuploaded = bundle / go.asset_name(
                     go.TARGETS[-1], self.release.core_tag, "info"
@@ -206,22 +257,37 @@ class GoReleaseTests(unittest.TestCase):
                     ValueError, "immutable Go release asset differs: identity.json"
                 ):
                     go.upload(self.release, bundle, signatures)
-                self.assertEqual(len(uploaded), 7)
+                self.assertEqual(deleted, [])
                 unuploaded.write_bytes(original)
                 (bundle / go.IDENTITY).write_bytes(old_manifest)
+
+                placeholder = remote / failed_name
+                placeholder.write_bytes(b"nonempty starter")
+                with self.assertRaisesRegex(
+                    ValueError, "unexpected GitHub release asset state"
+                ):
+                    go.upload(self.release, bundle, signatures)
+                self.assertEqual(deleted, [])
+                placeholder.write_bytes(b"")
+
                 go.upload(self.release, bundle, signatures)
                 go.upload(self.release, bundle, signatures)
-                self.assertEqual(len(uploaded), 31)
-                self.assertEqual(set(uploaded), {p.name for p in remote.iterdir()})
+                self.assertEqual(deleted, [failed_id])
+                self.assertEqual(asset_ids[raced_name], raced_id)
+                self.assertEqual(
+                    {name: asset_ids[name] for name in preserved_ids}, preserved_ids
+                )
+                self.assertEqual(len(completed), 31)
                 go.published_identity(self.release, assets(self.release.core_tag))
                 signature = remote / next(
-                    name for name in uploaded if name.endswith(".asc")
+                    name for name in completed if name.endswith(".asc")
                 )
                 signature.write_bytes(b"other signature")
                 with self.assertRaisesRegex(
                     ValueError, "immutable Go release asset differs"
                 ):
                     go.upload(self.release, bundle, signatures)
+                self.assertEqual(deleted, [failed_id])
 
     def test_a_published_prior_family_must_finish_its_go_lists_before_the_next(self):
         later = go.GoRelease("b" * 40, "0.59.7", "0.2.1")
@@ -383,31 +449,11 @@ class GoReleaseTests(unittest.TestCase):
     def test_local_signed_tag_retries_and_rejects_a_conflicting_commit(self):
         with tempfile.TemporaryDirectory(prefix="od-go-test-", dir="/tmp") as tmp:
             root = Path(tmp)
-            repo, remote, home = (root / name for name in ("repo", "remote.git", "gpg"))
-            home.mkdir(mode=0o700)
-            gpg = ["gpg", "--homedir", str(home), "--batch"]
+            repo, remote = root / "repo", root / "remote.git"
             command = lifecycle.command
-            try:
-                command(
-                    *gpg,
-                    "--passphrase",
-                    "",
-                    "--quick-generate-key",
-                    "Go Release Fixture <release@example.invalid>",
-                    "ed25519",
-                    "sign",
-                    "0",
-                )
-                keys = command(*gpg, "--with-colons", "--list-keys")
-                fingerprint = next(
-                    line.split(":")[9]
-                    for line in keys.splitlines()
-                    if line.startswith("fpr:")
-                )
-                secret = command(*gpg, "--armor", "--export-secret-keys")
-                public = command(*gpg, "--armor", "--export").encode()
-                command("git", "init", "--bare", remote)
-                command("git", "init", repo)
+            with local_signing_identity(root) as identity:
+                command("git", "init", "--template=", "--bare", remote)
+                command("git", "init", "--template=", repo)
                 command("git", "remote", "add", "origin", remote, cwd=repo)
                 commit = [
                     "git",
@@ -424,25 +470,21 @@ class GoReleaseTests(unittest.TestCase):
                 command(*commit, "candidate source", cwd=repo)
                 sha = command("git", "rev-parse", "HEAD", cwd=repo)
                 release = go.GoRelease(sha, self.release.core, self.release.version)
+                secret = identity.gpg(
+                    "--armor", "--export-secret-keys", identity.fingerprint
+                ).decode()
+                public = identity.gpg("--armor", "--export", identity.fingerprint)
                 with (
-                    patch.object(
-                        lifecycle,
-                        "command",
-                        side_effect=lambda *args, **kwargs: command(
-                            *args, cwd=repo, **kwargs
-                        ),
-                    ),
                     patch.object(go, "read_url", return_value=public),
                     patch.object(go, "verify_legacy_retirement") as legacy,
                     patch.dict(
                         os.environ,
                         {
-                            "SOURCE_SIGNING_FINGERPRINT": fingerprint,
+                            "SOURCE_SIGNING_FINGERPRINT": identity.fingerprint,
                             "GPG_SECRET_KEY": secret,
                         },
                     ),
                 ):
-                    # Keep Git's direct subprocess commands in the fixture repository too.
                     previous = Path.cwd()
                     try:
                         os.chdir(repo)
@@ -475,11 +517,6 @@ class GoReleaseTests(unittest.TestCase):
                             )
                     finally:
                         os.chdir(previous)
-            finally:
-                subprocess.run(
-                    ["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"],
-                    check=False,
-                )
 
 
 if __name__ == "__main__":

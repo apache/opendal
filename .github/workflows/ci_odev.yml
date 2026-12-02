@@ -39,6 +39,9 @@ on:
       - "scripts/release_go.py"
       - "scripts/release_go/**"
       - "scripts/test_release_go.py"
+      - "scripts/release_test_signing.py"
+      - "scripts/verify.py"
+      - "scripts/test_verify.py"
       - ".github/workflows/release_go*.yml"
       - ".github/workflows/weekly_release.yml"
       - ".github/workflows/release_lifecycle.yml"
@@ -82,6 +85,7 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p 'test_release_lifecycle.py'
       - run: python3 -m unittest discover -s scripts -p 'test_release_go.py'
       - run: python3 -m unittest discover -s scripts -p 'test_release_impact.py'
+      - run: python3 -m unittest discover -s scripts -p 'test_verify.py'
 
   test_dev:
     runs-on: ubuntu-latest

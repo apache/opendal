@@ -26,6 +26,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import sign_source_release as signing
+from release_test_signing import local_signing_identity
 
 
 class SourceSigningTests(unittest.TestCase):
@@ -114,8 +115,9 @@ class SourceSigningTests(unittest.TestCase):
                 patch.object(signing, "sign") as sign,
             ):
                 for event in ("workflow_dispatch", "schedule"):
-                    with self.subTest(event=event), patch.dict(
-                        os.environ, {"GITHUB_EVENT_NAME": event}
+                    with (
+                        self.subTest(event=event),
+                        patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}),
                     ):
                         sign.reset_mock()
                         signing.main()
@@ -123,8 +125,9 @@ class SourceSigningTests(unittest.TestCase):
                             self.bundle, candidate, self.rc, self.root / "signed"
                         )
                 for event in ("push", "pull_request", "pull_request_target", ""):
-                    with self.subTest(event=event), patch.dict(
-                        os.environ, {"GITHUB_EVENT_NAME": event}
+                    with (
+                        self.subTest(event=event),
+                        patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}),
                     ):
                         sign.reset_mock()
                         with self.assertRaisesRegex(ValueError, "scheduled run"):
@@ -185,61 +188,39 @@ class SourceSigningTests(unittest.TestCase):
             signing.validate(self.bundle, self.candidate, self.rc)
 
     def test_sign_and_verify_complete_bundle(self):
-        home = self.root / "keys"
-        home.mkdir(mode=0o700)
-        gpg = [
-            "gpg",
-            "--homedir",
-            home,
-            "--batch",
-            "--pinentry-mode",
-            "loopback",
-            "--passphrase",
-            "",
-        ]
-        signing.run(
-            *gpg,
-            "--quick-generate-key",
-            "Test <test@example.invalid>",
-            "ed25519",
-            "sign",
-            "0",
-        )
-        listing = signing.run(*gpg, "--with-colons", "--list-keys").decode()
-        fingerprint = next(
-            line.split(":")[9]
-            for line in listing.splitlines()
-            if line.startswith("fpr:")
-        )
-        public = signing.run(*gpg, "--armor", "--export", fingerprint)
-        private = signing.run(*gpg, "--armor", "--export-secret-keys", fingerprint)
-        output = self.root / "signed"
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "SOURCE_SIGNING_FINGERPRINT": fingerprint,
-                    "SOURCE_SIGNING_KEY": private.decode(),
-                    "SOURCE_SIGNING_PASSPHRASE": "",
-                },
-            ),
-            patch.object(signing, "download", return_value=public),
-        ):
-            signing.sign(self.bundle, self.candidate, self.rc, output)
-        expected = {
-            name + suffix for name in self.files for suffix in ("", ".sha512", ".asc")
-        }
-        self.assertEqual({p.name for p in output.iterdir()}, expected)
-        name = next(iter(self.files))
-        with self.assertRaisesRegex(ValueError, "configured primary key"):
-            signing.verify_signature(
-                home, output / name, output / (name + ".asc"), "F" * 40
-            )
-        (output / name).write_bytes(b"tampered")
-        with self.assertRaises(RuntimeError):
-            signing.verify_signature(
-                home, output / name, output / (name + ".asc"), fingerprint
-            )
+        with local_signing_identity(self.root) as identity:
+            fingerprint = identity.fingerprint
+            public = identity.gpg("--armor", "--export", fingerprint)
+            private = identity.gpg("--armor", "--export-secret-keys", fingerprint)
+            output = self.root / "signed"
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "SOURCE_SIGNING_FINGERPRINT": fingerprint,
+                        "SOURCE_SIGNING_KEY": private.decode(),
+                        "SOURCE_SIGNING_PASSPHRASE": "",
+                    },
+                ),
+                patch.object(signing, "download", return_value=public),
+            ):
+                signing.sign(self.bundle, self.candidate, self.rc, output)
+            expected = {
+                name + suffix
+                for name in self.files
+                for suffix in ("", ".sha512", ".asc")
+            }
+            self.assertEqual({p.name for p in output.iterdir()}, expected)
+            name = next(iter(self.files))
+            with self.assertRaisesRegex(ValueError, "configured primary key"):
+                signing.verify_signature(
+                    identity.home, output / name, output / (name + ".asc"), "F" * 40
+                )
+            (output / name).write_bytes(b"tampered")
+            with self.assertRaises(RuntimeError):
+                signing.verify_signature(
+                    identity.home, output / name, output / (name + ".asc"), fingerprint
+                )
 
 
 if __name__ == "__main__":

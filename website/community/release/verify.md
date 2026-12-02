@@ -106,9 +106,12 @@ cd opendal-dist-${release_version}
 curl --silent --show-error --location https://github.com/apache/opendal/raw/v${release_version}/scripts/verify.py --output verify.py
 ```
 
-The script checks every `*.tar.gz` in the RC directory that has matching `.asc` and `.sha512` files, extracts each `apache-opendal-*-src` tree, verifies `LICENSE` and `NOTICE`, builds `core`, and builds `bindings/java` when that package is present.
-
-The script streams Cargo and Maven output to the terminal so you can follow build progress and inspect errors.
+The script verifies the detached signature and SHA-512 sidecars for every OpenDAL
+source archive before extracting any package. It extracts the verified archives
+into a fresh temporary directory, checks `LICENSE` and `NOTICE`, and builds the
+core and Java packages when present. For a Go source archive, it builds the
+included C binding with the bundled Cargo lockfile and runs the Go tests against
+the shared library. Install Go 1.26 or later for that check.
 
 Run the script:
 

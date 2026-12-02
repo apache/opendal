@@ -62,8 +62,10 @@ def gh(*args):
     return command("gh", *args)
 
 
-def api(path, payload=None, optional=False):
+def api(path, payload=None, optional=False, *, method=None):
     args = ["gh", "api", path]
+    if method is not None:
+        args += ["--method", method]
     if payload is not None:
         args += ["--input", "-"]
     result = subprocess.run(

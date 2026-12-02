@@ -40,7 +40,8 @@ Finish the previous Go family's uploads before freezing a newer cumulative list.
 If publication fails after some uploads, select **Re-run failed jobs** on the
 original official run. It reuses that run's frozen bytes and signatures. An
 asset with a different digest stops publication. Compare it with the frozen
-bundle to diagnose the conflict. If the Actions artifacts expired after a
+bundle to diagnose the conflict. The serialized publish job checks and removes
+empty GitHub `starter` placeholders by asset ID before retrying their upload. If the Actions artifacts expired after a
 partial upload, recover the original bytes and signatures before completing
 publication. A newly built bundle has to match the identity already published.
 

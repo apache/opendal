@@ -36,6 +36,10 @@ on:
       - "scripts/test_release_impact.py"
       - "scripts/release_lifecycle.py"
       - "scripts/test_release_lifecycle.py"
+      - "scripts/release_go.py"
+      - "scripts/release_go/**"
+      - "scripts/test_release_go.py"
+      - ".github/workflows/release_go*.yml"
       - ".github/workflows/weekly_release.yml"
       - ".github/workflows/release_lifecycle.yml"
       - ".github/workflows/release_publish.yml"
@@ -76,6 +80,7 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p 'test_sign_source_release.py'
       - run: python3 -m unittest discover -s scripts -p 'test_compose_atr.py'
       - run: python3 -m unittest discover -s scripts -p 'test_release_lifecycle.py'
+      - run: python3 -m unittest discover -s scripts -p 'test_release_go.py'
       - run: python3 -m unittest discover -s scripts -p 'test_release_impact.py'
 
   test_dev:

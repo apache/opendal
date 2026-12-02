@@ -108,6 +108,7 @@ pub fn all_packages() -> Vec<Package> {
     let python = make_package("bindings/python", "0.47.12", vec![core.clone()]);
     let ruby = make_package("bindings/ruby", "0.1.16", vec![core.clone()]);
     let dotnet = make_package("bindings/dotnet", "0.3.1", vec![core.clone()]);
+    let go = make_package("bindings/go", "0.2.0", vec![core.clone(), c.clone()]);
 
     vec![
         core,
@@ -122,6 +123,7 @@ pub fn all_packages() -> Vec<Package> {
         python,
         ruby,
         dotnet,
+        go,
     ]
 }
 
@@ -202,7 +204,7 @@ pub(super) fn render_inventory(packages: &[Package]) -> anyhow::Result<String> {
         .into_owned())
 }
 
-pub fn update_package_version(package: &Package) -> bool {
+pub fn update_package_version(package: &Package, sync: bool) -> bool {
     match package.name.as_str() {
         "core" => update_cargo_version(&package.path, &package.version, package.dependencies()),
         "integrations/dav-server" => {
@@ -229,6 +231,11 @@ pub fn update_package_version(package: &Package) -> bool {
         "bindings/java" => update_maven_version(&package.path, &package.version),
         "bindings/nodejs" => update_nodejs_version(&package.path, &package.version),
         "bindings/dotnet" => update_dotnet_version(&package.path, &package.version),
+        // Development checkouts build against a local C library. Only release
+        // preparation wires in the modules that will ship for this core version.
+        "bindings/go" => {
+            !sync && update_go_version(&package.path, package.dependencies[0].version())
+        }
 
         name => panic!("unknown package: {name}"),
     }
@@ -553,6 +560,64 @@ impl Package {
     }
 }
 
+fn update_go_version(path: &Path, core_version: &Version) -> bool {
+    let manifest_path = path.join("go.mod");
+    let previous = std::fs::read_to_string(&manifest_path).unwrap();
+    let mut manifest = previous.clone();
+    let bundled = path.join("internal/bundled");
+    let template = std::fs::read_to_string(bundled.join("companion.go.tmpl")).unwrap();
+    let mut environment = minijinja::Environment::new();
+    environment.add_template("companion", &template).unwrap();
+    let template = environment.get_template("companion").unwrap();
+    let mut new_requirements = String::new();
+    let mut updated = false;
+    for (goos, goarch, extra_constraint) in [
+        ("darwin", "arm64", " && !ios"),
+        ("linux", "amd64", " && !android"),
+        ("linux", "arm64", " && !android"),
+        ("windows", "amd64", ""),
+        ("windows", "arm64", ""),
+    ] {
+        let module = format!("opendal.apache.org/go/artifacts/{goos}-{goarch}");
+        let requirement = format!("\t{module} v{core_version}");
+        let pattern = regex::Regex::new(&format!(
+            r"(?m)^[ \t]*{}[ \t]+v\S+$",
+            regex::escape(&module)
+        ))
+        .unwrap();
+        if pattern.is_match(&manifest) {
+            manifest = pattern.replace(&manifest, &requirement).into_owned();
+        } else {
+            new_requirements.push_str(&requirement);
+            new_requirements.push('\n');
+        }
+        let wrapper_path = bundled.join(format!("companion_{goos}_{goarch}.go"));
+        let wrapper = template
+            .render(minijinja::context!(goos, goarch, extra_constraint, module))
+            .unwrap()
+            + "\n";
+        if std::fs::read_to_string(&wrapper_path).ok().as_deref() != Some(&wrapper) {
+            std::fs::write(wrapper_path, wrapper).unwrap();
+            updated = true;
+        }
+    }
+    if !new_requirements.is_empty() {
+        let (_, remainder) = manifest
+            .split_once("\nrequire (\n")
+            .expect("Go require block");
+        let end = remainder.find("\n)").expect("end of Go require block");
+        manifest.insert_str(
+            manifest.len() - remainder.len() + end + 1,
+            &new_requirements,
+        );
+    }
+    if manifest != previous {
+        std::fs::write(&manifest_path, manifest).unwrap();
+        updated = true;
+    }
+    updated
+}
+
 fn update_maven_version(path: &Path, version: &Version) -> bool {
     let path = path.join("pom.xml");
     let manifest = std::fs::read_to_string(&path).unwrap();
@@ -705,13 +770,82 @@ mod tests {
                 };
                 assert_eq!(package.version, expected, "{}", package.name());
                 for dependency in &package.dependencies {
-                    assert_eq!(dependency.version, packages[0].version);
+                    let version = packages
+                        .iter()
+                        .find(|p| p.name == dependency.name)
+                        .unwrap()
+                        .version();
+                    assert_eq!(&dependency.version, version);
                 }
             }
         }
         assert!(
-            prepare_versions(&mut packages, baseline, true, &["bindings/go".to_string()]).is_err()
+            prepare_versions(
+                &mut packages,
+                baseline,
+                true,
+                &["bindings/unknown".to_string()]
+            )
+            .is_err()
         );
+    }
+
+    #[test]
+    fn inaugural_go_release_pins_companions_without_a_go_version_bump() {
+        let mut packages = all_packages();
+        packages
+            .iter_mut()
+            .find(|p| p.name == "core")
+            .unwrap()
+            .version = Version::new(0, 59, 5);
+        packages
+            .iter_mut()
+            .find(|p| p.name == "bindings/go")
+            .unwrap()
+            .version = Version::new(0, 2, 0);
+        let baseline = format!(r#"make_package({:?}, {:?})"#, "core", "0.59.5");
+        prepare_versions(&mut packages, &baseline, true, &["bindings/go".to_string()]).unwrap();
+        let go = packages.iter().find(|p| p.name == "bindings/go").unwrap();
+        assert_eq!(go.make_prefix(), "apache-opendal-bindings-go-0.2.0-src");
+        assert_eq!(
+            go.dependencies
+                .iter()
+                .map(Package::name)
+                .collect::<Vec<_>>(),
+            ["core", "bindings/c"]
+        );
+        let root = temp_test_dir("go-companions");
+        let bundled = root.join("internal/bundled");
+        std::fs::create_dir_all(&bundled).unwrap();
+        std::fs::copy(
+            go.path.join("internal/bundled/companion.go.tmpl"),
+            bundled.join("companion.go.tmpl"),
+        )
+        .unwrap();
+        let manifest_path = root.join("go.mod");
+        std::fs::write(
+            &manifest_path,
+            "module example.org/go\n\nrequire (\n\texample.org/dependency v1.2.3\n)\n",
+        )
+        .unwrap();
+        let target = go.dependencies[0].version();
+        assert!(update_go_version(&root, target));
+        assert!(!update_go_version(&root, target));
+        let manifest = std::fs::read_to_string(&manifest_path).unwrap();
+        assert_eq!(manifest.matches(" v0.59.6").count(), 5);
+        assert!(manifest.contains("example.org/dependency v1.2.3"));
+        let linux = std::fs::read_to_string(bundled.join("companion_linux_arm64.go")).unwrap();
+        assert!(linux.contains("//go:build !opendal_external_lib && linux && !android && arm64"));
+        assert!(linux.contains("opendal.apache.org/go/artifacts/linux-arm64"));
+        assert!(update_go_version(&root, &Version::new(0, 60, 0)));
+        assert_eq!(
+            std::fs::read_to_string(manifest_path)
+                .unwrap()
+                .matches(" v0.60.0")
+                .count(),
+            5
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -16,9 +16,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import json
+import os
 import subprocess
 import sys
-import os
 from pathlib import Path
 
 BASE_DIR = Path(os.getcwd())
@@ -114,6 +115,49 @@ def build_java_binding(dir):
     print(f"> {GREEN}Success to build opendal java binding{ENDCOLOR}")
 
 
+def build_go_binding(directory):
+    print("Start building extracted OpenDAL Go binding", flush=True)
+    build = subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "--lib",
+            "--features",
+            "opendal/services-fs",
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=directory / "bindings/c",
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    libraries = set()
+    for line in build.stdout.splitlines():
+        event = json.loads(line)
+        if (
+            event["reason"] == "compiler-artifact"
+            and event["target"]["name"] == "opendal_c"
+        ):
+            libraries.update(
+                path
+                for path in event["filenames"]
+                if Path(path).name
+                in {"libopendal_c.so", "libopendal_c.dylib", "opendal_c.dll"}
+            )
+    if len(libraries) != 1:
+        raise ValueError(f"expected one OpenDAL C shared library, got {libraries}")
+    subprocess.run(
+        ["go", "test", "-tags=opendal_external_lib", "./..."],
+        cwd=directory / "bindings/go",
+        env=os.environ
+        | {"CGO_ENABLED": "0", "GOWORK": "off", "OPENDAL_C_LIB_PATH": libraries.pop()},
+        check=True,
+    )
+    print(f"{GREEN}Success to build and test extracted OpenDAL Go binding{ENDCOLOR}")
+
+
 if __name__ == "__main__":
     # Get a list of all files in the current directory
     files = [f for f in os.listdir(".") if os.path.isfile(f)]
@@ -146,6 +190,9 @@ if __name__ == "__main__":
                     "Visit https://www.rust-lang.org/tools/install for more information"
                 )
                 sys.exit(1)
+
+        if dir.name.startswith("apache-opendal-bindings-go-"):
+            build_go_binding(dir)
 
         if "java" in dir.name:
             if check_java():

@@ -64,8 +64,9 @@ git tag -v "v${opendal_version}"
 git push "${apache_remote}" "v${opendal_version}"
 ```
 
-2. If Go is in scope, push the final Go binding tag and verify Go services as
-   described in [Go Binding Release Readiness](go.md).
+2. For ATR candidates with `bindings/go` in the voted inventory, use the
+   [Go publication lifecycle](go.md) after ATR publishes the source. It publishes
+   companions before creating the signed Go module tag.
 
 3. Move SVN artifacts from `dist/dev` to `dist/release`:
 
@@ -135,7 +136,7 @@ for the package-specific Java version.
    - Python: version-specific PyPI JSON or the simple index for the package-specific Python version.
    - Java: Maven Central or Nexus search for the package-specific Java version.
    - Node.js: npm for the package-specific Node.js version.
-   - Go: `GOPROXY=direct go list -m -versions` for the binding module and service modules when Go is in scope.
+   - Go: check `release_go_publish.yml` at the voted SHA and the lifecycle verification of the ASF origin, direct and public proxy sums, signed Go tag and clean root module consumer. See [Go Release Readiness](go.md).
 
 For Rust, verify both top-level `opendal` and any split crates added or changed in the release. For bindings and integrations, verify the package-specific version from `dev/src/release/package.rs`, not `opendal_version`.
 

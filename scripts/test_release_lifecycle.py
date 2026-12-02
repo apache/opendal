@@ -27,6 +27,7 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
+import release_go
 import release_lifecycle as release
 
 
@@ -222,7 +223,8 @@ class LifecycleTests(unittest.TestCase):
             release.final_refs(self.candidate)
             command.assert_not_called()
 
-    def test_partial_dispatch_resumes_only_missing_workflows(self):
+    @patch.object(release_go.GoRelease, "at", return_value=None)
+    def test_partial_dispatch_resumes_only_missing_workflows(self, inventory):
         done = {
             "headSha": "a" * 40,
             "event": "workflow_dispatch",
@@ -247,7 +249,8 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(release.publish_builds(self.candidate))
             dispatch.assert_not_called()
 
-    def test_failed_publication_requires_existing_run_recovery(self):
+    @patch.object(release_go.GoRelease, "at", return_value=None)
+    def test_failed_publication_requires_existing_run_recovery(self, inventory):
         failed = {
             "headSha": "a" * 40,
             "event": "workflow_dispatch",
@@ -296,6 +299,7 @@ class LifecycleTests(unittest.TestCase):
                     patch.object(release, "final_refs"),
                     patch.object(release, "publish_builds", side_effect=distribute),
                     patch.object(release, "nexus_release", return_value=True) as nexus,
+                    patch.object(release, "go_release", return_value=True),
                     patch.object(release, "api", return_value=None) as github,
                     patch.object(release, "version_notes", return_value=""),
                     patch.object(
@@ -333,6 +337,7 @@ class LifecycleTests(unittest.TestCase):
             patch.object(release, "final_refs"),
             patch.object(release, "publish_builds", return_value=True),
             patch.object(release, "nexus_release", return_value=True),
+            patch.object(release, "go_release", side_effect=[False, True]),
             patch.object(
                 release, "api", return_value={"draft": False, "prerelease": False}
             ) as api,
@@ -349,6 +354,8 @@ class LifecycleTests(unittest.TestCase):
             release.publish(self.candidate)
             http.assert_not_called()  # ATR has already sent the email.
             self.assertEqual(api.call_count, 1)  # GitHub Release already exists.
+            cleanup.assert_not_called()  # Go still needs its clean consumer check.
+            release.publish(self.candidate)
             cleanup.assert_called_once_with(self.candidate)
             notice_body = discussion.call_args.args[1]
             self.assertIn("has been released", notice_body)
@@ -489,6 +496,7 @@ class LifecycleTests(unittest.TestCase):
             patch.object(release, "final_refs"),
             patch.object(release, "publish_builds", return_value=True),
             patch.object(release, "nexus_release", return_value=True),
+            patch.object(release_go.GoRelease, "at", return_value=None),
             patch.object(release, "api", side_effect=[None, content, None]) as github,
             patch.object(
                 release, "request_json", side_effect=[{"value": "test-jwt"}, {}]
@@ -698,6 +706,8 @@ class LifecycleTests(unittest.TestCase):
             release.command("git", "clone", str(remote), str(checkout))
             try:
                 os.chdir(checkout)
+                release.command("git", "config", "gpg.program", "gpg")
+                release.command("git", "config", "gpg.format", "openpgp")
                 release.command(
                     "git",
                     "-c",

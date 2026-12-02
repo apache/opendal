@@ -627,11 +627,19 @@ def final_refs(candidate):
 
 
 def publish_builds(candidate):
+    from release_go import GoRelease, WORKFLOW as go_workflow
+
     pending = False
     failures = []
-    for workflow in FINAL_WORKFLOWS:
+    workflows = FINAL_WORKFLOWS
+    if GoRelease.at(candidate.sha):
+        workflows += (go_workflow,)
+    for workflow in workflows:
         state = api(f"repos/{REPO}/actions/workflows/{workflow}")["state"]
         if state.startswith("disabled_"):
+            if workflow == go_workflow:
+                failures.append(f"{workflow} is {state}")
+                continue
             print(f"Skipped {workflow}: {state}")
             continue
         runs = workflow_runs(workflow, f"v{candidate.version}")
@@ -643,6 +651,8 @@ def publish_builds(candidate):
         ]
         if not runs:
             fields = {}
+            if workflow == go_workflow:
+                fields = {"rc": candidate.rc}
             if workflow == "release_nodejs.yml":
                 fields = {"nodejs-publish": "true", "nodejs-publish-dry-run": "false"}
             if workflow == "docs.yml":
@@ -720,6 +730,32 @@ def nexus_release(candidate):
         headers,
     )
     return False
+
+
+def go_release(candidate):
+    from release_go import (
+        GoRelease, WORKFLOW, ensure_tag, published_identity, release_assets,
+        verify_origin, verify_public_companions, verify_public_root,
+    )
+
+    release = GoRelease.at(candidate.sha)
+    if release is None:
+        return True
+    if release.core != candidate.version:
+        raise ValueError("Go inventory and candidate core version differ")
+    runs = [
+        run for run in workflow_runs(WORKFLOW, release.core_tag)
+        if run["headSha"] == candidate.sha and run["event"] == "workflow_dispatch"
+    ]
+    if not runs or runs[0]["conclusion"] != "success":
+        return False
+    assets = release_assets(release.core_tag)
+    identity = published_identity(release, assets)
+    verify_origin(release, assets, identity)
+    verify_public_companions(identity)
+    ensure_tag(release)
+    verify_public_root(release)
+    return True
 
 
 def sync_versions(candidate):
@@ -942,7 +978,7 @@ def publish(candidate):
     # Language distributions are conveniences, not prerequisites for the ASF release.
     complete = True
     errors = []
-    for distribute in (publish_builds, nexus_release):
+    for distribute in (publish_builds, nexus_release, go_release):
         try:
             if not distribute(candidate):
                 complete = False

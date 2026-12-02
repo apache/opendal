@@ -202,11 +202,11 @@ class ImpactTests(unittest.TestCase):
         go_migration = '- Update constructors.\n\n```go\nop, err := NewOperator("memory", nil)\n```'
         for affected, migration, breaking_args in (
             ("bindings/zig", zig_migration, []),
-            ("bindings/go", go_migration, []),
+            ("bindings/go", go_migration, ["--breaking", "bindings/go"]),
             (
                 "bindings/go, bindings/zig, bindings/python",
                 go_migration,
-                ["--breaking", "bindings/python"],
+                ["--breaking", "bindings/go", "--breaking", "bindings/python"],
             ),
             ("bindings/unknown", go_migration, None),
         ):

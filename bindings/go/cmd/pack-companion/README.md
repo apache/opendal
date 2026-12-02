@@ -38,6 +38,6 @@ separate release staging directory, seed `list` with the previous release's
 list before packaging. `identity.json` records the Go module sums along with
 the ZIP and library SHA-256 digests.
 
-This source checkout uses the system loader when no override is set. Release
-preparation can render `internal/bundled/companion.go.tmpl` once per target and
-pin each companion version in the binding's `go.mod`.
+A development checkout uses the system loader when no override is set. Weekly
+release preparation renders `internal/bundled/companion.go.tmpl` for each
+target and pins all five companions in `go.mod` to the candidate core version.

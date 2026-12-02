@@ -23,14 +23,13 @@
 // - Continuous C2 cushioned Cubic Bezier arc with smooth velocity handoff into 360-deg drag
 // - Retains OpenDAL's bottom Save image / Copy link / Share on X actions
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import { getThemeFinish } from "./lib/card3d-tiers";
 import { CARD_W } from "./lib/card3d-mesh";
 import { getOrCreateCard3DEngine } from "./lib/card3d-engine";
 import { loadImageAsset } from "./lib/card3d-textures";
-import { month, no4 } from "./text";
 import "./card3d-inspector.css";
 
 function evalCubicBezier(p0, p1, p2, p3, t) {
@@ -80,11 +79,9 @@ export default function Card3DInspector({
   const overlayRef = useRef(null);
   const stageRef = useRef(null);
   const closeRef = useRef(null);
-  const saveRef = useRef(null);
   const openerRef = useRef(null);
   const returnFocusElRef = useRef(returnFocusEl);
   const restoreFocusRef = useRef(true);
-  const copyTimerRef = useRef(0);
   const onVisualReadyRef = useRef(onVisualReady);
   const onLandedRef = useRef(onLanded);
   const onWebGLUnavailableRef = useRef(onWebGLUnavailable);
@@ -100,28 +97,13 @@ export default function Card3DInspector({
   onOpenProfileRef.current = onOpenProfile;
 
   const [phase, setPhase] = useState("preparing");
-  const [copied, setCopied] = useState(false);
+  const [isTouch, setIsTouch] = useState(false);
 
-  const shareText = useMemo(
-    () =>
-      `${card.name}’s layer in Apache OpenDAL · No. ${no4(card.no)} · ${card.role}. Part of OpenDAL since ${month(card.since.t)}.`,
-    [card]
-  );
-
-  const canonicalUrl = useMemo(() => {
-    if (typeof window === "undefined") {
-      return `https://opendal.apache.org/community/contributors/${card.id}/`;
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setIsTouch(window.matchMedia("(hover: none)").matches);
     }
-    try {
-      return profileHref
-        ? new URL(profileHref, window.location.origin).href
-        : window.location.href.split(/[?#]/)[0];
-    } catch {
-      return window.location.href.split(/[?#]/)[0];
-    }
-  }, [card.id, profileHref]);
-
-  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
+  }, []);
 
   // Accessible modal dialog focus management:
   // - Captures opener element on mount & immediately moves focus into the dialog (both motion modes)
@@ -252,7 +234,7 @@ export default function Card3DInspector({
         const vw = stageEl.clientWidth || window.innerWidth;
         const vh = stageEl.clientHeight || window.innerHeight;
         const baseWorldW = 2 * 5.4 * currentAspect;
-        const desiredPx = Math.min(vw * (vw < 700 ? 0.88 : 0.54), (vh - 220) * (1000 / 631) * 0.86, 650);
+        const desiredPx = Math.min(vw * (vw < 700 ? 0.88 : 0.56), (vh - 160) * (1000 / 631) * 0.86, 680);
         return ((desiredPx / vw) * baseWorldW) / CARD_W;
       }
 
@@ -319,10 +301,6 @@ export default function Card3DInspector({
         const finish = getThemeFinish();
         const bundle = engine.getTextureBundle(card, finish, releaseCount, avatar, releaseSpan);
         currentBundle = bundle;
-        saveRef.current = () => {
-          ensureBackReady();
-          bundle.saveBothFacesPng(`opendal-card-${card.id}.png`);
-        };
         uniforms.tBase.value = bundle.tBase;
         uniforms.tTopo.value = bundle.tTopo;
         uniforms.tInk.value = bundle.tInk;
@@ -369,7 +347,7 @@ export default function Card3DInspector({
         ? rectToWorldPose(startRect)
         : { x: 0, y: -0.2, scale: 0.56 };
       const endScale = getInspectScale();
-      const inspectY = 0.36;
+      const inspectY = 0.08;
       const arcSide = startPose.x >= 0 ? 1 : -1;
       const lateralEnter = Math.abs(startPose.x) > 0.25 ? arcSide * 0.72 : 0;
 
@@ -660,25 +638,9 @@ export default function Card3DInspector({
 
   if (typeof document === "undefined") return null;
 
-  const handleSave = (e) => {
-    e.stopPropagation();
-    saveRef.current?.();
-  };
-
-  const handleCopy = (e) => {
-    e.stopPropagation();
-    if (!navigator.clipboard) return;
-    navigator.clipboard.writeText(canonicalUrl).then(
-      () => {
-        setCopied(true);
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600);
-      },
-      () => {}
-    );
-  };
-
-  const shareHref = `https://x.com/intent/post?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(canonicalUrl)}`;
+  const hintText = isTouch
+    ? "Drag to rotate 360° · Tap to put down"
+    : "Drag to rotate 360° · Scroll to zoom · Click or Esc to put down";
 
   return createPortal(
     <div
@@ -687,37 +649,12 @@ export default function Card3DInspector({
       data-state={phase}
       role="dialog"
       aria-modal="true"
-      aria-label={`${card.name}'s 3D contributor card. Drag to rotate, click to return to the rack.`}
+      aria-label={`${card.name}'s 3D contributor card. Drag to rotate, click or press Escape to put down.`}
     >
       <div className="odl-c3d-scrim" onClick={() => closeRef.current?.()} />
       <div ref={stageRef} className="odl-c3d-stage" tabIndex={0} />
       <div className="odl-c3d-foot" onClick={(e) => e.stopPropagation()}>
-        <p className="odl-c3d-hint">Drag to rotate 360° · Scroll to zoom · Click or Esc to put down</p>
-        <div className="odl-c3d-acts">
-          <button
-            type="button"
-            className="odl-c3d-btn odl-c3d-btn-primary"
-            onClick={handleSave}
-          >
-            Save image
-          </button>
-          <button
-            type="button"
-            className="odl-c3d-btn odl-c3d-btn-secondary"
-            onClick={handleCopy}
-          >
-            {copied ? "Copied" : "Copy link"}
-          </button>
-          <a
-            className="odl-c3d-btn odl-c3d-btn-secondary"
-            href={shareHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-          >
-            Share on X
-          </a>
-        </div>
+        <p className="odl-c3d-hint">{hintText}</p>
         {profileHref && (
           <a
             href={profileHref}

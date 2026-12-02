@@ -35,7 +35,7 @@ use super::AZFILE_SCHEME;
 use super::config::AzfileConfig;
 use super::core::X_MS_META_PREFIX;
 use super::core::parse_error;
-use super::core::{AzfileCore, ErrorContext, normalize_sas_token};
+use super::core::{AzfileCore, ErrorContext};
 use super::deleter::AzfileDeleter;
 use super::lister::AzfileLister;
 use super::reader::*;
@@ -332,8 +332,7 @@ impl AzfileBuilder {
             );
         }
 
-        let sas_token = normalize_sas_token(self.config.sas_token.as_deref());
-        if let Some(sas_token) = sas_token {
+        if let Some(sas_token) = self.config.sas_token.as_deref() {
             credential_providers =
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }

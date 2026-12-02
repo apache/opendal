@@ -37,7 +37,13 @@ pub struct HdfsNativeConfig {
     ///
     /// <!-- @group General -->
     pub root: Option<String>,
-    /// name_node of this backend
+    /// NameNode or cluster that the client connects to.
+    ///
+    /// - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`.
+    /// - `hdfs://mycluster`: use a logical nameservice configured in Hadoop.
+    /// - `hdfs://127.0.0.1:9000`: connect to a single NameNode.
+    /// - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses.
+    /// - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
     ///
     /// <!-- @group General -->
     pub name_node: Option<String>,

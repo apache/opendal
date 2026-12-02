@@ -713,7 +713,7 @@ class HdfsNativeConfig(TypedDict):
     kerberos_principal: NotRequired[str]
     """Kerberos principal that the client authenticates as.  Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through `Operator::new`, fails with `ConfigInvalid` when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation.  Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache."""
     name_node: NotRequired[str]
-    """name_node of this backend"""
+    """NameNode or cluster that the client connects to.  - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration."""
     options: NotRequired[dict[str, str]]
     """Hadoop configuration properties for the client, such as `dfs.client.socket-timeout`.  These properties override the values from the Hadoop configuration files. See `config_dir` for the files the client reads."""
     root: NotRequired[str | os.PathLike[str]]

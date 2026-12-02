@@ -75,7 +75,7 @@ func TestLibraryProcess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer reader.Close()
+			defer func() { _ = reader.Close() }()
 			op.Close()
 			if data, err := io.ReadAll(reader); string(data) != "native reader" || err != nil {
 				t.Fatalf("Read after Operator.Close = %q, %v", data, err)

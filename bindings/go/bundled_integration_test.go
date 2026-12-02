@@ -71,8 +71,10 @@ func TestBundledCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer encoder.Close()
 	compressed := encoder.EncodeAll(raw, nil)
+	if err := encoder.Close(); err != nil {
+		t.Fatal(err)
+	}
 	want := sha256.Sum256(raw)
 	encodedSum := sha256.Sum256(compressed)
 	id := bundled.Artifact{
@@ -128,8 +130,8 @@ func TestBundledCache(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer gate.Close()
-			defer start.Close()
+			defer func() { _ = gate.Close() }()
+			defer func() { _ = start.Close() }()
 			var commands []*exec.Cmd
 			var outputs [2]bytes.Buffer
 			for i := range outputs {

@@ -79,8 +79,8 @@ func extract(artifact bundled.Artifact) (string, error) {
 		return "", err
 	}
 	tmp := file.Name()
-	defer os.Remove(tmp)
-	defer file.Close()
+	defer func() { _ = os.Remove(tmp) }()
+	defer func() { _ = file.Close() }()
 
 	decoder, err := zstd.NewReader(bytes.NewReader(artifact.Data), zstd.WithDecoderConcurrency(1))
 	if err != nil {
@@ -123,7 +123,7 @@ func validCacheFile(path string, want []byte, size int64) bool {
 	if err != nil {
 		return false
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.LimitReader(file, size+1))

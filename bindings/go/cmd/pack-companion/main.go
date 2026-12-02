@@ -107,7 +107,7 @@ func pack(cfg config) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(staging)
+	defer func() { _ = os.RemoveAll(staging) }()
 	moduleDir := filepath.Join(staging, "module")
 	if err := os.Mkdir(moduleDir, 0755); err != nil {
 		return err
@@ -195,12 +195,12 @@ func addPayload(source, destination string, id *identity) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0644)
 	if err != nil {
 		return err
 	}
-	defer output.Close()
+	defer func() { _ = output.Close() }()
 
 	compressed := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(output, compressed), input); err != nil {

@@ -16,7 +16,8 @@ their assets. Weekly preparation writes the five pins and the target-specific
 imports into the candidate. `Bindings Go CI` uses `opendal_external_lib` with a
 locally built C library. `release_go.yml` builds and checks the five companions
 on the candidate SHA with no publication credentials. Its consumer jobs use a
-local Go file proxy and its bundle stays in Actions artifacts.
+local Go file proxy and its bundle stays in Actions artifacts. The Linux jobs
+run both the C ABI probe and a bundled Go consumer on glibc 2.28.
 
 To recover a missing RC dispatch on a tag with the new Go inventory:
 
@@ -34,6 +35,7 @@ artifact. The publish job uses the existing source signing identity to sign the
 zip files and stages the signatures and SHA-256 files in a second artifact on
 the same run. It records the identity on the GitHub Release before uploading
 missing assets. For each existing asset it checks SHA-256 before skipping it.
+Finish the previous Go family's uploads before freezing a newer cumulative list.
 
 If publication fails after some uploads, select **Re-run failed jobs** on the
 original official run. It reuses that run's frozen bytes and signatures. An

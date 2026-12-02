@@ -46,6 +46,7 @@ TARGETS = (
     "windows-arm64",
 )
 IDENTITY = "identity.json"
+INAUGURAL = "0.2.0"
 WORKFLOW = "release_go_publish.yml"
 LEGACY_REPO = "apache/opendal-go-services"
 EXTENSIONS = ("info", "mod", "zip")
@@ -224,7 +225,7 @@ def asset_digest(asset):
 
 
 def previous_versions(release):
-    tags = []
+    prior = {}
     for published in lifecycle.pages(f"repos/{REPO}/releases?per_page=100"):
         tag = published["tag_name"]
         if (
@@ -232,13 +233,30 @@ def previous_versions(release):
             and not published["prerelease"]
             and re.fullmatch("v" + VERSION, tag)
             and version_key(tag) < version_key(release.core_tag)
-            and any(a["name"] == IDENTITY for a in published["assets"])
         ):
-            tags.append(tag)
-    if not tags:
+            prior[tag] = {asset["name"] for asset in published["assets"]}
+    for previous in sorted(prior, key=version_key, reverse=True):
+        if IDENTITY in prior[previous]:
+            break
+        # A later core Release can exist while an earlier voted Go family is
+        # still waiting on uploads. Freeze its successor only after that list exists.
+        if release.version != INAUGURAL:
+            sha = lifecycle.ref_sha("tags", previous)
+            if (
+                sha
+                and lifecycle.command(
+                    "git", "ls-tree", "--name-only", sha, "dev/src/release/package.rs"
+                )
+                and GoRelease.at(sha)
+            ):
+                raise ValueError(f"waiting for the Go companion lists from {previous}")
+    else:
+        if release.version != INAUGURAL:
+            raise ValueError("waiting for the inaugural Go companion lists")
         return ()
-    previous = max(tags, key=version_key)
     assets = release_assets(previous)
+    if any(asset_name(target, previous, "list") not in assets for target in TARGETS):
+        raise ValueError(f"waiting for the Go companion lists from {previous}")
     versions = [
         read_versions(
             read_url(
@@ -499,16 +517,20 @@ def verify_public_root(release):
 
 
 def verify_legacy_retirement():
-    repo = lifecycle.api(f"repos/{LEGACY_REPO}")
-    workflow = f"repos/{LEGACY_REPO}/actions/workflows/build_artifacts.yaml"
-    if lifecycle.api(workflow)["state"] != "disabled_manually":
+    # The release workflow token is scoped to apache/opendal.
+    base = f"https://api.github.com/repos/{LEGACY_REPO}"
+    repo = lifecycle.request_json(base)
+    workflow = f"{base}/actions/workflows/build_artifacts.yaml"
+    if lifecycle.request_json(workflow)["state"] != "disabled_manually":
         raise ValueError(
             "legacy build_artifacts.yaml must be explicitly disabled before the inaugural Go tag"
         )
     for status in ("queued", "in_progress", "requested", "waiting", "pending"):
-        if lifecycle.api(f"{workflow}/runs?status={status}&per_page=1")["total_count"]:
+        if lifecycle.request_json(f"{workflow}/runs?status={status}&per_page=1")[
+            "total_count"
+        ]:
             raise ValueError(f"legacy build_artifacts.yaml still has {status} runs")
-    guide = lifecycle.api(f"repos/{LEGACY_REPO}/readme")
+    guide = lifecycle.request_json(f"{base}/readme")
     migration = base64.b64decode(guide["content"]).decode()
     if (
         "bindings/go/v0.2.0" not in migration
@@ -527,7 +549,16 @@ def ensure_tag(release):
     tag = release.module_tag
     ref = f"refs/tags/{tag}"
     remote = lifecycle.command("git", "ls-remote", "--refs", "origin", ref)
-    if not remote and release.version == "0.2.0":
+    if not remote and (
+        release.version == INAUGURAL
+        or not lifecycle.command(
+            "git",
+            "ls-remote",
+            "--refs",
+            "origin",
+            f"refs/tags/bindings/go/v{INAUGURAL}",
+        )
+    ):
         verify_legacy_retirement()
     fingerprint = signing_fingerprint()
     with tempfile.TemporaryDirectory(prefix="od-go-tag-", dir="/tmp") as home:
@@ -538,6 +569,8 @@ def ensure_tag(release):
             if remote:
                 object_id = remote.split()[0]
                 lifecycle.command("git", "fetch", "--no-tags", "origin", ref)
+                if lifecycle.command("git", "rev-parse", "FETCH_HEAD") != object_id:
+                    raise ValueError(f"remote tag changed during verification: {tag}")
                 lifecycle.command(*gpg, "--import", data=read_url(KEYS).decode())
             else:
                 lifecycle.command(*gpg, "--import", data=os.environ["GPG_SECRET_KEY"])
@@ -575,8 +608,11 @@ def ensure_tag(release):
             if lifecycle.command("git", "cat-file", "-t", object_id) != "tag":
                 raise ValueError(f"{tag} must be a signed annotated tag")
             tag_object = lifecycle.command("git", "cat-file", "tag", object_id)
-            if f"\ntag {tag}\n" not in tag_object.split("\n\n", 1)[0] + "\n":
-                raise ValueError(f"signed tag object does not name {tag}")
+            header = tag_object.split("\n\n", 1)[0].splitlines()
+            if header[:3] != [f"object {release.sha}", "type commit", f"tag {tag}"]:
+                raise ValueError(
+                    f"signed tag object does not bind {tag} to the candidate"
+                )
             verified = subprocess.run(
                 [*git, "verify-tag", "--raw", object_id],
                 check=False,
@@ -629,7 +665,12 @@ def authorize(rc):
             "Go publication requires the final core tag at the candidate SHA"
         )
     atr = candidate.atr()
-    if atr is None or atr["phase"] != "release" or not lifecycle.passed(atr):
+    if (
+        atr is None
+        or atr["version"] != candidate.version
+        or atr["phase"] != "release"
+        or not lifecycle.passed(atr)
+    ):
         raise ValueError("ATR has not published the voted release")
     manifest = lifecycle.atr_manifest(atr["version"], lifecycle.selected_revision(atr))
     archive = f"apache-opendal-bindings-go-{release.version}-src.tar.gz"

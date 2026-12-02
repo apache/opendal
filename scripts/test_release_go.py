@@ -223,6 +223,27 @@ class GoReleaseTests(unittest.TestCase):
                 ):
                     go.upload(self.release, bundle, signatures)
 
+    def test_a_published_prior_family_must_finish_its_go_lists_before_the_next(self):
+        later = go.GoRelease("b" * 40, "0.59.7", "0.2.1")
+        published = {
+            "tag_name": self.release.core_tag,
+            "draft": False,
+            "prerelease": False,
+            "assets": [],
+        }
+        with (
+            patch.object(lifecycle, "pages", return_value=[published]),
+            patch.object(lifecycle, "ref_sha", return_value=self.release.sha),
+            patch.object(
+                lifecycle, "command", return_value="dev/src/release/package.rs"
+            ),
+            patch.object(go.GoRelease, "at", return_value=self.release),
+            self.assertRaisesRegex(
+                ValueError, "waiting for the Go companion lists from v0.59.6"
+            ),
+        ):
+            go.previous_versions(later)
+
     def test_origin_reads_prior_version_from_cumulative_list(self):
         with tempfile.TemporaryDirectory() as directory:
             bundle = self.make_bundle(Path(directory), previous=["v0.59.5"])
@@ -342,10 +363,12 @@ class GoReleaseTests(unittest.TestCase):
                 return guide
             if "/actions/" in path:
                 return workflow
-            self.assertEqual(path, "repos/apache/opendal-go-services")
+            self.assertEqual(
+                path, "https://api.github.com/repos/apache/opendal-go-services"
+            )
             return repo
 
-        with patch.object(lifecycle, "api", side_effect=get):
+        with patch.object(lifecycle, "request_json", side_effect=get):
             go.verify_legacy_retirement()
             repo["archived"] = False
             with self.assertRaisesRegex(ValueError, "admin must archive"):
@@ -423,6 +446,13 @@ class GoReleaseTests(unittest.TestCase):
                     previous = Path.cwd()
                     try:
                         os.chdir(repo)
+                        bundle = self.make_bundle(root)
+                        signatures = root / "signatures"
+                        go.sign(self.release, bundle, signatures)
+                        self.assertEqual(
+                            {p.name for p in signatures.iterdir()},
+                            go.signature_files(self.release),
+                        )
                         go.ensure_tag(release)
                         os.environ.pop("GPG_SECRET_KEY")
                         go.ensure_tag(release)

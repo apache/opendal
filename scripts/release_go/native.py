@@ -56,6 +56,10 @@ PLATFORMS = {
     ),
 }
 MINGW_RELEASE = "20261117"
+GLIBC_228_IMAGES = {
+    "linux-amd64": "debian@sha256:32220ea48be72979c9f0810d69f3de9145c9584c2ee966c6ec26edbcf4640c0b",
+    "linux-arm64": "debian@sha256:7c4d2a7d6cf0863888c4dbe1207211c5a7c2eaa6374a51b5d4cc02dd0dd95099",
+}
 
 
 def run(*args, cwd=ROOT, env=None):
@@ -98,6 +102,12 @@ def build_library(target, directory):
     if family == "linux":
         cargo = ["cargo", "zigbuild"]
         build_target += ".2.28"
+        # Native AWS-LC can select host glibc headers and emit unversioned
+        # imports that don't appear in the ELF GLIBC version table.
+        build_env["OPENDAL_ZIG_TARGET"] = f"{arch}-linux-gnu.2.28"
+        build_env["AWS_LC_SYS_HOST_CC"] = str(SCRIPTS / "zig-cc.sh")
+        build_env["AWS_LC_SYS_HOST_CFLAGS"] = "-fno-sanitize=all"
+        build_env["RUSTFLAGS"] = "-C link-arg=-Wl,-z,defs"
     elif family == "macos":
         build_env["MACOSX_DEPLOYMENT_TARGET"] = "11.0"
         build_env["RUSTFLAGS"] = (
@@ -115,22 +125,29 @@ def build_library(target, directory):
         build_env[f"AR_{target_var}"] = str(tools / "llvm-ar.exe")
         build_env["RUSTFLAGS"] = "-C target-feature=+crt-static"
     run("rustup", "target", "add", triple)
-    events = output(
-        *cargo,
-        "--release",
-        "--locked",
-        "--lib",
-        "--target",
-        build_target,
-        "--features",
-        f"services-go-{family}",
-        "--message-format=json-render-diagnostics",
+    build = subprocess.run(
+        [
+            *cargo,
+            "--release",
+            "--locked",
+            "--lib",
+            "--target",
+            build_target,
+            "--features",
+            f"services-go-{family}",
+            "--message-format=json-render-diagnostics",
+        ],
         cwd=C_BINDING,
         env=build_env,
+        stdout=subprocess.PIPE,
+        encoding="utf-8",
+        check=False,
     )
     libraries = set()
-    for line in events.splitlines():
+    for line in build.stdout.splitlines():
         event = json.loads(line)
+        if event["reason"] == "compiler-message" and event["message"]["rendered"]:
+            print(event["message"]["rendered"], end="", file=sys.stderr)
         if (
             event["reason"] == "compiler-artifact"
             and event["target"]["name"] == "opendal_c"
@@ -138,6 +155,7 @@ def build_library(target, directory):
             libraries.update(
                 Path(file) for file in event["filenames"] if Path(file).name == name
             )
+    build.check_returncode()
     if len(libraries) != 1:
         raise ValueError(f"expected a single {name} for {target}, found {libraries}")
     library = directory / name
@@ -260,10 +278,53 @@ def verify_closure(target, library, work):
     print(f"{target} dynamic imports: {', '.join(sorted(imports))}", flush=True)
 
 
+def run_on_glibc_228(target, executable, *args):
+    run(
+        "docker",
+        "run",
+        "--rm",
+        "--read-only",
+        "--network",
+        "none",
+        "--platform",
+        target.replace("-", "/"),
+        "--tmpfs",
+        "/tmp:exec",
+        "--env",
+        "LD_BIND_NOW=1",
+        "--env",
+        "OPENDAL_CACHE_DIR=/tmp/opendal",
+        "--mount",
+        f"type=bind,source={executable.parent},target=/probe,readonly",
+        GLIBC_228_IMAGES[target],
+        f"/probe/{executable.name}",
+        *args,
+    )
+
+
 def verify_abi(target, library, release, work):
     executable = library.parent / (
         "abi.exe" if target.startswith("windows-") else "abi"
     )
+    if target.startswith("linux-"):
+        arch = PLATFORMS[target][0]
+        run(
+            "zig",
+            "cc",
+            "-target",
+            f"{arch}-linux-gnu.2.28",
+            "-I",
+            C_BINDING / "include",
+            SCRIPTS / "abi.c",
+            "-L",
+            library.parent,
+            "-lopendal_c",
+            "-Wl,-rpath,$ORIGIN",
+            "-o",
+            executable,
+        )
+        run_on_glibc_228(target, executable, release.core)
+        return
     cc = compiler(target, work)
     flags = [] if target.startswith("windows-") else [f"-Wl,-rpath,{library.parent}"]
     run(

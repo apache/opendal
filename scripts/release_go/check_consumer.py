@@ -38,6 +38,7 @@ from native import (
     output,
     pack,
     run,
+    run_on_glibc_228,
 )
 
 sys.path.insert(0, str(SCRIPTS.parent))
@@ -255,6 +256,8 @@ def check(release, target, bundle, work):
     native_cache = work / "native-cache"
     bundled = env | {"OPENDAL_CACHE_DIR": str(native_cache)}
     concurrent_consumers(executable, bundled)
+    if target.startswith("linux-"):
+        run_on_glibc_228(target, executable)
     cached = native_cache / module["UncompressedSHA256"]
     if (
         list(cached.iterdir()) != [cached / library.name]

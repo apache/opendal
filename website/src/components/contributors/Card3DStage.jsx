@@ -31,11 +31,7 @@ import CardSurface from "./CardSurface";
 import { face, ready as markReady } from "./lib/card";
 import { mount as mountLegacyStage } from "./lib/stage";
 import { getThemeFinish } from "./lib/card3d-tiers";
-import {
-  getOrCreateCard3DEngine,
-  isWebGLUnavailable,
-  prebuildCardFront,
-} from "./lib/card3d-engine";
+import { isWebGLUnavailable } from "./lib/card3d-engine";
 import {
   drawRackFrontInto,
   exportBothFacesPng,
@@ -54,7 +50,6 @@ export default function Card3DStage({
   describedBy,
   onSaveReady,
 }) {
-  const glbUrl = useBaseUrl("/models/opendal-card.glb");
   const featherWatermarkUrl = useBaseUrl("/img/apache_feather_watermark.svg");
 
   const slotBtnRef = useRef(null);
@@ -72,9 +67,14 @@ export default function Card3DStage({
   const [drawnOut, setDrawnOut] = useState(false);
   const [fallback2d, setFallback2d] = useState(() => isWebGLUnavailable());
 
-  // Resting hero preview canvas + idle 3D engine/texture prewarm
+  // Resting hero preview canvas (strictly defers Three.js / GLB loading until the visitor picks up the card)
   useEffect(() => {
-    if (typeof window === "undefined" || fallback2d) return undefined;
+    if (typeof window === "undefined") return undefined;
+    if (isWebGLUnavailable()) {
+      setFallback2d(true);
+      return undefined;
+    }
+    if (fallback2d) return undefined;
     setIsTouch(window.matchMedia("(hover: none)").matches);
 
     let active = true;
@@ -120,25 +120,12 @@ export default function Card3DStage({
       attributeFilter: ["data-theme"],
     });
 
-    // Silently prewarm WebGL engine & pre-upload this card's front textures so pick-up has 0ms stall
-    const prewarmTimer = window.setTimeout(async () => {
-      const opts = { glbUrl, logo, featherWatermarkUrl };
-      const engine = await getOrCreateCard3DEngine(opts);
-      if (!active) return;
-      if (!engine) {
-        setFallback2d(true);
-        return;
-      }
-      prebuildCardFront(opts, card, releaseCount, pictures, releaseSpan);
-    }, 80);
-
     return () => {
       active = false;
-      window.clearTimeout(prewarmTimer);
       themeObs.disconnect();
       onSaveReadyRef.current?.(null);
     };
-  }, [fallback2d, card, glbUrl, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
+  }, [fallback2d, card, featherWatermarkUrl, logo, pictures, releaseCount, releaseSpan]);
 
   // Subtle hover parallax tilt on the resting hero card
   useEffect(() => {

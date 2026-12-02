@@ -105,12 +105,25 @@ export default function Card3DInspector({
     }
   }, []);
 
-  // Accessible modal dialog focus management:
+  // Accessible modal dialog focus management + background scroll lock:
+  // - Locks underlying document scroll while open (including PageDown/PageUp/Space/Arrow keys)
   // - Captures opener element on mount & immediately moves focus into the dialog (both motion modes)
   // - Traps Tab / Shift+Tab inside the dialog and handles Escape even during preparing
-  // - Restores focus cleanly to the opener when dismissed (unless navigating to the profile page)
+  // - Restores scroll lock and returns focus cleanly to the opener when dismissed
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPaddingRight = body.style.paddingRight;
+    const scrollbarW = window.innerWidth - html.clientWidth;
+    html.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    if (scrollbarW > 0) {
+      body.style.paddingRight = `${scrollbarW}px`;
+    }
+
     const isUsableFocusTarget = (el) =>
       el instanceof HTMLElement &&
       el.isConnected &&
@@ -127,11 +140,16 @@ export default function Card3DInspector({
     restoreFocusRef.current = true;
     stageRef.current?.focus({ preventScroll: true });
 
+    const scrollKeys = new Set(["PageDown", "PageUp", "Home", "End", "ArrowUp", "ArrowDown", " "]);
     const onKeyDown = (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
         if (closeRef.current) closeRef.current();
         else onClosedRef.current?.();
+        return;
+      }
+      if (scrollKeys.has(e.key)) {
+        e.preventDefault();
         return;
       }
       if (e.key !== "Tab") return;
@@ -162,6 +180,9 @@ export default function Card3DInspector({
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.paddingRight = prevBodyPaddingRight;
       if (!restoreFocusRef.current) return;
       const restore = () => {
         const preferred = returnFocusElRef.current;
@@ -171,7 +192,13 @@ export default function Card3DInspector({
           : isUsableFocusTarget(opener)
             ? opener
             : document.querySelector(".odl-c3d-slot-btn, a[data-open]");
-        target?.focus({ preventScroll: true });
+        if (target) {
+          const rect = target.getBoundingClientRect();
+          if (rect.bottom < 0 || rect.top > window.innerHeight) {
+            target.scrollIntoView({ block: "center", behavior: "instant" });
+          }
+          target.focus({ preventScroll: true });
+        }
       };
       restore();
       if (document.activeElement === document.body) {
@@ -230,12 +257,26 @@ export default function Card3DInspector({
       let baseSparkle = 0.48;
       let sheenMix = reduced ? 1 : 0;
 
+      const BASE_HALF_H = 5.4;
+      const MAX_TILT_X = 0.68;
+      // Worst-case 3D projected vertical & horizontal bounds over all rotY in [0, 2*PI] and |rotX| <= MAX_TILT_X
+      const MAX_PROJ_H = CARD_W * Math.sin(MAX_TILT_X) + 6.31 * Math.cos(MAX_TILT_X) + 0.3;
+      const MAX_PROJ_W = CARD_W + 0.3;
+      const inspectY = 0.08;
+
       function getInspectScale() {
         const vw = stageEl.clientWidth || window.innerWidth;
         const vh = stageEl.clientHeight || window.innerHeight;
-        const baseWorldW = 2 * 5.4 * currentAspect;
-        const desiredPx = Math.min(vw * (vw < 700 ? 0.88 : 0.56), (vh - 160) * (1000 / 631) * 0.86, 680);
-        return ((desiredPx / vw) * baseWorldW) / CARD_W;
+        const baseWorldW = 2 * BASE_HALF_H * currentAspect;
+        // Reserve clear top/bottom viewport margin so extreme 3D diagonal rotations never touch canvas edges
+        const safeHalfH = BASE_HALF_H - Math.abs(inspectY) - 0.42;
+        const maxSafeScale = Math.min(
+          (baseWorldW * 0.90) / MAX_PROJ_W,
+          (safeHalfH * 2 * 0.94) / MAX_PROJ_H
+        );
+        const desiredPx = Math.min(vw * (vw < 700 ? 0.88 : 0.56), 680);
+        const desiredScale = ((desiredPx / vw) * baseWorldW) / CARD_W;
+        return Math.min(desiredScale, maxSafeScale);
       }
 
       function resize() {
@@ -347,7 +388,6 @@ export default function Card3DInspector({
         ? rectToWorldPose(startRect)
         : { x: 0, y: -0.2, scale: 0.56 };
       const endScale = getInspectScale();
-      const inspectY = 0.08;
       const arcSide = startPose.x >= 0 ? 1 : -1;
       const lateralEnter = Math.abs(startPose.x) > 0.25 ? arcSide * 0.72 : 0;
 

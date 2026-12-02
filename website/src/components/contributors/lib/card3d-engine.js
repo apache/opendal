@@ -30,9 +30,27 @@ import { buildThreeTextures, loadImageAsset } from "./card3d-textures";
 const MAX_TEXTURE_CACHE = 4;
 let enginePromise = null;
 let webglUnavailable = false;
+let webglProbed = false;
 const textureCache = new Map();
 
 export function isWebGLUnavailable() {
+  if (webglUnavailable) return true;
+  if (typeof document === "undefined" || webglProbed) return false;
+  webglProbed = true;
+  try {
+    const probe = document.createElement("canvas");
+    const gl =
+      probe.getContext("webgl2") ||
+      probe.getContext("webgl") ||
+      probe.getContext("experimental-webgl");
+    if (!gl) {
+      webglUnavailable = true;
+    } else {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  } catch {
+    webglUnavailable = true;
+  }
   return webglUnavailable;
 }
 

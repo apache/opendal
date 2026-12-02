@@ -308,8 +308,8 @@ impl<I: RetryInterceptor> RetryLayer<I> {
     /// is above `max_delay`. Each later retry multiplies the previous base
     /// delay by `factor`, up to the cap in [`RetryLayer::with_max_delay`].
     ///
-    /// A zero `min_delay` keeps every base delay at zero, so no retry waits,
-    /// even with jitter.
+    /// With a finite `factor`, a zero `min_delay` keeps every base delay at
+    /// zero, so every retry requests a zero delay, even with jitter.
     pub fn with_min_delay(mut self, min_delay: Duration) -> Self {
         self.policy.builder = self.policy.builder.with_min_delay(min_delay);
         self
@@ -322,8 +322,8 @@ impl<I: RetryInterceptor> RetryLayer<I> {
     ///
     /// - If `min_delay` is above `max_delay`, the first retry waits `min_delay`
     ///   and later retries wait `max_delay`, plus any jitter.
-    /// - A zero `max_delay` makes every retry after the first wait zero, even
-    ///   with jitter.
+    /// - With a zero `max_delay`, every retry after the first requests a zero
+    ///   delay, even with jitter.
     pub fn with_max_delay(mut self, max_delay: Duration) -> Self {
         self.policy.builder = self.policy.builder.with_max_delay(max_delay);
         self

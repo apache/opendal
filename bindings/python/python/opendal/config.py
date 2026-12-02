@@ -1365,6 +1365,21 @@ class RedisConfig(TypedDict):
     """the username to connect redis service.  default is None"""
 
 
+class RemotestorageConfig(TypedDict):
+    """Configuration for the `remotestorage` service."""
+
+    scheme: Required[Literal["remotestorage"]]
+    """The service scheme; fixed to `"remotestorage"`."""
+    endpoint: Required[str]
+    """Storage root URL of the user's account, as published in the `href` of the user's WebFinger `remotestorage` link.  For example: `https://storage.example.com/alice`  This field is required."""
+    origin: NotRequired[str]
+    """Origin of the application the token was granted to, sent as the `Origin` header on every request.  Set this when the server binds tokens to the origin of the application's `redirect_uri`, as armadietto does. For example: `https://app.example.com`"""
+    root: NotRequired[str | os.PathLike[str]]
+    """Root path inside the storage, for example `/documents/`."""
+    token: NotRequired[str]
+    """OAuth bearer token granted by the user's storage server."""
+
+
 class RustfsConfig(TypedDict):
     """Configuration for the `rustfs` service."""
 
@@ -1968,6 +1983,7 @@ ServiceConfig = (
     | R2Config
     | RedbConfig
     | RedisConfig
+    | RemotestorageConfig
     | RustfsConfig
     | S3Config
     | ScalewayConfig
@@ -2061,6 +2077,7 @@ __all__ = [
     "R2Config",
     "RedbConfig",
     "RedisConfig",
+    "RemotestorageConfig",
     "RustfsConfig",
     "S3Config",
     "ScalewayConfig",

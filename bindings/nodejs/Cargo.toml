@@ -103,6 +103,7 @@ services-all = [
   "services-mysql",
   "services-redb",
   "services-redis",
+  "services-remotestorage",
   # FIXME how to support rocksdb services in bindings?
   # "services-rocksdb",
   "services-sled",

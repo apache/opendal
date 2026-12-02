@@ -276,9 +276,10 @@ def generate_core_cases(
 def _filter_binding_cases(
     cases: list[dict[str, str]], language: str
 ) -> list[dict[str, str]]:
-    # These suites use the operator's write and delete capabilities directly.
-    # RSilo supports writes and the byte ranges exercised by these suites.
-    if language in ("c", "cpp", "go"):
+    # The C, C++ and Go suites use the operator's write and delete capabilities
+    # directly, and the Java read-only suite issues ranged reads that armadietto
+    # ignores. RSilo supports both.
+    if language in ("c", "cpp", "go", "java"):
         cases = [
             case
             for case in cases
@@ -297,9 +298,9 @@ def _filter_binding_cases(
     # These fixtures target core services without enabling bindings.
     cases = [v for v in cases if v["service"] not in ["github", "hf3fs"]]
 
-    # The default Java and .NET native libraries omit FTP and remoteStorage.
+    # The default Java and .NET native libraries omit the services-ftp feature.
     if language in ("java", "dotnet"):
-        cases = [v for v in cases if v["service"] not in {"ftp", "remotestorage"}]
+        cases = [v for v in cases if v["service"] != "ftp"]
 
     if language == "java":
         cases = [

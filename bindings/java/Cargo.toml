@@ -146,6 +146,7 @@ opendal = { version = ">=0", path = "../../core", default-features = false, feat
   "services-goosefs",
   "services-b2",
   "services-baidu-netdisk",
+  "services-remotestorage",
   "services-seafile",
   "services-upyun",
   "services-yandex-disk",

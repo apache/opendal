@@ -145,6 +145,8 @@ pub enum Scheme {
     Redb,
     #[cfg(feature = "services-redis")]
     Redis,
+    #[cfg(feature = "services-remotestorage")]
+    Remotestorage,
     #[cfg(feature = "services-rustfs")]
     Rustfs,
     #[cfg(feature = "services-s3")]
@@ -347,6 +349,8 @@ impl_enum_to_str!(
         Redb => "redb",
         #[cfg(feature = "services-redis")]
         Redis => "redis",
+        #[cfg(feature = "services-remotestorage")]
+        Remotestorage => "remotestorage",
         #[cfg(feature = "services-rustfs")]
         Rustfs => "rustfs",
         #[cfg(feature = "services-s3")]

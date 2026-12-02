@@ -342,7 +342,9 @@ class BehaviorTestPlan(unittest.TestCase):
             {
                 ("c", "rsilo"),
                 ("cpp", "rsilo"),
+                ("dotnet", "armadietto"),
                 ("go", "rsilo"),
+                ("java", "rsilo"),
                 ("nodejs", "armadietto"),
                 ("python", "armadietto"),
             },

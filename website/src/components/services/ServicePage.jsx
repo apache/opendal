@@ -135,10 +135,10 @@ function CapabilityTable({ rows }) {
         <thead className={styles.tableHead}>
           <tr className={styles.tableHeaderRow}>
             <th className={styles.tableHeaderCell} scope="col">
-              Capability
+              Field
             </th>
             <th className={styles.tableHeaderCell} scope="col">
-              Support
+              Declaration
             </th>
             <th className={styles.tableHeaderCell} scope="col">
               Description
@@ -150,17 +150,17 @@ function CapabilityTable({ rows }) {
             <tr key={field.name} className={styles.tableRow}>
               <td
                 className={cx(styles.tableCell, styles.tableKeyCell)}
-                data-label="Capability"
+                data-label="Field"
               >
                 <code className={styles.configKey}>{field.name}</code>
               </td>
-              <td className={styles.tableCell} data-label="Support">
+              <td className={styles.tableCell} data-label="Declaration">
                 {cell.status === "native" && (
                   <span className={styles.supportInline}>
                     <span className={styles.capNative} aria-hidden="true">
                       ✓
                     </span>{" "}
-                    Native
+                    Declared
                   </span>
                 )}
                 {cell.status === "conditional" && (
@@ -181,11 +181,8 @@ function CapabilityTable({ rows }) {
                     )}
                   </div>
                 )}
-                {cell.status === "unset" && (
+                {(cell.status === "unset" || cell.status === "unsupported") && (
                   <span className={styles.capUnsup}>Not declared</span>
-                )}
-                {cell.status === "unsupported" && (
-                  <span className={styles.capUnsup}>Unsupported</span>
                 )}
               </td>
               <td
@@ -406,7 +403,7 @@ export default function ServicePage({ data }) {
                 id="capabilities"
                 className={styles.sectionHeading}
               >
-                Capabilities
+                Capabilities and hints
               </Heading>
               <Link
                 to="/services/capabilities"
@@ -417,11 +414,10 @@ export default function ServicePage({ data }) {
             </div>
 
             <p className={styles.hint}>
-              Entries reflect native capabilities declared by the{" "}
-              <code>{service.scheme}</code> backend. Language bindings expose
-              different subsets of options and may simulate operations
-              client-side, and protocol-compatible endpoints may support only a
-              subset of the declared features.
+              These are the capabilities and storage hints declared by the{" "}
+              <code>{service.scheme}</code> service. The effective values depend
+              on its configuration and the layers applied to your operator.
+              Available options and inspection APIs depend on your binding.
             </p>
 
             <div className={styles.serviceCapControls}>
@@ -431,12 +427,12 @@ export default function ServicePage({ data }) {
                   checked={showUnsupported}
                   onChange={(e) => setShowUnsupported(e.target.checked)}
                 />
-                <span>Show unsupported capabilities and unset limits</span>
+                <span>Show fields without a service declaration</span>
               </label>
             </div>
 
             {visibleCapabilityGroups.length === 0 ? (
-              <p>No capabilities match the current filter.</p>
+              <p>No fields match the current filter.</p>
             ) : (
               visibleCapabilityGroups.map(({ group, rows }, i) => (
                 <details key={group.id} className={styles.group} open={i === 0}>

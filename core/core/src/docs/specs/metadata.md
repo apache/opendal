@@ -24,11 +24,12 @@ encoded size, including indexes, must not exceed `u16::MAX` bytes. Construction
 panics when a block exceeds this bound. Services and callers should enforce
 their own smaller protocol limits before reaching this representation boundary.
 
-## User metadata on write
+## User metadata on write and compose
 
-A write that supplies a user-metadata map requires `write_with_user_metadata`.
-This includes an explicitly empty map. The operation returns `Unsupported`
-before sending the write when the destination lacks this capability.
+Supplying a user-metadata map, including an explicitly empty map, requires
+`write_with_user_metadata` on write or `compose_with_user_metadata` on compose.
+OpenDAL returns `Unsupported` before dispatch if the corresponding effective
+capability is absent.
 
 ## Presentation headers
 

@@ -1,28 +1,86 @@
 # Unreleased
 
+This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and
+integrations have their own package versions.
+
 ## Capability accessors and storage hints
 
-Read capabilities through methods, such as `op.info().capability().read()`.
-Use `op.info().hints().shared()` to detect shared storage. `presign()` reports
-whether any of the four operation-specific presign capabilities is set.
-Capability limits return `Option<u64>`. Passing zero to a limit setter clears
-that limit.
+Replace capability field reads such as `cap.read` with `cap.read()`. Replace
+`op.info().capability().shared` with `op.info().hints().shared()`. The same
+hints also report directory stat and file and directory coexistence.
+`presign()` reports whether any of the four operation-specific presign
+capabilities is set.
+
+Capability limits return `Option<u64>` in place of `Option<usize>`. Keep
+limits as `u64` for comparisons and check the range before converting one
+for a buffer allocation. Use `None` to clear a limit. `Some(0)` also clears
+it. In OpenDAL 0.60.0, Rust's `Capability` uses a private `u128` and six
+`u64` slots. `Hints` uses a private `u8`. The types occupy 64 bytes and one
+byte, respectively, on 32-bit and 64-bit targets.
 
 Service authors construct capabilities with `Capability::new().with_read(true)`
 and declare storage properties in `Service::hints()`. Layer wrappers implement
 `hints()` and forward their inner hints for properties they preserve. Use the
 `without_*` methods to clear an operation's capabilities and associated limits.
 
-OpenDAL continues to accept presentation headers on writes and compositions,
-response overrides on stat and read, checksum metadata hints, and listing page
-size hints. Remove capability checks for these options. The three copy options
-for replacing metadata keep their individual capability checks.
+Pass presentation headers on write and compose, response overrides on stat
+and read, checksum metadata hints, and listing page size hints directly.
+Services can ignore them. Check `write_with_user_metadata()` before
+supplying user metadata on write. User metadata on compose and all three
+copy options for replacing metadata also require their own capabilities.
 
 Remove `CapabilityCheckLayer` and the `layers-capability-check` feature from
 applications that used them. Core validates strict options at the operation
-entry points. `CapabilityOverrideLayer::from_overrides` accepts both capability
-and hint names. Use `presign=false` to clear the presign capabilities or set the
-individual `presign_*` entries to enable them.
+entry points. If your application required a best-effort option to take
+effect, verify that behavior on the storage endpoint you use.
+
+`CapabilityOverrideLayer::from_overrides` accepts capability and hint names.
+Remove overrides for the deleted best-effort flags. Use `presign=false` to
+clear the presign capabilities or set the individual `presign_*` entries to
+enable them. Programmatic overrides can set storage hints with `with_hints`.
+
+## Suffix reads and presigned operations
+
+For a nonempty suffix read without a content length hint, check
+`read_with_suffix()` on the configured operator. When OpenDAL simulates the
+range, it needs `stat` to obtain the length, and `stat_with_version` if the
+read specifies a version. To avoid the lookup, supply the full length of
+the object being read as the content length hint or use a forward byte range.
+
+Check the matching `presign_*` capability before presigning. Presigned
+suffix reads require native support. Use an ordinary write for append or
+object expiration and an ordinary delete for recursive deletion.
+
+## C ABI 2 and Go v0.2.0
+
+When upgrading the C binding from v0.47.8 to v0.48.0, rebuild native callers
+with the matching ABI 2 header and library. The capability getter writes a
+72-byte snapshot into a caller-provided buffer. The snapshot carries two
+64-bit flag words and six 64-bit limits. Query storage hints through the
+separate hints getter. See the
+[C ABI migration guide](https://github.com/apache/opendal/blob/main/bindings/c/upgrade.md#opendal_capability-abi-change)
+for the buffer and limit rules.
+
+When upgrading the Go binding from v0.1.16 to v0.2.0, use
+`GetCapability()` in place of `GetFullCapability()` for the effective
+capabilities and use `GetHints().Shared()` to check shared storage.
+`GetNativeCapability()` is removed. If you supply your own native library,
+rebuild it with ABI 2 from the matching source. See the
+[Go upgrade guide](https://github.com/apache/opendal/blob/main/bindings/go/upgrade.md#opendal_capability-layout)
+for the loader and API changes.
+
+## Rust storage integrations
+
+Upgrade the OpenDAL dependency alongside an integration that accepts its
+public types. When upgrading the `object_store_opendal`, `dav-server-opendalfs`,
+`parquet_opendal`, or `unftp-sbe-opendal` integration built on OpenDAL 0.60,
+use `opendal` or `opendal-core` 0.60 for the types you pass to it.
+
+With the generic `ObjectStoreBuilder`, directory creation returns
+`Unsupported`, including for the root. An injected `ObjectStore` can map
+`report/` and `report` to the same key. Use `CapabilityOverrideLayer` to
+report file and directory coexistence or write user metadata only when your
+specific store supports the corresponding behavior.
 
 ## Native Alluxio service removal
 

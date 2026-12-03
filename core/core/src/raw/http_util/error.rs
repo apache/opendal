@@ -69,7 +69,10 @@ pub fn new_request_sign_error(err: anyhow::Error) -> Error {
     #[cfg(not(feature = "reqsign"))]
     let error = Error::new(ErrorKind::Unexpected, message);
 
-    error.with_operation("reqsign::Sign").set_source(err)
+    error
+        .with_request_signing_failure()
+        .with_operation("reqsign::Sign")
+        .set_source(err)
 }
 
 /// Return a [`ErrorKind::ConfigInvalid`] error when a reqsign failure is caused

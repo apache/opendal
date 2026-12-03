@@ -29,7 +29,7 @@ use futures::FutureExt;
 #[cfg(not(target_arch = "wasm32"))]
 use futures::future::{Either, select};
 
-use super::SimulateService;
+use super::{SimulateService, is_directory_permission_denied};
 use crate::raw::oio::{self, List};
 use crate::raw::*;
 use crate::*;
@@ -428,7 +428,7 @@ impl List for GuidedLister {
                     if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
                 // Like recursive listings, skip discovered directories that cannot
                 // be read. The starting directory still reports the error.
-                Err(err) if err.kind() == ErrorKind::PermissionDenied && directory.discovered => {
+                Err(err) if directory.discovered && is_directory_permission_denied(&err) => {
                     log::warn!("glob listing skipped directory {}: {err}", directory.path);
                 }
                 Err(err) => return Err(err),

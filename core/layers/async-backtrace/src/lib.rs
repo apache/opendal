@@ -30,8 +30,8 @@ mod tests;
 
 /// `AsyncBacktraceLayer` records logical stack traces for asynchronous
 /// service and reader operations, HTTP request dispatch, and tasks submitted
-/// through the OpenDAL executor. Inspect the enclosing service or reader frame
-/// when that operation is waiting on a response body.
+/// through the OpenDAL executor. While an operation waits on a response body,
+/// inspect the enclosing service operation or reader frame.
 ///
 /// # Async Backtrace
 ///

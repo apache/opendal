@@ -1985,6 +1985,7 @@
       "scheme": "git",
       "native": {
         "list": true,
+        "list_with_glob": true,
         "read": true,
         "shared": true,
         "stat": true

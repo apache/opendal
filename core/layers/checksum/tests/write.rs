@@ -294,7 +294,7 @@ async fn write_policy_uses_native_support_or_forwards_unchanged() -> Result<()> 
     assert_eq!(unsupported.take_calls().write_checksums(), [None]);
 
     let error = op
-        .layer(ChecksumLayer::new().require_write(true))
+        .layer(ChecksumLayer::new().with_require_write(true))
         .writer("target")
         .await
         .unwrap_err();
@@ -329,7 +329,7 @@ async fn explicit_intent_is_never_replaced_or_downgraded() -> Result<()> {
 #[tokio::test]
 async fn injection_validation_can_fall_back_before_factory_selection() -> Result<()> {
     let fixture = Fixture::new(true, None);
-    let layer = ChecksumLayer::new().write(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc32c));
+    let layer = ChecksumLayer::new().with_write(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc32c));
     let op = fixture.operator()?;
     op.clone()
         .layer(layer.clone())
@@ -341,7 +341,7 @@ async fn injection_validation_can_fall_back_before_factory_selection() -> Result
     assert!(calls.factories[0].append());
 
     let error = op
-        .layer(layer.require_write(true))
+        .layer(layer.with_require_write(true))
         .writer_with("target")
         .append(true)
         .await
@@ -362,8 +362,8 @@ async fn only_best_effort_unsupported_factory_errors_reopen_with_original_option
         let fixture = Fixture::new(true, Some(Fault::RejectChecksum(kind)));
         let op = fixture.operator()?.layer(
             ChecksumLayer::new()
-                .write(WriteChecksumPolicy::Any)
-                .require_write(required),
+                .with_write(WriteChecksumPolicy::Any)
+                .with_require_write(required),
         );
         let result = op
             .write_with("target", SOURCE)
@@ -459,7 +459,9 @@ async fn public_copy_from_preserves_native_dispatch_when_injection_is_inactive()
     ] {
         let fixture = Fixture::new(native_checksums, fault);
         let layer = if disable_policy {
-            ChecksumLayer::new().write(None).require_write(true)
+            ChecksumLayer::new()
+                .with_write(None)
+                .with_require_write(true)
         } else {
             ChecksumLayer::new()
         };
@@ -484,14 +486,16 @@ async fn read_opt_out_is_independent_of_write_policy_and_stat_and_presign_pass_t
 -> Result<()> {
     let fixture = Fixture::new(true, None);
     let op = fixture.operator()?;
-    let read_only = op.clone().layer(ChecksumLayer::new().write(None));
+    let read_only = op.clone().layer(ChecksumLayer::new().with_write(None));
     let error = read_only.read("source").await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ChecksumMismatch);
     assert_eq!(fixture.take_calls().read_hints, [true]);
 
-    let write_only = op
-        .clone()
-        .layer(ChecksumLayer::new().verify_read(false).require_read(true));
+    let write_only = op.clone().layer(
+        ChecksumLayer::new()
+            .with_verify_read(false)
+            .with_require_read(true),
+    );
     write_only.writer("target").await?;
     assert_eq!(write_only.read("source").await?.to_bytes(), SOURCE);
     assert_eq!(

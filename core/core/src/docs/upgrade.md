@@ -208,6 +208,37 @@ that defaults to `false`. In exhaustive struct literals, set `checksum: false`
 or use `..Default::default()` to preserve the previous behavior. In exhaustive
 patterns, include `checksum` or ignore the new field with `..`.
 
+## Checksum layer configuration
+
+The `ChecksumLayer` setters in development snapshots now use the `with_*` prefix.
+Keep the same arguments when updating calls.
+
+| Previous call | Current call |
+| --- | --- |
+| `write(policy)` | `with_write(policy)` |
+| `require_write(required)` | `with_require_write(required)` |
+| `verify_read(enabled)` | `with_verify_read(enabled)` |
+| `require_read(required)` | `with_require_read(required)` |
+
+For example, require a supported checksum on whole-object reads and disable
+write checksum injection.
+
+```rust,ignore
+use opendal::Operator;
+use opendal::layers::ChecksumLayer;
+
+fn require_read_checksums(op: Operator) -> Operator {
+    op.layer(
+        ChecksumLayer::new()
+            .with_write(None)
+            .with_require_read(true),
+    )
+}
+```
+
+Enable the `layers-checksum` feature to import `opendal::layers::ChecksumLayer`.
+With a direct layer dependency, import `opendal_layer_checksum::ChecksumLayer`.
+
 ## Automatic capability simulation
 
 The `auto-simulate` feature in `opendal` and `opendal-core` controls whether
@@ -269,11 +300,30 @@ provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
 
 ## Timeout, retry, and AIMD layers
 
+Remove explicit imports of `TimeoutService` and `TimeoutWrapper` from
+`opendal::layers` or `opendal_layer_timeout`. Attach the public `TimeoutLayer`
+with `Operator::layer`. When composing raw layers directly, use
+`raw::Servicer` for the value returned by `raw::Layer::apply_service`.
+
 `TimeoutLayer::with_operation_timeout` takes `opendal::layers::TimeoutOperation`.
 Replace `raw::Operation` variants with their `TimeoutOperation` equivalents,
 for example `TimeoutOperation::Write` or `TimeoutOperation::Compose`. Remove
 any overrides for `raw::Operation::Info` since retrieving operator info is
 synchronous and has no deadline.
+
+```rust,ignore
+use std::time::Duration;
+
+use opendal::Operator;
+use opendal::layers::{TimeoutLayer, TimeoutOperation};
+
+fn with_read_timeout(op: Operator) -> Operator {
+    op.layer(TimeoutLayer::new().with_operation_timeout(
+        TimeoutOperation::Read,
+        Duration::from_secs(5),
+    ))
+}
+```
 
 Use `opendal::layers::RetryOperation` in `RetryBudget::deposit`,
 `try_reserve`, and `release` and when matching `RetryEvent::op`. The variant

@@ -157,8 +157,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         binding_note: Some(
             "{binding} exposes only `version` and `recursive`, and neither is a condition, \
              so the conditions below cannot be used from {binding} yet. Selecting a version \
-             with `version` fails with [`crate::ErrorKind::Unsupported`] when \
-             [`crate::Capability::delete_with_version`] is false, even if the path is missing.",
+             with `version` fails with [`crate::ErrorKind::Unsupported`] if the operator lacks \
+             [`crate::Capability::delete_with_version`], even if the path is missing.",
         ),
         docs: &[],
         rewrites: &[],
@@ -225,11 +225,18 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                      validates",
             },
             Rewrite {
-                core: "and an open-ended or nonempty suffix range first",
-                c: "and an open-ended range, such as no range or one that\n\
-                    `opendal_read_options_set_range_from()` sets, first",
-                go: "and an open-ended range, such as no range or one that\n\
-                     `ReadWithRangeFrom` sets, first",
+                core: "A chunked open-ended or nonempty suffix read can stat the file to learn\n\
+                       its length. The stat carries the requested version and conditions and\n\
+                       requires their corresponding capabilities. A configured\n\
+                       `content_length_hint` supplies the length directly. If a native suffix\n\
+                       read cannot obtain a length, OpenDAL streams the requested suffix in a\n\
+                       single request.",
+                c: "A chunked open-ended read stats the file to learn its length unless\n\
+                    `content_length_hint` is set. The stat carries the requested version and\n\
+                    conditions and requires their corresponding stat capabilities.",
+                go: "A chunked open-ended read stats the file to learn its length unless\n\
+                     `content_length_hint` is set. The stat carries the requested version and\n\
+                     conditions and requires their corresponding stat capabilities.",
             },
         ],
     },
@@ -296,19 +303,15 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 go: "Without `chunk`, a `Reader` from\n`Operator.Reader` does not read concurrently.",
             },
             Rewrite {
-                core: "A read with a positive `chunk` and an open-ended or suffix range first\n\
-                       stats the file to learn its length, unless `content_length_hint` is set\n\
-                       or an earlier read from this reader observed the length. Unlike with\n\
-                       [`ReadOptions::chunk`], an empty suffix range also stats the file.",
+                core: "Open-ended and suffix ranges have the same length lookup rules as\n\
+                       [`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the\n\
+                       complete length observed by an earlier read from this reader.",
                 c: "`opendal_operator_reader_with()` with a positive `chunk` first stats the file\n\
-                    to learn its length, unless `content_length_hint` is set.",
+                    to learn its length, unless `content_length_hint` is set. The stat carries the\n\
+                    reader's version and conditions and requires their corresponding stat capabilities.",
                 go: "`Operator.Reader` with a positive `chunk` first stats the file to learn its\n\
-                     length, unless `content_length_hint` is set.",
-            },
-            Rewrite {
-                core: "`if_modified_since`; otherwise the read returns",
-                c: "`if_modified_since`; otherwise `opendal_operator_reader_with()` returns",
-                go: "`if_modified_since`; otherwise `Operator.Reader` returns",
+                     length, unless `content_length_hint` is set. The stat carries the\n\
+                     reader's version and conditions and requires their corresponding stat capabilities.",
             },
         ],
     },
@@ -1426,8 +1429,8 @@ mod tests {
                     "A read with an empty range, such as one that `opendal_read_options_set_range(opts, offset, 0)` sets, validates",
                 ),
                 (
-                    "and an open-ended or nonempty suffix range first",
-                    "and an open-ended range, such as no range or one that `opendal_read_options_set_range_from()` sets, first",
+                    "A chunked open-ended or nonempty suffix read can stat the file to learn\nits length. The stat carries the requested version and conditions and\nrequires their corresponding capabilities. A configured\n`content_length_hint` supplies the length directly. If a native suffix\nread cannot obtain a length, OpenDAL streams the requested suffix in a\nsingle request.",
+                    "A chunked open-ended read stats the file to learn its length unless `content_length_hint` is set. The stat carries the requested version and conditions and requires their corresponding stat capabilities.",
                 ),
             ],
             ("ReadOptions", Lang::Go) => &[
@@ -1436,8 +1439,8 @@ mod tests {
                     "A read with an empty range, such as one that `ReadWithRange(offset, 0)` sets, validates",
                 ),
                 (
-                    "and an open-ended or nonempty suffix range first",
-                    "and an open-ended range, such as no range or one that `ReadWithRangeFrom` sets, first",
+                    "A chunked open-ended or nonempty suffix read can stat the file to learn\nits length. The stat carries the requested version and conditions and\nrequires their corresponding capabilities. A configured\n`content_length_hint` supplies the length directly. If a native suffix\nread cannot obtain a length, OpenDAL streams the requested suffix in a\nsingle request.",
+                    "A chunked open-ended read stats the file to learn its length unless `content_length_hint` is set. The stat carries the requested version and conditions and requires their corresponding stat capabilities.",
                 ),
             ],
             ("ReaderOptions", Lang::C) => &[
@@ -1450,12 +1453,8 @@ mod tests {
                     "Without `chunk`, a reader from `opendal_operator_reader_with()` does not read concurrently.",
                 ),
                 (
-                    "A read with a positive `chunk` and an open-ended or suffix range first\nstats the file to learn its length, unless `content_length_hint` is set\nor an earlier read from this reader observed the length. Unlike with\n[`ReadOptions::chunk`], an empty suffix range also stats the file.",
-                    "`opendal_operator_reader_with()` with a positive `chunk` first stats the file to learn its length, unless `content_length_hint` is set.",
-                ),
-                (
-                    "`if_modified_since`; otherwise the read returns",
-                    "`if_modified_since`; otherwise `opendal_operator_reader_with()` returns",
+                    "Open-ended and suffix ranges have the same length lookup rules as\n[`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the\ncomplete length observed by an earlier read from this reader.",
+                    "`opendal_operator_reader_with()` with a positive `chunk` first stats the file to learn its length, unless `content_length_hint` is set. The stat carries the reader's version and conditions and requires their corresponding stat capabilities.",
                 ),
             ],
             ("ReaderOptions", Lang::Go) => &[
@@ -1468,12 +1467,8 @@ mod tests {
                     "Without `chunk`, a `Reader` from `Operator.Reader` does not read concurrently.",
                 ),
                 (
-                    "A read with a positive `chunk` and an open-ended or suffix range first\nstats the file to learn its length, unless `content_length_hint` is set\nor an earlier read from this reader observed the length. Unlike with\n[`ReadOptions::chunk`], an empty suffix range also stats the file.",
-                    "`Operator.Reader` with a positive `chunk` first stats the file to learn its length, unless `content_length_hint` is set.",
-                ),
-                (
-                    "`if_modified_since`; otherwise the read returns",
-                    "`if_modified_since`; otherwise `Operator.Reader` returns",
+                    "Open-ended and suffix ranges have the same length lookup rules as\n[`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the\ncomplete length observed by an earlier read from this reader.",
+                    "`Operator.Reader` with a positive `chunk` first stats the file to learn its length, unless `content_length_hint` is set. The stat carries the reader's version and conditions and requires their corresponding stat capabilities.",
                 ),
             ],
             ("WriteOptions", Lang::C) => &[
@@ -1767,14 +1762,13 @@ mod tests {
             "DeleteOptions" => Some((
                 "C exposes only `version` and `recursive`, and neither is a condition, so \
                  the conditions below cannot be used from C yet. Selecting a version with \
-                 `version` fails with `OPENDAL_UNSUPPORTED` when \
-                 `OPENDAL_CAP_DELETE_WITH_VERSION` is false, even if the path is \
-                 missing.",
+                 `version` fails with `OPENDAL_UNSUPPORTED` if the operator lacks \
+                 `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is missing.",
                 "Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither \
                  is a condition, so the conditions below cannot be used from Go yet. \
                  Selecting a version with `DeleteWithVersion` fails with an `*Error` whose \
-                 `Code()` is `CodeUnsupported` when `Capability.DeleteWithVersion` is \
-                 false, even if the path is missing.",
+                 `Code()` is `CodeUnsupported` if the operator lacks \
+                 `Capability.DeleteWithVersion`, even if the path is missing.",
             )),
             _ => None,
         }
@@ -2246,13 +2240,14 @@ mod tests {
             .find(|f| f.name == "chunk")
             .unwrap();
         for line in &mut chunk.doc {
-            *line = line.replace("otherwise the read returns", "otherwise it returns");
+            *line = line.replace("the same length lookup rules", "the same stat rules");
         }
         let err = build(&parsed, &names()).err().unwrap().to_string();
-        assert_eq!(
-            err,
-            "core ReaderOptions docs no longer contain ``if_modified_since`; otherwise the read \
-             returns`; review its C and Go rewrite"
+        assert!(
+            err.starts_with(
+                "core ReaderOptions docs no longer contain `Open-ended and suffix ranges"
+            ),
+            "{err}"
         );
 
         let mut parsed = core_options();

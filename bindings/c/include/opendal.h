@@ -534,8 +534,8 @@ typedef struct opendal_copy_options opendal_copy_options;
  *
  * C exposes only `version` and `recursive`, and neither is a condition, so the
  * conditions below cannot be used from C yet. Selecting a version with `version`
- * fails with `OPENDAL_UNSUPPORTED` when `OPENDAL_CAP_DELETE_WITH_VERSION` is
- * false, even if the path is missing.
+ * fails with `OPENDAL_UNSUPPORTED` if the operator lacks
+ * `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is missing.
  *
  * Each condition checks the file currently stored at the delete path, and
  * every condition must hold for the delete to proceed:
@@ -3452,14 +3452,9 @@ void opendal_read_options_set_concurrent(struct opendal_read_options *opts, uint
  * based on their own needs.
  * `0` has the same behavior as leaving it unset.
  *
- * A read with a positive `chunk` and an open-ended range, such as no range or one that
- * `opendal_read_options_set_range_from()` sets, first
- * stats the file to learn its length, unless `content_length_hint` is set.
- * That stat carries the read's version and conditions, so each of them
- * also needs its stat capability, such as
- * `OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE` for
- * `if_modified_since`; otherwise the read returns
- * `OPENDAL_UNSUPPORTED`.
+ * A chunked open-ended read stats the file to learn its length unless
+ * `content_length_hint` is set. The stat carries the requested version and
+ * conditions and requires their corresponding stat capabilities.
  *
  * @param opts The opendal_read_options to modify, or NULL for a no-op.
  * @param chunk The value to set.
@@ -3706,12 +3701,8 @@ void opendal_reader_options_set_concurrent(struct opendal_reader_options *opts,
  * `0` has the same behavior as leaving it unset.
  *
  * `opendal_operator_reader_with()` with a positive `chunk` first stats the file
- * to learn its length, unless `content_length_hint` is set.
- * That stat carries the reader's version and conditions, so each of them
- * also needs its stat capability, such as
- * `OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE` for
- * `if_modified_since`; otherwise `opendal_operator_reader_with()` returns
- * `OPENDAL_UNSUPPORTED`.
+ * to learn its length, unless `content_length_hint` is set. The stat carries the
+ * reader's version and conditions and requires their corresponding stat capabilities.
  *
  * @param opts The opendal_reader_options to modify, or NULL for a no-op.
  * @param chunk The value to set.

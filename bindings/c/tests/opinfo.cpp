@@ -108,7 +108,10 @@ TEST_F(OpendalOperatorInfoTest, CapabilityLengthQueriesAndPrefixes)
         EXPECT_EQ(opendal_operator_info_get_capability(this->info, cap, capacity), required);
         const auto written = std::min(capacity, required);
         EXPECT_TRUE(std::equal(buffer.begin() + written, buffer.end(), sentinel.begin() + written));
-        if (written >= sizeof(reference.struct_size)) {
+        if (written < sizeof(reference.struct_size)) {
+            EXPECT_TRUE(std::none_of(buffer.begin(), buffer.begin() + written,
+                [](unsigned char byte) { return byte == 0xa5; }));
+        } else {
             uint32_t prefix_size;
             std::memcpy(&prefix_size, buffer.data(), sizeof(prefix_size));
             EXPECT_EQ(prefix_size, written);

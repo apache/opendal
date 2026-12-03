@@ -380,8 +380,8 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 // Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither is a
 // condition, so the conditions below cannot be used from Go yet. Selecting a
 // version with `DeleteWithVersion` fails with an `*Error` whose `Code()` is
-// `CodeUnsupported` when `Capability.DeleteWithVersion` is false, even if the path
-// is missing.
+// `CodeUnsupported` if the operator lacks `Capability.DeleteWithVersion`, even if
+// the path is missing.
 //
 // Each condition checks the file currently stored at the delete path, and
 // every condition must hold for the delete to proceed:
@@ -654,14 +654,9 @@ func ReadWithConcurrent(concurrent uint) WithReadFn {
 // based on their own needs.
 // `0` has the same behavior as leaving it unset.
 //
-// A read with a positive `ReadWithChunk` and an open-ended range, such as no range or one that
-// `ReadWithRangeFrom` sets, first
-// stats the file to learn its length, unless `ReadWithContentLengthHint` is set.
-// That stat carries the read's version and conditions, so each of them
-// also needs its stat capability, such as
-// `Capability.StatWithIfModifiedSince` for
-// `ReadWithIfModifiedSince`; otherwise the read returns
-// an `*Error` whose `Code()` is `CodeUnsupported`.
+// A chunked open-ended read stats the file to learn its length unless
+// `ReadWithContentLengthHint` is set. The stat carries the requested version and
+// conditions and requires their corresponding stat capabilities.
 //
 // A value of 0 leaves it unset.
 func ReadWithChunk(chunk uint) WithReadFn {
@@ -1016,12 +1011,8 @@ func ReaderWithConcurrent(concurrent uint) WithReaderFn {
 // `0` has the same behavior as leaving it unset.
 //
 // `Operator.Reader` with a positive `ReaderWithChunk` first stats the file to learn its
-// length, unless `ReaderWithContentLengthHint` is set.
-// That stat carries the reader's version and conditions, so each of them
-// also needs its stat capability, such as
-// `Capability.StatWithIfModifiedSince` for
-// `ReaderWithIfModifiedSince`; otherwise `Operator.Reader` returns
-// an `*Error` whose `Code()` is `CodeUnsupported`.
+// length, unless `ReaderWithContentLengthHint` is set. The stat carries the
+// reader's version and conditions and requires their corresponding stat capabilities.
 //
 // A value of 0 leaves it unset.
 func ReaderWithChunk(chunk uint) WithReaderFn {

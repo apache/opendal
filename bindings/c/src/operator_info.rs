@@ -18,8 +18,10 @@
 use std::ffi::CString;
 use std::ffi::{c_char, c_void};
 use std::mem::size_of;
-use std::primitive::usize as size_t;
 use std::ptr;
+
+// cbindgen uses this spelling for the capacity API without renaming existing uintptr_t APIs.
+use std::primitive::usize as size_t;
 
 use ::opendal as core;
 

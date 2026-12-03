@@ -35,8 +35,8 @@
 //!     let op = opendal::Operator::from_iter::<services::S3>(
 //!         [
 //!             ("bucket".to_string(), "my_bucket".to_string()),
-//!             ("access_key".to_string(), "my_access_key".to_string()),
-//!             ("secret_key".to_string(), "my_secret_key".to_string()),
+//!             ("access_key_id".to_string(), "my_access_key".to_string()),
+//!             ("secret_access_key".to_string(), "my_secret_key".to_string()),
 //!             ("endpoint".to_string(), "my_endpoint".to_string()),
 //!             ("region".to_string(), "my_region".to_string()),
 //!         ],

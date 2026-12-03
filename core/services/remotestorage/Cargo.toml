@@ -17,26 +17,30 @@
 
 [package]
 description = "Apache OpenDAL remoteStorage service implementation"
-edition = "2024"
-license = "Apache-2.0"
 name = "opendal-service-remotestorage"
 readme = "README.md"
-repository = "https://github.com/apache/opendal"
-version = "0.59.5"
+
+authors = { workspace = true }
+edition = { workspace = true }
+homepage = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+rust-version = { workspace = true }
+version = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true
 
 [dependencies]
-http = "1.4"
-log = "0.4"
+http = { workspace = true }
+log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.59.5", default-features = false }
 percent-encoding = "2"
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true }
 opendal-executor-tokio = { path = "../../executors/tokio", version = "0.59.5" }
 opendal-layer-retry = { path = "../../layers/retry", version = "0.59.5" }
-tokio = { version = "1.52", features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -345,7 +345,7 @@ func testWriteWithCacheControl(ctx context.Context, assert *require.Assertions, 
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	if cacheControl, ok := meta.CacheControl(); ok || op.Info().GetScheme() == "s3" {
+	if cacheControl, ok := meta.CacheControl(); ok || op.Info().GetScheme() == "memory" {
 		assert.True(ok, "cache control must exist")
 		assert.Equal("max-age=60", cacheControl)
 	}
@@ -360,7 +360,7 @@ func testWriteWithContentType(ctx context.Context, assert *require.Assertions, o
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	if contentType, ok := meta.ContentType(); ok || op.Info().GetScheme() == "s3" {
+	if contentType, ok := meta.ContentType(); ok || op.Info().GetScheme() == "memory" {
 		assert.True(ok, "content type must exist")
 		assert.Equal("text/plain", contentType)
 	}
@@ -375,7 +375,7 @@ func testWriteWithContentDisposition(ctx context.Context, assert *require.Assert
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	if contentDisposition, ok := meta.ContentDisposition(); ok || op.Info().GetScheme() == "s3" {
+	if contentDisposition, ok := meta.ContentDisposition(); ok || op.Info().GetScheme() == "memory" {
 		assert.True(ok, "content disposition must exist")
 		assert.Equal("attachment; filename=hello.txt", contentDisposition)
 	}
@@ -390,7 +390,7 @@ func testWriteWithContentEncoding(ctx context.Context, assert *require.Assertion
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	if contentEncoding, ok := meta.ContentEncoding(); ok || op.Info().GetScheme() == "s3" {
+	if contentEncoding, ok := meta.ContentEncoding(); ok || op.Info().GetScheme() == "memory" {
 		assert.True(ok, "content encoding must exist")
 		assert.Equal("gzip", contentEncoding)
 	}

@@ -72,10 +72,9 @@ func (op *Operator) Write(ctx context.Context, path string, data []byte, opts ..
 	}
 
 	var cOpts *opendalWriteOptions
-	var keepAlive writeOptionsKeepAlive
 	if len(opts) > 0 {
 		o := parseWriteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalWriteOptions(op.ffi, o)
+		cOpts, err = newOpendalWriteOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +83,6 @@ func (op *Operator) Write(ctx context.Context, path string, data []byte, opts ..
 	meta, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
 		return op.ffi.operatorWriteWithMetadata(inner, path, data, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}
@@ -179,10 +177,9 @@ func (op *Operator) Writer(ctx context.Context, path string, opts ...WithWriteFn
 	}
 
 	var cOpts *opendalWriteOptions
-	var keepAlive writeOptionsKeepAlive
 	if len(opts) > 0 {
 		o := parseWriteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalWriteOptions(op.ffi, o)
+		cOpts, err = newOpendalWriteOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -191,7 +188,6 @@ func (op *Operator) Writer(ctx context.Context, path string, opts ...WithWriteFn
 	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalWriter, error) {
 		return op.ffi.operatorWriter(opInner, path, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}

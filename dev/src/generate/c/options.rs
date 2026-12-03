@@ -49,9 +49,6 @@ enum Repr {
     /// `Option<String>` as a C string that the setter copies. Go passes any
     /// supplied string, including an empty one.
     String,
-    /// As for `String`, with Go keeping the argument alive through the
-    /// operation for older development builds of the ABI 1 library.
-    StringKeepAlive,
     /// `Option<Timestamp>` as milliseconds since the Unix epoch. The operation
     /// converts the stored milliseconds and rejects out-of-range values.
     Millis,
@@ -64,8 +61,7 @@ enum Repr {
     /// `BytesRange` through separate bounded and open-ended range setters.
     Range,
     /// `Option<HashMap<String, String>>` as an array of key-value pairs that
-    /// the setter copies. Go skips an empty map and keeps the array and strings
-    /// alive through the operation for older development builds.
+    /// the setter copies. Go skips an empty map.
     MetadataPairs,
 }
 
@@ -75,7 +71,7 @@ impl Repr {
         match self {
             Repr::Bool => OptionKind::Bool,
             Repr::UsizeZeroUnset | Repr::OptionalUsize => OptionKind::OptionUsize,
-            Repr::String | Repr::StringKeepAlive => OptionKind::OptionString,
+            Repr::String => OptionKind::OptionString,
             Repr::Millis => OptionKind::OptionTimestamp,
             Repr::Usize => OptionKind::Usize,
             Repr::OptionalU64 => OptionKind::OptionU64,
@@ -133,24 +129,16 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "StatOptions",
         fields: &[
-            ("version", Repr::StringKeepAlive, "version"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("version", Repr::String, "version"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
-            (
-                "override_content_type",
-                Repr::StringKeepAlive,
-                "contentType",
-            ),
-            (
-                "override_cache_control",
-                Repr::StringKeepAlive,
-                "cacheControl",
-            ),
+            ("override_content_type", Repr::String, "contentType"),
+            ("override_cache_control", Repr::String, "cacheControl"),
             (
                 "override_content_disposition",
-                Repr::StringKeepAlive,
+                Repr::String,
                 "contentDisposition",
             ),
         ],
@@ -161,7 +149,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "DeleteOptions",
         fields: &[
-            ("version", Repr::StringKeepAlive, "version"),
+            ("version", Repr::String, "version"),
             ("recursive", Repr::Bool, "recursive"),
         ],
         // Core's struct doc is about delete conditions, which C and Go do not
@@ -179,28 +167,20 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "ReadOptions",
         fields: &[
             ("range", Repr::Range, "offset"),
-            ("version", Repr::StringKeepAlive, "version"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("version", Repr::String, "version"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("gap", Repr::OptionalUsize, "gap"),
             ("content_length_hint", Repr::OptionalU64, "length"),
-            (
-                "override_content_type",
-                Repr::StringKeepAlive,
-                "contentType",
-            ),
-            (
-                "override_cache_control",
-                Repr::StringKeepAlive,
-                "cacheControl",
-            ),
+            ("override_content_type", Repr::String, "contentType"),
+            ("override_cache_control", Repr::String, "cacheControl"),
             (
                 "override_content_disposition",
-                Repr::StringKeepAlive,
+                Repr::String,
                 "contentDisposition",
             ),
         ],
@@ -256,9 +236,9 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "ReaderOptions",
         fields: &[
-            ("version", Repr::StringKeepAlive, "version"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("version", Repr::String, "version"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("content_length_hint", Repr::OptionalU64, "length"),
@@ -336,16 +316,12 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "WriteOptions",
         fields: &[
             ("append", Repr::Bool, "append"),
-            ("cache_control", Repr::StringKeepAlive, "cacheControl"),
-            ("content_type", Repr::StringKeepAlive, "contentType"),
-            (
-                "content_disposition",
-                Repr::StringKeepAlive,
-                "contentDisposition",
-            ),
-            ("content_encoding", Repr::StringKeepAlive, "contentEncoding"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("cache_control", Repr::String, "cacheControl"),
+            ("content_type", Repr::String, "contentType"),
+            ("content_disposition", Repr::String, "contentDisposition"),
+            ("content_encoding", Repr::String, "contentEncoding"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_not_exists", Repr::Bool, "ifNotExists"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
@@ -397,8 +373,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "CopyOptions",
         fields: &[
             ("if_not_exists", Repr::Bool, "ifNotExists"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("source_version", Repr::StringKeepAlive, "sourceVersion"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("source_version", Repr::String, "sourceVersion"),
             ("source_content_length_hint", Repr::OptionalU64, "length"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
@@ -462,16 +438,8 @@ struct OptionsModel {
     go_fn_doc: Vec<String>,
     /// Go private options struct, e.g. `listOptions`.
     go_private: String,
-    /// Whether Go returns the bytes it passed to C so that the caller keeps
-    /// them alive.
-    go_keep_alive: bool,
     /// Lines of the Go private options struct, padded as gofmt aligns them.
     go_struct: Vec<String>,
-    /// Go type of the memory that Go keeps alive: `[][]byte`, or the struct
-    /// that `go_keep_alive_struct` defines for metadata pairs.
-    go_keep_alive_type: String,
-    /// Lines of that struct, padded as gofmt aligns them, or empty.
-    go_keep_alive_struct: Vec<String>,
     fields: Vec<FieldModel>,
 }
 
@@ -755,7 +723,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         let (setter_note, c_param) = match repr {
             Repr::Bool | Repr::OptionalUsize | Repr::OptionalU64 => (None, "The value to set."),
             Repr::UsizeZeroUnset => (None, "The value to set. A value of 0 clears the option."),
-            Repr::String | Repr::StringKeepAlive => (
+            Repr::String => (
                 Some(
                     "The setter copies the string before returning. An empty string is an \
                      explicit value.",
@@ -789,7 +757,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::UsizeZeroUnset | Repr::Usize | Repr::OptionalUsize => {
                 Some("A value of 0 leaves it unset.".to_owned())
             }
-            Repr::String | Repr::StringKeepAlive => Some(
+            Repr::String => Some(
                 "An empty string is an explicit value. Omit this option to leave it unset."
                     .to_owned(),
             ),
@@ -805,7 +773,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::UsizeZeroUnset | Repr::Usize | Repr::OptionalUsize => {
                 ("usize", "uint", "uint", "uint")
             }
-            Repr::String | Repr::StringKeepAlive => ("*const c_char", "string", "*string", ""),
+            Repr::String => ("*const c_char", "string", "*string", ""),
             Repr::Millis => ("i64", "time.Time", "*time.Time", "int64"),
             Repr::OptionalU64 => ("u64", "uint64", "*uint64", "uint64"),
             Repr::MetadataPairs => ("", "map[string]string", "map[string]string", ""),
@@ -896,33 +864,6 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     }
 
     let go_private = format!("{}Options", super::lower_first(go_prefix));
-    // Older C libraries can borrow both the pair array and its strings.
-    let pairs: Vec<(String, String)> = fields
-        .iter()
-        .filter(|f| f.repr == Repr::MetadataPairs)
-        .map(|f| (f.go_field.clone(), format!("[]{}", f.pair_go_type)))
-        .collect();
-    let (go_keep_alive_type, go_keep_alive_struct) = if pairs.is_empty() {
-        ("[][]byte".to_owned(), Vec::new())
-    } else {
-        let members: Vec<(String, String)> =
-            std::iter::once(("strings".to_owned(), "[][]byte".to_owned()))
-                .chain(pairs)
-                .collect();
-        let width = members
-            .iter()
-            .map(|(name, _)| name.len())
-            .max()
-            .unwrap_or(0);
-        (
-            format!("{go_private}KeepAlive"),
-            members
-                .iter()
-                .map(|(name, ty)| format!("{name:<width$} {ty}"))
-                .collect(),
-        )
-    };
-
     let model = OptionsModel {
         core: spec.core,
         new_doc: vec![
@@ -941,12 +882,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         go_prefix,
         go_fn_doc,
         go_private,
-        go_keep_alive: fields
-            .iter()
-            .any(|f| matches!(f.repr, Repr::StringKeepAlive | Repr::MetadataPairs)),
         go_struct,
-        go_keep_alive_type,
-        go_keep_alive_struct,
         fields,
     };
     check_c_comments(&model)?;
@@ -2218,7 +2154,7 @@ mod tests {
                 let go_name = format!("func {prefix}With{}(", super::super::to_pascal(name));
                 let go_option = doc_above(&go, "//", &go_name).join(" ");
                 match repr {
-                    Repr::String | Repr::StringKeepAlive => {
+                    Repr::String => {
                         assert!(
                             setter.contains("copies the string before returning"),
                             "{setter}"
@@ -2465,10 +2401,9 @@ mod tests {
         );
     }
 
-    /// The Go error paths return the keep-alive struct's zero value, even
-    /// when some string arguments only need to live through a setter call.
+    /// Free the C handle if any string or metadata pair is invalid.
     #[test]
-    fn test_go_keep_alive_struct_error_paths() {
+    fn test_go_options_free_handle_on_error() {
         let parsed = core_options();
         let core = parsed.iter().find(|o| o.name == "WriteOptions").unwrap();
         let spec = OptionsSpec {
@@ -2485,13 +2420,16 @@ mod tests {
         let go = Environment::new()
             .render_str(include_str!("options_go.j2"), render_context(&[model]))
             .unwrap();
-        let returns: Vec<&str> = go
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.starts_with("return nil, "))
-            .collect();
         assert_eq!(
-            returns, ["return nil, writeOptionsKeepAlive{}, err"; 3],
+            go.matches("cWriteOptionsFree(cOpts)\n\t\t\treturn nil, err")
+                .count(),
+            1,
+            "{go}"
+        );
+        assert_eq!(
+            go.matches("cWriteOptionsFree(cOpts)\n\t\t\t\treturn nil, err")
+                .count(),
+            2,
             "{go}"
         );
     }

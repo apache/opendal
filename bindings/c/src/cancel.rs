@@ -196,12 +196,15 @@ mod tests {
     use crate::copier::opendal_copier;
     use crate::deleter::opendal_deleter;
     use crate::error::{opendal_code, opendal_error};
+    use crate::lister::opendal_lister;
     use crate::operator::{
-        opendal_operator, opendal_operator_copier_with_cancel, opendal_operator_deleter,
-        opendal_operator_read_with_cancel, opendal_operator_reader_with_cancel,
-        opendal_operator_stat_with_cancel,
+        opendal_operator, opendal_operator_copier, opendal_operator_copier_with_cancel,
+        opendal_operator_deleter, opendal_operator_list, opendal_operator_read_with_cancel,
+        opendal_operator_reader, opendal_operator_reader_with_cancel,
+        opendal_operator_stat_with_cancel, opendal_operator_writer,
     };
     use crate::reader::opendal_reader;
+    use crate::writer::opendal_writer;
 
     #[derive(Debug)]
     struct Gate {
@@ -664,6 +667,53 @@ mod tests {
         ) -> core::Result<raw::RpPresign> {
             self.inner.presign(ctx, path, args).await
         }
+    }
+
+    #[test]
+    fn test_free_handles_inside_tokio_runtime() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let op = core::Operator::new(core::services::Memory::default())
+            .unwrap()
+            .layer(BlockingLayer::new(Gate::new()));
+        runtime.block_on(op.write("source.txt", "payload")).unwrap();
+        let op = opendal_operator::from_operator(runtime.handle().clone(), op);
+
+        let mut reader = std::ptr::null_mut();
+        let mut writer = std::ptr::null_mut();
+        let mut deleter = std::ptr::null_mut();
+        let mut lister = std::ptr::null_mut();
+        let mut copier = std::ptr::null_mut();
+        unsafe {
+            assert!(opendal_operator_reader(&*op, c"source.txt".as_ptr(), &mut reader).is_null());
+            assert!(opendal_operator_writer(&*op, c"write.txt".as_ptr(), &mut writer).is_null());
+            assert!(opendal_operator_deleter(&*op, &mut deleter).is_null());
+            assert!(opendal_operator_list(&*op, c"/".as_ptr(), &mut lister).is_null());
+            assert!(opendal_operator_copier(
+                &*op,
+                c"source.txt".as_ptr(),
+                c"copy.txt".as_ptr(),
+                &mut copier,
+            )
+            .is_null());
+        }
+        assert!(!reader.is_null());
+        assert!(!writer.is_null());
+        assert!(!deleter.is_null());
+        assert!(!lister.is_null());
+        assert!(!copier.is_null());
+
+        runtime.block_on(async {
+            unsafe {
+                opendal_reader::opendal_reader_free(reader);
+                opendal_writer::opendal_writer_free(writer);
+                opendal_deleter::opendal_deleter_free(deleter);
+                opendal_lister::opendal_lister_free(lister);
+                opendal_copier::opendal_copier_free(copier);
+                opendal_operator::opendal_operator_free(op);
+            }
+        });
     }
 
     #[test]

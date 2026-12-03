@@ -98,6 +98,7 @@ type bindings struct {
 	cReaderRead                 func(r *opendalReader, buf *byte, length uint, cancel *opendalCancelToken, size *uint) *opendalError
 	cReaderSeek                 func(r *opendalReader, offset int64, whence int32, cancel *opendalCancelToken, pos *uint64) *opendalError
 	cStringFree                 func(ptr *byte)
+	cWriterAbort                func(w *opendalWriter, cancel *opendalCancelToken) *opendalError
 	cWriterCloseWithMetadata    func(w *opendalWriter, cancel *opendalCancelToken, meta **opendalMetadata) *opendalError
 	cWriterFree                 func(w *opendalWriter)
 	cWriterWrite                func(w *opendalWriter, bytes *opendalBytes, cancel *opendalCancelToken, size *uint) *opendalError
@@ -217,6 +218,7 @@ func (ffi *bindings) operationSymbols() []ffiSymbol {
 		{"opendal_reader_read_with_cancel", &ffi.cReaderRead},
 		{"opendal_reader_seek_with_cancel", &ffi.cReaderSeek},
 		{"opendal_string_free", &ffi.cStringFree},
+		{"opendal_writer_abort_with_cancel", &ffi.cWriterAbort},
 		{"opendal_writer_close_with_cancel", &ffi.cWriterCloseWithMetadata},
 		{"opendal_writer_free", &ffi.cWriterFree},
 		{"opendal_writer_write_with_cancel", &ffi.cWriterWrite},

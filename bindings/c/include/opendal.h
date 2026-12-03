@@ -4353,9 +4353,9 @@ struct opendal_error *opendal_writer_write(struct opendal_writer *self,
  * cancellation).
  *
  * If cancelled mid-flight, the backend may already have accepted part or all of
- * the write; release the handle with `opendal_writer_free` and start a new writer
- * instead of continuing to write or close, which can duplicate or corrupt data on
- * streaming or append backends.
+ * the write. Further writes or close can duplicate or corrupt data on streaming
+ * or append backends. Call `opendal_writer_abort` to request cleanup, then release
+ * the handle with `opendal_writer_free` and start a new writer.
  */
 struct opendal_error *opendal_writer_write_with_cancel(struct opendal_writer *self,
                                                        const struct opendal_bytes *bytes,
@@ -4389,10 +4389,10 @@ struct opendal_error *opendal_writer_close_with_metadata(struct opendal_writer *
  * discard the written object's metadata; when non-null, `*meta` receives the
  * allocated `opendal_metadata *` on success or NULL on cancellation or failure.
  *
- * If cancelled mid-flight, the finalization state on the backend is unknown;
- * release the handle with `opendal_writer_free` and start a new writer instead of
- * continuing to write or close, which can duplicate or corrupt data on streaming
- * or append backends.
+ * If cancelled mid-flight, the finalization state on the backend is unknown.
+ * Further writes or close can duplicate or corrupt data on streaming or append
+ * backends. Call `opendal_writer_abort` to request cleanup, then release the
+ * handle with `opendal_writer_free` and start a new writer.
  *
  * @param ptr The opendal_writer to close (NULL is a no-op returning NULL)
  * @param cancel Optional cancel token, or NULL
@@ -4404,7 +4404,34 @@ struct opendal_error *opendal_writer_close_with_cancel(struct opendal_writer *pt
                                                        struct opendal_metadata **meta);
 
 /**
+ * \brief Discard buffered data and ask the backend to clean up the unfinished write.
+ *
+ * @see opendal_writer_abort_with_cancel()
+ */
+struct opendal_error *opendal_writer_abort(struct opendal_writer *ptr);
+
+/**
+ * \brief Abort the writer with optional cancellation.
+ *
+ * Aborting discards buffered data and asks the backend to clean up the unfinished write.
+ * Already visible data may remain. Once abort starts, writes and close fail.
+ * After successful close or abort, another abort returns `OPENDAL_UNEXPECTED`.
+ * On failure, the caller can retry abort. On cancellation (`OPENDAL_CANCELLED`),
+ * use a fresh cancel token or NULL to retry. The caller must still release the
+ * handle with `opendal_writer_free`.
+ *
+ * @param ptr The writer to abort (NULL is a no-op returning NULL)
+ * @param cancel Optional cancel token, or NULL
+ * @return NULL on success, or an `opendal_error *` on cancellation or failure.
+ */
+struct opendal_error *opendal_writer_abort_with_cancel(struct opendal_writer *ptr,
+                                                       const struct opendal_cancel_token *cancel);
+
+/**
  * \brief Frees the heap memory used by the opendal_writer.
+ *
+ * Before freeing the writer, call `opendal_writer_close` to commit the write
+ * or `opendal_writer_abort` to request cleanup of an unfinished write.
  */
 void opendal_writer_free(struct opendal_writer *ptr);
 

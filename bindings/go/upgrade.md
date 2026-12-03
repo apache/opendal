@@ -33,11 +33,16 @@ The loader validates the ABI and snapshot size before resolving operation
 symbols. If you supply a native library through `OPENDAL_C_LIB_PATH`, rebuild
 it from the matching OpenDAL source.
 
+When upgrading from v0.1.16, replace `info.GetFullCapability()` with
+`info.GetCapability()` to query the operations supported by the operator and
+its layers. Go v0.2.0 removes `info.GetNativeCapability()` and exposes only
+the effective capabilities. To check whether operators share storage, replace
+`info.GetFullCapability().Shared()` with `info.GetHints().Shared()`.
+`GetHints()` also exposes `DirStat()` and `FileAndDirCoexist()`.
+
 Capability limit methods now return `uint64`. A zero value indicates an unset
 limit. Compare limits as `uint64` and convert to `uint` or `int` only after checking
 the range required by the allocation or option.
-Change `op.Info().GetCapability().Shared()` to `op.Info().GetHints().Shared()`.
-`GetHints()` also exposes `DirStat()` and `FileAndDirCoexist()`.
 
 Pass best-effort options such as `WriteWithContentType`,
 `StatWithOverrideContentType`, and `ListWithLimit` directly. Services may

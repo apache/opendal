@@ -15,10 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{AimdLayer, Bucket, Buckets};
+use crate::AimdLayer;
+use crate::bucket::Buckets;
 use opendal_core::raw::Instant;
 use opendal_core::{Error, ErrorKind, Result};
 
@@ -86,26 +87,8 @@ impl AimdLayerBuilder {
             .initial_rate
             .unwrap_or_else(|| 2000.0_f64.max(config.min_rate).min(config.max_rate));
         config.validate(initial_rate)?;
-        let cooldown_until = Arc::new(RwLock::new(None));
         Ok(AimdLayer {
-            buckets: Arc::new(Buckets {
-                read: Arc::new(Bucket::new(
-                    config.clone(),
-                    initial_rate,
-                    cooldown_until.clone(),
-                )),
-                write: Arc::new(Bucket::new(
-                    config.clone(),
-                    initial_rate,
-                    cooldown_until.clone(),
-                )),
-                delete: Arc::new(Bucket::new(
-                    config.clone(),
-                    initial_rate,
-                    cooldown_until.clone(),
-                )),
-                list: Arc::new(Bucket::new(config, initial_rate, cooldown_until)),
-            }),
+            buckets: Arc::new(Buckets::new(config, initial_rate)),
         })
     }
 }

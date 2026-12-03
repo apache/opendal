@@ -34,7 +34,7 @@ mod bucket;
 mod config;
 mod service;
 
-use bucket::Bucket;
+use bucket::{Buckets, Feedback};
 use config::AimdConfig;
 pub use config::AimdLayerBuilder;
 
@@ -46,33 +46,40 @@ pub use config::AimdLayerBuilder;
 /// create_dir, write, copy, compose, rename, and restore share the write budget.
 /// Unmarked requests, presigning, and non-HTTP I/O are not paced.
 ///
-/// A window with an observed [`opendal_core::ErrorKind::RateLimited`] multiplies
-/// its rate by `decrease_factor`. Otherwise, a window with HTTP responses adds
-/// `additive_increment`. Empty windows leave the rate unchanged. Changes are
-/// applied lazily at the next admission or feedback event, at most once per
-/// window. Rates remain between `min_rate` and `max_rate`.
+/// A marked HTTP 429 or 503 response or an observed
+/// [`opendal_core::ErrorKind::RateLimited`] marks its budget's window as
+/// throttled. A throttled window multiplies the rate by `decrease_factor` once,
+/// even if the budget sees several throttle signals and successful responses
+/// in that window. Otherwise, a window with other marked HTTP responses adds
+/// `additive_increment`. Empty windows leave the rate unchanged. Rate changes
+/// apply at the next admission or feedback event after the window elapses.
+/// Rates remain between `min_rate` and `max_rate`.
 ///
-/// HTTP responses establish activity; service and I/O wrappers observe parsed
-/// errors. Feedback can therefore arrive after the corresponding HTTP response
-/// and only includes errors propagated to those wrappers. Other errors pass
-/// through unchanged and do not trigger a decrease.
-/// Feedback is attributed to the enclosing storage operation's budget. A
-/// composite operation can also send requests in other categories, such as
-/// stat requests during a copy; this layer does not correlate an error with
-/// the individual HTTP request that produced it.
+/// HTTP feedback follows the request's operation marker, even when an inner
+/// layer retries or consumes an error. Service and I/O wrappers observe
+/// `RateLimited` as it propagates, including errors encoded in response bodies.
+/// That feedback belongs to the enclosing storage operation's budget, which
+/// can differ from the request's budget for a composite operation such as copy.
 ///
 /// This layer does not retry. Add it before a retry layer so it observes errors
 /// from each attempt. Add layers that produce local rate-limit errors, such as
 /// a bandwidth throttle, outside it to avoid treating those errors as backend
-/// congestion. An inner layer that consumes errors can hide feedback.
-/// Add a layer that limits HTTP concurrency before AIMD so queued requests
-/// wait for admission before acquiring an HTTP concurrency permit.
+/// congestion.
+///
+/// Add `ConcurrentLimitLayer::new(N).with_http_concurrent_limit(M)` before
+/// AIMD, then add `RetryLayer`. This lets each HTTP request wait for admission
+/// before acquiring an HTTP permit, which is held until its response body is
+/// dropped. The `http_permits` configuration key sets the same HTTP limit.
+/// `ConcurrentLimitLayer::new(N)` sets the default storage-operation limit. An
+/// operation can hold its permit during AIMD admission in either layer order.
 ///
 /// A marked HTTP 429 or 503 response with a usable `Retry-After` pauses new
 /// admissions to all four budgets until the deadline. The response is returned
-/// immediately, and requests already admitted may finish. A later deadline
-/// extends the pause. Each budget resumes admission in FIFO order, and callers
-/// can cancel queued requests without spending a token.
+/// immediately, and requests already admitted may finish. Each budget retains
+/// at most one existing token and stops refilling until the shared deadline.
+/// A later deadline extends the pause. After the pause, each budget refills
+/// at its own rate and admits requests in FIFO order. Cancelling a queued
+/// request leaves its token unspent.
 ///
 /// One layer represents one shared quota. Clones share the four budgets and
 /// the pause across operators and context replacement. Build separate layers
@@ -149,31 +156,6 @@ impl Layer for AimdLayer {
     }
 }
 
-#[derive(Debug)]
-struct Buckets {
-    read: Arc<Bucket>,
-    write: Arc<Bucket>,
-    delete: Arc<Bucket>,
-    list: Arc<Bucket>,
-}
-
-impl Buckets {
-    fn for_operation(&self, op: Operation) -> Option<&Arc<Bucket>> {
-        match op {
-            Operation::Read | Operation::Stat => Some(&self.read),
-            Operation::Write
-            | Operation::Copy
-            | Operation::Compose
-            | Operation::Rename
-            | Operation::CreateDir
-            | Operation::Restore => Some(&self.write),
-            Operation::Delete => Some(&self.delete),
-            Operation::List => Some(&self.list),
-            _ => None,
-        }
-    }
-}
-
 struct AimdTransport {
     inner: HttpTransporter,
     executor: Executor,
@@ -192,13 +174,13 @@ impl HttpTransport for AimdTransport {
         bucket.acquire(self.executor.inner()).await?;
         let result = self.inner.fetch(req).await;
         if let Ok(response) = &result {
-            let retry_after = match response.status() {
+            match response.status() {
                 StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
-                    parse_retry_after(response.headers(), Timestamp::now())
+                    let retry_after = parse_retry_after(response.headers(), Timestamp::now());
+                    self.buckets.record_http_throttle(bucket, retry_after);
                 }
-                _ => None,
-            };
-            bucket.complete_http(retry_after);
+                _ => bucket.record_feedback(Feedback::Active),
+            }
         }
         result
     }

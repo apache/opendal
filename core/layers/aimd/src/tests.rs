@@ -21,10 +21,12 @@ use std::task::Poll;
 use std::time::Duration;
 
 use futures::{channel::oneshot, executor::block_on, poll, stream};
-use http::header::{DATE, RETRY_AFTER};
+use http::header::{CONTENT_LENGTH, DATE, RETRY_AFTER};
 use http::{Request, Response, StatusCode};
 use opendal_core::raw::{BoxedStaticFuture, oio::ReadStream};
 use opendal_core::*;
+use opendal_layer_retry::RetryLayer;
+use opendal_service_http::Http;
 
 use super::*;
 
@@ -371,7 +373,10 @@ impl HttpTransport for ControlledTransport {
         let recv = self.responses.lock().unwrap().remove(path);
         let response = match recv {
             Some(recv) => recv.await.unwrap(),
-            None => Response::new("ok"),
+            None => Response::builder()
+                .header(CONTENT_LENGTH, "2")
+                .body("ok")
+                .unwrap(),
         };
         Ok(response.map(|body| {
             HttpBody::new(
@@ -465,12 +470,90 @@ async fn retry_after_pauses_all_classes_on_clones_of_the_same_layer() {
         poll!(&mut stat).is_pending(),
         "the read budget still needs a token"
     );
+    tokio::time::advance(Duration::from_millis(99_998)).await;
+    assert!(poll!(&mut stat).is_pending(), "no refill during cooldown");
+    tokio::time::advance(Duration::from_millis(2)).await;
+    assert!(matches!(poll!(&mut stat), Poll::Ready(Ok(_))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_after_clamps_default_burst_even_on_a_late_first_poll() {
+    let wire = ControlledTransport::default();
+    let layer = AimdLayer::builder().initial_rate(8.0).build().unwrap();
+    let transport = wire.with_layer(layer);
+    wire.respond(
+        "/prime-write",
+        Response::builder()
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+            .body("write throttled")
+            .unwrap(),
+    );
+    transport
+        .fetch(request("/prime-write", Operation::Write))
+        .await
+        .unwrap();
+    wire.respond(
+        "/read",
+        retry_response(StatusCode::TOO_MANY_REQUESTS, "3", "read throttled"),
+    );
+    transport
+        .fetch(request("/read", Operation::Read))
+        .await
+        .unwrap();
+
+    let mut write = Box::pin(transport.fetch(request("/write", Operation::Write)));
+    let mut next_write = Box::pin(transport.fetch(request("/next-write", Operation::Write)));
+    assert!(poll!(&mut write).is_pending());
+    assert!(poll!(&mut next_write).is_pending());
+    assert_eq!(*wire.calls.lock().unwrap(), ["/prime-write", "/read"]);
+
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert!(
+        poll!(&mut next_write).is_pending(),
+        "the queue head goes first"
+    );
+    assert!(matches!(poll!(&mut write), Poll::Ready(Ok(_))));
+    assert!(poll!(&mut next_write).is_pending());
+
+    tokio::time::advance(Duration::from_millis(50)).await;
+    let mut list = Box::pin(transport.fetch(request("/list", Operation::List)));
+    let mut next_list = Box::pin(transport.fetch(request("/next-list", Operation::List)));
+    assert!(matches!(poll!(&mut list), Poll::Ready(Ok(_))));
+    assert!(poll!(&mut next_list).is_pending());
+
+    tokio::time::advance(Duration::from_millis(74)).await;
+    assert!(poll!(&mut next_list).is_pending());
+    tokio::time::advance(Duration::from_millis(2)).await;
+    assert!(matches!(poll!(&mut next_list), Poll::Ready(Ok(_))));
+    assert!(poll!(&mut next_write).is_pending());
+
+    tokio::time::advance(Duration::from_millis(123)).await;
+    assert!(poll!(&mut next_write).is_pending());
+    tokio::time::advance(Duration::from_millis(2)).await;
+    assert!(matches!(poll!(&mut next_write), Poll::Ready(Ok(_))));
+    assert_eq!(
+        *wire.calls.lock().unwrap(),
+        [
+            "/prime-write",
+            "/read",
+            "/write",
+            "/list",
+            "/next-list",
+            "/next-write"
+        ]
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn retry_after_extends_the_wait_without_changing_fifo_or_cancellation() {
     let wire = ControlledTransport::default();
-    let transport = wire.with_layer(fixed_rate_layer());
+    let transport = wire.with_layer(
+        AimdLayer::builder()
+            .min_rate(4.0)
+            .max_rate(4.0)
+            .build()
+            .unwrap(),
+    );
     let extend_response = wire.hold_response("/extend");
     let shorter_response = wire.hold_response("/shorter");
     let mut extend = Box::pin(transport.fetch(request("/extend", Operation::Write)));
@@ -491,10 +574,13 @@ async fn retry_after_extends_the_wait_without_changing_fifo_or_cancellation() {
         transport.fetch(request("/timeout", Operation::List)),
     ));
     let mut first = Box::pin(transport.fetch(request("/first", Operation::List)));
+    let mut cancelled = Box::pin(transport.fetch(request("/cancelled", Operation::List)));
     let mut second = Box::pin(transport.fetch(request("/second", Operation::List)));
     assert!(poll!(&mut timed_out).is_pending());
     assert!(poll!(&mut first).is_pending());
+    assert!(poll!(&mut cancelled).is_pending());
     assert!(poll!(&mut second).is_pending());
+    drop(cancelled);
 
     tokio::time::advance(Duration::from_secs(6)).await;
     assert!(matches!(poll!(&mut timed_out), Poll::Ready(Err(_))));
@@ -559,7 +645,9 @@ async fn retry_after_extends_the_wait_without_changing_fifo_or_cancellation() {
         ["/extend", "/shorter", "/read", "/first"]
     );
 
-    tokio::time::advance(Duration::from_millis(100_001)).await;
+    tokio::time::advance(Duration::from_millis(248)).await;
+    assert!(poll!(&mut second).is_pending());
+    tokio::time::advance(Duration::from_millis(2)).await;
     assert!(matches!(poll!(&mut second), Poll::Ready(Ok(_))));
     assert_eq!(
         *wire.calls.lock().unwrap(),
@@ -603,5 +691,69 @@ async fn retry_after_requires_a_marked_429_or_503_and_usable_value() {
     assert_eq!(
         *wire.calls.lock().unwrap(),
         ["/unmarked", "/ok", "/invalid", "/overflow", "/list"]
+    );
+}
+
+fn http_stat_operator(wire: &ControlledTransport) -> Operator {
+    Operator::new(Http::default().endpoint("https://example.invalid"))
+        .unwrap()
+        .with_context(wire.context(Executor::with(RecordingExecutor::default())))
+}
+
+#[tokio::test(start_paused = true)]
+async fn http_503_decreases_the_rate_even_when_parsed_as_unexpected() {
+    let wire = ControlledTransport::default();
+    let layer = AimdLayer::builder().initial_rate(8.0).build().unwrap();
+    let op = http_stat_operator(&wire).layer(layer.clone());
+    wire.respond(
+        "/stat",
+        retry_response(StatusCode::SERVICE_UNAVAILABLE, "invalid", "unavailable"),
+    );
+    let error = op.stat("stat").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unexpected);
+    assert!(error.is_temporary());
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    layer.buckets.read.acquire(&()).await.unwrap();
+    layer.buckets.write.acquire(&()).await.unwrap();
+    assert_eq!(layer.buckets.read.rate(), 4.0);
+    assert_eq!(layer.buckets.write.rate(), 8.0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn http_429_decreases_the_rate_even_when_an_inner_retry_succeeds() {
+    let wire = ControlledTransport::default();
+    let layer = AimdLayer::builder().initial_rate(8.0).build().unwrap();
+    let op = http_stat_operator(&wire)
+        .layer(
+            RetryLayer::new()
+                .with_min_delay(Duration::ZERO)
+                .with_max_times(1),
+        )
+        .layer(layer.clone());
+    let throttled = Response::builder()
+        .status(StatusCode::TOO_MANY_REQUESTS)
+        .body("throttled")
+        .unwrap();
+    wire.respond("/retried", throttled.clone());
+    op.stat("retried").await.unwrap();
+    assert_eq!(*wire.calls.lock().unwrap(), ["/retried", "/retried"]);
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    layer.buckets.read.acquire(&()).await.unwrap();
+    assert_eq!(layer.buckets.read.rate(), 4.0);
+
+    wire.respond("/also-throttled", throttled);
+    op.stat("also-throttled").await.unwrap();
+    layer.buckets.read.observe::<()>(&Err(Error::new(
+        ErrorKind::RateLimited,
+        "service-reported throttling",
+    )));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    layer.buckets.read.acquire(&()).await.unwrap();
+    assert_eq!(
+        layer.buckets.read.rate(),
+        2.0,
+        "one decrease for both signals"
     );
 }

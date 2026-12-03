@@ -56,7 +56,7 @@ func {{ f.go_option }}From(offset uint64) With{{ o.go_prefix }}Fn {
 {%- else %}
 func {{ f.go_option }}({{ f.go_param }} {{ f.go_param_type }}) With{{ o.go_prefix }}Fn {
 	return func(o *{{ o.go_private }}) {
-		o.{{ f.go_field }} = {{ "&" if f.repr in ["owned_string", "owned_string_keep_alive", "flagged_millis", "flagged_u64"] else "" }}{{ f.go_param }}
+		o.{{ f.go_field }} = {{ "&" if f.repr in ["owned_string", "owned_string_keep_alive", "borrowed_string", "flagged_millis", "flagged_u64"] else "" }}{{ f.go_param }}
 	}
 }
 {%- endif %}
@@ -139,13 +139,8 @@ func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_private }}) (*
 		runtime.KeepAlive(ptr)
 	}
 {%- elif f.repr in ["owned_string_keep_alive", "borrowed_string"] %}
-{%- if f.repr == "owned_string_keep_alive" %}
 	if o.{{ f.go_field }} != nil {
 		data, err := byteSliceFromString(*o.{{ f.go_field }})
-{%- else %}
-	if o.{{ f.go_field }} != "" {
-		data, err := byteSliceFromString(o.{{ f.go_field }})
-{%- endif %}
 		if err != nil {
 			ffi.c{{ o.go_prefix }}OptionsFree(cOpts)
 			return nil, {{ keep_alive_zero }}, err

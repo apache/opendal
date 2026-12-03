@@ -57,7 +57,7 @@ enum Repr {
     OwnedStringKeepAlive,
     /// `Option<String>` as a `const char *` that the setter stores without
     /// copying, so the string must outlive the operation, and `_free` leaves
-    /// it alone. Go skips an empty string and returns the bytes it passed so
+    /// it alone. Go passes any string the caller set and returns the bytes so
     /// that the caller keeps them alive until the operation returns.
     BorrowedString,
     /// `Option<Timestamp>` as a `has_<name>` `bool` followed by `<name>`, an
@@ -899,11 +899,14 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             _ => vec![format!("@param {name} {c_param}")],
         };
         let go_note = match repr {
-            Repr::Bool | Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::FlaggedU64 => None,
+            Repr::Bool | Repr::FlaggedU64 => None,
             Repr::UsizeZeroUnset | Repr::Usize | Repr::FlaggedUsize => {
                 Some("A value of 0 leaves it unset.".to_owned())
             }
-            Repr::BorrowedString => Some("An empty string leaves it unset.".to_owned()),
+            Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString => Some(
+                "An empty string is an explicit value. Omit this option to leave it unset."
+                    .to_owned(),
+            ),
             Repr::BorrowedPairs => Some("An empty map leaves it unset.".to_owned()),
             Repr::FlaggedMillis => Some(format!(
                 "Go passes `{go_param}.UnixMilli()`. A time out of range fails the operation \
@@ -940,10 +943,9 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::UsizeZeroUnset | Repr::Usize | Repr::FlaggedUsize => {
                 ("usize", "uint", "uint", "uint")
             }
-            Repr::OwnedString | Repr::OwnedStringKeepAlive => {
+            Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString => {
                 ("*const c_char", "string", "*string", "")
             }
-            Repr::BorrowedString => ("*const c_char", "string", "string", ""),
             Repr::FlaggedMillis => ("i64", "time.Time", "*time.Time", "int64"),
             Repr::FlaggedU64 => ("u64", "uint64", "*uint64", "uint64"),
             Repr::BorrowedPairs => ("", "map[string]string", "map[string]string", ""),
@@ -2691,7 +2693,9 @@ mod tests {
                 &format!("func ReadWith{}(", super::super::to_pascal(name)),
             );
             assert!(
-                option.contains("An empty string leaves it unset."),
+                option.contains(
+                    "An empty string is an explicit value. Omit this option to leave it unset."
+                ),
                 "{option}"
             );
         }
@@ -2758,7 +2762,9 @@ mod tests {
                 &format!("func ReaderWith{}(", super::super::to_pascal(name)),
             );
             assert!(
-                option.contains("An empty string leaves it unset."),
+                option.contains(
+                    "An empty string is an explicit value. Omit this option to leave it unset."
+                ),
                 "{option}"
             );
         }
@@ -2839,7 +2845,9 @@ mod tests {
                 &format!("func WriteWith{}(", super::super::to_pascal(name)),
             );
             assert!(
-                option.ends_with("An empty string leaves it unset."),
+                option.ends_with(
+                    "An empty string is an explicit value. Omit this option to leave it unset."
+                ),
                 "{option}"
             );
         }
@@ -2937,7 +2945,9 @@ mod tests {
                 &format!("func CopyWith{}(", super::super::to_pascal(name)),
             );
             assert!(
-                option.ends_with("An empty string leaves it unset."),
+                option.ends_with(
+                    "An empty string is an explicit value. Omit this option to leave it unset."
+                ),
                 "{option}"
             );
         }
@@ -2989,7 +2999,9 @@ mod tests {
 
         let option = doc(&go, "//", "func StatWithVersion(");
         assert!(
-            option.contains("An empty string leaves it unset."),
+            option.contains(
+                "An empty string is an explicit value. Omit this option to leave it unset."
+            ),
             "{option}"
         );
         let option = doc(&go, "//", "func StatWithIfModifiedSince(");

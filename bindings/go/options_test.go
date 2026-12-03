@@ -377,8 +377,7 @@ func TestStatOptionsOnMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Memory ignores the response overrides outside presign, and an empty
-	// string leaves an option unset.
+	// Memory ignores the response overrides outside presign.
 	for _, tc := range []struct {
 		name string
 		opts []WithStatFn
@@ -389,7 +388,6 @@ func TestStatOptionsOnMemory(t *testing.T) {
 			StatWithOverrideCacheControl("no-cache"),
 			StatWithOverrideContentDisposition("attachment"),
 		}},
-		{"empty_strings", []WithStatFn{StatWithVersion(""), StatWithIfMatch(""), StatWithIfNoneMatch("")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			meta, err := op.Stat(ctx, "file", tc.opts...)
@@ -407,8 +405,11 @@ func TestStatOptionsOnMemory(t *testing.T) {
 		code ErrorCode
 	}{
 		{"version", StatWithVersion("v1"), CodeUnsupported},
+		{"empty_version", StatWithVersion(""), CodeUnsupported},
 		{"if_match", StatWithIfMatch(`"etag"`), CodeUnsupported},
+		{"empty_if_match", StatWithIfMatch(""), CodeUnsupported},
 		{"if_none_match", StatWithIfNoneMatch(`"etag"`), CodeUnsupported},
+		{"empty_if_none_match", StatWithIfNoneMatch(""), CodeUnsupported},
 		{"if_modified_since", StatWithIfModifiedSince(now), CodeUnsupported},
 		{"if_unmodified_since", StatWithIfUnmodifiedSince(now), CodeUnsupported},
 		{"out_of_range_time", StatWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC)), CodeConfigInvalid},
@@ -423,9 +424,8 @@ func TestStatOptionsOnMemory(t *testing.T) {
 	}
 }
 
-// TestStatOptionsReachC covers the options that memory ignores or rejects
-// alike: each set option reaches its C setter with its value, times arrive
-// in Unix milliseconds, and empty strings and unset times reach no setter.
+// TestStatOptionsReachC checks the values passed to C, including empty
+// strings and timestamps in Unix milliseconds. Omitted options skip setters.
 func TestStatOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}
@@ -439,6 +439,9 @@ func TestStatOptionsReachC(t *testing.T) {
 		"override_content_disposition": &ffi.cStatOptionsSetOverrideContentDisposition,
 	} {
 		*setter = func(_ *opendalStatOptions, value *byte) {
+			if value == nil {
+				t.Fatalf("C setter %s got a null pointer", name)
+			}
 			got[name] = BytePtrToString(value)
 		}
 	}
@@ -490,8 +493,17 @@ func TestStatOptionsReachC(t *testing.T) {
 		StatWithOverrideCacheControl(""),
 		StatWithOverrideContentDisposition(""),
 	))
-	if err != nil || len(got) != 0 || len(keepAlive) != 0 {
-		t.Fatalf("empty options reached C setters %v, kept %d strings, err %v", got, len(keepAlive), err)
+	want = map[string]any{
+		"version": "", "if_match": "", "if_none_match": "",
+		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
+	}
+	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 6 {
+		t.Fatalf("empty strings reached C setters %v, kept %d strings, err %v; want %v", got, len(keepAlive), err, want)
+	}
+
+	clear(got)
+	if _, _, err := newOpendalStatOptions(ffi, parseStatOptions()); err != nil || len(got) != 0 {
+		t.Fatalf("no options reached C setters %v, err %v", got, err)
 	}
 }
 
@@ -624,9 +636,8 @@ func TestReadOptionsOnMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Memory ignores gap and the response overrides outside presign, an
-	// empty string or a zero count leaves an option unset, and a chunked
-	// read of an open-ended range trusts the content length hint.
+	// Memory ignores gap and the response overrides outside presign. A
+	// chunked read of an open-ended range trusts the content length hint.
 	for _, tc := range []struct {
 		name string
 		path string
@@ -650,7 +661,6 @@ func TestReadOptionsOnMemory(t *testing.T) {
 			ReadWithOverrideContentDisposition("attachment"),
 		}, "0123456789abcdef"},
 		{"zero_values", "file", []WithReadFn{
-			ReadWithVersion(""), ReadWithIfMatch(""), ReadWithIfNoneMatch(""),
 			ReadWithConcurrent(0), ReadWithChunk(0), ReadWithGap(0),
 		}, "0123456789abcdef"},
 	} {
@@ -673,9 +683,12 @@ func TestReadOptionsOnMemory(t *testing.T) {
 	}{
 		{"missing", "missing", nil, CodeNotFound},
 		{"version", "file", []WithReadFn{ReadWithVersion("v1")}, CodeUnsupported},
+		{"empty_version", "file", []WithReadFn{ReadWithVersion("")}, CodeUnsupported},
 		{"version_missing", "missing", []WithReadFn{ReadWithVersion("v1")}, CodeUnsupported},
 		{"if_match", "file", []WithReadFn{ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
+		{"empty_if_match", "file", []WithReadFn{ReadWithIfMatch("")}, CodeUnsupported},
 		{"if_none_match", "file", []WithReadFn{ReadWithIfNoneMatch(`"etag"`)}, CodeUnsupported},
+		{"empty_if_none_match", "file", []WithReadFn{ReadWithIfNoneMatch("")}, CodeUnsupported},
 		{"if_modified_since", "file", []WithReadFn{ReadWithIfModifiedSince(now)}, CodeUnsupported},
 		{"if_unmodified_since", "file", []WithReadFn{ReadWithIfUnmodifiedSince(now)}, CodeUnsupported},
 		{"empty_range_if_match", "missing", []WithReadFn{ReadWithRange(0, 0), ReadWithIfMatch(`"etag"`)}, CodeUnsupported},
@@ -695,10 +708,9 @@ func TestReadOptionsOnMemory(t *testing.T) {
 	}
 }
 
-// TestReadOptionsReachC covers the options that memory ignores or rejects
-// alike: each set option reaches its C setter with its value, times arrive
-// in Unix milliseconds, the last range option wins, and empty strings and
-// zero counts reach no setter, while a zero content length hint does.
+// TestReadOptionsReachC checks the values passed to C, including empty
+// strings, timestamps in Unix milliseconds, and a zero content length hint.
+// The last range option wins, and zero counts and omitted options skip setters.
 func TestReadOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}
@@ -718,6 +730,9 @@ func TestReadOptionsReachC(t *testing.T) {
 		"override_content_disposition": &ffi.cReadOptionsSetOverrideContentDisposition,
 	} {
 		*setter = func(_ *opendalReadOptions, value *byte) {
+			if value == nil {
+				t.Fatalf("C setter %s got a null pointer", name)
+			}
 			got[name] = BytePtrToString(value)
 		}
 	}
@@ -798,8 +813,12 @@ func TestReadOptionsReachC(t *testing.T) {
 		ReadWithOverrideCacheControl(""),
 		ReadWithOverrideContentDisposition(""),
 	))
-	want = map[string]any{"range_from": uint64(0), "content_length_hint": uint64(0)}
-	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 0 {
+	want = map[string]any{
+		"range_from": uint64(0), "content_length_hint": uint64(0),
+		"version": "", "if_match": "", "if_none_match": "",
+		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
+	}
+	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 6 {
 		t.Fatalf("zero options reached C setters %v, kept %d strings, err %v; want %v", got, len(keepAlive), err, want)
 	}
 
@@ -897,8 +916,7 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 		return opendalErr.Code()
 	}
 
-	// Memory ignores gap, an empty string or a zero count leaves an option
-	// unset, and a chunked reader trusts the content length hint.
+	// Memory ignores gap. A chunked reader trusts the content length hint.
 	for _, tc := range []struct {
 		name string
 		opts []WithReaderFn
@@ -910,7 +928,6 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 		}, "0123456789abcdef"},
 		{"content_length_hint", []WithReaderFn{ReaderWithChunk(4), ReaderWithContentLengthHint(8)}, "01234567"},
 		{"zero_values", []WithReaderFn{
-			ReaderWithVersion(""), ReaderWithIfMatch(""), ReaderWithIfNoneMatch(""),
 			ReaderWithConcurrent(0), ReaderWithChunk(0), ReaderWithGap(0), ReaderWithPrefetch(0),
 		}, "0123456789abcdef"},
 	} {
@@ -1015,8 +1032,11 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 		code ErrorCode
 	}{
 		{"version", ReaderWithVersion("v1"), CodeUnsupported},
+		{"empty_version", ReaderWithVersion(""), CodeUnsupported},
 		{"if_match", ReaderWithIfMatch(`"etag"`), CodeUnsupported},
+		{"empty_if_match", ReaderWithIfMatch(""), CodeUnsupported},
 		{"if_none_match", ReaderWithIfNoneMatch(`"etag"`), CodeUnsupported},
+		{"empty_if_none_match", ReaderWithIfNoneMatch(""), CodeUnsupported},
 		{"if_modified_since", ReaderWithIfModifiedSince(now), CodeUnsupported},
 		{"if_unmodified_since", ReaderWithIfUnmodifiedSince(now), CodeUnsupported},
 		{"out_of_range_time", ReaderWithIfModifiedSince(time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC)), CodeConfigInvalid},
@@ -1032,10 +1052,9 @@ func TestReaderOptionsOnMemory(t *testing.T) {
 	}
 }
 
-// TestReaderOptionsReachC covers what memory cannot show: each set option
-// reaches its C setter with its value, times arrive in Unix milliseconds,
-// and empty strings and zero counts reach no setter, while a zero content
-// length hint does.
+// TestReaderOptionsReachC checks the values passed to C, including empty
+// strings, timestamps in Unix milliseconds, and a zero content length hint.
+// Zero counts and omitted options skip setters.
 func TestReaderOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}
@@ -1046,6 +1065,9 @@ func TestReaderOptionsReachC(t *testing.T) {
 		"if_none_match": &ffi.cReaderOptionsSetIfNoneMatch,
 	} {
 		*setter = func(_ *opendalReaderOptions, value *byte) {
+			if value == nil {
+				t.Fatalf("C setter %s got a null pointer", name)
+			}
 			got[name] = BytePtrToString(value)
 		}
 	}
@@ -1116,8 +1138,8 @@ func TestReaderOptionsReachC(t *testing.T) {
 		ReaderWithGap(0),
 		ReaderWithPrefetch(0),
 	))
-	want = map[string]any{"content_length_hint": uint64(0)}
-	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 0 {
+	want = map[string]any{"content_length_hint": uint64(0), "version": "", "if_match": "", "if_none_match": ""}
+	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 3 {
 		t.Fatalf("zero options reached C setters %v, kept %d strings, err %v; want %v", got, len(keepAlive), err, want)
 	}
 
@@ -1185,7 +1207,7 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer op.Close()
-	if _, err := op.Write(ctx, "file", []byte("0123456789")); err != nil {
+	if _, err := op.Write(ctx, "file", []byte("previous contents")); err != nil {
 		t.Fatal(err)
 	}
 	code := func(err error) ErrorCode {
@@ -1207,13 +1229,13 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 		return [4]error{nil, first, second, closeErr}
 	}
 
-	// Memory supports these, and an empty string, a zero count, or an empty
-	// map leaves an option unset.
+	// Memory supports these write options, including empty header values.
 	for _, tc := range []struct {
 		name string
 		opts []WithWriteFn
 		meta map[string]string
 	}{
+		{"none", nil, nil},
 		{"chunk_concurrent", []WithWriteFn{WriteWithChunk(3), WriteWithConcurrent(2)}, nil},
 		{"strings", []WithWriteFn{
 			WriteWithCacheControl("max-age=60"), WriteWithContentType("text/plain"),
@@ -1222,8 +1244,8 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 		{"user_metadata", []WithWriteFn{WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"})}, map[string]string{"a": "1", "b": "2"}},
 		{"zero_values", []WithWriteFn{
 			WriteWithAppend(false), WriteWithCacheControl(""), WriteWithContentType(""),
-			WriteWithContentDisposition(""), WriteWithContentEncoding(""), WriteWithIfMatch(""),
-			WriteWithIfNoneMatch(""), WriteWithIfNotExists(false), WriteWithConcurrent(0),
+			WriteWithContentDisposition(""), WriteWithContentEncoding(""),
+			WriteWithIfNotExists(false), WriteWithConcurrent(0),
 			WriteWithChunk(0), WriteWithUserMetadata(map[string]string{}),
 		}, nil},
 	} {
@@ -1254,18 +1276,24 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 	}{
 		{"append", WriteWithAppend(true)},
 		{"if_match", WriteWithIfMatch(`"x"`)},
+		{"empty_if_match", WriteWithIfMatch("")},
 		{"if_none_match", WriteWithIfNoneMatch(`"x"`)},
+		{"empty_if_none_match", WriteWithIfNoneMatch("")},
 	} {
 		for _, path := range []string{"file", "missing"} {
 			t.Run(tc.name+"_"+path, func(t *testing.T) {
 				if _, err := op.Write(ctx, path, []byte("x"), tc.opt); err == nil || code(err) != CodeUnsupported {
-					t.Fatalf("Write(%s) = %v, want CodeUnsupported", path, err)
+					t.Errorf("Write(%s) = %v, want CodeUnsupported", path, err)
 				}
 				if errs := writer(path, tc.opt); errs[0] == nil || code(errs[0]) != CodeUnsupported {
 					t.Fatalf("Writer(%s) errors %v, want CodeUnsupported from Operator.Writer", path, errs)
 				}
 			})
 		}
+	}
+
+	if data, err := op.Read(ctx, "file"); err != nil || string(data) != "previous contents" {
+		t.Fatalf("Read(file) after rejected writes = %q, %v, want previous contents", data, err)
 	}
 
 	// Operator.Writer does not access storage, so on memory an existing file
@@ -1281,9 +1309,8 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 	}
 }
 
-// TestWriteOptionsReachC covers what memory cannot show: each set option
-// reaches its C setter with its value, append and if_not_exists always reach
-// C, empty strings, zero counts, and an empty map reach no setter, and the
+// TestWriteOptionsReachC checks the values passed to C, including empty strings
+// and the default booleans. Zero counts and an empty map skip setters. The
 // strings and pairs that C borrows are returned to keep alive.
 func TestWriteOptionsReachC(t *testing.T) {
 	got := map[string]any{}
@@ -1298,6 +1325,9 @@ func TestWriteOptionsReachC(t *testing.T) {
 		"if_none_match":       &ffi.cWriteOptionsSetIfNoneMatch,
 	} {
 		*setter = func(_ *opendalWriteOptions, value *byte) {
+			if value == nil {
+				t.Fatalf("C setter %s got a null pointer", name)
+			}
 			got[name] = BytePtrToString(value)
 		}
 	}
@@ -1368,14 +1398,26 @@ func TestWriteOptionsReachC(t *testing.T) {
 		WriteWithContentDisposition(""),
 		WriteWithContentEncoding(""),
 		WriteWithUserMetadata(map[string]string{}),
+		WriteWithIfMatch(`"x"`),
 		WriteWithIfMatch(""),
 		WriteWithIfNoneMatch(""),
 		WriteWithConcurrent(0),
 		WriteWithChunk(0),
 	))
+	want = map[string]any{
+		"append": false, "if_not_exists": false,
+		"cache_control": "", "content_type": "", "content_disposition": "", "content_encoding": "",
+		"if_match": "", "if_none_match": "",
+	}
+	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive.strings) != 6 || keepAlive.userMetadata != nil {
+		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+	}
+
+	clear(got)
+	_, keepAlive, err = newOpendalWriteOptions(ffi, parseWriteOptions())
 	want = map[string]any{"append": false, "if_not_exists": false}
 	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive.strings) != 0 || keepAlive.userMetadata != nil {
-		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+		t.Fatalf("default options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
 	}
 }
 
@@ -1495,8 +1537,7 @@ func TestCopyOptionsOnFs(t *testing.T) {
 	}{
 		{"execution", []WithCopyFn{CopyWithChunk(3), CopyWithConcurrent(4), CopyWithSourceContentLengthHint(10)}},
 		{"zero_values", []WithCopyFn{
-			CopyWithIfNotExists(false), CopyWithIfMatch(""), CopyWithSourceVersion(""),
-			CopyWithConcurrent(0), CopyWithChunk(0),
+			CopyWithIfNotExists(false), CopyWithConcurrent(0), CopyWithChunk(0),
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1524,12 +1565,14 @@ func TestCopyOptionsOnFs(t *testing.T) {
 	}{
 		{"if_not_exists", CopyWithIfNotExists(true)},
 		{"if_match", CopyWithIfMatch(`"x"`)},
+		{"empty_if_match", CopyWithIfMatch("")},
 		{"source_version", CopyWithSourceVersion("v1")},
+		{"empty_source_version", CopyWithSourceVersion("")},
 	} {
 		for _, src := range []string{"file", "missing"} {
 			t.Run(tc.name+"_"+src, func(t *testing.T) {
 				if err := op.Copy(ctx, src, "dest", tc.opt); err == nil || code(err) != CodeUnsupported {
-					t.Fatalf("Copy(%s) = %v, want CodeUnsupported", src, err)
+					t.Errorf("Copy(%s) = %v, want CodeUnsupported", src, err)
 				}
 				if errs := copier(src, "dest", tc.opt); errs[0] == nil || code(errs[0]) != CodeUnsupported {
 					t.Fatalf("Copier(%s) errors %v, want CodeUnsupported from Operator.Copier", src, errs)
@@ -1552,9 +1595,8 @@ func TestCopyOptionsOnFs(t *testing.T) {
 	}
 }
 
-// TestCopyOptionsReachC covers what fs cannot show: each set option reaches
-// its C setter with its value, if_not_exists always reaches C, empty
-// strings and zero counts reach no setter, and the strings that C borrows
+// TestCopyOptionsReachC checks the values passed to C, including empty strings
+// and the default boolean. Zero counts skip setters. The strings that C borrows
 // are returned to keep alive.
 func TestCopyOptionsReachC(t *testing.T) {
 	got := map[string]any{}
@@ -1565,6 +1607,9 @@ func TestCopyOptionsReachC(t *testing.T) {
 		"source_version": &ffi.cCopyOptionsSetSourceVersion,
 	} {
 		*setter = func(_ *opendalCopyOptions, value *byte) {
+			if value == nil {
+				t.Fatalf("C setter %s got a null pointer", name)
+			}
 			got[name] = BytePtrToString(value)
 		}
 	}
@@ -1616,9 +1661,16 @@ func TestCopyOptionsReachC(t *testing.T) {
 		CopyWithConcurrent(0),
 		CopyWithChunk(0),
 	))
+	want = map[string]any{"if_not_exists": false, "if_match": "", "source_version": ""}
+	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 2 {
+		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+	}
+
+	clear(got)
+	_, keepAlive, err = newOpendalCopyOptions(ffi, parseCopyOptions())
 	want = map[string]any{"if_not_exists": false}
 	if err != nil || !reflect.DeepEqual(got, want) || keepAlive != nil {
-		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+		t.Fatalf("default options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
 	}
 }
 

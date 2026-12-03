@@ -23,7 +23,7 @@
 use std::fmt::{Debug, Formatter};
 use std::future;
 use std::mem;
-use std::sync::LazyLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use futures::TryStreamExt;
 use http::Request;
@@ -45,24 +45,23 @@ mod config;
 
 pub use config::register_http_context;
 
-static DEFAULT_REQWEST_TRANSPORT: LazyLock<ReqwestTransport> =
-    LazyLock::new(|| ReqwestTransport::new(reqwest::Client::new()));
+static DEFAULT_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static DEFAULT_CLIENT_INIT: Mutex<()> = Mutex::new(());
 
-/// A HTTP transport with [`reqwest::Client`].
-#[derive(Clone)]
+/// An HTTP transport backed by [`reqwest::Client`].
+///
+/// The default transport shares a client initialized on the first request.
+/// On native targets with only the `rustls-no-provider` transport TLS feature,
+/// requests return [`ErrorKind::ConfigInvalid`] until a process-wide Rustls
+/// crypto provider is installed. The same transport can then make requests.
+#[derive(Clone, Default)]
 pub struct ReqwestTransport {
-    client: reqwest::Client,
+    client: Option<reqwest::Client>,
 }
 
 impl Debug for ReqwestTransport {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReqwestTransport").finish()
-    }
-}
-
-impl Default for ReqwestTransport {
-    fn default() -> Self {
-        DEFAULT_REQWEST_TRANSPORT.clone()
     }
 }
 
@@ -75,7 +74,32 @@ impl From<reqwest::Client> for ReqwestTransport {
 impl ReqwestTransport {
     /// Create a new transport from a [`reqwest::Client`].
     pub fn new(client: reqwest::Client) -> Self {
-        Self { client }
+        Self {
+            client: Some(client),
+        }
+    }
+
+    fn client(&self) -> Result<&reqwest::Client> {
+        if let Some(client) = self.client.as_ref().or_else(|| DEFAULT_CLIENT.get()) {
+            return Ok(client);
+        }
+
+        // Serialize fallible initialization without caching errors or taking
+        // the lock on requests after initialization succeeds.
+        let _initializing = DEFAULT_CLIENT_INIT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(client) = DEFAULT_CLIENT.get() {
+            return Ok(client);
+        }
+        check_rustls_provider()?;
+        let client = reqwest::Client::builder().build().map_err(|_| {
+            Error::new(
+                ErrorKind::Unexpected,
+                "failed to build default reqwest client",
+            )
+        })?;
+        Ok(DEFAULT_CLIENT.get_or_init(|| client))
     }
 }
 
@@ -124,7 +148,7 @@ impl HttpTransport for ReqwestTransport {
         }
 
         let mut req_builder = self
-            .client
+            .client()?
             .request(parts.method, url)
             .headers(parts.headers);
 
@@ -216,15 +240,24 @@ impl HttpTransport for ReqwestTransport {
 /// request.
 #[doc(hidden)]
 pub fn install_default() {
-    HttpTransporter::install_default(LazyReqwestTransport);
+    HttpTransporter::install_default(ReqwestTransport::default());
 }
 
-struct LazyReqwestTransport;
-
-impl HttpTransport for LazyReqwestTransport {
-    async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-        DEFAULT_REQWEST_TRANSPORT.fetch(req).await
+fn check_rustls_provider() -> Result<()> {
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "rustls-no-provider",
+        not(any(feature = "rustls", feature = "native-tls")),
+    ))]
+    // Reqwest panics while building the client if its provider-free Rustls
+    // backend has no process-wide provider.
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        return Err(Error::new(
+            ErrorKind::ConfigInvalid,
+            "rustls-no-provider requires a process-wide Rustls crypto provider. Install one or enable the rustls or native-tls transport feature",
+        ));
     }
+    Ok(())
 }
 
 #[inline]
@@ -248,8 +281,13 @@ mod tests {
 
     #[cfg(any(feature = "rustls", feature = "native-tls"))]
     #[test]
-    fn test_default_transport_succeeds() {
-        let _ = ReqwestTransport::default();
+    fn default_transports_share_client() {
+        let first = ReqwestTransport::default();
+        let second = ReqwestTransport::default();
+        assert!(std::ptr::eq(
+            first.client().unwrap(),
+            second.client().unwrap()
+        ));
     }
 
     #[test]

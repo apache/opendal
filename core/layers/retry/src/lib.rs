@@ -30,10 +30,8 @@ use std::time::Duration;
 use backon::BackoffBuilder;
 use backon::BlockingSleeper as _;
 use backon::DefaultBlockingSleeper;
-use backon::DefaultSleeper;
 use backon::ExponentialBackoff;
 use backon::ExponentialBuilder;
-use backon::Sleeper as _;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -109,13 +107,24 @@ fn parse_delay(option: &'static str, value: &str) -> Result<Duration> {
 /// If the operation still fails, the layer marks the error as `Persistent` to
 /// indicate that retries did not resolve it.
 ///
+/// Async backoff uses [`Execute::sleep`] on the operation's executor. Each
+/// open handle retains the executor from its creation. If an operation needs
+/// to back off and its executor supplies no timer, it returns
+/// [`ErrorKind::ConfigInvalid`] with the temporary error as its source.
+/// Retries of synchronous handle creation use blocking backoff.
+///
+/// Compose, including adding sources and closing the composer, passes through
+/// to the service. Only the service knows whether replaying those steps is
+/// safe after partial progress or an uncertain commit.
+///
 /// When reopening a read stream after a temporary error, `RetryLayer` checks
 /// that the reopened object identity matches the previously observed metadata.
 /// If the object's identity changes or can no longer be verified (for example,
 /// a strong validator disappears, or a mid-stream resume only has a weak ETag
-/// without a matching `version`), `RetryLayer` returns a non-temporary
+/// without a matching version), `RetryLayer` returns a non-temporary
 /// [`ErrorKind::Conflict`] instead of splicing bytes across different
-/// versions.
+/// versions. The identity check treats empty version identifiers and the
+/// placeholder `"null"` as absent.
 ///
 /// # Composing with `TimeoutLayer` and cancellation
 ///
@@ -394,11 +403,10 @@ pub trait RetryBudget: Send + Sync + RefUnwindSafe + Debug + 'static {
     /// balance if the retry cannot be reserved.
     fn try_reserve(&self, op: RetryOperation) -> bool;
 
-    /// Return one reservation for a retry that was cancelled before it started.
+    /// Return one reservation when a retry cannot start.
     ///
-    /// The layer calls this after a successful reservation if it drops the
-    /// retry before invoking the inner operation, for example during the backoff
-    /// sleep. A retry that starts consumes its reservation even if it fails.
+    /// An async retry can lack a timer or be cancelled during backoff. A retry
+    /// that starts consumes its reservation even if it fails.
     fn release(&self, op: RetryOperation);
 }
 
@@ -455,15 +463,48 @@ impl<'a, I: RetryInterceptor> RetryLoop<'a, I> {
         }
     }
 
-    async fn sleep_or_fail(&mut self, err: Error) -> Result<()> {
-        let Some((delay, permit)) =
-            self.policy
-                .schedule_retry(self.op, &err, &mut self.backoff, &mut self.attempt)
-        else {
+    fn reserve_retry(&mut self, err: &Error) -> Option<(Duration, RetryBudgetPermit<'a>)> {
+        if !err.is_temporary() {
+            return None;
+        }
+        let delay = self.backoff.next()?;
+        let budget = self.policy.budget.as_deref();
+        if budget.is_some_and(|budget| !budget.try_reserve(self.op)) {
+            return None;
+        }
+        Some((
+            delay,
+            RetryBudgetPermit {
+                budget,
+                op: self.op,
+            },
+        ))
+    }
+
+    fn notify_retry(&mut self, err: &Error, delay: Duration) {
+        self.attempt += 1;
+        self.policy.notify.intercept(RetryEvent {
+            op: self.op,
+            err,
+            retry_after: delay,
+            attempt: self.attempt,
+        });
+    }
+
+    async fn sleep_or_fail(&mut self, executor: &Executor, err: Error) -> Result<()> {
+        let Some((delay, permit)) = self.reserve_retry(&err) else {
             return Err(err.set_persistent());
         };
+        let Some(sleep) = executor.inner().sleep(delay) else {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "RetryLayer requires an executor with a timer for async retries",
+            )
+            .set_source(err));
+        };
+        self.notify_retry(&err, delay);
         drop(err);
-        DefaultSleeper::default().sleep(delay).await;
+        sleep.await;
         permit.commit();
         Ok(())
     }
@@ -474,33 +515,12 @@ impl<I: RetryInterceptor> RetryPolicy<I> {
         RetryLoop::new(self, op)
     }
 
-    fn schedule_retry(
+    async fn retry<T, F>(
         &self,
+        executor: &Executor,
         op: RetryOperation,
-        err: &Error,
-        backoff: &mut ExponentialBackoff,
-        attempt: &mut u32,
-    ) -> Option<(Duration, RetryBudgetPermit<'_>)> {
-        if !err.is_temporary() {
-            return None;
-        }
-        let retry_after = backoff.next()?;
-        let budget = self.budget.as_deref();
-        if budget.is_some_and(|budget| !budget.try_reserve(op)) {
-            return None;
-        }
-        let permit = RetryBudgetPermit { budget, op };
-        *attempt += 1;
-        self.notify.intercept(RetryEvent {
-            op,
-            err,
-            retry_after,
-            attempt: *attempt,
-        });
-        Some((retry_after, permit))
-    }
-
-    async fn retry<T, F>(&self, op: RetryOperation, mut call: impl FnMut() -> F) -> Result<T>
+        mut call: impl FnMut() -> F,
+    ) -> Result<T>
     where
         F: Future<Output = Result<T>>,
     {
@@ -508,7 +528,7 @@ impl<I: RetryInterceptor> RetryPolicy<I> {
         loop {
             match call().await {
                 Ok(value) => return Ok(value),
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(executor, err).await?,
             }
         }
     }
@@ -518,17 +538,16 @@ impl<I: RetryInterceptor> RetryPolicy<I> {
         op: RetryOperation,
         mut call: impl FnMut() -> Result<T>,
     ) -> Result<T> {
-        let mut backoff = self.builder.build();
-        let mut attempt = 0;
+        let mut retry = self.retry_loop(op);
         loop {
             let err = match call() {
                 Ok(value) => return Ok(value),
                 Err(err) => err,
             };
-            let Some((delay, permit)) = self.schedule_retry(op, &err, &mut backoff, &mut attempt)
-            else {
+            let Some((delay, permit)) = retry.reserve_retry(&err) else {
                 return Err(err.set_persistent());
             };
+            retry.notify_retry(&err, delay);
             DefaultBlockingSleeper::default().sleep(delay);
             permit.commit();
         }
@@ -629,7 +648,7 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
     ) -> Result<RpCreateDir> {
         let result = self
             .policy
-            .retry(RetryOperation::CreateDir, || {
+            .retry(ctx.executor(), RetryOperation::CreateDir, || {
                 self.inner.create_dir(ctx, path, args.clone())
             })
             .await?;
@@ -642,7 +661,11 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
             self.inner.read(ctx, path, args.clone())
         })?;
 
-        Ok(RetryReader::new(reader, self.policy.clone()))
+        Ok(RetryReader::new(
+            reader,
+            self.policy.clone(),
+            ctx.executor().clone(),
+        ))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -650,13 +673,17 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
             self.inner.write(ctx, path, args.clone())
         })?;
 
-        Ok(RetryWrapper::new(writer, self.policy.clone()))
+        Ok(RetryWrapper::new(
+            writer,
+            self.policy.clone(),
+            ctx.executor().clone(),
+        ))
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
         let result = self
             .policy
-            .retry(RetryOperation::Stat, || {
+            .retry(ctx.executor(), RetryOperation::Stat, || {
                 self.inner.stat(ctx, path, args.clone())
             })
             .await?;
@@ -669,7 +696,11 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
             .policy
             .retry_blocking(RetryOperation::Delete, || self.inner.delete(ctx))?;
 
-        Ok(RetryWrapper::new(deleter, self.policy.clone()))
+        Ok(RetryWrapper::new(
+            deleter,
+            self.policy.clone(),
+            ctx.executor().clone(),
+        ))
     }
 
     fn copy(
@@ -683,7 +714,11 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
             self.inner.copy(ctx, from, to, args.clone())
         })?;
 
-        Ok(RetryWrapper::new(copier, self.policy.clone()))
+        Ok(RetryWrapper::new(
+            copier,
+            self.policy.clone(),
+            ctx.executor().clone(),
+        ))
     }
 
     async fn rename(
@@ -695,7 +730,7 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
     ) -> Result<RpRename> {
         let result = self
             .policy
-            .retry(RetryOperation::Rename, || {
+            .retry(ctx.executor(), RetryOperation::Rename, || {
                 self.inner.rename(ctx, from, to, args.clone())
             })
             .await?;
@@ -711,7 +746,7 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
     ) -> Result<RpRestore> {
         let result = self
             .policy
-            .retry(RetryOperation::Restore, || {
+            .retry(ctx.executor(), RetryOperation::Restore, || {
                 self.inner.restore(ctx, path, args.clone())
             })
             .await?;
@@ -724,7 +759,11 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
             self.inner.list(ctx, path, args.clone())
         })?;
 
-        Ok(RetryWrapper::new(lister, self.policy.clone()))
+        Ok(RetryWrapper::new(
+            lister,
+            self.policy.clone(),
+            ctx.executor().clone(),
+        ))
     }
 
     async fn presign(
@@ -735,7 +774,7 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
     ) -> Result<RpPresign> {
         let result = self
             .policy
-            .retry(RetryOperation::Presign, || {
+            .retry(ctx.executor(), RetryOperation::Presign, || {
                 self.inner.presign(ctx, path, args.clone())
             })
             .await?;
@@ -747,11 +786,12 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
 struct RetryReader<R, I> {
     inner: Arc<R>,
     policy: RetryPolicy<I>,
+    executor: Executor,
     deposited: Option<Arc<AtomicBool>>,
 }
 
 impl<R, I> RetryReader<R, I> {
-    fn new(inner: R, policy: RetryPolicy<I>) -> Self {
+    fn new(inner: R, policy: RetryPolicy<I>, executor: Executor) -> Self {
         let deposited = policy
             .budget
             .as_ref()
@@ -759,6 +799,7 @@ impl<R, I> RetryReader<R, I> {
         Self {
             inner: Arc::new(inner),
             policy,
+            executor,
             deposited,
         }
     }
@@ -768,7 +809,9 @@ impl<R: oio::Read + 'static, I: RetryInterceptor> oio::Read for RetryReader<R, I
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = self
             .policy
-            .retry(RetryOperation::Read, || self.inner.open(range))
+            .retry(&self.executor, RetryOperation::Read, || {
+                self.inner.open(range)
+            })
             .await?;
         let identity = ReadStreamIdentity::from_rp(&rp);
         let range = resolve_range(range, &rp);
@@ -783,6 +826,7 @@ impl<R: oio::Read + 'static, I: RetryInterceptor> oio::Read for RetryReader<R, I
                 identity,
                 terminal_conflict: None,
                 policy: self.policy.clone(),
+                executor: self.executor.clone(),
                 deposited: self.deposited.clone(),
             }),
         ))
@@ -791,7 +835,9 @@ impl<R: oio::Read + 'static, I: RetryInterceptor> oio::Read for RetryReader<R, I
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
         let result = self
             .policy
-            .retry(RetryOperation::Read, || self.inner.read(range))
+            .retry(&self.executor, RetryOperation::Read, || {
+                self.inner.read(range)
+            })
             .await?;
         if self
             .deposited
@@ -868,7 +914,10 @@ impl ReadStreamIdentity {
     fn from_rp(rp: &RpRead) -> Option<Self> {
         let metadata = rp.metadata()?;
         let identity = Self {
-            version: metadata.version().map(str::to_owned),
+            version: metadata
+                .version()
+                .filter(|version| !matches!(*version, "" | "null"))
+                .map(str::to_owned),
             etag: metadata.etag().map(ReadStreamEtag::from_raw),
             last_modified: metadata.last_modified(),
             content_length: metadata.is_file().then_some(metadata.content_length()),
@@ -951,6 +1000,7 @@ struct RetryReadStream<R, I> {
     identity: Option<ReadStreamIdentity>,
     terminal_conflict: Option<&'static str>,
     policy: RetryPolicy<I>,
+    executor: Executor,
     deposited: Option<Arc<AtomicBool>>,
 }
 
@@ -1046,7 +1096,7 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                             reopened
                         }
                         Err(err) => {
-                            retry.sleep_or_fail(err).await?;
+                            retry.sleep_or_fail(&self.executor, err).await?;
                             continue;
                         }
                     }
@@ -1073,7 +1123,7 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
                 }
                 Err(err) => {
                     drop(active);
-                    retry.sleep_or_fail(err).await?;
+                    retry.sleep_or_fail(&self.executor, err).await?;
                 }
             }
         };
@@ -1093,14 +1143,16 @@ impl<R: oio::Read, I: RetryInterceptor> oio::ReadStream for RetryReadStream<R, I
 struct RetryWrapper<R, I> {
     inner: R,
     policy: RetryPolicy<I>,
+    executor: Executor,
     deposited: bool,
 }
 
 impl<R, I: RetryInterceptor> RetryWrapper<R, I> {
-    fn new(inner: R, policy: RetryPolicy<I>) -> Self {
+    fn new(inner: R, policy: RetryPolicy<I>, executor: Executor) -> Self {
         Self {
             inner,
             policy,
+            executor,
             deposited: false,
         }
     }
@@ -1119,7 +1171,7 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
         loop {
             match self.inner.write(bs.clone()).await {
                 Ok(()) => return Ok(()),
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1129,7 +1181,7 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
         loop {
             match self.inner.copy_from(path, args.clone(), range).await {
                 Ok(()) => return Ok(()),
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1139,7 +1191,7 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
         loop {
             match self.inner.abort().await {
                 Ok(()) => return Ok(()),
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1152,7 +1204,7 @@ impl<R: oio::Write, I: RetryInterceptor> oio::Write for RetryWrapper<R, I> {
                     self.deposit_once(RetryOperation::Write);
                     return Ok(meta);
                 }
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1169,7 +1221,7 @@ impl<P: oio::List, I: RetryInterceptor> oio::List for RetryWrapper<P, I> {
                     }
                     return Ok(entry);
                 }
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1181,7 +1233,7 @@ impl<P: oio::Delete, I: RetryInterceptor> oio::Delete for RetryWrapper<P, I> {
         loop {
             match self.inner.delete(path, args.clone()).await {
                 Ok(()) => return Ok(()),
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1194,7 +1246,7 @@ impl<P: oio::Delete, I: RetryInterceptor> oio::Delete for RetryWrapper<P, I> {
                     self.deposit_once(RetryOperation::Delete);
                     return Ok(());
                 }
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1206,7 +1258,7 @@ impl<C: oio::Copy, I: RetryInterceptor> oio::Copy for RetryWrapper<C, I> {
         loop {
             match self.inner.next().await {
                 Ok(progress) => return Ok(progress),
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1219,7 +1271,7 @@ impl<C: oio::Copy, I: RetryInterceptor> oio::Copy for RetryWrapper<C, I> {
                     self.deposit_once(RetryOperation::Copy);
                     return Ok(meta);
                 }
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1229,7 +1281,7 @@ impl<C: oio::Copy, I: RetryInterceptor> oio::Copy for RetryWrapper<C, I> {
         loop {
             match self.inner.abort().await {
                 Ok(()) => return Ok(()),
-                Err(err) => retry.sleep_or_fail(err).await?,
+                Err(err) => retry.sleep_or_fail(&self.executor, err).await?,
             }
         }
     }
@@ -1250,9 +1302,20 @@ mod tests {
     use futures::stream;
     use logforth::filter::rustlog::RustLogFilterBuilder;
     use logforth::layout::TextLayout;
+    use opendal_executor_tokio::TokioExecutor;
     use opendal_layer_logging::LoggingLayer;
 
     use super::*;
+
+    fn test_executor() -> Executor {
+        Executor::with(TokioExecutor::default())
+    }
+
+    fn test_operator(builder: impl Builder) -> Result<Operator> {
+        let op = Operator::new(builder)?;
+        let context = op.base_context().with_executor(test_executor());
+        Ok(op.with_context(context))
+    }
 
     #[test]
     fn registered_retry_validates_options_without_echoing_values() {
@@ -1323,7 +1386,9 @@ mod tests {
         let registry = OperatorRegistry::get();
         opendal_service_http::register_http_service(registry);
         registry.register_context("retry_test", |ctx, _| {
-            Ok(ctx.with_http_transport(HttpTransporter::new(FailOnce(AtomicBool::new(false)))))
+            Ok(ctx
+                .with_executor(test_executor())
+                .with_http_transport(HttpTransporter::new(FailOnce(AtomicBool::new(false)))))
         });
         register_retry_layer(registry);
 
@@ -1728,7 +1793,7 @@ mod tests {
         setup();
 
         let builder = MockBuilder::default();
-        let op = Operator::new(builder.clone())?
+        let op = test_operator(builder.clone())?
             .layer(LoggingLayer::default())
             .layer(RetryLayer::default());
 
@@ -1754,7 +1819,7 @@ mod tests {
         setup();
 
         let builder = MockBuilder::default();
-        let op = Operator::new(builder.clone())?
+        let op = test_operator(builder.clone())?
             .layer(LoggingLayer::default())
             .layer(RetryLayer::default());
 
@@ -1777,7 +1842,7 @@ mod tests {
         setup();
 
         let builder = MockBuilder::default();
-        let op = Operator::new(builder.clone())?
+        let op = test_operator(builder.clone())?
             .layer(
                 RetryLayer::default()
                     .with_min_delay(Duration::from_millis(1))
@@ -1803,7 +1868,7 @@ mod tests {
         setup();
 
         let builder = MockBuilder::default();
-        let op = Operator::new(builder.clone())?.layer(RetryLayer::default());
+        let op = test_operator(builder.clone())?.layer(RetryLayer::default());
 
         let expected = vec!["hello", "world", "2023/", "0208/"];
 
@@ -1817,6 +1882,27 @@ mod tests {
         }
 
         assert_eq!(actual, expected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn opened_lister_keeps_executor_when_context_is_replaced() -> Result<()> {
+        let op = Operator::new(MockBuilder::default())?;
+        let context = op.base_context().with_executor(test_executor());
+        let op = op
+            .with_context(context)
+            .layer(RetryLayer::new().with_min_delay(Duration::ZERO));
+        let mut old = op.lister("dir/").await?;
+        let context = op.base_context().with_executor(Executor::with(()));
+        let updated = op.with_context(context);
+        let mut new = updated.lister("dir/").await?;
+
+        assert_eq!(old.try_next().await?.unwrap().name(), "hello");
+        let err = new
+            .try_next()
+            .await
+            .expect_err("the new executor has no timer");
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         Ok(())
     }
 
@@ -1837,7 +1923,7 @@ mod tests {
 
         let recorder = Recorder::default();
         let builder = MockBuilder::default();
-        let op = Operator::new(builder.clone())?.layer(
+        let op = test_operator(builder.clone())?.layer(
             RetryLayer::default()
                 .with_min_delay(Duration::from_millis(1))
                 .with_max_delay(Duration::from_millis(1))
@@ -1884,6 +1970,7 @@ mod tests {
                 .with_max_delay(Duration::from_millis(1))
                 .with_notify(recorder.clone())
                 .policy,
+            test_executor(),
         );
 
         let (_, mut stream) = oio::Read::open(&reader, BytesRange::default()).await?;
@@ -1906,7 +1993,7 @@ mod tests {
 
         let builder = MockBuilder::default();
         // set to a lower delay to make it run faster
-        let op = Operator::new(builder.clone())?.layer(
+        let op = test_operator(builder.clone())?.layer(
             RetryLayer::default()
                 .with_min_delay(Duration::from_secs_f32(0.1))
                 .with_max_times(5),
@@ -1935,7 +2022,7 @@ mod tests {
 
         let recorder = Recorder::default();
         let builder = MockBuilder::default();
-        let op = Operator::new(builder.clone())?.layer(
+        let op = test_operator(builder.clone())?.layer(
             RetryLayer::default()
                 .with_min_delay(Duration::from_millis(1))
                 .with_max_delay(Duration::from_millis(1))

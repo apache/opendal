@@ -54,10 +54,11 @@ use crate::ReqwestTransport;
 ///
 /// Errors surface when loading an operator. Empty strings for recognized
 /// options and invalid values for supported options return
-/// [`ErrorKind::ConfigInvalid`]. A SOCKS proxy URL returns
-/// [`ErrorKind::Unsupported`]. On Wasm, nonempty proxy, bypass, and timeout
-/// options return [`ErrorKind::Unsupported`]. A reqwest client build error
-/// returns [`ErrorKind::Unexpected`].
+/// [`ErrorKind::ConfigInvalid`]. A missing Rustls crypto provider also
+/// returns [`ErrorKind::ConfigInvalid`] when the transport requires one.
+/// A SOCKS proxy URL returns [`ErrorKind::Unsupported`]. On Wasm, nonempty
+/// proxy, bypass, and timeout options return [`ErrorKind::Unsupported`].
+/// Other reqwest client build failures return [`ErrorKind::Unexpected`].
 pub fn register_http_context(registry: &OperatorRegistry) {
     registry.register_context("http", |ctx, options| {
         ReqwestConfig::parse(options)?.apply(ctx)
@@ -162,6 +163,7 @@ impl ReqwestConfig {
             builder = builder.user_agent(header);
         }
 
+        crate::check_rustls_provider()?;
         // A client builder error can include the configuration that caused it.
         let client = builder.build().map_err(|_| {
             Error::new(

@@ -25,6 +25,7 @@ use std::num::NonZeroUsize;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use std::time::Instant;
 
@@ -36,14 +37,18 @@ use futures::executor::block_on;
 use futures::future::Either;
 use futures::future::select;
 use futures_timer::Delay;
+use http::{Request, Response};
 use opendal_core::raw::oio::{MultipartPart, MultipartWrite, MultipartWriter, Write};
 use opendal_core::raw::{BoxedStaticFuture, ConcurrentTasks};
 use opendal_core::{
-    Buffer, ErrorKind, Execute, Executor, Metadata, MetadataBuilder, Operator, Result,
+    Buffer, Error, ErrorKind, Execute, Executor, HttpBody, HttpTransport, HttpTransporter,
+    Metadata, MetadataBuilder, Operator, Result,
 };
 use opendal_executor_compio::CompioExecutor;
+use opendal_layer_retry::RetryLayer;
 use opendal_layer_timeout::TimeoutLayer;
 use opendal_layer_tracing::TracingLayer;
+use opendal_service_http::Http;
 
 const WATCHDOG: Duration = Duration::from_secs(5);
 
@@ -98,6 +103,38 @@ fn timer_runs_while_the_only_worker_has_queued_tasks() {
     submitted_tx.send(()).unwrap();
     block_on(within(finished_rx)).unwrap();
     block_on(within(queued_rx)).unwrap();
+}
+
+#[test]
+fn retry_layer_uses_compio_timer_without_tokio() {
+    #[derive(Debug, Default)]
+    struct FailStatOnce(AtomicUsize);
+
+    impl HttpTransport for FailStatOnce {
+        async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+            match self.0.fetch_add(1, Ordering::Relaxed) {
+                0 => Err(Error::new(ErrorKind::RateLimited, "temporary failure").set_temporary()),
+                1 => Ok(Response::builder()
+                    .header(http::header::CONTENT_LENGTH, "8")
+                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .unwrap()),
+                _ => panic!("unexpected stat attempt"),
+            }
+        }
+    }
+
+    let op = Operator::new(Http::default().endpoint("http://localhost")).unwrap();
+    let context = op
+        .base_context()
+        .with_executor(executor(false))
+        .with_http_transport(HttpTransporter::new(FailStatOnce::default()));
+    let op = op.with_context(context).layer(
+        RetryLayer::new()
+            .with_max_times(1)
+            .with_min_delay(Duration::from_millis(1)),
+    );
+    let result = block_on(within(op.stat("file"))).unwrap();
+    assert_eq!(result.content_length(), 8);
 }
 
 #[cfg(target_os = "linux")]

@@ -135,6 +135,19 @@ wildcard arm when matching either non-exhaustive enum. If you use split
 crates, import these types from `opendal_layer_timeout` and
 `opendal_layer_retry`, respectively.
 
+`RetryLayer` uses the operation executor's `Execute::sleep` for async backoff.
+If your application relied on the implicit Tokio or browser timer, configure a
+base `OperationContext` with a timer-capable executor. For Tokio, use the
+[Tokio adapter](#use-standalone-http-transport-and-executor-adapters) with the
+runtime's time driver enabled. For a browser runtime, supply an executor whose
+`Execute::sleep` uses the host's timers.
+If an async retry needs to wait and the executor supplies no timer, it returns
+`ErrorKind::ConfigInvalid` with the triggering error as its source. Synchronous
+factory retries still use blocking waits.
+
+`HedgeLayer`, `TimeoutLayer`, and `TailCutLayer` still fall back to Tokio when their
+executor supplies no timer for a wait.
+
 Previously, when no `AimdLayerBuilder::with_sleep` hook was configured and
 the context executor supplied no timer, AIMD fell back to Tokio's timer. AIMD
 now uses the context executor for timed admission waits. Remove any calls to
@@ -325,6 +338,12 @@ its process-wide defaults. If you disable `auto-register-services` or your
 linker omits the process constructor, call `opendal::install_default()` to
 install the enabled defaults and register the `http` context factory when
 Reqwest is enabled.
+
+With only `http-transport-reqwest-rustls-no-provider` on native targets, the default
+transport returns `ErrorKind::ConfigInvalid` if a request arrives before you
+install a process-wide Rustls crypto provider. The same transport can make
+requests after installation. Configure the provider before loading operators
+that build a client from `context.http.*` options.
 
 ## `PrometheusClientLayer` uses `prometheus-client` 0.26
 

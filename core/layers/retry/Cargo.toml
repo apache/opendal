@@ -32,7 +32,10 @@ version = { workspace = true }
 all-features = true
 
 [dependencies]
-backon = { version = "1.6", features = ["tokio-sleep"] }
+backon = { version = "1.6", default-features = false, features = [
+  "std",
+  "std-blocking-sleep",
+] }
 log = { workspace = true }
 opendal-core = { path = "../../core", version = "0.59.5", default-features = false }
 

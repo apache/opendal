@@ -38,7 +38,7 @@ use toml_edit::{DocumentMut, Item};
 /// example `services-platform-linux`.
 const PLATFORM_FEATURE_PREFIX: &str = "services-platform-";
 
-// Declarative layers with Python config schemas in python_config.j2.
+// Feature-gated layers with Python config schemas in python_config.j2.
 const LAYER_CONFIGS: &[&str] = &[
     "concurrent_limit",
     "logging",
@@ -170,11 +170,13 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
     let srvs = sorted_services(services, |srv| {
         enabled_services.contains(&srv.replace('-', "_"))
     });
-    let layers: Vec<_> = LAYER_CONFIGS
-        .iter()
-        .copied()
-        .filter(|name| features.contains(&format!("layers-{}", snake_to_kebab_case(name))))
-        .collect();
+    let mut layers = vec!["capability_override"];
+    layers.extend(
+        LAYER_CONFIGS
+            .iter()
+            .copied()
+            .filter(|name| features.contains(&format!("layers-{}", snake_to_kebab_case(name)))),
+    );
     let mut env = Environment::new();
     env.add_template("python", include_str!("python.j2"))?;
     env.add_template("python_config", include_str!("python_config.j2"))?;

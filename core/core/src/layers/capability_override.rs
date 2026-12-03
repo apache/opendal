@@ -21,6 +21,36 @@ use std::sync::Arc;
 use crate::raw::*;
 use crate::*;
 
+/// Register the `capability_override` layer with an operator registry.
+///
+/// Set `layer.capability_override.overrides` to at least one assignment in the
+/// format accepted by [`CapabilityOverrideLayer::from_overrides`]. Missing or
+/// invalid assignments return [`ErrorKind::ConfigInvalid`].
+pub fn register_capability_override_layer(registry: &OperatorRegistry) {
+    registry.register_layer("capability_override", |options| {
+        const OPTION: &str = "layer.capability_override.overrides";
+        let overrides = options
+            .get("overrides")
+            .filter(|value| value.split(',').any(|token| !token.trim().is_empty()))
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "at least one assignment is required",
+                )
+                .with_context("option", OPTION)
+            })?;
+
+        // The parser's diagnostic includes the input token.
+        CapabilityOverrideLayer::from_overrides(overrides).map_err(|_| {
+            Error::new(
+                ErrorKind::ConfigInvalid,
+                "invalid capability or storage hint assignment",
+            )
+            .with_context("option", OPTION)
+        })
+    });
+}
+
 /// Layer for overriding an operator's effective capability and hints.
 ///
 /// Use this layer to describe the capabilities and hints of a specific endpoint

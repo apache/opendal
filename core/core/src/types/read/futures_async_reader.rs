@@ -107,8 +107,8 @@ impl FuturesAsyncReader {
             match ctx.args().resolve_range_with_hint(range) {
                 BytesRange::Range { offset, size: None } => (offset, None, None),
                 BytesRange::Suffix { size: 0 } => (0, Some(0), None),
-                range @ BytesRange::Suffix { size } => {
-                    let Some(expected_len) = ctx.suffix_content_length(range).await? else {
+                BytesRange::Suffix { size } => {
+                    let Some(expected_len) = ctx.suffix_content_length().await? else {
                         return Ok(Self::stream_suffix(ctx, size));
                     };
                     let reval = SuffixRevalidation::new(size, expected_len);

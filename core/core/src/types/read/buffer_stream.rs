@@ -593,7 +593,7 @@ impl BufferStream {
         let mut revalidation = None;
         if ctx.options().chunk().is_some() {
             if let BytesRange::Suffix { size } = range {
-                let Some(expected_len) = ctx.suffix_content_length(range).await? else {
+                let Some(expected_len) = ctx.suffix_content_length().await? else {
                     return Ok(Self::stream_suffix(ctx, size, limit));
                 };
                 let reval = SuffixRevalidation::new(size, expected_len);
@@ -1667,6 +1667,45 @@ mod tests {
         })
         .await
         .expect("test timed out")
+    }
+
+    #[tokio::test]
+    async fn streaming_suffix_checks_the_reader_before_opening() -> Result<()> {
+        struct ForwardOnlyReader;
+
+        impl oio::Read for ForwardOnlyReader {
+            fn check_range(&self, range: BytesRange) -> Result<()> {
+                assert_eq!(range, BytesRange::suffix(4));
+                Err(Error::new(ErrorKind::Unsupported, "target rejects suffix"))
+            }
+
+            async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                panic!("range validation must precede open");
+            }
+
+            async fn read(&self, _: BytesRange) -> Result<(RpRead, Buffer)> {
+                panic!("range validation must precede read");
+            }
+        }
+
+        let op = Operator::new(services::Memory::default())?;
+        assert!(op.info().capability().read_with_suffix());
+        let ctx = Arc::new(ReadContext::new(
+            op.context().clone(),
+            op.service().clone(),
+            "file".to_string(),
+            OpRead::new(),
+            OpReader::new(),
+            Box::new(ForwardOnlyReader),
+        ));
+
+        let result = BufferStream::create(ctx, BytesRange::suffix(4), None).await;
+        let error = result
+            .err()
+            .expect("target validation should reject this stream");
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert_eq!(error.message(), "target rejects suffix");
+        Ok(())
     }
 
     #[tokio::test]

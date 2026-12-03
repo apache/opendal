@@ -113,10 +113,11 @@ impl ReadContext {
     }
 
     pub(crate) fn check_range(&self, range: BytesRange) -> Result<()> {
-        if range.is_suffix() {
+        if matches!(range, BytesRange::Suffix { size } if size > 0) {
             self.args
                 .check_range(&self.srv.capability(), range)
                 .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
+            self.reader.check_range(range)?;
         }
         Ok(())
     }
@@ -147,8 +148,7 @@ impl ReadContext {
             .await
     }
 
-    pub(crate) async fn suffix_content_length(&self, range: BytesRange) -> Result<Option<u64>> {
-        self.reader.check_range(range)?;
+    pub(crate) async fn suffix_content_length(&self) -> Result<Option<u64>> {
         if let Some(metadata) = self.metadata().filter(|metadata| metadata.is_file()) {
             return Ok(Some(metadata.content_length()));
         }

@@ -879,6 +879,7 @@
         "delete_with_if_match": true,
         "delete_with_if_none_match": true,
         "list": true,
+        "list_with_deleted": true,
         "list_with_recursive": true,
         "presign": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled",
         "presign_read": "Requires `sas_token`, a host-style endpoint with Shared Key, or explicit service principal credentials on a matching HTTPS Blob endpoint for reads, with `skip_signature` disabled",

@@ -41,6 +41,7 @@ runs:
 
     - name: Setup
       shell: bash
+      # Azurite does not retain soft-deleted blobs.
       run: |
         cat << EOF >> $GITHUB_ENV
         RUST_BACKTRACE=full
@@ -49,5 +50,5 @@ runs:
         OPENDAL_AZBLOB_ENDPOINT=http://127.0.0.1:10000/devstoreaccount1
         OPENDAL_AZBLOB_ACCOUNT_NAME=devstoreaccount1
         OPENDAL_AZBLOB_ACCOUNT_KEY=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
-        OPENDAL_TEST_CAPABILITY_OVERRIDES=copy_can_multi=false
+        OPENDAL_TEST_CAPABILITY_OVERRIDES=copy_can_multi=false,list_with_deleted=false
         EOF

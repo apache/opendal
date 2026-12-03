@@ -631,6 +631,7 @@ impl AzblobBuilder {
 
             list: true,
             list_with_recursive: true,
+            list_with_deleted: true,
 
             presign: azblob_can_presign_read,
             presign_stat: azblob_can_presign,
@@ -788,6 +789,7 @@ impl Service for AzblobBackend {
                 path.to_string(),
                 args.recursive(),
                 args.limit(),
+                args.deleted(),
             );
 
             Ok(oio::PageLister::new(l))

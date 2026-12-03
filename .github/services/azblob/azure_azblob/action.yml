@@ -30,3 +30,9 @@ runs:
         OPENDAL_AZBLOB_ENDPOINT: op://services/azblob/endpoint
         OPENDAL_AZBLOB_ACCOUNT_NAME: op://services/azblob/account_name
         OPENDAL_AZBLOB_ACCOUNT_KEY: op://services/azblob/account_key
+
+    - name: Configure fixture capabilities
+      shell: bash
+      # The Azure CI storage account has blob soft delete disabled.
+      run: |
+        echo "OPENDAL_TEST_CAPABILITY_OVERRIDES=list_with_deleted=false" >> $GITHUB_ENV

@@ -137,9 +137,9 @@ follows this order:
 These options configure the existing ECS slot; they do not force it ahead of
 environment, profile, SSO, web identity, or external process providers.
 Configured static credentials retain their higher priority. [`crate::S3::role_arn`]
-continues to use the assembled provider as the source for role assumption, and
-[`crate::S3::credential_provider_chain`] continues to replace the assembled
-chain. [`crate::S3::disable_config_load`] disables automatic endpoint loading and
+uses the assembled provider as the source for role assumption.
+[`crate::S3::credential_provider`] replaces both the assembled chain and role
+assumption. [`crate::S3::disable_config_load`] disables automatic endpoint loading and
 the environment, profile, SSO, web-identity, and external process credential
 slots. Region environment lookup and compute metadata credential providers,
 including container credentials and EC2 instance metadata, remain enabled.

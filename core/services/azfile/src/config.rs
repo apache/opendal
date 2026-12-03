@@ -114,7 +114,7 @@ impl opendal_core::Configurator for AzfileConfig {
     fn into_builder(self) -> Self::Builder {
         AzfileBuilder {
             config: self,
-            credential_providers: None,
+            credential_provider: None,
         }
     }
 }

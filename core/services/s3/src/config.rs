@@ -425,7 +425,7 @@ impl Configurator for S3Config {
     fn into_builder(self) -> Self::Builder {
         S3Builder {
             config: self,
-            credential_providers: None,
+            credential_provider: None,
         }
     }
 }

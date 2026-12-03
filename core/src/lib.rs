@@ -705,7 +705,11 @@ mod service_feature_tests {
         {
             let chain =
                 reqsign_core::ProvideCredentialChain::<services::reqsign_aws_v4::Credential>::new();
-            let _ = services::S3::default().credential_provider_chain(chain);
+            let _ = services::S3::default()
+                .credential_provider(services::reqsign_aws_v4::StaticCredentialProvider::new(
+                    "ak", "sk",
+                ))
+                .credential_provider(chain);
             assert!(schemes.contains("s3"));
         }
         #[cfg(not(feature = "services-s3"))]

@@ -65,21 +65,15 @@ return `Unsupported`.
 
 ## Options to authenticate to GCS
 
-OpenDAL supports the following authentication options:
+OpenDAL tries these sources in order.
 
-1. Provide a base64-ed JSON key string with `credential`
-2. Provide a JSON key file at explicit path with `credential_path`
-3. Provide a JSON key file at implicit path
-   - `GcsBackend` will attempt to load Service Account key from [ADC well-known places](https://cloud.google.com/docs/authentication/application-default-credentials).
-4. Fetch access token from [VM metadata](https://cloud.google.com/docs/authentication/rest#metadata-server)
-   - Only works when running inside Google Cloud.
-   - If a non-default Service Account name is required, set with `service_account`. Otherwise, nothing need to be set.
-5. A custom credential provider chain via `GcsBuilder.credential_provider_chain()`
-
-Notes:
-
-- When a Service Account key is provided, it will be used to create access tokens (VM metadata will not be used).
-- Explicit Service Account key, in json or path, always take precedence over ADC-defined key paths.
+1. Custom providers set with [`Self::credential_provider`], most recent call first.
+2. An OAuth 2.0 access token set with `token`.
+3. A base64-encoded JSON credential set with `credential`.
+4. A JSON credential file set with `credential_path`.
+5. [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials),
+   including the [VM metadata server](https://cloud.google.com/docs/authentication/rest#metadata-server)
+   on Google Cloud. Set `service_account` to select a non-default account on the metadata server.
 
 Locally signed URLs and RS256 assertions for OAuth token exchange use the
 service-account private key with RSA PKCS#1 v1.5 and SHA-256. Reqsign

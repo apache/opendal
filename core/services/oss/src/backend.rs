@@ -30,7 +30,9 @@ use reqsign_aliyun_oss::EcsRamRoleCredentialProvider;
 use reqsign_aliyun_oss::RequestSigner;
 use reqsign_aliyun_oss::StaticCredentialProvider;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
 
 use super::OSS_SCHEME;
@@ -61,7 +63,7 @@ const MAX_MULTIPART_PART_SIZE: usize = usize::MAX;
 #[derive(Default)]
 pub struct OssBuilder {
     pub(super) config: OssConfig,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for OssBuilder {
@@ -395,21 +397,20 @@ impl OssBuilder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// The custom chain replaces all default providers, including explicit and
-    /// environment credentials, OIDC, ECS RAM Role, and AssumeRole providers.
-    /// Other credential-related configuration remains available but does not
-    /// override this chain.
-    ///
-    /// Build the chain with [`opendal_core::reqsign_core::ProvideCredentialChain`]
-    /// and [`reqsign_aliyun_oss::Credential`].
+    /// The last call wins and replaces all built-in providers, including explicit
+    /// access keys, OIDC, ECS RAM Role, and AssumeRole. Use the types from
+    /// [`opendal_core::reqsign_core`] and [`crate::reqsign_aliyun_oss`].
     ///
     /// Set [`Credential::expires_in`] for temporary credentials. The reqsign
-    /// signer caches credentials and calls this chain again when they approach
+    /// signer caches credentials and calls the provider again as they approach
     /// expiration.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 }
@@ -616,14 +617,10 @@ impl Builder for OssBuilder {
             provider
         };
 
-        let provider = if let Some(credential_providers) = self.credential_providers {
-            credential_providers
-        } else {
-            provider
-        };
-
         let sign_ctx = ctx;
-        let credential_provider = Arc::new(provider);
+        let credential_provider = self
+            .credential_provider
+            .unwrap_or_else(|| Arc::new(provider));
         let request_signer = Arc::new(RequestSigner::new(bucket));
 
         let info = ServiceInfo::new(OSS_SCHEME, &root, bucket);
@@ -1239,7 +1236,7 @@ mod tests {
             .role_arn("acs:ram::123456789012:role/test-role")
             .oidc_provider_arn("acs:ram::123456789012:oidc-provider/test")
             .oidc_token_file("/test/oidc-token")
-            .credential_provider_chain(ProvideCredentialChain::new().push(provider));
+            .credential_provider(provider);
 
         let debug = format!("{builder:?}");
         for value in [
@@ -1342,7 +1339,7 @@ mod tests {
         let backend = OssBuilder::default()
             .bucket("test-bucket")
             .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
-            .credential_provider_chain(ProvideCredentialChain::new().push(provider))
+            .credential_provider(provider)
             .build()
             .unwrap();
         let backend = (&backend as &dyn std::any::Any)
@@ -1411,7 +1408,7 @@ mod tests {
             OssBuilder::default()
                 .bucket("test-bucket")
                 .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
-                .credential_provider_chain(ProvideCredentialChain::new().push(provider)),
+                .credential_provider(ProvideCredentialChain::new().push(provider)),
         );
 
         let ctx1 = OperationContext::new()
@@ -1490,12 +1487,12 @@ mod tests {
 
     #[test]
     fn test_reqsign_aliyun_oss_is_reexported() {
-        // `credential_provider_chain` takes providers built from the
+        // `credential_provider` takes providers built from the
         // re-exported crate, so this only compiles while the re-export exists
         // and matches the types used by the service.
         let provider = crate::reqsign_aliyun_oss::StaticCredentialProvider::new("ak", "sk");
         let chain = ProvideCredentialChain::new().push(provider);
-        let _ = OssBuilder::default().credential_provider_chain(chain);
+        let _ = OssBuilder::default().credential_provider(chain);
     }
 
     #[tokio::test]

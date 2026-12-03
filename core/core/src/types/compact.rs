@@ -85,6 +85,13 @@ impl CompactValues {
         })
     }
 
+    pub(crate) fn can_add_field(&self, length: usize) -> bool {
+        let current = self.0.as_deref().map_or(BITMAP_SIZE, <[u8]>::len);
+        (current + OFFSET_SIZE)
+            .checked_add(length)
+            .is_some_and(|total| total <= u16::MAX as usize)
+    }
+
     pub(crate) fn replace(&self, field: usize, value: &[u8]) -> Self {
         assert!(field < u16::BITS as usize);
         let mut fields = self.fields::<{ u16::BITS as usize }>();

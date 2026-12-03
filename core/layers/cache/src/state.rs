@@ -23,7 +23,7 @@ use opendal_core::raw::Timestamp;
 use opendal_core::{Metadata, Operator};
 
 use crate::flight::Flights;
-use crate::key::{Identity, Subject, meta_key};
+use crate::key::{Subject, meta_key};
 use crate::reader::{
     DiscoveryKey, DiscoveryResult, FillKey, FillResult, RevalidationKey, RevalidationResult,
 };
@@ -51,15 +51,6 @@ pub(crate) struct State {
     pub(crate) revalidations: Flights<RevalidationKey, RevalidationResult>,
     pub(crate) fills: Flights<FillKey, FillResult>,
     shards: Box<[Shard; SHARDS]>,
-}
-
-fn metadata_matches_pointer(metadata: Option<&Metadata>, pointer: &Pointer) -> bool {
-    let Some(metadata) = metadata else {
-        return false;
-    };
-    metadata.mode() == pointer.metadata.mode()
-        && metadata.content_length() == pointer.metadata.content_length()
-        && Identity::from_metadata(metadata) == Some(pointer.identity)
 }
 
 impl State {
@@ -106,7 +97,12 @@ impl State {
         Pointer::decode(data)
     }
 
-    pub(crate) async fn publish(&self, epoch: u64, subject: &Subject, pointer: &Pointer) -> bool {
+    pub(crate) async fn publish(
+        &self,
+        epoch: u64,
+        subject: &Subject,
+        pointer: &mut Pointer,
+    ) -> bool {
         let shard = self.shard(subject);
         if shard.epoch.load(Ordering::Acquire) != epoch {
             return false;
@@ -115,13 +111,12 @@ impl State {
         if shard.epoch.load(Ordering::Acquire) != epoch {
             return false;
         }
-        // A slow read may finish after a newer source observation was cached.
-        if self
-            .pointer(subject)
-            .await
-            .is_some_and(|cached| cached.observed_at > pointer.observed_at)
-        {
-            return false;
+        if let Some(cached) = self.pointer(subject).await {
+            pointer.inherit_checksum(&cached);
+            // A slow read may finish after a newer source observation was cached.
+            if cached.observed_at > pointer.observed_at {
+                return false;
+            }
         }
         self.cache
             .write(&meta_key(subject), pointer.encode())
@@ -143,7 +138,9 @@ impl State {
         let Some(pointer) = self.pointer(subject).await else {
             return;
         };
-        if pointer.observed_at > observed_at || metadata_matches_pointer(metadata, &pointer) {
+        if pointer.observed_at > observed_at
+            || metadata.is_some_and(|metadata| pointer.matches_metadata(metadata))
+        {
             return;
         }
         let _io = shard.meta_io.lock().await;
@@ -151,7 +148,8 @@ impl State {
             return;
         }
         if self.pointer(subject).await.is_some_and(|current| {
-            current.observed_at > observed_at || metadata_matches_pointer(metadata, &current)
+            current.observed_at > observed_at
+                || metadata.is_some_and(|metadata| current.matches_metadata(metadata))
         }) {
             return;
         }

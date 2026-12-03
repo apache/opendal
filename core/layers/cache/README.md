@@ -56,7 +56,9 @@ The cache operator must support read, write, and delete. Use a backend with
 capacity eviction in production. Identity changes can leave old chunks in the
 cache until the backend evicts them. Use a dedicated cache root or a separate
 cache instance for each tenant, endpoint, or credential boundary. Hot reads
-reuse cached metadata and do not re-authorize against the source.
+can reuse cached data without re-authorizing against the source. A read that
+needs checksum metadata missing from the cache can contact the source during
+the freshness window.
 
 The default chunk size is 1 MiB. Use `with_chunk_size` to set an exact size in
 bytes, or pass `0` to restore the default. The cache operator's advertised

@@ -88,7 +88,9 @@ const DEFAULT_CHUNK_SIZE: usize = 1024 * 1024;
 /// maximum total write size. The default metadata TTL is 60 seconds.
 /// Use a cache backend with capacity eviction to reclaim chunks from old object
 /// identities. Use separate cache roots or instances for different tenants,
-/// endpoints, or credentials because fresh cache hits skip source I/O.
+/// endpoints, or credentials because cache hits can skip source I/O.
+/// A read that needs missing checksum metadata can contact the source even
+/// during the freshness window.
 ///
 /// Add source retry layers before this layer so they retry individual source
 /// requests. If a cached stream detects that the source changed after yielding

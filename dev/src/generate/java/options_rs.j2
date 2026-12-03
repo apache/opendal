@@ -43,7 +43,7 @@ pub(crate) fn make_{{ class.rs_name }}(
 
 {%- elif class.name == "WriteOptions" %}
     let concurrent =
-        convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::Unexpected)?;
+        convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
 
 {%- elif class.name == "DeleteOptions" %}
     let if_not_changed = convert::read_metadata_condition_field(env, options, "ifNotChanged")?;

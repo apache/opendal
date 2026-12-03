@@ -69,13 +69,28 @@ public class ListOptionsTest {
 
     @ParameterizedTest
     @ValueSource(longs = {0, -2})
-    void testInvalidLimitKeepsUnexpectedCode(long limit) {
+    void testInvalidLimitThrowsAtCallTime(long limit) {
         try (AsyncOperator async =
                         AsyncOperator.of(ServiceConfig.Memory.builder().build());
                 Operator op = async.blocking()) {
             ListOptions options = ListOptions.builder().limit(limit).build();
-            assertThatThrownBy(() -> op.list("/", options)).is(OpenDALExceptionCondition.ofSync(Code.Unexpected));
-            assertThatThrownBy(() -> async.list("/", options)).is(OpenDALExceptionCondition.ofSync(Code.Unexpected));
+            assertThatThrownBy(() -> op.list("/", options)).is(OpenDALExceptionCondition.ofSync(Code.ConfigInvalid));
+            assertThatThrownBy(() -> async.list("/", options)).is(OpenDALExceptionCondition.ofSync(Code.ConfigInvalid));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 1})
+    void testValidLimit(long limit) {
+        try (AsyncOperator async =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                Operator op = async.blocking()) {
+            op.write("file", "content");
+            ListOptions options = ListOptions.builder().limit(limit).build();
+            assertThat(op.list("/", options)).extracting(Entry::getPath).containsExactly("file");
+            assertThat(async.list("/", options).join())
+                    .extracting(Entry::getPath)
+                    .containsExactly("file");
         }
     }
 

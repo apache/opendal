@@ -29,6 +29,17 @@ The Java binding removes `ServiceConfig.Alluxio` and the `alluxio` scheme.
 If you use this service, see the
 [Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
 
+## Invalid list and write option bounds
+
+Invalid values for `ListOptions.limit`, `WriteOptions.concurrent`, and
+`WriteOptions.chunk` now report `OpenDALException.Code.ConfigInvalid`. Update
+handlers that check for `Unexpected` for these options. Catch these exceptions
+around the operation call. Async list, write, and presigned write calls throw
+these exceptions before returning a future.
+
+Leave `limit` and `chunk` unset or use `-1L` to select the default. Leave
+`concurrent` unset for the default of `1` or supply a positive value.
+
 # Upgrade to v0.50
 
 ## Breaking change

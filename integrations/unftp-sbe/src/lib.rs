@@ -35,8 +35,8 @@
 //!     let op = opendal::Operator::from_iter::<services::S3>(
 //!         [
 //!             ("bucket".to_string(), "my_bucket".to_string()),
-//!             ("access_key".to_string(), "my_access_key".to_string()),
-//!             ("secret_key".to_string(), "my_secret_key".to_string()),
+//!             ("access_key_id".to_string(), "my_access_key".to_string()),
+//!             ("secret_access_key".to_string(), "my_secret_key".to_string()),
 //!             ("endpoint".to_string(), "my_endpoint".to_string()),
 //!             ("region".to_string(), "my_region".to_string()),
 //!         ],
@@ -278,7 +278,7 @@ impl<User: UserDetail> StorageBackend<User> for OpendalStorage {
 
         // Object stores can serve implicit prefix directories that have no
         // directory entry of their own; probing needs the list capability.
-        if !self.op.info().capability().list {
+        if !self.op.info().capability().list() {
             return Err(convert_err(stat_error));
         }
         match self.op.lister(&directory).await {
@@ -409,7 +409,7 @@ impl<User: UserDetail> StorageBackend<User> for OpendalStorage {
         // land exactly at the end of the existing file.
         let append = start_pos > 0;
         if append {
-            if !self.op.info().capability().write_can_append {
+            if !self.op.info().capability().write_can_append() {
                 return Err(Error::new(
                     storage::ErrorKind::CommandNotImplemented,
                     "the storage service does not support appending to an existing file",
@@ -575,7 +575,7 @@ impl<User: UserDetail> StorageBackend<User> for OpendalStorage {
                 // Object stores can serve implicit prefix directories that
                 // have no directory entry of their own; probing needs the
                 // list capability. The probe only reads the first entry.
-                if !self.op.info().capability().list {
+                if !self.op.info().capability().list() {
                     return Err(Error::new(
                         storage::ErrorKind::PermanentDirectoryNotAvailable,
                         e,

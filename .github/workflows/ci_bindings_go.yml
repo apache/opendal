@@ -38,6 +38,11 @@ on:
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_go.yml"
   workflow_call:
+    inputs:
+      skip_regeneration:
+        description: "The caller checks generated code separately"
+        type: boolean
+        default: false
   workflow_dispatch:
 
 concurrency:
@@ -84,8 +89,10 @@ jobs:
       - name: Check Go ABI symbols against the C header
         run: make -C bindings/go check-abi-symbols
       - name: Regenerate code from core
+        if: github.event_name != 'pull_request' && !inputs.skip_regeneration
+        run: cargo run --manifest-path=dev/Cargo.toml -- generate -l go
+      - name: Check Go formatting
         run: |
-          cargo run --manifest-path=dev/Cargo.toml -- generate -l go
           unformatted=$(gofmt -l bindings/go)
           if [ -n "$unformatted" ]; then echo "gofmt needed: $unformatted"; exit 1; fi
       - name: Check diff

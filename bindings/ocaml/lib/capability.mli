@@ -23,7 +23,7 @@
 (** Checks for the operations supported by the storage backend.
 
     Size limit accessors return [None] when the operator does not define a
-    limit.
+    limit. A present limit is an unsigned 64-bit value in an [int64].
 
     These flags describe the underlying OpenDAL operator. A flag can be true
     even when the OCaml binding does not expose the matching function (for
@@ -50,15 +50,6 @@ val stat_with_if_modified_since : Opendal_core.Operator.capability -> bool
 val stat_with_if_unmodified_since : Opendal_core.Operator.capability -> bool
 (** Indicates if conditional stat operations using If-Unmodified-Since are supported. *)
 
-val stat_with_override_cache_control : Opendal_core.Operator.capability -> bool
-(** Indicates if Cache-Control header override is supported during stat operations. *)
-
-val stat_with_override_content_disposition : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Disposition header override is supported during stat operations. *)
-
-val stat_with_override_content_type : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Type header override is supported during stat operations. *)
-
 val stat_with_version : Opendal_core.Operator.capability -> bool
 (** Indicates if versions stat operations are supported. *)
 
@@ -83,23 +74,11 @@ val read_with_if_modified_since : Opendal_core.Operator.capability -> bool
 val read_with_if_unmodified_since : Opendal_core.Operator.capability -> bool
 (** Indicates if conditional read operations using If-Unmodified-Since are supported. *)
 
-val read_with_override_cache_control : Opendal_core.Operator.capability -> bool
-(** Indicates if Cache-Control header override is supported during read operations. *)
-
-val read_with_override_content_disposition : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Disposition header override is supported during read operations. *)
-
-val read_with_override_content_type : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Type header override is supported during read operations. *)
-
 val read_with_version : Opendal_core.Operator.capability -> bool
 (** Indicates if versions read operations are supported. *)
 
 val read_with_suffix : Opendal_core.Operator.capability -> bool
 (** Indicates if suffix read operations are supported. *)
-
-val read_with_checksum : Opendal_core.Operator.capability -> bool
-(** Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested. *)
 
 val write : Opendal_core.Operator.capability -> bool
 (** Indicates if the operator supports write operations. *)
@@ -115,21 +94,6 @@ val write_can_append : Opendal_core.Operator.capability -> bool
 
 val write_can_copy_from : Opendal_core.Operator.capability -> bool
 (** Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability. *)
-
-val write_with_content_type : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Type can be specified during write operations. *)
-
-val write_with_content_disposition : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Disposition can be specified during write operations. *)
-
-val write_with_content_encoding : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Encoding can be specified during write operations. *)
-
-val write_with_content_language : Opendal_core.Operator.capability -> bool
-(** Indicates if a write can store Content-Language and a subsequent stat can retrieve it. *)
-
-val write_with_cache_control : Opendal_core.Operator.capability -> bool
-(** Indicates if Cache-Control can be specified during write operations. *)
 
 val write_with_if_match : Opendal_core.Operator.capability -> bool
 (** Indicates if conditional write operations using If-Match are supported. *)
@@ -155,17 +119,14 @@ val write_with_expires : Opendal_core.Operator.capability -> bool
 val write_with_checksum : Opendal_core.Operator.capability -> bool
 (** Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O. *)
 
-val write_multi_max_size : Opendal_core.Operator.capability -> int64 option
-(** Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads. *)
-
 val write_multi_min_size : Opendal_core.Operator.capability -> int64 option
 (** Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part. *)
 
+val write_multi_max_size : Opendal_core.Operator.capability -> int64 option
+(** Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads. *)
+
 val write_total_max_size : Opendal_core.Operator.capability -> int64 option
 (** Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit. *)
-
-val create_dir : Opendal_core.Operator.capability -> bool
-(** Indicates if directory creation is supported. *)
 
 val delete : Opendal_core.Operator.capability -> bool
 (** Indicates if delete operations are supported. *)
@@ -224,26 +185,14 @@ val copy_with_content_language : Opendal_core.Operator.capability -> bool
 val copy_can_multi : Opendal_core.Operator.capability -> bool
 (** Indicates if copy operations can be split into multiple server-side tasks. *)
 
-val copy_multi_max_size : Opendal_core.Operator.capability -> int64 option
-(** Maximum size supported for segmented copy tasks. *)
-
 val copy_multi_min_size : Opendal_core.Operator.capability -> int64 option
 (** Minimum size required for segmented copy tasks. *)
 
+val copy_multi_max_size : Opendal_core.Operator.capability -> int64 option
+(** Maximum size supported for segmented copy tasks. *)
+
 val compose : Opendal_core.Operator.capability -> bool
 (** Indicates if the operator supports composing complete source objects. *)
-
-val compose_with_content_type : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Type can be specified during composition. *)
-
-val compose_with_content_disposition : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Disposition can be specified during composition. *)
-
-val compose_with_content_encoding : Opendal_core.Operator.capability -> bool
-(** Indicates if Content-Encoding can be specified during composition. *)
-
-val compose_with_cache_control : Opendal_core.Operator.capability -> bool
-(** Indicates if Cache-Control can be specified during composition. *)
 
 val compose_with_user_metadata : Opendal_core.Operator.capability -> bool
 (** Indicates if custom user metadata can be attached during composition. *)
@@ -287,9 +236,6 @@ val rename_with_if_not_exists : Opendal_core.Operator.capability -> bool
 val list : Opendal_core.Operator.capability -> bool
 (** Indicates if list operations are supported. *)
 
-val list_with_limit : Opendal_core.Operator.capability -> bool
-(** Indicates if list operations support result limiting. *)
-
 val list_with_start_after : Opendal_core.Operator.capability -> bool
 (** Indicates if list operations support continuation from a specific point. *)
 
@@ -305,9 +251,6 @@ val list_with_deleted : Opendal_core.Operator.capability -> bool
 val list_with_glob : Opendal_core.Operator.capability -> bool
 (** Indicates if listing with a glob pattern is supported by this service stack. *)
 
-val presign : Opendal_core.Operator.capability -> bool
-(** Indicates if presigned URL generation is supported. *)
-
 val presign_read : Opendal_core.Operator.capability -> bool
 (** Indicates if presigned URLs for read operations are supported. *)
 
@@ -320,5 +263,8 @@ val presign_write : Opendal_core.Operator.capability -> bool
 val presign_delete : Opendal_core.Operator.capability -> bool
 (** Indicates if presigned URLs for delete operations are supported. *)
 
-val shared : Opendal_core.Operator.capability -> bool
-(** Indicate if the operator supports shared access. *)
+val create_dir : Opendal_core.Operator.capability -> bool
+(** Indicates if directory creation is supported. *)
+
+val presign : Opendal_core.Operator.capability -> bool
+(** Indicates if any operation supports presigned URL generation. *)

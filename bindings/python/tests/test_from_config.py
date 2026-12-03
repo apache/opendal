@@ -37,7 +37,7 @@ from opendal.config import (
 from opendal.exceptions import ConfigInvalid, Unexpected, Unsupported
 
 
-@pytest.mark.need_capability("shared")
+@pytest.mark.need_hint("shared")
 def test_from_config_constructs_configured_service(service_name, setup_config):
     operator = opendal.Operator.from_config(
         {"scheme": service_name, **setup_config}  # type: ignore[arg-type]

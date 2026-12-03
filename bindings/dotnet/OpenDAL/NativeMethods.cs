@@ -565,6 +565,18 @@ internal partial class NativeMethods
         long context
     );
 
+    [LibraryImport(__DllName, EntryPoint = "operator_output_stream_abort")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial OpenDALResult operator_output_stream_abort(OutputStreamHandle stream);
+
+    [LibraryImport(__DllName, EntryPoint = "operator_output_stream_abort_async")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial OpenDALResult operator_output_stream_abort_async(
+        OutputStreamHandle stream,
+        delegate* unmanaged[Cdecl]<long, OpenDALResult, void> callback,
+        long context
+    );
+
     [LibraryImport(__DllName, EntryPoint = "operator_output_stream_free")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial void operator_output_stream_free(IntPtr stream);

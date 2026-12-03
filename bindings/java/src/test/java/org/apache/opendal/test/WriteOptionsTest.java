@@ -41,7 +41,6 @@ import org.apache.opendal.OperatorOutputStream;
 import org.apache.opendal.PresignedRequest;
 import org.apache.opendal.ServiceConfig;
 import org.apache.opendal.WriteOptions;
-import org.apache.opendal.layer.CapabilityCheckLayer;
 import org.apache.opendal.test.condition.OpenDALExceptionCondition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -65,7 +64,6 @@ public class WriteOptionsTest {
         try (AsyncOperator async =
                         AsyncOperator.of(ServiceConfig.Memory.builder().build());
                 Operator op = async.blocking()) {
-            assertThat(op.info.capability.writeWithContentLanguage).isTrue();
             WriteOptions options =
                     WriteOptions.builder().contentLanguage(CONTENT_LANGUAGE).build();
 
@@ -81,16 +79,14 @@ public class WriteOptionsTest {
     }
 
     @Test
-    void testContentLanguageIsUnsupportedOnFilesystem() {
+    void testContentLanguageIsBestEffortOnFilesystem() {
         try (AsyncOperator fs = AsyncOperator.of(
                         ServiceConfig.Fs.builder().root(root.toString()).build());
-                AsyncOperator checked = fs.layer(new CapabilityCheckLayer());
-                Operator op = checked.blocking()) {
-            assertThat(fs.info.capability.writeWithContentLanguage).isFalse();
+                Operator op = fs.blocking()) {
             WriteOptions options =
                     WriteOptions.builder().contentLanguage(CONTENT_LANGUAGE).build();
-            assertThatThrownBy(() -> op.write("file", CONTENT, options))
-                    .is(OpenDALExceptionCondition.ofSync(Code.Unsupported));
+            op.write("file", CONTENT, options);
+            assertThat(op.read("file")).containsExactly(CONTENT);
         }
     }
 

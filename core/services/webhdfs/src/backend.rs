@@ -155,25 +155,16 @@ impl Builder for WebhdfsBuilder {
         let delegation = self.config.delegation.filter(|v| !v.is_empty());
 
         let info = ServiceInfo::new(WEBHDFS_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-
-            write: true,
-            write_can_append: true,
-            write_can_multi: atomic_write_dir.is_some(),
-
-            create_dir: true,
-            delete: true,
-            delete_with_recursive: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_write_can_append(true)
+            .with_write_can_multi(atomic_write_dir.is_some())
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_delete_with_recursive(true)
+            .with_list(true);
 
         let accessor_info = info;
         let core = Arc::new(WebhdfsCore {
@@ -320,6 +311,10 @@ impl Service for WebhdfsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     /// Create a file or directory
@@ -588,7 +583,7 @@ mod tests {
         )])
         .unwrap();
         let service = cfg.into_builder().build().unwrap();
-        assert!(service.capability().write_can_multi);
+        assert!(service.capability().write_can_multi());
 
         // Empty atomic_write_dir via WebhdfsConfig disables write_can_multi.
         let cfg = WebhdfsConfig {
@@ -596,7 +591,7 @@ mod tests {
             ..Default::default()
         };
         let service = cfg.into_builder().build().unwrap();
-        assert!(!service.capability().write_can_multi);
+        assert!(!service.capability().write_can_multi());
 
         // Normalized path must work with build_absolute_path without debug_assert panic.
         let dir = normalize_atomic_write_dir(Some("/.opendal_tmp".to_string()))

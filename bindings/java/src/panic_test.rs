@@ -24,7 +24,7 @@ use opendal::raw::{
     Layer, OpCopy, OpCreateDir, OpList, OpPresign, OpRead, OpRename, OpStat, OpWrite, RpCreateDir,
     RpPresign, RpRename, RpStat, Service, ServiceInfo, Servicer,
 };
-use opendal::{Capability, OperationContext, Operator};
+use opendal::{Capability, Hints, OperationContext, Operator};
 
 use crate::error::ThrowException;
 
@@ -75,10 +75,11 @@ impl Service for PanicService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            stat: true,
-            ..Default::default()
-        }
+        Capability::new().with_stat(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::default()
     }
 
     async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> opendal::Result<RpStat> {

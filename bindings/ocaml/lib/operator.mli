@@ -547,9 +547,15 @@ module OperatorInfo : sig
       let cap = OperatorInfo.capability info in
       if Capability.write cap then print_endline "Write operations supported"
       ]} *)
+
+  val hints : Opendal_core.Operator.operator_info -> Opendal_core.Operator.hints
+  (** [hints info] gets the storage properties of the composed operator. *)
 end
 
 module Capability : module type of Capability
 (** {2 Capability Checking}
 
     Module for checking what operations are supported by the storage backend. *)
+
+module Hints : module type of Hints
+(** Storage properties of the composed operator. *)

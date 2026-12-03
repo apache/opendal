@@ -215,10 +215,7 @@ mod tests {
     fn lister_with_body(body: &str) -> GcsListPage {
         let core = Arc::new(GcsCore {
             info: ServiceInfo::new("gcs", "/", "test-bucket"),
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             endpoint: "https://storage.googleapis.com".to_string(),
             bucket: "test-bucket".to_string(),
             root: "/".to_string(),

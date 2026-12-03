@@ -73,7 +73,7 @@ pub(super) fn simulate_list(
         // A recursive service listing can return versions of directory markers
         // that a delimiter listing would fold into a common prefix.
         let recursive = pattern.spans_directories();
-        if recursive && !cap.list_with_recursive && !service.config.list_recursive {
+        if recursive && !cap.list_with_recursive() && !service.config.list_recursive {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "recursive listing is required to simulate glob with start_after, versions, or deleted",
@@ -116,7 +116,7 @@ pub(super) fn simulate_list(
 
     // A recursive listing reads every key below `root`. It costs no more
     // requests than the walk only if the walk lists every directory too.
-    if can_match && cap.list_with_recursive && pattern.walks_whole_subtree(position) {
+    if can_match && cap.list_with_recursive() && pattern.walks_whole_subtree(position) {
         args.set_recursive(true);
         let root = if directory.starts_with(prefix) {
             directory
@@ -317,7 +317,7 @@ impl Directory {
         // All viable positions travel with the same child. Overlapping
         // recursive matches therefore visit and emit each entry only once.
         if is_dir && walk.pattern.can_descend(&positions) {
-            let recursive = walk.inner.capability().list_with_recursive
+            let recursive = walk.inner.capability().list_with_recursive()
                 && positions
                     .iter()
                     .any(|&position| walk.pattern.walks_whole_subtree(position));

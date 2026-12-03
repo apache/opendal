@@ -38,6 +38,7 @@ runs:
     - name: Setup
       shell: bash
       # The pinned Silo release ignores destination preconditions on CopyObject.
+      # ListObjects hides descendants of an object with the same name as their directory.
       run: |
         cat << EOF >> $GITHUB_ENV
         OPENDAL_S3_BUCKET=test
@@ -45,5 +46,5 @@ runs:
         OPENDAL_S3_ACCESS_KEY_ID=minioadmin
         OPENDAL_S3_SECRET_ACCESS_KEY=minioadmin
         OPENDAL_S3_REGION=us-east-1
-        OPENDAL_TEST_CAPABILITY_OVERRIDES=write_can_append=false,copy_with_if_not_exists=false,copy_with_if_match=false,restore_with_if_not_exists=false,delete_with_if_match=false
+        OPENDAL_TEST_CAPABILITY_OVERRIDES=write_can_append=false,copy_with_if_not_exists=false,copy_with_if_match=false,restore_with_if_not_exists=false,delete_with_if_match=false,file_and_dir_coexist=false
         EOF

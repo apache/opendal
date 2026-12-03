@@ -170,10 +170,10 @@ int main(int argc, char* argv[])
     }
 
     opendal_capability cap;
-    opendal_operator_info_get_capability(info, &cap);
+    opendal_operator_info_get_capability(info, &cap, sizeof(cap));
 
     // Check operator availability - only perform list-based check if list is supported
-    if (cap.list) {
+    if (opendal_capability_has(&cap, OPENDAL_CAP_LIST)) {
         opendal_error* check_error = opendal_operator_check(config->operator_instance);
         if (check_error) {
             printf("Operator check failed: error code %d\n", check_error->code);
@@ -192,11 +192,11 @@ int main(int argc, char* argv[])
 
     printf("Operator is ready!\n");
     printf("Capabilities: read=%s, write=%s, list=%s, stat=%s, delete=%s\n",
-        cap.read ? "yes" : "no",
-        cap.write ? "yes" : "no",
-        cap.list ? "yes" : "no",
-        cap.stat ? "yes" : "no",
-        cap.delete_ ? "yes" : "no");
+        opendal_capability_has(&cap, OPENDAL_CAP_READ) ? "yes" : "no",
+        opendal_capability_has(&cap, OPENDAL_CAP_WRITE) ? "yes" : "no",
+        opendal_capability_has(&cap, OPENDAL_CAP_LIST) ? "yes" : "no",
+        opendal_capability_has(&cap, OPENDAL_CAP_STAT) ? "yes" : "no",
+        opendal_capability_has(&cap, OPENDAL_CAP_DELETE) ? "yes" : "no");
 
     opendal_operator_info_free(info);
     printf("\n");

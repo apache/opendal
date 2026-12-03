@@ -253,6 +253,10 @@ impl Service for TracingService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         let span = span!(Level::DEBUG, "compose", to, ?args);
         span.in_scope(|| self.inner.compose(ctx, to, args))
@@ -368,6 +372,10 @@ impl<R: oio::ReadStream> oio::ReadStream for TracingWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TracingWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let span = span!(parent: &self.span, Level::DEBUG, "reader.open", range = %range);
         let (rp, stream) = self.inner.open(range).instrument(span.clone()).await?;

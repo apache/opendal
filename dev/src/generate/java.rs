@@ -101,7 +101,7 @@ struct CapabilityField {
     name: String,
     /// camelCase field name in Java `org.apache.opendal.Capability`.
     camel: String,
-    /// Plain `bool` flag when true, `Option<usize>` limit when false.
+    /// Plain `bool` flag when true, `Option<u64>` limit when false.
     is_bool: bool,
     /// Whether the field is part of the legacy 46-parameter public constructor.
     in_legacy_46: bool,
@@ -294,16 +294,17 @@ fn generate_service_config(workspace_dir: &Path, services: Services) -> Result<(
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
-    let fields: Vec<CapabilityField> = capability::parse(&source)?
-        .into_iter()
-        .map(|f| CapabilityField {
-            camel: case_java_field_name(&f.name),
-            in_legacy_46: LEGACY_46_CAPABILITY_FIELDS.contains(&f.name.as_str()),
-            name: f.name,
-            is_bool: f.is_bool,
-            doc: f.doc,
-        })
-        .collect();
+    let manifest = capability::parse_manifest(&source)?;
+    let java_field = |field: capability::ManifestEntry| CapabilityField {
+        camel: case_java_field_name(&field.name),
+        in_legacy_46: LEGACY_46_CAPABILITY_FIELDS.contains(&field.name.as_str()),
+        name: field.name,
+        is_bool: !matches!(field.kind, capability::ManifestKind::Limit { .. }),
+        doc: field.doc,
+    };
+    let fields: Vec<_> = manifest.fields.into_iter().map(java_field).collect();
+    let hints: Vec<_> = manifest.hints.into_iter().map(java_field).collect();
+    let hints_jni_sig = "Z".repeat(hints.len());
     let jni_sig: String = fields
         .iter()
         .map(|f| if f.is_bool { 'Z' } else { 'J' })
@@ -312,6 +313,7 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let mut env = Environment::new();
     env.add_template("capability_java", include_str!("java/capability_java.j2"))?;
     env.add_template("capability_rs", include_str!("java/capability_rs.j2"))?;
+    env.add_template("hints_java", include_str!("java/hints_java.j2"))?;
 
     let outputs = [
         (
@@ -319,10 +321,17 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
             "bindings/java/src/main/java/org/apache/opendal/Capability.java",
         ),
         ("capability_rs", "bindings/java/src/capability.rs"),
+        (
+            "hints_java",
+            "bindings/java/src/main/java/org/apache/opendal/Hints.java",
+        ),
     ];
     for (template, relative) in outputs {
         let tmpl = env.get_template(template)?;
-        let rendered = tmpl.render(context! { fields => Serde(&fields), jni_sig => &jni_sig })?;
+        let rendered = tmpl.render(context! {
+            fields => Serde(&fields), jni_sig => &jni_sig,
+            hints => Serde(&hints), hints_jni_sig => &hints_jni_sig,
+        })?;
         fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
 
@@ -568,8 +577,7 @@ fn option_class_details(name: &str) -> Vec<String> {
             "{@link OpenDALException.Code#Unsupported}. ",
             "When globbing is supported, invalid {@link #glob} patterns fail with ",
             "{@link OpenDALException.Code#ConfigInvalid}. ",
-            "{@link #limit} is a pagination hint that services may ignore even when ",
-            "{@link Capability#listWithLimit} is supported."
+            "{@link #limit} is a pagination hint that services may ignore."
         )],
         "ReadOptions" => vec![
             "Version selection and conditions require service support and apply to every chunk.",
@@ -620,8 +628,8 @@ fn option_class_details(name: &str) -> Vec<String> {
         ],
         "WriteOptions" => vec![concat!(
             "All supplied conditions must hold for the write to commit. ",
-            "Unsupported conditions, {@link #append}, or {@link #expires} fail with {@link OpenDALException.Code#Unsupported}. ",
-            "Unsupported metadata options may be ignored. ",
+            "Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. ",
+            "Services can ignore presentation headers. ",
             "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
             "Invalid {@link #expires} or {@link #ifNotChanged} values fail with ",
             "{@link OpenDALException.Code#ConfigInvalid}. ",
@@ -809,6 +817,10 @@ fn option_field_javadoc(
                 "presigned read requests fails with {@link OpenDALException.Code#ConfigInvalid}."
             ).to_owned(),
         ]),
+        ("WriteOptions", "user_metadata") => details.push(concat!(
+            "Supplying a map, including an empty one, requires {@link Capability#writeWithUserMetadata}. ",
+            "Otherwise the write fails with {@link OpenDALException.Code#Unsupported}."
+        ).to_owned()),
         ("WriteOptions", "expires") => {
             details.extend(paragraphs().nth(1).map(render));
             details.push(concat!(
@@ -865,7 +877,7 @@ fn option_field_javadoc(
             .to_owned(),
         ]),
         ("ListOptions", "limit") => details.push(concat!(
-            "Services may ignore this pagination hint even when {@link Capability#listWithLimit} is supported. ",
+            "Services may ignore this pagination hint. ",
             "The default of {@code -1L} leaves the limit unset. Positive values must fit the ",
             "native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, ",
             "and values that do not fit fail with {@link OpenDALException.Code#Unexpected}."
@@ -1163,20 +1175,6 @@ fn make_populate_map(field: Serde<Config>) -> Result<String, minijinja::Error> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_legacy_46_capability_fields_exist_in_core() {
-        let path = crate::workspace_dir().join("core/core/src/types/capability.rs");
-        let fields = capability::parse(&path).expect("core capability must parse");
-
-        assert_eq!(LEGACY_46_CAPABILITY_FIELDS.len(), 46);
-        for &legacy in LEGACY_46_CAPABILITY_FIELDS {
-            assert!(
-                fields.iter().any(|f| f.name == legacy),
-                "legacy capability field `{legacy}` is missing from core Capability"
-            );
-        }
-    }
-
     fn core_options_structs() -> Vec<OptionsStruct> {
         let path = crate::workspace_dir().join("core/core/src/types/options.rs");
         core_options::parse(&path).expect("core options must parse")
@@ -1377,13 +1375,13 @@ mod tests {
                                 "Options that require an unsupported service capability fail with {@link OpenDALException.Code#Unsupported}. ",
                                 "When globbing is supported, invalid {@link #glob} patterns fail with {@link OpenDALException.Code#ConfigInvalid}."
                             ),
-                            "{@link #limit} is a pagination hint that services may ignore even when {@link Capability#listWithLimit} is supported.",
+                            "{@link #limit} is a pagination hint that services may ignore.",
                         ],
                     );
                     assert_field(
                         "limit",
                         &[
-                            "Services may ignore this pagination hint even when {@link Capability#listWithLimit} is supported.",
+                            "Services may ignore this pagination hint.",
                             "{@code -1L} leaves the limit unset",
                             "native platform's unsigned pointer-sized integer",
                             "{@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#Unexpected}",
@@ -1535,8 +1533,8 @@ mod tests {
                         class_doc,
                         &[
                             "for the write to commit",
-                            "Unsupported conditions, {@link #append}, or {@link #expires} fail with {@link OpenDALException.Code#Unsupported}.",
-                            "Unsupported metadata options may be ignored.",
+                            "Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}.",
+                            "Services can ignore presentation headers.",
                             concat!(
                                 "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
                                 "Invalid {@link #expires} or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. ",
@@ -1571,8 +1569,7 @@ mod tests {
                         &[
                             "Use a language tag or a comma-separated list of tags, such as {@code fr-CA, en}.",
                             "A subsequent stat can retrieve the stored value with {@link Metadata#contentLanguage}.",
-                            "Services without support may ignore this option.",
-                            "@see Capability#writeWithContentLanguage",
+                            "Services can ignore this best-effort option.",
                         ],
                     );
                     assert!(rendered.contains("import java.time.Duration;"));
@@ -1755,18 +1752,18 @@ mod tests {
             .find(|spec| spec.name == "ListOptions")
             .unwrap();
         let lines = [
-            "Use [`Self::start_after`] & [`crate::Capability::list_with_limit`]",
+            "Use [`Self::start_after`] & [`crate::Capability::list_with_recursive`]",
             "or [the guide](https://example.com/list?a=b&c=d).",
             "See [`Self::glob`], [`ReadOptions::chunk`], [`ReadOptions::gap`],",
             "[`CopyOptions`], [`crate::Reader::fetch`], and [`Metadata::checksum`].",
             "",
-            "Check `Capability::list_with_limit` and `Capability::list_with_versions`.",
+            "Check `Capability::list_with_recursive` and `Capability::list_with_versions`.",
         ]
         .map(str::to_owned);
         assert_eq!(
             option_javadoc(&lines, spec, None, &metadata_fields),
             concat!(
-                "Use {@link #startAfter} &amp; {@link Capability#listWithLimit} ",
+                "Use {@link #startAfter} &amp; {@link Capability#listWithRecursive} ",
                 "or <a href=\"https://example.com/list?a=b&amp;c=d\">the guide</a>. ",
                 "See {@link #glob}, {@link ReadOptions#chunk}, {@code ReadOptions::gap}, ",
                 "{@code CopyOptions}, {@code Reader::fetch}, and {@code Metadata::checksum}."
@@ -1774,7 +1771,10 @@ mod tests {
         );
         assert_eq!(
             option_capability_refs(&lines),
-            ["Capability#listWithLimit", "Capability#listWithVersions"]
+            [
+                "Capability#listWithRecursive",
+                "Capability#listWithVersions"
+            ]
         );
         for field in &metadata_fields {
             assert_eq!(

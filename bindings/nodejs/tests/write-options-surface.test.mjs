@@ -19,7 +19,7 @@
 
 import { assert, describe, expect, test } from 'vitest'
 
-import { Operator } from '../index.mjs'
+import { Operator, layers } from '../index.mjs'
 import { CHECK_DIGESTS } from './utils.mjs'
 import { declared } from './declarations.mjs'
 
@@ -130,6 +130,16 @@ describe('WriteOptions keeps its historical surface', () => {
   }
 
   for (const [method, write] of WRITERS) {
+    test(`${method} rejects an empty user metadata map when unsupported`, async () => {
+      const path = fresh()
+      const restricted = op.layer(new layers.CapabilityOverrideLayer('write_with_user_metadata=false').build())
+      await op.write(path, 'existing')
+      await expect(write(restricted, path, content, { userMetadata: {} })).rejects.toThrowError(
+        /^Unsupported \(permanent\) at write\b.* with the arguments user_metadata\./,
+      )
+      assert.equal((await op.read(path)).toString(), 'existing')
+    })
+
     test(`${method} stores the metadata options under their core names`, async () => {
       const path = fresh()
       const userMetadata = { MixedCase: 'v1', lower: 'v2' }

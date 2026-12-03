@@ -32,6 +32,11 @@ on:
       - ".github/actions/setup-ocaml/**"
       - ".github/workflows/ci_bindings_ocaml.yml"
   workflow_call:
+    inputs:
+      skip_regeneration:
+        description: "The caller checks generated code separately"
+        type: boolean
+        default: false
   workflow_dispatch:
 
 concurrency:
@@ -83,12 +88,15 @@ jobs:
           dune runtest
           dune build @doc
 
-      - name: Check generated code is up to date
+      - name: Regenerate code from core
+        if: github.event_name != 'pull_request' && !inputs.skip_regeneration
         run: |
           cargo run --manifest-path=dev/Cargo.toml -- generate -l ocaml
           cargo fmt --manifest-path bindings/ocaml/Cargo.toml --all
-          # `dune build` above also regenerates src/operator.ml{,i} via ocaml-build.
-          git diff --exit-code
+
+      - name: Check diff
+        # `dune build` above also regenerates src/operator.ml{,i} via ocaml-build.
+        run: git diff --exit-code
 
       - name: Run getting-started example
         run: |

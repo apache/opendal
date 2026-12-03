@@ -365,40 +365,29 @@ impl AzdlsBuilder {
         let request_signer = Arc::new(RequestSigner::new());
 
         let info = ServiceInfo::new(AZDLS_SCHEME, &root, filesystem);
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-
-            read: true,
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-
-            write: true,
-            write_can_append: true,
-            write_can_multi: true,
-            write_with_if_none_match: true,
-            write_with_if_not_exists: true,
-            write_with_user_metadata: true,
-
-            create_dir: true,
-
-            delete: true,
-            delete_with_if_match: true,
-            delete_with_recursive: true,
-
-            rename: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_read(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_write(true)
+            .with_write_can_append(true)
+            .with_write_can_multi(true)
+            .with_write_with_if_none_match(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_user_metadata(true)
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_delete_with_if_match(true)
+            .with_delete_with_recursive(true)
+            .with_rename(true)
+            .with_list(true);
 
         Ok(AzdlsBackend {
             core: Arc::new(AzdlsCore {
@@ -437,6 +426,10 @@ impl Service for AzdlsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

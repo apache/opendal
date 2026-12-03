@@ -81,6 +81,10 @@ impl Service for OpfsBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
+    }
+
     async fn stat(&self, _ctx: &OperationContext, path: &str, _args: OpStat) -> Result<RpStat> {
         let p = build_absolute_path(&self.core.root, path);
 

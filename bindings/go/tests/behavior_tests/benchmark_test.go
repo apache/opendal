@@ -42,7 +42,7 @@ func BenchmarkOpenDALCopy(b *testing.B) {
 			if !cap.Read() || !cap.WriteCanMulti() {
 				b.Skip("service must support reading and streaming writes")
 			}
-			if limit := cap.WriteTotalMaxSize(); limit > 0 && limit < uint(objectSize) {
+			if limit := cap.WriteTotalMaxSize(); limit > 0 && limit < uint64(objectSize) {
 				b.Skip("service write limit is smaller than the benchmark object")
 			}
 			ctx := context.Background()
@@ -84,7 +84,7 @@ func BenchmarkWriterReadFrom(b *testing.B) {
 			if !cap.WriteCanMulti() {
 				b.Skip("service does not support streaming writes")
 			}
-			if limit := cap.WriteTotalMaxSize(); limit > 0 && limit < uint(objectSize) {
+			if limit := cap.WriteTotalMaxSize(); limit > 0 && limit < uint64(objectSize) {
 				b.Skip("service write limit is smaller than the benchmark object")
 			}
 			data := make([]byte, objectSize)
@@ -152,7 +152,7 @@ func BenchmarkReaderWriteTo(b *testing.B) {
 			if !cap.Read() || !cap.Write() {
 				b.Skip("service must support reading and writing")
 			}
-			if limit := cap.WriteTotalMaxSize(); limit > 0 && limit < uint(objectSize) {
+			if limit := cap.WriteTotalMaxSize(); limit > 0 && limit < uint64(objectSize) {
 				b.Skip("service write limit is smaller than the benchmark object")
 			}
 			ctx := context.Background()

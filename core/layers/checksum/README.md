@@ -4,6 +4,10 @@
 checksums on single-response whole-object reads. Attach the layer with
 `Operator::layer(ChecksumLayer::new())` to enable both in best-effort mode.
 
+Enable the `layers-checksum` Cargo feature to import `ChecksumLayer` and
+`WriteChecksumPolicy` from `opendal::layers`. With a direct dependency on
+`opendal-layer-checksum`, import both from `opendal_layer_checksum`.
+
 The default write policy is `WriteChecksumPolicy::Fast`. An explicit per-write
 checksum takes precedence. Best-effort writes use the original options if the
 service lacks checksum support or rejects the injected policy before returning

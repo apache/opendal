@@ -25,7 +25,9 @@ use std::sync::Arc;
 
 use opendal_core::raw::oio::List;
 use opendal_core::raw::*;
-use opendal_core::{Capability, Error, ErrorKind, OperationContext, OperatorRegistry, Result};
+use opendal_core::{
+    Capability, Error, ErrorKind, Hints, OperationContext, OperatorRegistry, Result,
+};
 
 /// Register the `sanity_check` layer with an operator registry.
 ///
@@ -72,6 +74,10 @@ impl Service for SanityCheckService {
 
     fn capability(&self) -> Capability {
         self.inner.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(

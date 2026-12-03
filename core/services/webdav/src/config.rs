@@ -113,7 +113,6 @@ impl Default for WebdavConfig {
 impl Debug for WebdavConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WebdavConfig")
-            .field("endpoint", &self.endpoint)
             .field("username", &self.username)
             .field("root", &self.root)
             .field("disable_create_dir", &self.disable_create_dir)
@@ -148,8 +147,25 @@ impl opendal_core::Configurator for WebdavConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opendal_core::Builder;
     use opendal_core::Configurator;
     use opendal_core::OperatorUri;
+
+    #[test]
+    fn debug_omits_endpoint() {
+        let builder = WebdavBuilder::default()
+            .endpoint("https://dav-user-marker@dav.invalid/storage?view=dav-query-marker")
+            .root("/diagnostics/");
+        for rendered in [
+            format!("{:?}", builder.config),
+            format!("{builder:#?}"),
+            format!("{:#?}", builder.build().unwrap()),
+        ] {
+            assert!(rendered.contains("/diagnostics/"), "{rendered}");
+            assert!(!rendered.contains("dav-user-marker"), "{rendered}");
+            assert!(!rendered.contains("dav-query-marker"), "{rendered}");
+        }
+    }
 
     #[test]
     fn from_uri_sets_endpoint_and_root() {

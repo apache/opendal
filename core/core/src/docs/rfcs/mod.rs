@@ -366,5 +366,12 @@ pub mod rfc_8569_chunked_cache_layer {}
 pub mod rfc_9061_unified_operator_config {}
 
 /// Checksum Intent and Layer
+///
+/// See [Write checksum intents](crate::docs::upgrade#write-checksum-intents) for
+/// the current `WriteChecksumPolicy` import paths.
 #[doc = include_str!("9166_checksum_intent_and_layer.md")]
 pub mod rfc_9166_checksum_intent_and_layer {}
+
+/// Compact Capability, Hints, and Simulation Boundaries
+#[doc = include_str!("9605_compact_capability_hints_and_simulation_boundaries.md")]
+pub mod rfc_9605_compact_capability_hints_and_simulation_boundaries {}

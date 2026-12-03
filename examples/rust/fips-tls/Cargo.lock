@@ -836,7 +836,6 @@ dependencies = [
  "http",
  "opendal-core",
  "reqwest",
- "rustls",
  "serde",
 ]
 

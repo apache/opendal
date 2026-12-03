@@ -645,11 +645,8 @@ pub async fn test_list_root_with_recursive(op: Operator) -> Result<()> {
     }
     op.create_dir("/").await?;
 
-    let (file, content, _) = TEST_FIXTURE.new_file_with_range(
-        format!("root-list-{}", uuid::Uuid::new_v4()),
-        1..2,
-    );
-    op.write(&file, content).await?;
+    let file = TEST_FIXTURE.new_file_path();
+    op.write(&file, "root listing").await?;
 
     let mut lister = op.lister_with("").recursive(true).await?;
     let mut found_file = false;

@@ -235,18 +235,34 @@ encodes as `0`. `presign_read`, `presign_stat`, `presign_write`, and
 including with default features. Previously, OpenDAL signed these URLs without
 checking the lifetime. Clamp the duration before you presign.
 
-## Tokio executor moved to `opendal-executor-tokio`
+## Use standalone HTTP transport and executor adapters
 
-If you depend directly on `opendal-core`, remove its `executors-tokio` feature
-and import `opendal_executor_tokio::TokioExecutor` from the new crate. Use
-`Executor::install_default(TokioExecutor::default())` before concurrent
-operations, or pass `Executor::with(TokioExecutor::default())` to your
-operator's `OperationContext`.
+Add the corresponding adapter crate as a direct dependency when constructing
+a transport or executor explicitly.
 
-The `opendal` facade still exposes `opendal::executors::TokioExecutor` with the
-`executors-tokio` feature. If you disable `auto-register-services` or your linker
-omits the process constructor, call `opendal::install_default()` to install
-Tokio and the other enabled defaults, or configure the executor explicitly.
+- Import `opendal_http_transport_cyper::CyperTransport` in place of
+  `opendal::CyperTransport`. Replace the facade's `http-transport-cyper*`
+  features with `rustls` (enabled by default) or `native-tls` on
+  `opendal-http-transport-cyper`. Use `CyperTransport::new()` or
+  `CyperTransport::default()` in place of the unit-struct literal.
+- Import `opendal_executor_compio::CompioExecutor` in place of
+  `opendal::executors::CompioExecutor` and remove the `executors-compio` feature
+  from `opendal`.
+- Import `opendal_executor_tokio::TokioExecutor` in place of
+  `opendal::executors::TokioExecutor`. If you depend directly on
+  `opendal-core`, remove its `executors-tokio` feature.
+
+Pass a transport to `HttpTransporter::new` or an executor to `Executor::with`
+and set it on the operator's `OperationContext`. To supply a process-wide
+default, disable `auto-register-services` and call
+`HttpTransporter::install_default` or `Executor::install_default` before
+`opendal::install_default()`.
+
+The facade's `executors-tokio` and `http-transport-reqwest*` features select
+its process-wide defaults. If you disable `auto-register-services` or your
+linker omits the process constructor, call `opendal::install_default()` to
+install the enabled defaults and register the `http` context factory when
+Reqwest is enabled.
 
 ## `PrometheusClientLayer` uses `prometheus-client` 0.26
 

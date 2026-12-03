@@ -69,7 +69,7 @@ impl opendal_list_options {
     /// Whether to list recursively under the prefix; default `false`.
     ///
     /// Setting this option to `true` requires the operator's effective
-    /// `opendal_capability.list_with_recursive` capability.
+    /// `OPENDAL_CAP_LIST_WITH_RECURSIVE` capability.
     ///
     /// @param opts The opendal_list_options to modify, or NULL for a no-op.
     /// @param recursive The value to set.
@@ -103,7 +103,7 @@ impl opendal_list_options {
     ///
     /// Start listing after this key, excluding the key itself.
     ///
-    /// Setting this requires `opendal_capability.list_with_start_after`.
+    /// Setting this requires `OPENDAL_CAP_LIST_WITH_START_AFTER`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -129,7 +129,7 @@ impl opendal_list_options {
     ///
     /// Include object versions; default `false`.
     ///
-    /// Requires `opendal_capability.list_with_versions`.
+    /// Requires `OPENDAL_CAP_LIST_WITH_VERSIONS`.
     ///
     /// @param opts The opendal_list_options to modify, or NULL for a no-op.
     /// @param versions The value to set.
@@ -147,7 +147,7 @@ impl opendal_list_options {
     ///
     /// Include delete markers; default `false`.
     ///
-    /// Requires `opendal_capability.list_with_deleted`.
+    /// Requires `OPENDAL_CAP_LIST_WITH_DELETED`.
     ///
     /// @param opts The opendal_list_options to modify, or NULL for a no-op.
     /// @param deleted The value to set.
@@ -229,7 +229,7 @@ impl opendal_stat_options {
     /// condition on the file. A version that does not exist returns
     /// `OPENDAL_NOT_FOUND`.
     ///
-    /// Check `opendal_capability.stat_with_version` before using this
+    /// Check `OPENDAL_CAP_STAT_WITH_VERSION` before using this
     /// option.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
@@ -263,7 +263,7 @@ impl opendal_stat_options {
     /// portable; a wildcard such as `"*"` has no portable meaning here.
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
-    /// service does not advertise `opendal_capability.stat_with_if_match`.
+    /// service does not advertise `OPENDAL_CAP_STAT_WITH_IF_MATCH`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -297,7 +297,7 @@ impl opendal_stat_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.stat_with_if_none_match`.
+    /// `OPENDAL_CAP_STAT_WITH_IF_NONE_MATCH`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -330,7 +330,7 @@ impl opendal_stat_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.stat_with_if_modified_since`.
+    /// `OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE`.
     ///
     /// An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
     ///
@@ -357,7 +357,7 @@ impl opendal_stat_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.stat_with_if_unmodified_since`.
+    /// `OPENDAL_CAP_STAT_WITH_IF_UNMODIFIED_SINCE`.
     ///
     /// An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
     ///
@@ -472,8 +472,8 @@ impl opendal_stat_options {
 ///
 /// C exposes only `version` and `recursive`, and neither is a condition, so the
 /// conditions below cannot be used from C yet. Selecting a version with `version`
-/// fails with `OPENDAL_UNSUPPORTED` when `opendal_capability.delete_with_version`
-/// is false, even if the path is missing.
+/// fails with `OPENDAL_UNSUPPORTED` when `OPENDAL_CAP_DELETE_WITH_VERSION` is
+/// false, even if the path is missing.
 ///
 /// Each condition checks the file currently stored at the delete path, and
 /// every condition must hold for the delete to proceed:
@@ -524,7 +524,7 @@ impl opendal_delete_options {
     /// This selects which stored version the delete removes; it is not a
     /// condition on the file.
     ///
-    /// Check `opendal_capability.delete_with_version` before using this
+    /// Check `OPENDAL_CAP_DELETE_WITH_VERSION` before using this
     /// option.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
@@ -559,7 +559,7 @@ impl opendal_delete_options {
     ///
     /// With `true`, the operation returns `OPENDAL_UNSUPPORTED`
     /// when the service does not advertise
-    /// `opendal_capability.delete_with_recursive`.
+    /// `OPENDAL_CAP_DELETE_WITH_RECURSIVE`.
     ///
     /// @param opts The opendal_delete_options to modify, or NULL for a no-op.
     /// @param recursive The value to set.
@@ -696,7 +696,7 @@ impl opendal_read_options {
     /// condition on the file. A version that does not exist returns
     /// `OPENDAL_NOT_FOUND`.
     ///
-    /// Check `opendal_capability.read_with_version` before using this
+    /// Check `OPENDAL_CAP_READ_WITH_VERSION` before using this
     /// option.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
@@ -730,7 +730,7 @@ impl opendal_read_options {
     /// portable; a wildcard such as `"*"` has no portable meaning here.
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
-    /// service does not advertise `opendal_capability.read_with_if_match`.
+    /// service does not advertise `OPENDAL_CAP_READ_WITH_IF_MATCH`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -764,7 +764,7 @@ impl opendal_read_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.read_with_if_none_match`.
+    /// `OPENDAL_CAP_READ_WITH_IF_NONE_MATCH`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -797,7 +797,7 @@ impl opendal_read_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.read_with_if_modified_since`.
+    /// `OPENDAL_CAP_READ_WITH_IF_MODIFIED_SINCE`.
     ///
     /// An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
     ///
@@ -824,7 +824,7 @@ impl opendal_read_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.read_with_if_unmodified_since`.
+    /// `OPENDAL_CAP_READ_WITH_IF_UNMODIFIED_SINCE`.
     ///
     /// An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
     ///
@@ -878,7 +878,7 @@ impl opendal_read_options {
     /// stats the file to learn its length, unless `content_length_hint` is set.
     /// That stat carries the read's version and conditions, so each of them
     /// also needs its stat capability, such as
-    /// `opendal_capability.stat_with_if_modified_since` for
+    /// `OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE` for
     /// `if_modified_since`; otherwise the read returns
     /// `OPENDAL_UNSUPPORTED`.
     ///
@@ -1093,7 +1093,7 @@ impl opendal_reader_options {
     /// condition on the file. A version that does not exist returns
     /// `OPENDAL_NOT_FOUND`.
     ///
-    /// Check `opendal_capability.read_with_version` before using this
+    /// Check `OPENDAL_CAP_READ_WITH_VERSION` before using this
     /// option.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
@@ -1127,7 +1127,7 @@ impl opendal_reader_options {
     /// portable; a wildcard such as `"*"` has no portable meaning here.
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
-    /// service does not advertise `opendal_capability.read_with_if_match`.
+    /// service does not advertise `OPENDAL_CAP_READ_WITH_IF_MATCH`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -1161,7 +1161,7 @@ impl opendal_reader_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.read_with_if_none_match`.
+    /// `OPENDAL_CAP_READ_WITH_IF_NONE_MATCH`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -1194,7 +1194,7 @@ impl opendal_reader_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.read_with_if_modified_since`.
+    /// `OPENDAL_CAP_READ_WITH_IF_MODIFIED_SINCE`.
     ///
     /// An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
     ///
@@ -1221,7 +1221,7 @@ impl opendal_reader_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.read_with_if_unmodified_since`.
+    /// `OPENDAL_CAP_READ_WITH_IF_UNMODIFIED_SINCE`.
     ///
     /// An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
     ///
@@ -1294,7 +1294,7 @@ impl opendal_reader_options {
     /// to learn its length, unless `content_length_hint` is set.
     /// That stat carries the reader's version and conditions, so each of them
     /// also needs its stat capability, such as
-    /// `opendal_capability.stat_with_if_modified_since` for
+    /// `OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE` for
     /// `if_modified_since`; otherwise `opendal_operator_reader_with()` returns
     /// `OPENDAL_UNSUPPORTED`.
     ///
@@ -1432,7 +1432,7 @@ impl opendal_write_options {
     ///
     /// ### Capability
     ///
-    /// Check `opendal_capability.write_can_append` before using this option.
+    /// Check `OPENDAL_CAP_WRITE_CAN_APPEND` before using this option.
     ///
     /// ### Behavior
     ///
@@ -1459,10 +1459,6 @@ impl opendal_write_options {
     /// \brief Set `cache_control`.
     ///
     /// Sets Cache-Control header for this write operation.
-    ///
-    /// ### Capability
-    ///
-    /// Check `opendal_capability.write_with_cache_control` before using this feature.
     ///
     /// ### Behavior
     ///
@@ -1508,10 +1504,6 @@ impl opendal_write_options {
     ///
     /// Sets `Content-Type` header for this write operation.
     ///
-    /// ## Capability
-    ///
-    /// Check `opendal_capability.write_with_content_type` before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Content-Type as system metadata on the target file
@@ -1543,10 +1535,6 @@ impl opendal_write_options {
     /// \brief Set `content_disposition`.
     ///
     /// Sets Content-Disposition header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check `opendal_capability.write_with_content_disposition` before using this feature.
     ///
     /// ### Behavior
     ///
@@ -1583,10 +1571,6 @@ impl opendal_write_options {
     /// \brief Set `content_encoding`.
     ///
     /// Sets Content-Encoding header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check `opendal_capability.write_with_content_encoding` before using this feature.
     ///
     /// ### Behavior
     ///
@@ -1632,7 +1616,7 @@ impl opendal_write_options {
     /// meaning here.
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
-    /// service does not advertise `opendal_capability.write_with_if_match`.
+    /// service does not advertise `OPENDAL_CAP_WRITE_WITH_IF_MATCH`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -1667,7 +1651,7 @@ impl opendal_write_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.write_with_if_none_match`. Some services, such
+    /// `OPENDAL_CAP_WRITE_WITH_IF_NONE_MATCH`. Some services, such
     /// as `s3`, support `if_not_exists` but not `if_none_match`; use
     /// `if_not_exists` when you only need to guard against
     /// an existing file.
@@ -1702,7 +1686,7 @@ impl opendal_write_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.write_with_if_not_exists`.
+    /// `OPENDAL_CAP_WRITE_WITH_IF_NOT_EXISTS`.
     ///
     /// @param opts The opendal_write_options to modify, or NULL for a no-op.
     /// @param if_not_exists The value to set.
@@ -1816,7 +1800,7 @@ impl opendal_write_options {
     ///
     /// ### Capability
     ///
-    /// Check `opendal_capability.write_with_user_metadata` before using this feature.
+    /// Check `OPENDAL_CAP_WRITE_WITH_USER_METADATA` before using this feature.
     ///
     /// ### Behavior
     ///
@@ -1937,7 +1921,7 @@ impl opendal_copy_options {
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
     /// service does not advertise
-    /// `opendal_capability.copy_with_if_not_exists`.
+    /// `OPENDAL_CAP_COPY_WITH_IF_NOT_EXISTS`.
     ///
     /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
     /// @param if_not_exists The value to set.
@@ -1962,7 +1946,7 @@ impl opendal_copy_options {
     /// are portable; a wildcard such as `"*"` has no portable meaning here.
     ///
     /// The operation returns `OPENDAL_UNSUPPORTED` when the
-    /// service does not advertise `opendal_capability.copy_with_if_match`.
+    /// service does not advertise `OPENDAL_CAP_COPY_WITH_IF_MATCH`.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
     /// value.
@@ -1992,7 +1976,7 @@ impl opendal_copy_options {
     /// not a condition on the destination file. Destination behavior follows
     /// normal copy semantics.
     ///
-    /// Check `opendal_capability.copy_with_source_version` before using
+    /// Check `OPENDAL_CAP_COPY_WITH_SOURCE_VERSION` before using
     /// this option.
     ///
     /// The setter copies the string before returning. An empty string is an explicit
@@ -2075,7 +2059,7 @@ impl opendal_copy_options {
     ///
     /// ### Capability
     ///
-    /// Check `opendal_capability.copy_can_multi`,
+    /// Check `OPENDAL_CAP_COPY_CAN_MULTI`,
     /// `opendal_capability.copy_multi_min_size` and
     /// `opendal_capability.copy_multi_max_size` before using this feature.
     ///

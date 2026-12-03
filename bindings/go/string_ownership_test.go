@@ -40,7 +40,7 @@ func TestCopyCStringAndFreeNil(t *testing.T) {
 	}
 }
 
-func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
+func TestOperatorInfoSnapshotsAndFreesNativeData(t *testing.T) {
 	var freed []*byte
 	freeCString := func(ptr *byte) {
 		freed = append(freed, ptr)
@@ -50,8 +50,8 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 	rootPtr := mustBytePtrFromString(t, "/tmp/")
 	namePtr := mustBytePtrFromString(t, "namespace")
 	infoInner := &opendalOperatorInfo{}
-	capability := opendalCapability{stat: 1}
 	infoFreed := 0
+	capabilityCalls, hintCalls := 0, 0
 
 	ffi := &bindings{}
 	ffi.cStringFree = freeCString
@@ -79,12 +79,23 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 		assertOperatorInfoPointer(t, infoInner, info)
 		return namePtr
 	}
-	ffi.cOperatorInfoGetCapability = func(info *opendalOperatorInfo, cap *opendalCapability) {
+	ffi.cOperatorInfoGetCapability = func(info *opendalOperatorInfo, cap *opendalCapability, capacity uintptr) uintptr {
 		assertOperatorInfoPointer(t, infoInner, info)
-		if cap == nil {
-			t.Fatal("Info() passed nil capability output pointer")
+		capabilityCalls++
+		if cap == nil || capacity != 72 {
+			t.Fatalf("Info() capability buffer = %p, %d bytes, want non-nil, 72 bytes", cap, capacity)
 		}
-		*cap = capability
+		*cap = opendalCapability{
+			structSize:        72,
+			flags:             [2]uint64{1}, // ABI v2 places stat at bit zero.
+			writeMultiMaxSize: 5 << 30,
+		}
+		return 80 // A library with a larger snapshot can still fill this prefix.
+	}
+	ffi.cOperatorInfoGetHints = func(info *opendalOperatorInfo) uint64 {
+		assertOperatorInfoPointer(t, infoInner, info)
+		hintCalls++
+		return 1 // ABI v2 places shared at bit zero of the separate mask.
 	}
 
 	op := &Operator{
@@ -105,8 +116,14 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 	if !info.GetCapability().Stat() {
 		t.Fatal("Info().GetCapability().Stat() = false, want true")
 	}
-	if infoFreed != 1 {
-		t.Fatalf("Info() freed operator info %d times, want 1", infoFreed)
+	if size := info.GetCapability().WriteMultiMaxSize(); size != 5<<30 {
+		t.Fatalf("write multipart limit = %d, want 5 GiB", size)
+	}
+	if !info.GetHints().Shared() || info.GetHints().DirStat() {
+		t.Fatalf("unexpected hints: shared=%v dir_stat=%v", info.GetHints().Shared(), info.GetHints().DirStat())
+	}
+	if capabilityCalls != 1 || hintCalls != 1 || infoFreed != 1 {
+		t.Fatalf("Info() native calls: capability=%d hints=%d free=%d, want one each", capabilityCalls, hintCalls, infoFreed)
 	}
 	assertFreedPointers(t, freed, schemePtr, rootPtr, namePtr)
 }

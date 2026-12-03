@@ -187,10 +187,32 @@ pub const OperatorInfo = struct {
         return .{ .ptr = c.opendal_operator_info_get_name(self.inner) };
     }
 
-    pub fn capability(self: *const OperatorInfo) c.opendal_capability {
-        var cap: c.opendal_capability = undefined;
-        c.opendal_operator_info_get_capability(self.inner, &cap);
-        return cap;
+    pub fn capability(self: *const OperatorInfo) Capability {
+        var snapshot: c.opendal_capability = undefined;
+        _ = c.opendal_operator_info_get_capability(self.inner, &snapshot, @sizeOf(c.opendal_capability));
+        return .{ .snapshot = snapshot };
+    }
+
+    pub fn hints(self: *const OperatorInfo) Hints {
+        return .{ .bits = c.opendal_operator_info_get_hints(self.inner) };
+    }
+};
+
+/// Supported operations and limits of the underlying operator.
+pub const Capability = struct {
+    snapshot: c.opendal_capability,
+
+    pub fn has(self: *const Capability, bit: u16) bool {
+        return c.opendal_capability_has(&self.snapshot, bit);
+    }
+};
+
+/// Behavioral properties of the operator's backend and layer stack.
+pub const Hints = struct {
+    bits: u64,
+
+    pub fn has(self: Hints, bit: u16) bool {
+        return c.opendal_hints_has(self.bits, bit);
     }
 };
 
@@ -405,6 +427,22 @@ test "Semantic Analyzer" {
     testing.refAllDecls(Metadata);
 }
 
+test "operator capability and hints snapshots" {
+    var op = try Operator.init("memory", null);
+    defer op.deinit();
+    var info = try op.info();
+    const cap = info.capability();
+    const hints = info.hints();
+    info.deinit();
+
+    try testing.expectEqual(@as(u32, 72), cap.snapshot.struct_size);
+    try testing.expect(cap.has(c.OPENDAL_CAP_READ));
+    try testing.expect(cap.has(c.OPENDAL_CAP_LIST));
+    try testing.expect(!cap.has(c.OPENDAL_CAP_PRESIGN));
+    try testing.expectEqual(@as(u64, 0), cap.snapshot.write_multi_max_size);
+    try testing.expect(!hints.has(c.OPENDAL_HINT_SHARED));
+}
+
 test "operator basic operations" {
     // Initialize a operator for "memory" backend, with no options
     var op = try Operator.init("memory", null);
@@ -521,9 +559,9 @@ test "operator info" {
     try testing.expectEqualStrings("", name.slice());
 
     const cap = op_info.capability();
-    try testing.expect(cap.read);
-    try testing.expect(cap.write);
-    try testing.expect(cap.stat);
+    try testing.expect(cap.has(c.OPENDAL_CAP_READ));
+    try testing.expect(cap.has(c.OPENDAL_CAP_WRITE));
+    try testing.expect(cap.has(c.OPENDAL_CAP_STAT));
 }
 
 test "metadata optional fields" {

@@ -1259,8 +1259,9 @@ fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
 ///
 /// - C: a released field, such as `start_after`, `Self::start_after`, or
 ///   `ListOptions::start_after`, is the struct member of the same name,
-///   `Capability::list_with_start_after` is the
-///   `opendal_capability.list_with_start_after` member, and
+///   `Capability::list_with_start_after` is `OPENDAL_CAP_LIST_WITH_START_AFTER`,
+///   a limit such as `Capability::copy_multi_max_size` keeps its
+///   `opendal_capability.copy_multi_max_size` field, and
 ///   `ErrorKind::NotFound` or `NotFound` is the `OPENDAL_NOT_FOUND` code.
 /// - Go: a released field is its option function, such as
 ///   `ListWithStartAfter`, and `Capability::list_with_start_after` is the
@@ -1294,8 +1295,9 @@ fn code_span(code: &str, spec: &OptionsSpec, names: &Names, lang: Lang) -> Optio
     names
         .capabilities
         .iter()
-        .any(|f| f.name == name)
-        .then(|| match lang {
+        .find(|f| f.name == name)
+        .map(|field| match lang {
+            Lang::C if field.is_bool => format!("OPENDAL_CAP_{}", name.to_ascii_uppercase()),
             Lang::C => format!("opendal_capability.{name}"),
             Lang::Go => format!("Capability.{}", super::to_pascal(name)),
         })
@@ -1440,8 +1442,9 @@ mod tests {
     /// it.
     ///
     /// Rustdoc links to code keep their code span, and reference links to
-    /// crate items keep their text. C names a capability as its
-    /// `opendal_capability` member and an error kind as its `opendal_code`;
+    /// crate items keep their text. C names a flag as its `OPENDAL_CAP_*`
+    /// constant, a limit as its `opendal_capability` member, and an error
+    /// kind as its `opendal_code`.
     /// Go names a capability as its `Capability` method, an error kind as the
     /// `*Error` whose `Code()` is the `ErrorCode`, and a released field as
     /// its option function, also when core names it as a field of its struct
@@ -1609,7 +1612,8 @@ mod tests {
         let text = Regex::new(r"`(?:crate::)?Capability::(\w+)`")
             .unwrap()
             .replace_all(&text, |c: &Captures| match lang {
-                Lang::C => format!("`opendal_capability.{}`", &c[1]),
+                Lang::C if c[1].ends_with("_size") => format!("`opendal_capability.{}`", &c[1]),
+                Lang::C => format!("`OPENDAL_CAP_{}`", c[1].to_ascii_uppercase()),
                 Lang::Go => format!("`Capability.{}`", heck::AsUpperCamelCase(&c[1])),
             });
         let text = Regex::new(r"`(?:crate::)?(?:ErrorKind::)?(\w+)`")
@@ -1828,7 +1832,7 @@ mod tests {
                 "C exposes only `version` and `recursive`, and neither is a condition, so \
                  the conditions below cannot be used from C yet. Selecting a version with \
                  `version` fails with `OPENDAL_UNSUPPORTED` when \
-                 `opendal_capability.delete_with_version` is false, even if the path is \
+                 `OPENDAL_CAP_DELETE_WITH_VERSION` is false, even if the path is \
                  missing.",
                 "Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither \
                  is a condition, so the conditions below cannot be used from Go yet. \
@@ -1966,7 +1970,7 @@ mod tests {
         let lines = [
             "- Pagination: `limit`, `start_after`.",
             "",
-            "Requires [`Capability::list_with_limit`](crate::Capability::list_with_limit).",
+            "Requires [`Capability::list_with_recursive`](crate::Capability::list_with_recursive).",
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
             "Fails with [`crate::ErrorKind::NotFound`] or `ErrorKind::PermissionDenied`.",
             "Also returns `Unsupported`, not `Unsupported_` or `ErrorKind`.",
@@ -1979,8 +1983,8 @@ mod tests {
             [
                 "- Pagination: `limit`, `start_after`.",
                 "",
-                "Requires `opendal_capability.list_with_limit`.",
-                "Requires `opendal_capability.list_with_versions` and `opendal_capability.list_with_deleted`.",
+                "Requires `OPENDAL_CAP_LIST_WITH_RECURSIVE`.",
+                "Requires `OPENDAL_CAP_LIST_WITH_VERSIONS` and `OPENDAL_CAP_LIST_WITH_DELETED`.",
                 "Fails with `OPENDAL_NOT_FOUND` or `OPENDAL_PERMISSION_DENIED`.",
                 "Also returns `OPENDAL_UNSUPPORTED`, not `Unsupported_` or `ErrorKind`.",
                 // C wraps a line that `opendal.h` would show wider than 100
@@ -1995,7 +1999,7 @@ mod tests {
             [
                 "  - Pagination: `ListWithLimit`, `ListWithStartAfter`.",
                 "",
-                "Requires `Capability.ListWithLimit`.",
+                "Requires `Capability.ListWithRecursive`.",
                 "Requires `Capability.ListWithVersions` and `Capability.ListWithDeleted`.",
                 "Fails with an `*Error` whose `Code()` is `CodeNotFound` or an `*Error` whose `Code()` is `CodePermissioDenied`.",
                 "Also returns an `*Error` whose `Code()` is `CodeUnsupported`, not `Unsupported_` or `ErrorKind`.",
@@ -2029,12 +2033,12 @@ mod tests {
         // rustdoc links.
         for expected in [
             "/// - Pagination: `limit`, `start_after`.\n",
-            "    /// Setting this requires `opendal_capability.list_with_start_after`.\n",
+            "    /// Setting this requires `OPENDAL_CAP_LIST_WITH_START_AFTER`.\n",
             "/// The operation fails with `OPENDAL_UNSUPPORTED` when an option\n",
-            "    /// Check `opendal_capability.stat_with_version` before using this\n",
+            "    /// Check `OPENDAL_CAP_STAT_WITH_VERSION` before using this\n",
             "    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns\n",
             "/// See the conditional operation specification\n",
-            "    /// Check `opendal_capability.delete_with_version` before using this\n",
+            "    /// Check `OPENDAL_CAP_DELETE_WITH_VERSION` before using this\n",
             "///   combination of conditions also returns `OPENDAL_UNSUPPORTED`.\n",
             "/// `opendal_operator_reader_with()` checks the options and capabilities without\n",
             "    /// `opendal_operator_reader_with()` with a positive `chunk` first stats the file\n",
@@ -2103,7 +2107,7 @@ mod tests {
                 );
             } else if let Some(member) = code.strip_prefix("opendal_capability.") {
                 assert!(capability_members.iter().any(|m| m == member), "{code}");
-            } else if code.starts_with("OPENDAL_SEEK_") {
+            } else if code.starts_with("OPENDAL_SEEK_") || code.starts_with("OPENDAL_CAP_") {
                 assert!(header.contains(&format!("\n#define {code} ")), "{code}");
             } else if code.starts_with("OPENDAL_") {
                 assert!(codes.iter().any(|c| c == code), "{code}");

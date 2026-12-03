@@ -25,6 +25,391 @@
 #include <stdbool.h>
 
 /**
+ * Indicates if the operator supports metadata retrieval operations.
+ */
+#define OPENDAL_CAP_STAT 0
+
+/**
+ * Indicates if conditional stat operations using If-Match are supported.
+ */
+#define OPENDAL_CAP_STAT_WITH_IF_MATCH 1
+
+/**
+ * Indicates if conditional stat operations using If-None-Match are supported.
+ */
+#define OPENDAL_CAP_STAT_WITH_IF_NONE_MATCH 2
+
+/**
+ * Indicates if conditional stat operations using version match are supported.
+ */
+#define OPENDAL_CAP_STAT_WITH_IF_VERSION_MATCH 3
+
+/**
+ * Indicates if conditional stat operations using version non-match are supported.
+ */
+#define OPENDAL_CAP_STAT_WITH_IF_VERSION_NOT_MATCH 4
+
+/**
+ * Indicates if conditional stat operations using If-Modified-Since are supported.
+ */
+#define OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE 5
+
+/**
+ * Indicates if conditional stat operations using If-Unmodified-Since are supported.
+ */
+#define OPENDAL_CAP_STAT_WITH_IF_UNMODIFIED_SINCE 6
+
+/**
+ * Indicates if versions stat operations are supported.
+ */
+#define OPENDAL_CAP_STAT_WITH_VERSION 7
+
+/**
+ * Indicates if the operator supports read operations.
+ */
+#define OPENDAL_CAP_READ 12
+
+/**
+ * Indicates if conditional read operations using If-Match are supported.
+ */
+#define OPENDAL_CAP_READ_WITH_IF_MATCH 13
+
+/**
+ * Indicates if conditional read operations using If-None-Match are supported.
+ */
+#define OPENDAL_CAP_READ_WITH_IF_NONE_MATCH 14
+
+/**
+ * Indicates if conditional read operations using version match are supported.
+ */
+#define OPENDAL_CAP_READ_WITH_IF_VERSION_MATCH 15
+
+/**
+ * Indicates if conditional read operations using version non-match are supported.
+ */
+#define OPENDAL_CAP_READ_WITH_IF_VERSION_NOT_MATCH 16
+
+/**
+ * Indicates if conditional read operations using If-Modified-Since are supported.
+ */
+#define OPENDAL_CAP_READ_WITH_IF_MODIFIED_SINCE 17
+
+/**
+ * Indicates if conditional read operations using If-Unmodified-Since are supported.
+ */
+#define OPENDAL_CAP_READ_WITH_IF_UNMODIFIED_SINCE 18
+
+/**
+ * Indicates if versions read operations are supported.
+ */
+#define OPENDAL_CAP_READ_WITH_VERSION 19
+
+/**
+ * Indicates if suffix read operations are supported.
+ */
+#define OPENDAL_CAP_READ_WITH_SUFFIX 20
+
+/**
+ * Indicates if the operator supports write operations.
+ */
+#define OPENDAL_CAP_WRITE 24
+
+/**
+ * Indicates if multiple write operations can be performed on the same object.
+ */
+#define OPENDAL_CAP_WRITE_CAN_MULTI 25
+
+/**
+ * Indicates if writing empty content is supported.
+ */
+#define OPENDAL_CAP_WRITE_CAN_EMPTY 26
+
+/**
+ * Indicates if append operations are supported.
+ */
+#define OPENDAL_CAP_WRITE_CAN_APPEND 27
+
+/**
+ * Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability.
+ */
+#define OPENDAL_CAP_WRITE_CAN_COPY_FROM 28
+
+/**
+ * Indicates if conditional write operations using If-Match are supported.
+ */
+#define OPENDAL_CAP_WRITE_WITH_IF_MATCH 29
+
+/**
+ * Indicates if conditional write operations using If-None-Match are supported.
+ */
+#define OPENDAL_CAP_WRITE_WITH_IF_NONE_MATCH 30
+
+/**
+ * Indicates if conditional write operations using version match are supported.
+ */
+#define OPENDAL_CAP_WRITE_WITH_IF_VERSION_MATCH 31
+
+/**
+ * Indicates if conditional write operations using version non-match are supported.
+ */
+#define OPENDAL_CAP_WRITE_WITH_IF_VERSION_NOT_MATCH 32
+
+/**
+ * Indicates if write operations can be conditional on object non-existence.
+ */
+#define OPENDAL_CAP_WRITE_WITH_IF_NOT_EXISTS 33
+
+/**
+ * Indicates if custom user metadata can be attached during write operations.
+ */
+#define OPENDAL_CAP_WRITE_WITH_USER_METADATA 34
+
+/**
+ * Indicates if writes can set a lifetime for the new file.
+ */
+#define OPENDAL_CAP_WRITE_WITH_EXPIRES 35
+
+/**
+ * Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O.
+ */
+#define OPENDAL_CAP_WRITE_WITH_CHECKSUM 36
+
+/**
+ * Indicates if delete operations are supported.
+ */
+#define OPENDAL_CAP_DELETE 44
+
+/**
+ * Indicates if versions delete operations are supported.
+ */
+#define OPENDAL_CAP_DELETE_WITH_VERSION 45
+
+/**
+ * Indicates if recursive delete operations are supported.
+ */
+#define OPENDAL_CAP_DELETE_WITH_RECURSIVE 46
+
+/**
+ * Indicates if conditional delete operations using If-Match are supported.
+ */
+#define OPENDAL_CAP_DELETE_WITH_IF_MATCH 47
+
+/**
+ * Indicates if conditional delete operations using If-None-Match are supported.
+ */
+#define OPENDAL_CAP_DELETE_WITH_IF_NONE_MATCH 48
+
+/**
+ * Indicates if conditional delete operations using version match are supported.
+ */
+#define OPENDAL_CAP_DELETE_WITH_IF_VERSION_MATCH 49
+
+/**
+ * Indicates if conditional delete operations using version non-match are supported.
+ */
+#define OPENDAL_CAP_DELETE_WITH_IF_VERSION_NOT_MATCH 50
+
+/**
+ * Indicates if copy operations are supported.
+ */
+#define OPENDAL_CAP_COPY 56
+
+/**
+ * Indicates if conditional copy operations with if-not-exists are supported.
+ */
+#define OPENDAL_CAP_COPY_WITH_IF_NOT_EXISTS 57
+
+/**
+ * Indicates if conditional copy operations with if-match are supported.
+ */
+#define OPENDAL_CAP_COPY_WITH_IF_MATCH 58
+
+/**
+ * Indicates if conditional copy operations with if-none-match are supported.
+ */
+#define OPENDAL_CAP_COPY_WITH_IF_NONE_MATCH 59
+
+/**
+ * Indicates if conditional copy operations using version match are supported.
+ */
+#define OPENDAL_CAP_COPY_WITH_IF_VERSION_MATCH 60
+
+/**
+ * Indicates if conditional copy operations using version non-match are supported.
+ */
+#define OPENDAL_CAP_COPY_WITH_IF_VERSION_NOT_MATCH 61
+
+/**
+ * Indicates if copy operations from a specific source version are supported.
+ */
+#define OPENDAL_CAP_COPY_WITH_SOURCE_VERSION 62
+
+/**
+ * Indicates if copy operations can replace the destination's user metadata.
+ */
+#define OPENDAL_CAP_COPY_WITH_USER_METADATA 63
+
+/**
+ * Indicates if copy operations can replace the destination's Content-Type.
+ */
+#define OPENDAL_CAP_COPY_WITH_CONTENT_TYPE 64
+
+/**
+ * Indicates if copy operations can replace the destination's Content-Language.
+ */
+#define OPENDAL_CAP_COPY_WITH_CONTENT_LANGUAGE 65
+
+/**
+ * Indicates if copy operations can be split into multiple server-side tasks.
+ */
+#define OPENDAL_CAP_COPY_CAN_MULTI 66
+
+/**
+ * Indicates if the operator supports composing complete source objects.
+ */
+#define OPENDAL_CAP_COMPOSE 72
+
+/**
+ * Indicates if custom user metadata can be attached during composition.
+ */
+#define OPENDAL_CAP_COMPOSE_WITH_USER_METADATA 73
+
+/**
+ * Indicates if composition supports a destination ETag match condition.
+ */
+#define OPENDAL_CAP_COMPOSE_WITH_IF_MATCH 74
+
+/**
+ * Indicates if composition supports a destination ETag non-match condition.
+ */
+#define OPENDAL_CAP_COMPOSE_WITH_IF_NONE_MATCH 75
+
+/**
+ * Indicates if composition supports a destination version match condition.
+ */
+#define OPENDAL_CAP_COMPOSE_WITH_IF_VERSION_MATCH 76
+
+/**
+ * Indicates if composition supports a destination version non-match condition.
+ */
+#define OPENDAL_CAP_COMPOSE_WITH_IF_VERSION_NOT_MATCH 77
+
+/**
+ * Indicates if composition can require a missing destination.
+ */
+#define OPENDAL_CAP_COMPOSE_WITH_IF_NOT_EXISTS 78
+
+/**
+ * Indicates if composition can select a specific source version.
+ */
+#define OPENDAL_CAP_COMPOSE_WITH_SOURCE_VERSION 79
+
+/**
+ * Indicates if composition supports a source ETag match condition.
+ */
+#define OPENDAL_CAP_COMPOSE_WITH_SOURCE_IF_MATCH 80
+
+/**
+ * Indicates if restore operations are supported.
+ */
+#define OPENDAL_CAP_RESTORE 88
+
+/**
+ * Indicates if restoring a specific version is supported.
+ */
+#define OPENDAL_CAP_RESTORE_WITH_VERSION 89
+
+/**
+ * Indicates if conditional restore operations using if-not-exists are supported.
+ */
+#define OPENDAL_CAP_RESTORE_WITH_IF_NOT_EXISTS 90
+
+/**
+ * Indicates if rename operations are supported.
+ */
+#define OPENDAL_CAP_RENAME 94
+
+/**
+ * Indicates if conditional rename operations with if-not-exists are supported.
+ */
+#define OPENDAL_CAP_RENAME_WITH_IF_NOT_EXISTS 95
+
+/**
+ * Indicates if list operations are supported.
+ */
+#define OPENDAL_CAP_LIST 100
+
+/**
+ * Indicates if list operations support continuation from a specific point.
+ */
+#define OPENDAL_CAP_LIST_WITH_START_AFTER 101
+
+/**
+ * Indicates if recursive listing is supported.
+ */
+#define OPENDAL_CAP_LIST_WITH_RECURSIVE 102
+
+/**
+ * Indicates if listing with versions included is supported.
+ */
+#define OPENDAL_CAP_LIST_WITH_VERSIONS 103
+
+/**
+ * Indicates if listing with deleted files included is supported.
+ */
+#define OPENDAL_CAP_LIST_WITH_DELETED 104
+
+/**
+ * Indicates if listing with a glob pattern is supported by this service stack.
+ */
+#define OPENDAL_CAP_LIST_WITH_GLOB 105
+
+/**
+ * Indicates if presigned URLs for read operations are supported.
+ */
+#define OPENDAL_CAP_PRESIGN_READ 110
+
+/**
+ * Indicates if presigned URLs for stat operations are supported.
+ */
+#define OPENDAL_CAP_PRESIGN_STAT 111
+
+/**
+ * Indicates if presigned URLs for write operations are supported.
+ */
+#define OPENDAL_CAP_PRESIGN_WRITE 112
+
+/**
+ * Indicates if presigned URLs for delete operations are supported.
+ */
+#define OPENDAL_CAP_PRESIGN_DELETE 113
+
+/**
+ * Indicates if any operation supports presigned URL generation.
+ */
+#define OPENDAL_CAP_PRESIGN 114
+
+/**
+ * Indicates if directory creation is supported.
+ */
+#define OPENDAL_CAP_CREATE_DIR 120
+
+/**
+ * Independently constructed operators with the same configuration share storage.
+ */
+#define OPENDAL_HINT_SHARED 0
+
+/**
+ * A file `a` and a directory prefix `a/b` can coexist.
+ */
+#define OPENDAL_HINT_FILE_AND_DIR_COEXIST 1
+
+/**
+ * Stat resolves existing directories and returns `NotFound` for absent ones.
+ */
+#define OPENDAL_HINT_DIR_STAT 2
+
+/**
  * Seek from the start of the stream.
  */
 #define OPENDAL_SEEK_SET 0
@@ -149,8 +534,8 @@ typedef struct opendal_copy_options opendal_copy_options;
  *
  * C exposes only `version` and `recursive`, and neither is a condition, so the
  * conditions below cannot be used from C yet. Selecting a version with `version`
- * fails with `OPENDAL_UNSUPPORTED` when `opendal_capability.delete_with_version`
- * is false, even if the path is missing.
+ * fails with `OPENDAL_UNSUPPORTED` when `OPENDAL_CAP_DELETE_WITH_VERSION` is
+ * false, even if the path is missing.
  *
  * Each condition checks the file currently stored at the delete path, and
  * every condition must hold for the delete to proceed:
@@ -700,420 +1085,49 @@ typedef struct opendal_operator_info {
 } opendal_operator_info;
 
 /**
- * \brief Capability is used to describe what operations are supported
- * by current Operator.
+ * \brief Snapshot of the operations supported by an operator.
  *
- * Size limit fields are zero when the operator does not define a limit.
- *
- * These flags describe the underlying OpenDAL operator. A flag can be true even
- * when the C binding does not expose the matching function (for example,
- * `restore`).
+ * Size limits are zero when the operator does not define a limit.
+ * A flag can be true even when C exposes no matching function (for example,
+ * `OPENDAL_CAP_RESTORE`).
  */
 typedef struct opendal_capability {
   /**
-   * Indicates if the operator supports metadata retrieval operations.
+   * Number of bytes written into this snapshot by the library.
    */
-  bool stat;
+  uint32_t struct_size;
   /**
-   * Indicates if conditional stat operations using If-Match are supported.
+   * Reserved. The library writes zero.
    */
-  bool stat_with_if_match;
+  uint32_t reserved;
   /**
-   * Indicates if conditional stat operations using If-None-Match are supported.
+   * Flags in host-endian words, least significant word first.
    */
-  bool stat_with_if_none_match;
+  uint64_t flags[2];
   /**
-   * Indicates if conditional stat operations using If-Modified-Since are supported.
+   * Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part. Zero when unset.
    */
-  bool stat_with_if_modified_since;
+  uint64_t write_multi_min_size;
   /**
-   * Indicates if conditional stat operations using If-Unmodified-Since are supported.
+   * Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads. Zero when unset.
    */
-  bool stat_with_if_unmodified_since;
+  uint64_t write_multi_max_size;
   /**
-   * Indicates if Cache-Control header override is supported during stat operations.
+   * Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit. Zero when unset.
    */
-  bool stat_with_override_cache_control;
+  uint64_t write_total_max_size;
   /**
-   * Indicates if Content-Disposition header override is supported during stat operations.
+   * Minimum size required for segmented copy tasks. Zero when unset.
    */
-  bool stat_with_override_content_disposition;
+  uint64_t copy_multi_min_size;
   /**
-   * Indicates if Content-Type header override is supported during stat operations.
+   * Maximum size supported for segmented copy tasks. Zero when unset.
    */
-  bool stat_with_override_content_type;
+  uint64_t copy_multi_max_size;
   /**
-   * Indicates if versions stat operations are supported.
+   * Maximum size supported for single delete operations. Zero when unset.
    */
-  bool stat_with_version;
-  /**
-   * Indicates if the operator supports read operations.
-   */
-  bool read;
-  /**
-   * Indicates if conditional read operations using If-Match are supported.
-   */
-  bool read_with_if_match;
-  /**
-   * Indicates if conditional read operations using If-None-Match are supported.
-   */
-  bool read_with_if_none_match;
-  /**
-   * Indicates if Cache-Control header override is supported during read operations.
-   */
-  bool read_with_override_cache_control;
-  /**
-   * Indicates if Content-Disposition header override is supported during read operations.
-   */
-  bool read_with_override_content_disposition;
-  /**
-   * Indicates if Content-Type header override is supported during read operations.
-   */
-  bool read_with_override_content_type;
-  /**
-   * Indicates if conditional read operations using If-Modified-Since are supported.
-   */
-  bool read_with_if_modified_since;
-  /**
-   * Indicates if conditional read operations using If-Unmodified-Since are supported.
-   */
-  bool read_with_if_unmodified_since;
-  /**
-   * Indicates if versions read operations are supported.
-   */
-  bool read_with_version;
-  /**
-   * Indicates if the operator supports write operations.
-   */
-  bool write;
-  /**
-   * Indicates if multiple write operations can be performed on the same object.
-   */
-  bool write_can_multi;
-  /**
-   * Indicates if writing empty content is supported.
-   */
-  bool write_can_empty;
-  /**
-   * Indicates if append operations are supported.
-   */
-  bool write_can_append;
-  /**
-   * Indicates if Content-Type can be specified during write operations.
-   */
-  bool write_with_content_type;
-  /**
-   * Indicates if Content-Disposition can be specified during write operations.
-   */
-  bool write_with_content_disposition;
-  /**
-   * Indicates if Content-Encoding can be specified during write operations.
-   */
-  bool write_with_content_encoding;
-  /**
-   * Indicates if Cache-Control can be specified during write operations.
-   */
-  bool write_with_cache_control;
-  /**
-   * Indicates if conditional write operations using If-Match are supported.
-   */
-  bool write_with_if_match;
-  /**
-   * Indicates if conditional write operations using If-None-Match are supported.
-   */
-  bool write_with_if_none_match;
-  /**
-   * Indicates if write operations can be conditional on object non-existence.
-   */
-  bool write_with_if_not_exists;
-  /**
-   * Indicates if custom user metadata can be attached during write operations.
-   */
-  bool write_with_user_metadata;
-  /**
-   * Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
-   *
-   * If it is not set, this will be zero.
-   */
-  uintptr_t write_multi_max_size;
-  /**
-   * Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part.
-   *
-   * If it is not set, this will be zero.
-   */
-  uintptr_t write_multi_min_size;
-  /**
-   * Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit.
-   *
-   * If it is not set, this will be zero.
-   */
-  uintptr_t write_total_max_size;
-  /**
-   * Indicates if directory creation is supported.
-   */
-  bool create_dir;
-  /**
-   * Indicates if delete operations are supported.
-   */
-  bool delete_;
-  /**
-   * Indicates if versions delete operations are supported.
-   */
-  bool delete_with_version;
-  /**
-   * Indicates if recursive delete operations are supported.
-   */
-  bool delete_with_recursive;
-  /**
-   * Indicates if copy operations are supported.
-   */
-  bool copy;
-  /**
-   * Indicates if conditional copy operations with if-not-exists are supported.
-   */
-  bool copy_with_if_not_exists;
-  /**
-   * Indicates if conditional copy operations with if-match are supported.
-   */
-  bool copy_with_if_match;
-  /**
-   * Indicates if copy operations from a specific source version are supported.
-   */
-  bool copy_with_source_version;
-  /**
-   * Indicates if copy operations can be split into multiple server-side tasks.
-   */
-  bool copy_can_multi;
-  /**
-   * Maximum size supported for segmented copy tasks.
-   *
-   * If it is not set, this will be zero.
-   */
-  uintptr_t copy_multi_max_size;
-  /**
-   * Minimum size required for segmented copy tasks.
-   *
-   * If it is not set, this will be zero.
-   */
-  uintptr_t copy_multi_min_size;
-  /**
-   * Indicates if rename operations are supported.
-   */
-  bool rename;
-  /**
-   * Indicates if list operations are supported.
-   */
-  bool list;
-  /**
-   * Indicates if list operations support result limiting.
-   */
-  bool list_with_limit;
-  /**
-   * Indicates if list operations support continuation from a specific point.
-   */
-  bool list_with_start_after;
-  /**
-   * Indicates if recursive listing is supported.
-   */
-  bool list_with_recursive;
-  /**
-   * Indicates if listing with versions included is supported.
-   */
-  bool list_with_versions;
-  /**
-   * Indicates if listing with deleted files included is supported.
-   */
-  bool list_with_deleted;
-  /**
-   * Indicates if presigned URL generation is supported.
-   */
-  bool presign;
-  /**
-   * Indicates if presigned URLs for read operations are supported.
-   */
-  bool presign_read;
-  /**
-   * Indicates if presigned URLs for stat operations are supported.
-   */
-  bool presign_stat;
-  /**
-   * Indicates if presigned URLs for write operations are supported.
-   */
-  bool presign_write;
-  /**
-   * Indicates if presigned URLs for delete operations are supported.
-   */
-  bool presign_delete;
-  /**
-   * Indicate if the operator supports shared access.
-   */
-  bool shared;
-  /**
-   * Indicates if conditional stat operations using version match are supported.
-   */
-  bool stat_with_if_version_match;
-  /**
-   * Indicates if conditional stat operations using version non-match are supported.
-   */
-  bool stat_with_if_version_not_match;
-  /**
-   * Indicates if conditional read operations using version match are supported.
-   */
-  bool read_with_if_version_match;
-  /**
-   * Indicates if conditional read operations using version non-match are supported.
-   */
-  bool read_with_if_version_not_match;
-  /**
-   * Indicates if suffix read operations are supported.
-   */
-  bool read_with_suffix;
-  /**
-   * Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested.
-   */
-  bool read_with_checksum;
-  /**
-   * Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability.
-   */
-  bool write_can_copy_from;
-  /**
-   * Indicates if a write can store Content-Language and a subsequent stat can retrieve it.
-   */
-  bool write_with_content_language;
-  /**
-   * Indicates if conditional write operations using version match are supported.
-   */
-  bool write_with_if_version_match;
-  /**
-   * Indicates if conditional write operations using version non-match are supported.
-   */
-  bool write_with_if_version_not_match;
-  /**
-   * Indicates if writes can set a lifetime for the new file.
-   */
-  bool write_with_expires;
-  /**
-   * Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O.
-   */
-  bool write_with_checksum;
-  /**
-   * Indicates if conditional delete operations using If-Match are supported.
-   */
-  bool delete_with_if_match;
-  /**
-   * Indicates if conditional delete operations using If-None-Match are supported.
-   */
-  bool delete_with_if_none_match;
-  /**
-   * Indicates if conditional delete operations using version match are supported.
-   */
-  bool delete_with_if_version_match;
-  /**
-   * Indicates if conditional delete operations using version non-match are supported.
-   */
-  bool delete_with_if_version_not_match;
-  /**
-   * Maximum size supported for single delete operations.
-   *
-   * If it is not set, this will be zero.
-   */
-  uintptr_t delete_max_size;
-  /**
-   * Indicates if conditional copy operations with if-none-match are supported.
-   */
-  bool copy_with_if_none_match;
-  /**
-   * Indicates if conditional copy operations using version match are supported.
-   */
-  bool copy_with_if_version_match;
-  /**
-   * Indicates if conditional copy operations using version non-match are supported.
-   */
-  bool copy_with_if_version_not_match;
-  /**
-   * Indicates if copy operations can replace the destination's user metadata.
-   */
-  bool copy_with_user_metadata;
-  /**
-   * Indicates if copy operations can replace the destination's Content-Type.
-   */
-  bool copy_with_content_type;
-  /**
-   * Indicates if copy operations can replace the destination's Content-Language.
-   */
-  bool copy_with_content_language;
-  /**
-   * Indicates if the operator supports composing complete source objects.
-   */
-  bool compose;
-  /**
-   * Indicates if Content-Type can be specified during composition.
-   */
-  bool compose_with_content_type;
-  /**
-   * Indicates if Content-Disposition can be specified during composition.
-   */
-  bool compose_with_content_disposition;
-  /**
-   * Indicates if Content-Encoding can be specified during composition.
-   */
-  bool compose_with_content_encoding;
-  /**
-   * Indicates if Cache-Control can be specified during composition.
-   */
-  bool compose_with_cache_control;
-  /**
-   * Indicates if custom user metadata can be attached during composition.
-   */
-  bool compose_with_user_metadata;
-  /**
-   * Indicates if composition supports a destination ETag match condition.
-   */
-  bool compose_with_if_match;
-  /**
-   * Indicates if composition supports a destination ETag non-match condition.
-   */
-  bool compose_with_if_none_match;
-  /**
-   * Indicates if composition supports a destination version match condition.
-   */
-  bool compose_with_if_version_match;
-  /**
-   * Indicates if composition supports a destination version non-match condition.
-   */
-  bool compose_with_if_version_not_match;
-  /**
-   * Indicates if composition can require a missing destination.
-   */
-  bool compose_with_if_not_exists;
-  /**
-   * Indicates if composition can select a specific source version.
-   */
-  bool compose_with_source_version;
-  /**
-   * Indicates if composition supports a source ETag match condition.
-   */
-  bool compose_with_source_if_match;
-  /**
-   * Indicates if restore operations are supported.
-   */
-  bool restore;
-  /**
-   * Indicates if restoring a specific version is supported.
-   */
-  bool restore_with_version;
-  /**
-   * Indicates if conditional restore operations using if-not-exists are supported.
-   */
-  bool restore_with_if_not_exists;
-  /**
-   * Indicates if conditional rename operations with if-not-exists are supported.
-   */
-  bool rename_with_if_not_exists;
-  /**
-   * Indicates if listing with a glob pattern is supported by this service stack.
-   */
-  bool list_with_glob;
+  uint64_t delete_max_size;
 } opendal_capability;
 
 /**
@@ -2691,10 +2705,32 @@ char *opendal_operator_info_get_root(const struct opendal_operator_info *self);
 char *opendal_operator_info_get_name(const struct opendal_operator_info *self);
 
 /**
- * \brief Write the operator's capability into `cap`.
+ * \brief Return the required size and write a capability snapshot into `cap`.
+ *
+ * A null `info` returns zero. A null `cap` or zero `cap_size` queries the
+ * required size. None of these cases writes to the output buffer.
+ *
+ * Otherwise, the library writes the smaller of `cap_size` and the required
+ * size in bytes, leaving the rest of the buffer untouched. When the whole
+ * `struct_size` field fits, it records the number of bytes written. Read
+ * only fields that fit in this prefix. The buffer need not be initialized.
+ *
+ * # Safety
+ * Non-null `info` must point to valid operator information. When both
+ * pointers and `cap_size` are nonzero, `cap` must provide writable storage
+ * for the reported prefix without overlapping `info`.
  */
-void opendal_operator_info_get_capability(const struct opendal_operator_info *self,
-                                          struct opendal_capability *cap);
+size_t opendal_operator_info_get_capability(const struct opendal_operator_info *info,
+                                            struct opendal_capability *cap,
+                                            size_t cap_size);
+
+/**
+ * \brief Return the operator's hints as a bitmask, or zero if `info` is null.
+ *
+ * # Safety
+ * Non-null `info` must point to valid operator information.
+ */
+uint64_t opendal_operator_info_get_hints(const struct opendal_operator_info *info);
 
 /**
  * \brief Presign a read operation.
@@ -2950,7 +2986,7 @@ struct opendal_list_options *opendal_list_options_new(void);
  * Whether to list recursively under the prefix; default `false`.
  *
  * Setting this option to `true` requires the operator's effective
- * `opendal_capability.list_with_recursive` capability.
+ * `OPENDAL_CAP_LIST_WITH_RECURSIVE` capability.
  *
  * @param opts The opendal_list_options to modify, or NULL for a no-op.
  * @param recursive The value to set.
@@ -2972,7 +3008,7 @@ void opendal_list_options_set_limit(struct opendal_list_options *opts, uintptr_t
  *
  * Start listing after this key, excluding the key itself.
  *
- * Setting this requires `opendal_capability.list_with_start_after`.
+ * Setting this requires `OPENDAL_CAP_LIST_WITH_START_AFTER`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -2988,7 +3024,7 @@ void opendal_list_options_set_start_after(struct opendal_list_options *opts,
  *
  * Include object versions; default `false`.
  *
- * Requires `opendal_capability.list_with_versions`.
+ * Requires `OPENDAL_CAP_LIST_WITH_VERSIONS`.
  *
  * @param opts The opendal_list_options to modify, or NULL for a no-op.
  * @param versions The value to set.
@@ -3000,7 +3036,7 @@ void opendal_list_options_set_versions(struct opendal_list_options *opts, bool v
  *
  * Include delete markers; default `false`.
  *
- * Requires `opendal_capability.list_with_deleted`.
+ * Requires `OPENDAL_CAP_LIST_WITH_DELETED`.
  *
  * @param opts The opendal_list_options to modify, or NULL for a no-op.
  * @param deleted The value to set.
@@ -3030,7 +3066,7 @@ struct opendal_stat_options *opendal_stat_options_new(void);
  * condition on the file. A version that does not exist returns
  * `OPENDAL_NOT_FOUND`.
  *
- * Check `opendal_capability.stat_with_version` before using this
+ * Check `OPENDAL_CAP_STAT_WITH_VERSION` before using this
  * option.
  *
  * The setter copies the string before returning. An empty string is an explicit
@@ -3053,7 +3089,7 @@ void opendal_stat_options_set_version(struct opendal_stat_options *opts, const c
  * portable; a wildcard such as `"*"` has no portable meaning here.
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
- * service does not advertise `opendal_capability.stat_with_if_match`.
+ * service does not advertise `OPENDAL_CAP_STAT_WITH_IF_MATCH`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -3076,7 +3112,7 @@ void opendal_stat_options_set_if_match(struct opendal_stat_options *opts, const 
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.stat_with_if_none_match`.
+ * `OPENDAL_CAP_STAT_WITH_IF_NONE_MATCH`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -3099,7 +3135,7 @@ void opendal_stat_options_set_if_none_match(struct opendal_stat_options *opts,
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.stat_with_if_modified_since`.
+ * `OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE`.
  *
  * An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
  *
@@ -3121,7 +3157,7 @@ void opendal_stat_options_set_if_modified_since(struct opendal_stat_options *opt
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.stat_with_if_unmodified_since`.
+ * `OPENDAL_CAP_STAT_WITH_IF_UNMODIFIED_SINCE`.
  *
  * An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
  *
@@ -3198,7 +3234,7 @@ struct opendal_delete_options *opendal_delete_options_new(void);
  * This selects which stored version the delete removes; it is not a
  * condition on the file.
  *
- * Check `opendal_capability.delete_with_version` before using this
+ * Check `OPENDAL_CAP_DELETE_WITH_VERSION` before using this
  * option.
  *
  * The setter copies the string before returning. An empty string is an explicit
@@ -3222,7 +3258,7 @@ void opendal_delete_options_set_version(struct opendal_delete_options *opts, con
  *
  * With `true`, the operation returns `OPENDAL_UNSUPPORTED`
  * when the service does not advertise
- * `opendal_capability.delete_with_recursive`.
+ * `OPENDAL_CAP_DELETE_WITH_RECURSIVE`.
  *
  * @param opts The opendal_delete_options to modify, or NULL for a no-op.
  * @param recursive The value to set.
@@ -3287,7 +3323,7 @@ void opendal_read_options_set_range_from(struct opendal_read_options *opts, uint
  * condition on the file. A version that does not exist returns
  * `OPENDAL_NOT_FOUND`.
  *
- * Check `opendal_capability.read_with_version` before using this
+ * Check `OPENDAL_CAP_READ_WITH_VERSION` before using this
  * option.
  *
  * The setter copies the string before returning. An empty string is an explicit
@@ -3310,7 +3346,7 @@ void opendal_read_options_set_version(struct opendal_read_options *opts, const c
  * portable; a wildcard such as `"*"` has no portable meaning here.
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
- * service does not advertise `opendal_capability.read_with_if_match`.
+ * service does not advertise `OPENDAL_CAP_READ_WITH_IF_MATCH`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -3333,7 +3369,7 @@ void opendal_read_options_set_if_match(struct opendal_read_options *opts, const 
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.read_with_if_none_match`.
+ * `OPENDAL_CAP_READ_WITH_IF_NONE_MATCH`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -3356,7 +3392,7 @@ void opendal_read_options_set_if_none_match(struct opendal_read_options *opts,
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.read_with_if_modified_since`.
+ * `OPENDAL_CAP_READ_WITH_IF_MODIFIED_SINCE`.
  *
  * An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
  *
@@ -3378,7 +3414,7 @@ void opendal_read_options_set_if_modified_since(struct opendal_read_options *opt
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.read_with_if_unmodified_since`.
+ * `OPENDAL_CAP_READ_WITH_IF_UNMODIFIED_SINCE`.
  *
  * An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
  *
@@ -3421,7 +3457,7 @@ void opendal_read_options_set_concurrent(struct opendal_read_options *opts, uint
  * stats the file to learn its length, unless `content_length_hint` is set.
  * That stat carries the read's version and conditions, so each of them
  * also needs its stat capability, such as
- * `opendal_capability.stat_with_if_modified_since` for
+ * `OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE` for
  * `if_modified_since`; otherwise the read returns
  * `OPENDAL_UNSUPPORTED`.
  *
@@ -3524,7 +3560,7 @@ struct opendal_reader_options *opendal_reader_options_new(void);
  * condition on the file. A version that does not exist returns
  * `OPENDAL_NOT_FOUND`.
  *
- * Check `opendal_capability.read_with_version` before using this
+ * Check `OPENDAL_CAP_READ_WITH_VERSION` before using this
  * option.
  *
  * The setter copies the string before returning. An empty string is an explicit
@@ -3547,7 +3583,7 @@ void opendal_reader_options_set_version(struct opendal_reader_options *opts, con
  * portable; a wildcard such as `"*"` has no portable meaning here.
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
- * service does not advertise `opendal_capability.read_with_if_match`.
+ * service does not advertise `OPENDAL_CAP_READ_WITH_IF_MATCH`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -3570,7 +3606,7 @@ void opendal_reader_options_set_if_match(struct opendal_reader_options *opts, co
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.read_with_if_none_match`.
+ * `OPENDAL_CAP_READ_WITH_IF_NONE_MATCH`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -3593,7 +3629,7 @@ void opendal_reader_options_set_if_none_match(struct opendal_reader_options *opt
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.read_with_if_modified_since`.
+ * `OPENDAL_CAP_READ_WITH_IF_MODIFIED_SINCE`.
  *
  * An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
  *
@@ -3615,7 +3651,7 @@ void opendal_reader_options_set_if_modified_since(struct opendal_reader_options 
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.read_with_if_unmodified_since`.
+ * `OPENDAL_CAP_READ_WITH_IF_UNMODIFIED_SINCE`.
  *
  * An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`.
  *
@@ -3673,7 +3709,7 @@ void opendal_reader_options_set_concurrent(struct opendal_reader_options *opts,
  * to learn its length, unless `content_length_hint` is set.
  * That stat carries the reader's version and conditions, so each of them
  * also needs its stat capability, such as
- * `opendal_capability.stat_with_if_modified_since` for
+ * `OPENDAL_CAP_STAT_WITH_IF_MODIFIED_SINCE` for
  * `if_modified_since`; otherwise `opendal_operator_reader_with()` returns
  * `OPENDAL_UNSUPPORTED`.
  *
@@ -3733,7 +3769,7 @@ struct opendal_write_options *opendal_write_options_new(void);
  *
  * ### Capability
  *
- * Check `opendal_capability.write_can_append` before using this option.
+ * Check `OPENDAL_CAP_WRITE_CAN_APPEND` before using this option.
  *
  * ### Behavior
  *
@@ -3754,10 +3790,6 @@ void opendal_write_options_set_append(struct opendal_write_options *opts, bool a
  * \brief Set `cache_control`.
  *
  * Sets Cache-Control header for this write operation.
- *
- * ### Capability
- *
- * Check `opendal_capability.write_with_cache_control` before using this feature.
  *
  * ### Behavior
  *
@@ -3793,10 +3825,6 @@ void opendal_write_options_set_cache_control(struct opendal_write_options *opts,
  *
  * Sets `Content-Type` header for this write operation.
  *
- * ## Capability
- *
- * Check `opendal_capability.write_with_content_type` before using this feature.
- *
  * ### Behavior
  *
  * - If supported, sets Content-Type as system metadata on the target file
@@ -3818,10 +3846,6 @@ void opendal_write_options_set_content_type(struct opendal_write_options *opts,
  * \brief Set `content_disposition`.
  *
  * Sets Content-Disposition header for this write request.
- *
- * ### Capability
- *
- * Check `opendal_capability.write_with_content_disposition` before using this feature.
  *
  * ### Behavior
  *
@@ -3848,10 +3872,6 @@ void opendal_write_options_set_content_disposition(struct opendal_write_options 
  * \brief Set `content_encoding`.
  *
  * Sets Content-Encoding header for this write request.
- *
- * ### Capability
- *
- * Check `opendal_capability.write_with_content_encoding` before using this feature.
  *
  * ### Behavior
  *
@@ -3887,7 +3907,7 @@ void opendal_write_options_set_content_encoding(struct opendal_write_options *op
  * meaning here.
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
- * service does not advertise `opendal_capability.write_with_if_match`.
+ * service does not advertise `OPENDAL_CAP_WRITE_WITH_IF_MATCH`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -3911,7 +3931,7 @@ void opendal_write_options_set_if_match(struct opendal_write_options *opts, cons
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.write_with_if_none_match`. Some services, such
+ * `OPENDAL_CAP_WRITE_WITH_IF_NONE_MATCH`. Some services, such
  * as `s3`, support `if_not_exists` but not `if_none_match`; use
  * `if_not_exists` when you only need to guard against
  * an existing file.
@@ -3936,7 +3956,7 @@ void opendal_write_options_set_if_none_match(struct opendal_write_options *opts,
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.write_with_if_not_exists`.
+ * `OPENDAL_CAP_WRITE_WITH_IF_NOT_EXISTS`.
  *
  * @param opts The opendal_write_options to modify, or NULL for a no-op.
  * @param if_not_exists The value to set.
@@ -4033,7 +4053,7 @@ void opendal_write_options_set_chunk(struct opendal_write_options *opts, uintptr
  *
  * ### Capability
  *
- * Check `opendal_capability.write_with_user_metadata` before using this feature.
+ * Check `OPENDAL_CAP_WRITE_WITH_USER_METADATA` before using this feature.
  *
  * ### Behavior
  *
@@ -4087,7 +4107,7 @@ struct opendal_copy_options *opendal_copy_options_new(void);
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
  * service does not advertise
- * `opendal_capability.copy_with_if_not_exists`.
+ * `OPENDAL_CAP_COPY_WITH_IF_NOT_EXISTS`.
  *
  * @param opts The opendal_copy_options to modify, or NULL for a no-op.
  * @param if_not_exists The value to set.
@@ -4106,7 +4126,7 @@ void opendal_copy_options_set_if_not_exists(struct opendal_copy_options *opts, b
  * are portable; a wildcard such as `"*"` has no portable meaning here.
  *
  * The operation returns `OPENDAL_UNSUPPORTED` when the
- * service does not advertise `opendal_capability.copy_with_if_match`.
+ * service does not advertise `OPENDAL_CAP_COPY_WITH_IF_MATCH`.
  *
  * The setter copies the string before returning. An empty string is an explicit
  * value.
@@ -4125,7 +4145,7 @@ void opendal_copy_options_set_if_match(struct opendal_copy_options *opts, const 
  * not a condition on the destination file. Destination behavior follows
  * normal copy semantics.
  *
- * Check `opendal_capability.copy_with_source_version` before using
+ * Check `OPENDAL_CAP_COPY_WITH_SOURCE_VERSION` before using
  * this option.
  *
  * The setter copies the string before returning. An empty string is an explicit
@@ -4187,7 +4207,7 @@ void opendal_copy_options_set_concurrent(struct opendal_copy_options *opts, uint
  *
  * ### Capability
  *
- * Check `opendal_capability.copy_can_multi`,
+ * Check `OPENDAL_CAP_COPY_CAN_MULTI`,
  * `opendal_capability.copy_multi_min_size` and
  * `opendal_capability.copy_multi_max_size` before using this feature.
  *
@@ -4597,3 +4617,29 @@ void opendal_deleter_free(struct opendal_deleter *ptr);
 #endif  // __cplusplus
 
 #endif  /* _OPENDAL_H */
+
+#ifndef OPENDAL_CAPABILITY_HELPERS_H
+#define OPENDAL_CAPABILITY_HELPERS_H
+
+/**
+ * Test a flag in the written prefix of a capability snapshot.
+ * A non-null snapshot must contain at least the complete struct_size field.
+ */
+static inline bool opendal_capability_has(const opendal_capability *cap, uint16_t bit) {
+    if (cap == NULL || bit >= 128) {
+        return false;
+    }
+    size_t word = bit / 64;
+    /* The flags offset is part of the ABI and is checked in Rust. */
+    if (cap->struct_size < 8u + (word + 1u) * sizeof(uint64_t)) {
+        return false;
+    }
+    return ((cap->flags[word] >> (bit % 64)) & 1u) != 0;
+}
+
+/** Test a flag in a hints snapshot. */
+static inline bool opendal_hints_has(uint64_t hints, uint16_t bit) {
+    return bit < 64 && ((hints >> bit) & 1u) != 0;
+}
+
+#endif  /* OPENDAL_CAPABILITY_HELPERS_H */

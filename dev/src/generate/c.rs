@@ -17,35 +17,47 @@
 
 //! Generator for the C binding and the Go binding, which mirrors the C ABI.
 //!
-//! The Go binding loads `libopendal_c` through purego and reads
-//! `opendal_capability` by memory layout, so both sides are rendered in the
-//! same frozen field order to keep the layouts in lockstep.
+//! C bindings and the Go and Swift views of the C capability ABI.
 
 mod options;
 
-use super::capability;
+use super::capability::{self, ManifestKind};
 use super::metadata::{self, MetadataKind};
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use minijinja::value::Serde;
 use minijinja::{Environment, context};
 use serde::Serialize;
 use std::fs;
 use std::path::Path;
 
-/// Render model handed to the C and Go capability templates.
 #[derive(Serialize)]
-struct CapabilityField {
-    /// snake_case field name in core and in the C struct.
-    name: String,
-    /// lowerCamelCase field name in the Go `opendalCapability` mirror.
-    go_field: String,
-    /// `go_field` padded so that gofmt column alignment is already satisfied.
-    go_field_padded: String,
-    /// PascalCase accessor name on the Go `Capability`.
+struct Flag {
+    c_name: String,
+    property: String,
     go_method: String,
-    /// Plain `bool` flag when true, `Option<usize>` limit when false.
-    is_bool: bool,
-    /// Single-line doc text from core.
+    index: u16,
+    doc: String,
+}
+
+impl Flag {
+    fn new(prefix: &str, name: &str, index: u16, doc: String) -> Self {
+        let go_method = to_pascal(name);
+        Self {
+            c_name: format!("{prefix}{}", name.to_ascii_uppercase()),
+            property: lower_first(&go_method),
+            go_method,
+            index,
+            doc,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Limit {
+    name: String,
+    property: String,
+    go_method: String,
+    slot: u8,
     doc: String,
 }
 
@@ -78,145 +90,6 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
     options::generate(workspace_dir)
 }
 
-/// Core names of the `opendal_capability` fields, in their declaration order.
-///
-/// C callers may initialize the struct by position, and the Go mirror reads it
-/// by memory layout. The first 57 fields keep the order released in C binding
-/// 0.47.8 (OpenDAL v0.59.5). This order is append-only: generation fails until
-/// every core field is listed, so append each new core field to the end of
-/// this list.
-const FROZEN_CAPABILITY_ORDER: &[&str] = &[
-    "stat",
-    "stat_with_if_match",
-    "stat_with_if_none_match",
-    "stat_with_if_modified_since",
-    "stat_with_if_unmodified_since",
-    "stat_with_override_cache_control",
-    "stat_with_override_content_disposition",
-    "stat_with_override_content_type",
-    "stat_with_version",
-    "read",
-    "read_with_if_match",
-    "read_with_if_none_match",
-    "read_with_override_cache_control",
-    "read_with_override_content_disposition",
-    "read_with_override_content_type",
-    "read_with_if_modified_since",
-    "read_with_if_unmodified_since",
-    "read_with_version",
-    "write",
-    "write_can_multi",
-    "write_can_empty",
-    "write_can_append",
-    "write_with_content_type",
-    "write_with_content_disposition",
-    "write_with_content_encoding",
-    "write_with_cache_control",
-    "write_with_if_match",
-    "write_with_if_none_match",
-    "write_with_if_not_exists",
-    "write_with_user_metadata",
-    "write_multi_max_size",
-    "write_multi_min_size",
-    "write_total_max_size",
-    "create_dir",
-    "delete",
-    "delete_with_version",
-    "delete_with_recursive",
-    "copy",
-    "copy_with_if_not_exists",
-    "copy_with_if_match",
-    "copy_with_source_version",
-    "copy_can_multi",
-    "copy_multi_max_size",
-    "copy_multi_min_size",
-    "rename",
-    "list",
-    "list_with_limit",
-    "list_with_start_after",
-    "list_with_recursive",
-    "list_with_versions",
-    "list_with_deleted",
-    "presign",
-    "presign_read",
-    "presign_stat",
-    "presign_write",
-    "presign_delete",
-    "shared",
-    "stat_with_if_version_match",
-    "stat_with_if_version_not_match",
-    "read_with_if_version_match",
-    "read_with_if_version_not_match",
-    "read_with_suffix",
-    "read_with_checksum",
-    "write_can_copy_from",
-    "write_with_content_language",
-    "write_with_if_version_match",
-    "write_with_if_version_not_match",
-    "write_with_expires",
-    "write_with_checksum",
-    "delete_with_if_match",
-    "delete_with_if_none_match",
-    "delete_with_if_version_match",
-    "delete_with_if_version_not_match",
-    "delete_max_size",
-    "copy_with_if_none_match",
-    "copy_with_if_version_match",
-    "copy_with_if_version_not_match",
-    "copy_with_user_metadata",
-    "copy_with_content_type",
-    "copy_with_content_language",
-    "compose",
-    "compose_with_content_type",
-    "compose_with_content_disposition",
-    "compose_with_content_encoding",
-    "compose_with_cache_control",
-    "compose_with_user_metadata",
-    "compose_with_if_match",
-    "compose_with_if_none_match",
-    "compose_with_if_version_match",
-    "compose_with_if_version_not_match",
-    "compose_with_if_not_exists",
-    "compose_with_source_version",
-    "compose_with_source_if_match",
-    "restore",
-    "restore_with_version",
-    "restore_with_if_not_exists",
-    "rename_with_if_not_exists",
-    "list_with_glob",
-];
-
-/// Order the core capability fields by `FROZEN_CAPABILITY_ORDER`.
-///
-/// Fails if a core field is not listed, so a new field cannot take an
-/// unreviewed position, and if a listed field no longer exists in core,
-/// because dropping it would shift every later field.
-fn frozen_order(
-    mut fields: Vec<capability::CapabilityField>,
-) -> Result<Vec<capability::CapabilityField>> {
-    if let Some(field) = fields
-        .iter()
-        .find(|f| !FROZEN_CAPABILITY_ORDER.contains(&f.name.as_str()))
-    {
-        bail!(
-            "new core capability `{}` must be appended to FROZEN_CAPABILITY_ORDER in dev/src/generate/c.rs",
-            field.name
-        );
-    }
-    FROZEN_CAPABILITY_ORDER
-        .iter()
-        .map(|name| {
-            let index = fields
-                .iter()
-                .position(|f| f.name == *name)
-                .with_context(|| {
-                    format!("FROZEN_CAPABILITY_ORDER field `{name}` is missing from core")
-                })?;
-            Ok(fields.swap_remove(index))
-        })
-        .collect()
-}
-
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
     for (relative, rendered) in render_capability(workspace_dir)? {
         fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
@@ -224,48 +97,68 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Render every capability output as `(path relative to workspace, content)`.
 fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
-    let parsed = frozen_order(capability::parse(&source)?)?;
-
-    let width = parsed
-        .iter()
-        .map(|f| to_pascal(&f.name).len())
-        .max()
-        .unwrap_or(0);
-    let fields: Vec<CapabilityField> = parsed
-        .into_iter()
-        .map(|f| {
-            let go_method = to_pascal(&f.name);
-            let go_field = lower_first(&go_method);
-            CapabilityField {
-                go_field_padded: format!("{go_field:<width$} "),
-                go_field,
-                go_method,
-                name: f.name,
-                is_bool: f.is_bool,
-                doc: f.doc,
+    let manifest = capability::parse_manifest(&source)?;
+    let mut flags = Vec::new();
+    let mut limits = Vec::new();
+    for field in manifest.fields {
+        match field.kind {
+            ManifestKind::Bit { index } | ManifestKind::Derived { index, .. } => {
+                flags.push(Flag::new("OPENDAL_CAP_", &field.name, index, field.doc));
             }
-        })
-        .collect();
-
-    let mut env = Environment::new();
-    env.add_template("capability_rs", include_str!("c/capability_rs.j2"))?;
-    env.add_template("capability_go", include_str!("c/capability_go.j2"))?;
-
-    let outputs = [
-        ("capability_rs", "bindings/c/src/capability.rs"),
-        ("capability_go", "bindings/go/capability.go"),
-    ];
-    let mut rendered = Vec::with_capacity(outputs.len());
-    for (template, relative) in outputs {
-        let content = env
-            .get_template(template)?
-            .render(context! { fields => Serde(&fields) })?;
-        rendered.push((relative, content));
+            ManifestKind::Limit { slot } => {
+                let go_method = to_pascal(&field.name);
+                limits.push(Limit {
+                    name: field.name,
+                    property: lower_first(&go_method),
+                    go_method,
+                    slot,
+                    doc: field.doc,
+                });
+            }
+        }
     }
-    Ok(rendered)
+    flags.sort_by_key(|flag| flag.index);
+    limits.sort_by_key(|limit| limit.slot);
+    let hints = manifest
+        .hints
+        .into_iter()
+        .map(|hint| match hint.kind {
+            ManifestKind::Bit { index } => {
+                Ok(Flag::new("OPENDAL_HINT_", &hint.name, index, hint.doc))
+            }
+            _ => anyhow::bail!("hint `{}` must be a bit", hint.name),
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let env = Environment::new();
+    let outputs = [
+        (
+            "bindings/c/src/capability.rs",
+            include_str!("c/capability_rs.j2"),
+        ),
+        (
+            "bindings/go/capability.go",
+            include_str!("c/capability_go.j2"),
+        ),
+        (
+            "bindings/swift/OpenDAL/Sources/OpenDAL/Capability.swift",
+            include_str!("c/capability_swift.j2"),
+        ),
+    ];
+    let go_width = limits
+        .iter()
+        .map(|limit| limit.property.len())
+        .max()
+        .unwrap_or_default();
+    let context = context! {
+        flags => Serde(&flags), limits => Serde(&limits), hints => Serde(&hints), go_width
+    };
+    outputs
+        .into_iter()
+        .map(|(path, template)| Ok((path, env.render_str(template, &context)?)))
+        .collect()
 }
 
 fn generate_metadata(workspace_dir: &Path) -> Result<()> {
@@ -374,206 +267,18 @@ fn lower_first(s: &str) -> String {
 mod tests {
     use super::*;
 
-    /// `opendal_capability` fields released in C binding 0.47.8 (OpenDAL
-    /// v0.59.5), copied from `bindings/c/src/operator_info.rs` at `v0.59.5`.
-    const RELEASED_C_FIELDS: [&str; 57] = [
-        "stat: bool",
-        "stat_with_if_match: bool",
-        "stat_with_if_none_match: bool",
-        "stat_with_if_modified_since: bool",
-        "stat_with_if_unmodified_since: bool",
-        "stat_with_override_cache_control: bool",
-        "stat_with_override_content_disposition: bool",
-        "stat_with_override_content_type: bool",
-        "stat_with_version: bool",
-        "read: bool",
-        "read_with_if_match: bool",
-        "read_with_if_none_match: bool",
-        "read_with_override_cache_control: bool",
-        "read_with_override_content_disposition: bool",
-        "read_with_override_content_type: bool",
-        "read_with_if_modified_since: bool",
-        "read_with_if_unmodified_since: bool",
-        "read_with_version: bool",
-        "write: bool",
-        "write_can_multi: bool",
-        "write_can_empty: bool",
-        "write_can_append: bool",
-        "write_with_content_type: bool",
-        "write_with_content_disposition: bool",
-        "write_with_content_encoding: bool",
-        "write_with_cache_control: bool",
-        "write_with_if_match: bool",
-        "write_with_if_none_match: bool",
-        "write_with_if_not_exists: bool",
-        "write_with_user_metadata: bool",
-        "write_multi_max_size: usize",
-        "write_multi_min_size: usize",
-        "write_total_max_size: usize",
-        "create_dir: bool",
-        "delete: bool",
-        "delete_with_version: bool",
-        "delete_with_recursive: bool",
-        "copy: bool",
-        "copy_with_if_not_exists: bool",
-        "copy_with_if_match: bool",
-        "copy_with_source_version: bool",
-        "copy_can_multi: bool",
-        "copy_multi_max_size: usize",
-        "copy_multi_min_size: usize",
-        "rename: bool",
-        "list: bool",
-        "list_with_limit: bool",
-        "list_with_start_after: bool",
-        "list_with_recursive: bool",
-        "list_with_versions: bool",
-        "list_with_deleted: bool",
-        "presign: bool",
-        "presign_read: bool",
-        "presign_stat: bool",
-        "presign_write: bool",
-        "presign_delete: bool",
-        "shared: bool",
-    ];
-
-    /// The `opendalCapability` mirror of `RELEASED_C_FIELDS`, copied from
-    /// `bindings/go/types.go` at `v0.59.5`.
-    const RELEASED_GO_FIELDS: [&str; 57] = [
-        "stat uint8",
-        "statWithIfMatch uint8",
-        "statWithIfNoneMatch uint8",
-        "statWithIfModifiedSince uint8",
-        "statWithIfUnmodifiedSince uint8",
-        "statWithOverrideCacheControl uint8",
-        "statWithOverrideContentDisposition uint8",
-        "statWithOverrideContentType uint8",
-        "statWithVersion uint8",
-        "read uint8",
-        "readWithIfMatch uint8",
-        "readWithIfNoneMatch uint8",
-        "readWithOverrideCacheControl uint8",
-        "readWithOverrideContentDisposition uint8",
-        "readWithOverrideContentType uint8",
-        "readWithIfModifiedSince uint8",
-        "readWithIfUnmodifiedSince uint8",
-        "readWithVersion uint8",
-        "write uint8",
-        "writeCanMulti uint8",
-        "writeCanEmpty uint8",
-        "writeCanAppend uint8",
-        "writeWithContentType uint8",
-        "writeWithContentDisposition uint8",
-        "writeWithContentEncoding uint8",
-        "writeWithCacheControl uint8",
-        "writeWithIfMatch uint8",
-        "writeWithIfNoneMatch uint8",
-        "writeWithIfNotExists uint8",
-        "writeWithUserMetadata uint8",
-        "writeMultiMaxSize uint",
-        "writeMultiMinSize uint",
-        "writeTotalMaxSize uint",
-        "createDir uint8",
-        "delete uint8",
-        "deleteWithVersion uint8",
-        "deleteWithRecursive uint8",
-        "copy uint8",
-        "copyWithIfNotExists uint8",
-        "copyWithIfMatch uint8",
-        "copyWithSourceVersion uint8",
-        "copyCanMulti uint8",
-        "copyMultiMaxSize uint",
-        "copyMultiMinSize uint",
-        "rename uint8",
-        "list uint8",
-        "listWithLimit uint8",
-        "listWithStartAfter uint8",
-        "listWithRecursive uint8",
-        "listWithVersions uint8",
-        "listWithDeleted uint8",
-        "presign uint8",
-        "presignRead uint8",
-        "presignStat uint8",
-        "presignWrite uint8",
-        "presignDelete uint8",
-        "shared uint8",
-    ];
-
-    fn workspace_dir() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
-    }
-
-    fn core_fields() -> Vec<capability::CapabilityField> {
-        capability::parse(&workspace_dir().join("core/core/src/types/capability.rs"))
-            .expect("parse core capability")
-    }
-
-    fn rendered(path: &str) -> String {
-        render_capability(&workspace_dir())
-            .unwrap()
-            .into_iter()
-            .find(|(relative, _)| *relative == path)
-            .map(|(_, content)| content)
-            .expect("rendered output")
-    }
-
-    /// Field declarations of the struct opened by `open`, without Rust's
-    /// `pub` and trailing comma and with whitespace collapsed.
-    fn struct_fields(source: &str, open: &str) -> Vec<String> {
-        let body = source.split_once(open).expect("struct start").1;
-        let body = body.split_once("\n}").expect("struct end").0;
-        body.lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .map(|line| {
-                line.trim_start_matches("pub ")
-                    .trim_end_matches(',')
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .collect()
-    }
-
     #[test]
-    fn test_rendered_capability_keeps_released_prefix() {
-        let c = struct_fields(
-            &rendered("bindings/c/src/capability.rs"),
-            "pub struct opendal_capability {",
-        );
-        let go = struct_fields(
-            &rendered("bindings/go/capability.go"),
-            "type opendalCapability struct {",
-        );
-        assert_eq!(c[..RELEASED_C_FIELDS.len()], RELEASED_C_FIELDS);
-        assert_eq!(go[..RELEASED_GO_FIELDS.len()], RELEASED_GO_FIELDS);
-        assert_eq!(c.len(), core_fields().len());
-        assert_eq!(go.len(), c.len());
-    }
-
-    #[test]
-    fn test_frozen_order_rejects_unlisted_core_field() {
-        let mut fields = core_fields();
-        fields.insert(
-            fields.len() / 2,
-            capability::CapabilityField {
-                name: "new_mid".to_string(),
-                is_bool: true,
-                doc: String::new(),
-            },
-        );
-        let err = frozen_order(fields).unwrap_err().to_string();
-        assert!(
-            err.contains("`new_mid` must be appended to FROZEN_CAPABILITY_ORDER"),
-            "{err}"
-        );
-    }
-
-    #[test]
-    fn test_frozen_order_rejects_missing_frozen_field() {
-        let mut fields = core_fields();
-        fields.retain(|f| f.name != "read");
-        let err = frozen_order(fields).unwrap_err().to_string();
-        assert!(err.contains("`read` is missing from core"), "{err}");
+    fn test_generated_capability_is_current() {
+        let workspace = crate::workspace_dir();
+        for (path, rendered) in render_capability(&workspace).expect("render capability snapshots")
+        {
+            let actual = fs::read_to_string(workspace.join(path)).expect("read generated snapshot");
+            assert_eq!(
+                actual,
+                format!("{rendered}\n"),
+                "regenerate {path} with just generate c"
+            );
+        }
     }
 
     #[test]

@@ -1202,10 +1202,6 @@ func WriteWithAppend(append bool) WithWriteFn {
 //
 // Sets Cache-Control header for this write operation.
 //
-// # Capability
-//
-// Check `Capability.WriteWithCacheControl` before using this feature.
-//
 // # Behavior
 //
 //   - If supported, sets Cache-Control as system metadata on the target file
@@ -1237,10 +1233,6 @@ func WriteWithCacheControl(cacheControl string) WithWriteFn {
 //
 // Sets `Content-Type` header for this write operation.
 //
-// # Capability
-//
-// Check `Capability.WriteWithContentType` before using this feature.
-//
 // # Behavior
 //
 //   - If supported, sets Content-Type as system metadata on the target file
@@ -1259,10 +1251,6 @@ func WriteWithContentType(contentType string) WithWriteFn {
 // WriteWithContentDisposition sets the content_disposition option.
 //
 // Sets Content-Disposition header for this write request.
-//
-// # Capability
-//
-// Check `Capability.WriteWithContentDisposition` before using this feature.
 //
 // # Behavior
 //
@@ -1286,10 +1274,6 @@ func WriteWithContentDisposition(contentDisposition string) WithWriteFn {
 // WriteWithContentEncoding sets the content_encoding option.
 //
 // Sets Content-Encoding header for this write request.
-//
-// # Capability
-//
-// Check `Capability.WriteWithContentEncoding` before using this feature.
 //
 // # Behavior
 //

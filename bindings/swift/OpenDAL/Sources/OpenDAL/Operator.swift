@@ -69,6 +69,22 @@ public class Operator {
         self.nativeOp = UnsafePointer(op!)
     }
 
+    /// Returns the supported operations and limits of the operator.
+    public func capability() -> Capability {
+        let info = opendal_operator_info_new(nativeOp)
+        defer { opendal_operator_info_free(info) }
+        var snapshot = opendal_capability()
+        _ = opendal_operator_info_get_capability(info, &snapshot, MemoryLayout<opendal_capability>.size)
+        return Capability(snapshot)
+    }
+
+    /// Returns behavioral properties of the backend and layer stack.
+    public func hints() -> Hints {
+        let info = opendal_operator_info_new(nativeOp)
+        defer { opendal_operator_info_free(info) }
+        return Hints(opendal_operator_info_get_hints(info))
+    }
+
     public func blockingWrite(_ data: inout Data, to path: String) throws {
         let ret = data.withUnsafeMutableBytes { dataPointer in
             // The C binding rejects an empty buffer with a non-null data

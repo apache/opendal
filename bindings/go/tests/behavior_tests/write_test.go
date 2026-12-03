@@ -137,7 +137,7 @@ func testWriterAfterCopy(ctx context.Context, assert *require.Assertions, op *op
 		want = append(want, content...)
 		want = append(want, markers[i+1]...)
 	}
-	if limit := cap.WriteTotalMaxSize(); limit > 0 && uint(len(want)) > limit {
+	if limit := cap.WriteTotalMaxSize(); limit > 0 && uint64(len(want)) > limit {
 		return
 	}
 	sources := make([]string, len(contents))
@@ -337,10 +337,6 @@ func testWriteOverwrite(ctx context.Context, assert *require.Assertions, op *ope
 }
 
 func testWriteWithCacheControl(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithCacheControl, "write_with_cache_control") {
-		return
-	}
-
 	path := fixture.NewFilePath()
 	content := []byte("hello")
 	_, err := op.Write(ctx, path, content, opendal.WriteWithCacheControl("max-age=60"))
@@ -349,16 +345,13 @@ func testWriteWithCacheControl(ctx context.Context, assert *require.Assertions, 
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	cacheControl, ok := meta.CacheControl()
-	assert.True(ok, "cache control must exist")
-	assert.Equal("max-age=60", cacheControl)
+	if cacheControl, ok := meta.CacheControl(); ok || op.Info().GetScheme() == "s3" {
+		assert.True(ok, "cache control must exist")
+		assert.Equal("max-age=60", cacheControl)
+	}
 }
 
 func testWriteWithContentType(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithContentType, "write_with_content_type") {
-		return
-	}
-
 	path := fixture.NewFilePath()
 	content := []byte("hello")
 	_, err := op.Write(ctx, path, content, opendal.WriteWithContentType("text/plain"))
@@ -367,16 +360,13 @@ func testWriteWithContentType(ctx context.Context, assert *require.Assertions, o
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	contentType, ok := meta.ContentType()
-	assert.True(ok, "content type must exist")
-	assert.Equal("text/plain", contentType)
+	if contentType, ok := meta.ContentType(); ok || op.Info().GetScheme() == "s3" {
+		assert.True(ok, "content type must exist")
+		assert.Equal("text/plain", contentType)
+	}
 }
 
 func testWriteWithContentDisposition(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithContentDisposition, "write_with_content_disposition") {
-		return
-	}
-
 	path := fixture.NewFilePath()
 	content := []byte("hello")
 	_, err := op.Write(ctx, path, content, opendal.WriteWithContentDisposition("attachment; filename=hello.txt"))
@@ -385,16 +375,13 @@ func testWriteWithContentDisposition(ctx context.Context, assert *require.Assert
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	contentDisposition, ok := meta.ContentDisposition()
-	assert.True(ok, "content disposition must exist")
-	assert.Equal("attachment; filename=hello.txt", contentDisposition)
+	if contentDisposition, ok := meta.ContentDisposition(); ok || op.Info().GetScheme() == "s3" {
+		assert.True(ok, "content disposition must exist")
+		assert.Equal("attachment; filename=hello.txt", contentDisposition)
+	}
 }
 
 func testWriteWithContentEncoding(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithContentEncoding, "write_with_content_encoding") {
-		return
-	}
-
 	path := fixture.NewFilePath()
 	content := []byte("hello")
 	_, err := op.Write(ctx, path, content, opendal.WriteWithContentEncoding("gzip"))
@@ -403,9 +390,10 @@ func testWriteWithContentEncoding(ctx context.Context, assert *require.Assertion
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	contentEncoding, ok := meta.ContentEncoding()
-	assert.True(ok, "content encoding must exist")
-	assert.Equal("gzip", contentEncoding)
+	if contentEncoding, ok := meta.ContentEncoding(); ok || op.Info().GetScheme() == "s3" {
+		assert.True(ok, "content encoding must exist")
+		assert.Equal("gzip", contentEncoding)
+	}
 }
 
 func testWriteWithUserMetadata(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

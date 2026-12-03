@@ -28,6 +28,7 @@ on:
       - ".github/actions/setup/action.yaml"
       - ".github/workflows/ci_odev.yml"
       - "scripts/verify_source_reproducibility.py"
+      - "scripts/release_inventory.py"
       - "scripts/sign_source_release.py"
       - "scripts/test_sign_source_release.py"
       - "scripts/compose_atr.py"

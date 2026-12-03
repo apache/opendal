@@ -5036,9 +5036,8 @@ print(json.dumps(docs))
         }
     }
 
-    /// The `read` and `presign_read` keyword arguments and defaults on main
-    /// (f47ec7c1f), copied from `python/opendal/operator.pyi`, plus `limit`,
-    /// the version conditions, and `content_length_hint` on `read`.
+    /// The `read` and `presign_read` keyword arguments and defaults, including
+    /// the byte range and version match condition on `presign_read`.
     #[test]
     fn test_read_signatures_match_main() {
         let methods = operator_kwargs();
@@ -5050,7 +5049,8 @@ print(json.dumps(docs))
                     cache_control=None content_disposition=None";
         let presign = "version=None if_match=None if_none_match=None \
                        if_modified_since=None if_unmodified_since=None content_type=None \
-                       cache_control=None content_disposition=None";
+                       cache_control=None content_disposition=None offset=None size=None \
+                       if_version_match=None";
         for (ty, method, kwargs) in [
             ("Operator", "read", read),
             ("Operator", "presign_read", presign),
@@ -5062,10 +5062,8 @@ print(json.dumps(docs))
         }
     }
 
-    /// The `write` and `presign_write` keyword arguments and defaults on
-    /// main (a2ef00d6e), copied from `python/opendal/operator.pyi`, plus
-    /// `content_language`, `expires`, the version conditions, and
-    /// `if_not_changed` on `write`.
+    /// The `write` and `presign_write` keyword arguments and defaults, including
+    /// the supported metadata, identity conditions, and checksum on `presign_write`.
     #[test]
     fn test_write_signatures_match_main() {
         let methods = operator_kwargs();
@@ -5076,7 +5074,8 @@ print(json.dumps(docs))
                      if_not_changed=None user_metadata=None expires=None checksum=None";
         let presign = "content_type=None content_disposition=None content_encoding=None \
                        cache_control=None if_match=None if_none_match=None \
-                       if_not_exists=None user_metadata=None";
+                       if_not_exists=None user_metadata=None content_language=None \
+                       if_version_match=None if_not_changed=None checksum=None";
         for (ty, method, kwargs) in [
             ("Operator", "write", write),
             ("Operator", "presign_write", presign),
@@ -5283,12 +5282,8 @@ print(json.dumps(docs))
     fn test_signatures_match_options_table() {
         let parsed = core_options();
         let methods = operator_kwargs();
-        // `scan` is the deprecated `list` with `recursive=True` and no
-        // `glob`, `presign_stat` takes no version condition or checksum,
-        // `presign_delete` takes only a version,
-        // `presign_read` takes no range, `limit`, read tuning, or version
-        // condition, and `presign_write`
-        // takes no write mode, tuning, or checksum.
+        // Each presign method accepts the options its request can carry.
+        // `scan` is the deprecated `list` with `recursive=True` and no `glob`.
         for (ty, method, class, omitted) in [
             ("Operator", "list", "ListOptions", &[][..]),
             (
@@ -5339,11 +5334,8 @@ print(json.dumps(docs))
                     "concurrent",
                     "chunk",
                     "gap",
-                    "offset",
                     "prefetch",
-                    "size",
                     "limit",
-                    "if_version_match",
                     "if_version_not_match",
                     "content_length_hint",
                 ][..],
@@ -5354,17 +5346,7 @@ print(json.dumps(docs))
                 "AsyncOperator",
                 "presign_write",
                 "WriteOptions",
-                &[
-                    "append",
-                    "chunk",
-                    "concurrent",
-                    "content_language",
-                    "if_version_match",
-                    "if_version_not_match",
-                    "if_not_changed",
-                    "expires",
-                    "checksum",
-                ][..],
+                &["append", "chunk", "concurrent", "if_version_not_match", "expires"][..],
             ),
             ("Operator", "copy", "CopyOptions", &[][..]),
             ("AsyncOperator", "copy", "CopyOptions", &[][..]),

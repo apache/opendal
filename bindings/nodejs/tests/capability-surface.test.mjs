@@ -17,12 +17,10 @@
  * under the License.
  */
 
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
-
 import { assert, describe, test } from 'vitest'
 
 import { Capability, Operator } from '../index.mjs'
+import { declared } from './declarations.mjs'
 
 // Every `Capability` member as `generated.d.ts` declared it before
 // `Capability` was generated from core. Existing code relies on each name,
@@ -80,13 +78,6 @@ const FROZEN_MEMBERS = [
   'get shared(): boolean',
 ]
 
-function declaredMembers() {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(/^export declare class Capability \{\n([\s\S]*?)^\}/m)
-  assert.ok(body, 'generated.d.ts declares class Capability')
-  return body[1].split('\n').map((line) => line.trim())
-}
-
 function matchesType(value, type) {
   return type.split(' | ').some((t) => {
     switch (t) {
@@ -103,7 +94,7 @@ function matchesType(value, type) {
 
 describe('Capability keeps its historical surface', () => {
   const cap = new Operator('memory').capability()
-  const members = declaredMembers()
+  const members = declared('declare class', 'Capability')
 
   for (const member of FROZEN_MEMBERS) {
     const [, name, type] = member.match(/^get (\w+)\(\): (.+)$/)

@@ -17,13 +17,14 @@
  * under the License.
  */
 
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { assert, describe, expect, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
+import { declared } from './declarations.mjs'
 
 const content = '0123456789abcdef'
 
@@ -62,16 +63,6 @@ const COPIES = [
   ['copy', (op, from, to, options) => op.copy(from, to, options)],
   ['copySync', async (op, from, to, options) => op.copySync(from, to, options)],
 ]
-
-function declared(kind, name) {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(new RegExp(`^export ${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, 'm'))
-  assert.ok(body, `generated.d.ts declares ${kind} ${name}`)
-  return body[1]
-    .split('\n')
-    .filter((line) => /^ {2}\w/.test(line))
-    .map((line) => line.trim())
-}
 
 describe('CopyOptions keeps its surface', () => {
   // Memory cannot copy, so these tests copy on `fs`.

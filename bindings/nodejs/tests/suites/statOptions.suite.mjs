@@ -24,33 +24,32 @@ import { setTimeout } from 'node:timers/promises'
 import { EntryMode } from '../../index.mjs'
 import { CHECK_DIGESTS, CHECK_INPUT, generateFixedBytes } from '../utils.mjs'
 
-/**
- * @param {import("../../index").Operator} op
- */
-export function run(op) {
-  const capability = op.capability()
+export function run(capability, { mode, bind, expectError }) {
+  const del = bind('delete')
+  const stat = bind('stat')
+  const write = bind('write')
 
-  describe.skipIf(!capability.write || !capability.stat)('async statOptions tests', () => {
+  describe.skipIf(!capability.write || !capability.stat)(`${mode} statOptions tests`, () => {
     test.skipIf(!capability.statWithIfMatch)('stat with ifMatch', async () => {
       const filename = `random_file_${randomUUID()}`
       const content = generateFixedBytes(5 * 1024 * 1024)
 
-      await op.write(filename, content)
-      const meta = await op.stat(filename)
+      await write(filename, content)
+      const meta = await stat(filename)
 
       const invalidOptions = {
-        ifMatch: '"invalid_etag"',
+        ifMatch: mode === 'sync' ? "'invalid_etag'" : '"invalid_etag"',
       }
 
-      await expect(op.stat(filename, invalidOptions)).rejects.toThrowError('ConditionNotMatch')
+      await expectError(() => stat(filename, invalidOptions)).toThrowError('ConditionNotMatch')
 
-      const res = await op.stat(filename, {
+      const res = await stat(filename, {
         ifMatch: meta.etag,
       })
 
       expect(res.etag).toBe(meta.etag)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.skipIf(!capability.statWithIfNoneMatch)('stat with ifNoneMatch', async () => {
@@ -58,22 +57,22 @@ export function run(op) {
       const filename = `random_file_${randomUUID()}`
       const content = generateFixedBytes(size)
 
-      await op.write(filename, content)
-      const meta = await op.stat(filename)
+      await write(filename, content)
+      const meta = await stat(filename)
 
       expect(meta.mode).toBe(EntryMode.FILE)
       expect(meta.contentLength).toBe(BigInt(size))
 
-      await expect(op.stat(filename, { ifNoneMatch: meta.etag })).rejects.toThrowError('ConditionNotMatch')
+      await expectError(() => stat(filename, { ifNoneMatch: meta.etag })).toThrowError('ConditionNotMatch')
 
-      const res = await op.stat(filename, {
+      const res = await stat(filename, {
         ifNoneMatch: '"invalid_etag"',
       })
 
       expect(res.mode).toBe(meta.mode)
-      expect(res.contentLength).toBe(BigInt(meta.contentLength))
+      expect(res.contentLength).toBe(BigInt(size))
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.skipIf(!capability.statWithIfModifiedSince)('stat with ifModifiedSince', async () => {
@@ -81,15 +80,15 @@ export function run(op) {
       const filename = `random_file_${randomUUID()}`
       const content = generateFixedBytes(size)
 
-      await op.write(filename, content)
-      const meta = await op.stat(filename)
+      await write(filename, content)
+      const meta = await stat(filename)
 
       expect(meta.mode).toBe(EntryMode.FILE)
       expect(meta.contentLength).toBe(BigInt(size))
 
       const sinceMinus = new Date(meta.lastModified)
       sinceMinus.setSeconds(sinceMinus.getSeconds() - 1)
-      const metaMinus = await op.stat(filename, { ifModifiedSince: sinceMinus.toISOString() })
+      const metaMinus = await stat(filename, { ifModifiedSince: sinceMinus.toISOString() })
       expect(metaMinus.lastModified).toBe(meta.lastModified)
 
       await setTimeout(1000)
@@ -97,11 +96,11 @@ export function run(op) {
       const sinceAdd = new Date(meta.lastModified)
       sinceAdd.setSeconds(sinceAdd.getSeconds() + 1)
 
-      await expect(op.stat(filename, { ifModifiedSince: sinceAdd.toISOString() })).rejects.toThrowError(
+      await expectError(() => stat(filename, { ifModifiedSince: sinceAdd.toISOString() })).toThrowError(
         'ConditionNotMatch',
       )
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.skipIf(!capability.statWithIfUnmodifiedSince)('stat with ifUnmodifiedSince', async () => {
@@ -109,8 +108,8 @@ export function run(op) {
       const filename = `random_file_${randomUUID()}`
       const content = generateFixedBytes(size)
 
-      await op.write(filename, content)
-      const meta = await op.stat(filename)
+      await write(filename, content)
+      const meta = await stat(filename)
 
       expect(meta.mode).toBe(EntryMode.FILE)
       expect(meta.contentLength).toBe(BigInt(size))
@@ -118,7 +117,7 @@ export function run(op) {
       const sinceMinus = new Date(meta.lastModified)
       sinceMinus.setSeconds(sinceMinus.getSeconds() - 1)
 
-      await expect(op.stat(filename, { ifUnmodifiedSince: sinceMinus.toISOString() })).rejects.toThrowError(
+      await expectError(() => stat(filename, { ifUnmodifiedSince: sinceMinus.toISOString() })).toThrowError(
         'ConditionNotMatch',
       )
 
@@ -127,10 +126,10 @@ export function run(op) {
       const sinceAdd = new Date(meta.lastModified)
       sinceAdd.setSeconds(sinceAdd.getSeconds() + 1)
 
-      const metaAdd = await op.stat(filename, { ifUnmodifiedSince: sinceAdd.toISOString() })
+      const metaAdd = await stat(filename, { ifUnmodifiedSince: sinceAdd.toISOString() })
       expect(metaAdd.lastModified).toBe(meta.lastModified)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.skipIf(!capability.statWithVersion)('stat with version', async () => {
@@ -138,22 +137,22 @@ export function run(op) {
       const filename = `random_file_${randomUUID()}`
       const content = generateFixedBytes(size)
 
-      await op.write(filename, content)
-      const first_meta = await op.stat(filename)
+      await write(filename, content)
+      const first_meta = await stat(filename)
       const first_version = first_meta.version
 
-      const first_versioning_meta = await op.stat(filename, { version: first_version })
+      const first_versioning_meta = await stat(filename, { version: first_version })
       expect(first_versioning_meta).toStrictEqual(first_meta)
 
-      await op.write(filename, content)
-      const second_meta = await op.stat(filename)
+      await write(filename, content)
+      const second_meta = await stat(filename)
       const second_version = second_meta.version
       expect(second_version).not.toBe(first_version)
 
-      const meta = await op.stat(filename, { version: first_version })
+      const meta = await stat(filename, { version: first_version })
       expect(meta).toStrictEqual(first_meta)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.skipIf(!capability.statWithVersion)('stat with not existing version', async () => {
@@ -161,49 +160,49 @@ export function run(op) {
       const filename = `random_file_${randomUUID()}`
       const content = generateFixedBytes(size)
 
-      await op.write(filename, content)
-      const meta = await op.stat(filename)
+      await write(filename, content)
+      const meta = await stat(filename)
       const version = meta.version
 
       const filename2 = `random_file_${randomUUID()}`
-      await op.write(filename2, content)
-      await expect(op.stat(filename2, { version })).rejects.toThrowError('NotFound')
+      await write(filename2, content)
+      await expectError(() => stat(filename2, { version })).toThrowError('NotFound')
 
-      await op.delete(filename)
-      await op.delete(filename2)
+      await del(filename)
+      await del(filename2)
     })
 
     test.runIf(capability.statWithIfVersionMatch && capability.statWithIfVersionNotMatch)(
       'stat with version conditions',
       async () => {
         const filename = `random_file_${randomUUID()}`
-        await op.write(filename, generateFixedBytes(16))
-        const stale = (await op.stat(filename)).version
+        await write(filename, generateFixedBytes(16))
+        const stale = (await stat(filename)).version
         expect(stale).toBeTypeOf('string')
-        await op.write(filename, generateFixedBytes(16))
-        const current = (await op.stat(filename)).version
+        await write(filename, generateFixedBytes(16))
+        const current = (await stat(filename)).version
         expect(current).toBeTypeOf('string')
 
-        expect((await op.stat(filename, { ifVersionMatch: current })).version).toBe(current)
-        await expect(op.stat(filename, { ifVersionMatch: stale })).rejects.toThrowError('ConditionNotMatch')
-        expect((await op.stat(filename, { ifVersionNotMatch: stale })).version).toBe(current)
-        await expect(op.stat(filename, { ifVersionNotMatch: current })).rejects.toThrowError('ConditionNotMatch')
+        expect((await stat(filename, { ifVersionMatch: current })).version).toBe(current)
+        await expectError(() => stat(filename, { ifVersionMatch: stale })).toThrowError('ConditionNotMatch')
+        expect((await stat(filename, { ifVersionNotMatch: stale })).version).toBe(current)
+        await expectError(() => stat(filename, { ifVersionNotMatch: current })).toThrowError('ConditionNotMatch')
 
-        await op.delete(filename)
+        await del(filename)
       },
     )
 
     test('stat with checksum reports the digest of the content', async () => {
       const filename = `random_file_${randomUUID()}`
-      await op.write(filename, CHECK_INPUT)
+      await write(filename, CHECK_INPUT)
 
       // Services can ignore the hint, so only a reported digest is checked.
-      const { checksum } = await op.stat(filename, { checksum: true })
+      const { checksum } = await stat(filename, { checksum: true })
       if (checksum !== null) {
         expect(checksum.value.toString('hex')).toBe(CHECK_DIGESTS[checksum.algorithm])
       }
 
-      await op.delete(filename)
+      await del(filename)
     })
   })
 }

@@ -3,8 +3,8 @@
 ## Output parameters replace result structs
 
 Functions that returned an `opendal_result_*` struct now return an
-`opendal_error *` and write the result to caller-provided storage. Check the
-return value for `NULL` to determine success and free any error with
+`opendal_error *` and write the result to caller-provided storage. A `NULL`
+return value indicates success. Free any non-`NULL` error with
 `opendal_error_free`.
 
 ```diff

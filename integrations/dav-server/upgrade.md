@@ -2,10 +2,9 @@
 
 ## Upgrade `dav-server` to v0.12
 
-`dav-server-opendalfs` now uses `dav-server` 0.12. Update any direct
-`dav-server` dependency from `0.11` to `0.12` so your application and
-`OpendalFs` use the same `DavFileSystem` trait. Use the integration's
-re-export to import types from its version of `dav-server`.
+`dav-server-opendalfs` now uses `dav-server` 0.12. To use the same
+`DavFileSystem` trait as `OpendalFs`, update any direct `dav-server` dependency
+from `0.11` to `0.12` or import the types through the integration's re-export.
 
 ```diff
 -use dav_server::{davpath::DavPath, fs::DavFileSystem};

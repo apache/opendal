@@ -2,10 +2,13 @@
 
 ## Operation options
 
-`Operator.CopyAsync` and `Operator.RenameAsync` take optional `CopyOptions`
-and `RenameOptions` parameters, respectively, before the cancellation token.
-Rebuild callers against the updated binding. Pass an existing third positional
-`CancellationToken` by name.
+`Operator.Copy` and `Operator.CopyAsync` now take an optional `CopyOptions`
+argument. `Operator.Rename` and `Operator.RenameAsync` take an optional
+`RenameOptions` argument. Rebuild callers against the updated binding.
+
+On the async methods, the new argument comes before the cancellation token.
+Use the `cancellationToken` named argument in calls that previously supplied
+the token as the third argument.
 
 ```diff
 -await op.CopyAsync(source, destination, ct);
@@ -15,7 +18,7 @@ Rebuild callers against the updated binding. Pass an existing third positional
 ```
 
 `IOptions` is now internal, and `NativeOptionsHandle` and
-`BuildNativeOptionsHandle()` are gone. Pass the public classes in
+`BuildNativeOptionsHandle()` have been removed. Pass the public classes in
 `OpenDAL.Options` directly to operator methods without building native handles.
 
 ## Native Alluxio service removal

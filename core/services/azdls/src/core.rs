@@ -243,12 +243,12 @@ impl AzdlsCore {
         self.send(ctx, req).await
     }
 
-    pub async fn azdls_rename(
+    pub async fn azdls_rename_request(
         &self,
         ctx: &OperationContext,
         from: &str,
         to: &str,
-    ) -> Result<Response<Buffer>> {
+    ) -> Result<Request<Buffer>> {
         let source = build_absolute_path(&self.root, from);
         let target = build_absolute_path(&self.root, to);
 
@@ -260,15 +260,38 @@ impl AzdlsCore {
         );
 
         let source_path = format!("/{}/{}", self.filesystem, percent_encode_path(&source));
+        let mut rename_source = build_header_value(&source_path)?;
+        // Only a SAS credential changes the URI; shared key and bearer token
+        // authorize the source through the rename request.
+        let (mut parts, ()) = Request::get(format!("{}{source_path}", self.endpoint))
+            .body(())
+            .map_err(new_request_build_error)?
+            .into_parts();
+        self.signer(ctx)
+            .sign(&mut parts, None)
+            .await
+            .map_err(|e| new_request_sign_error(e.into()))?;
+        if let Some(sas) = parts.uri.query() {
+            rename_source = build_header_value(&format!("{source_path}?{sas}"))?;
+            rename_source.set_sensitive(true);
+        }
 
-        let req = Request::put(&url)
-            .header(X_MS_RENAME_SOURCE, source_path)
+        Request::put(&url)
+            .header(X_MS_RENAME_SOURCE, rename_source)
             .header(CONTENT_LENGTH, 0)
             .extension(Operation::Rename)
             .extension(ServiceOperation("RenamePath"))
             .body(Buffer::new())
-            .map_err(new_request_build_error)?;
+            .map_err(new_request_build_error)
+    }
 
+    pub async fn azdls_rename(
+        &self,
+        ctx: &OperationContext,
+        from: &str,
+        to: &str,
+    ) -> Result<Response<Buffer>> {
+        let req = self.azdls_rename_request(ctx, from, to).await?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
@@ -654,7 +677,42 @@ fn decode_user_metadata(value: &str) -> HashMap<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use reqsign_azure_storage::StaticCredentialProvider;
+
     use super::*;
+
+    #[tokio::test]
+    async fn test_rename_source_carries_only_sas_credential() {
+        let rename_source = async |credential: StaticCredentialProvider| {
+            let core = AzdlsCore {
+                info: ServiceInfo::new("azdls", "/", ""),
+                capability: Capability::default(),
+                filesystem: "fs".to_string(),
+                root: "/".to_string(),
+                endpoint: "https://acc.dfs.core.windows.net".to_string(),
+                enable_hns: false,
+                sign_ctx: reqsign_context(),
+                credential_provider: Arc::new(credential),
+                request_signer: Arc::new(RequestSigner::new()),
+                signers: HttpTransportCache::new(),
+            };
+            let req = core
+                .azdls_rename_request(&OperationContext::default(), "a", "b")
+                .await
+                .expect("must build");
+            let source = &req.headers()[X_MS_RENAME_SOURCE];
+            (source.to_str().unwrap().to_string(), source.is_sensitive())
+        };
+
+        assert_eq!(
+            rename_source(StaticCredentialProvider::new_shared_key("acc", "a2V5")).await,
+            ("/fs/a".to_string(), false)
+        );
+        assert_eq!(
+            rename_source(StaticCredentialProvider::new_sas_token("sv=x&sig=y")).await,
+            ("/fs/a?sv=x&sig=y".to_string(), true)
+        );
+    }
 
     #[test]
     fn test_parse_error_range_not_satisfiable() {

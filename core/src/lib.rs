@@ -23,20 +23,6 @@
 
 pub use opendal_core::*;
 
-/// Runtime executor implementations.
-pub mod executors {
-    #[cfg(all(feature = "executors-compio", not(target_arch = "wasm32")))]
-    pub use opendal_executor_compio::CompioExecutor;
-    #[cfg(feature = "executors-tokio")]
-    pub use opendal_executor_tokio::TokioExecutor;
-}
-
-#[cfg(any(
-    feature = "http-transport-cyper-native-tls",
-    feature = "http-transport-cyper-rustls"
-))]
-pub use opendal_http_transport_cyper::CyperTransport;
-
 #[cfg(feature = "tests")]
 pub extern crate opendal_testkit as tests;
 

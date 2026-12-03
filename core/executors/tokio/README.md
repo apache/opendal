@@ -2,28 +2,20 @@
 
 `opendal-executor-tokio` runs OpenDAL background tasks and timers on Tokio.
 
-## Use through `opendal`
+## Use the process-wide default
 
-Applications should normally enable this executor through the `opendal` facade with the
-`executors-tokio` feature. The feature is enabled by default.
+The `opendal` facade enables `executors-tokio` by default. This feature makes
+`opendal::install_default()` install Tokio as the process-wide executor. With
+`auto-register-services`, the facade calls `opendal::install_default()` before
+`main` on platforms that support the process constructor.
 
-```shell
-cargo add opendal --features executors-tokio
-```
+## Construct an executor explicitly
 
-The executor is available as `opendal::executors::TokioExecutor`.
-
-## Use with `opendal-core`
-
-Add the split crates directly:
-
-```shell
-cargo add opendal-core opendal-executor-tokio
-```
-
-Pass `TokioExecutor` to `Executor::with` when constructing an operation context,
-or call `Executor::install_default(TokioExecutor::default())` before running
-concurrent OpenDAL operations. Tokio tasks require an active Tokio runtime.
+Add `opendal-executor-tokio` alongside `opendal` or `opendal-core` and import
+`opendal_executor_tokio::TokioExecutor`. Pass `TokioExecutor::default()` to
+`Executor::with` when configuring an operator's `OperationContext`, or to
+`Executor::install_default` to set the process-wide default before one is
+installed. Tokio tasks require an active Tokio runtime.
 
 ## License
 

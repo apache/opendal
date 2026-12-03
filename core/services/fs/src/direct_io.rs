@@ -44,7 +44,25 @@ impl DirectIoAlignment {
         options: OpenOptions,
         operation: ServiceOperation,
     ) -> Result<(File, Self)> {
-        let file = Self::open_raw(path, options, operation)?;
+        let file = match Self::open_raw(path, options, operation) {
+            Ok(file) => file,
+            // Linux can reject O_DIRECT before we can inspect the opened directory.
+            Err(err)
+                if err.kind() == OpendalErrorKind::Unsupported
+                    && OpenOptions::new()
+                        .read(true)
+                        .custom_flags(OFlags::DIRECTORY.bits() as i32)
+                        .open(path)
+                        .is_ok() =>
+            {
+                return Err(
+                    Error::new(OpendalErrorKind::IsADirectory, "read path is a directory")
+                        .with_context("service_operation", operation.0)
+                        .set_source(err),
+                );
+            }
+            Err(err) => return Err(err),
+        };
         if file.metadata().map_err(new_std_io_error)?.is_dir() {
             return Err(
                 Error::new(OpendalErrorKind::IsADirectory, "read path is a directory")

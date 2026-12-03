@@ -253,9 +253,14 @@ mod linux {
         )
         .unwrap();
 
-        assert!(op.read("dir").await.is_err());
-        assert!(op.read_with("dir").range(0..1).await.is_err());
+        let err = op.read("dir").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
+
+        let err = op.read_with("dir").range(0..1).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
+
         let reader = op.reader("dir").await.unwrap();
-        assert!(reader.read(..).await.is_err());
+        let err = reader.read(..).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
     }
 }

@@ -512,26 +512,19 @@ async fn test_write_with() {
     assert!(res.is_err());
     assert_eq!(res.unwrap_err().kind(), ErrorKind::Unsupported);
 
-    let res = op
-        .write_with("path", "".as_bytes())
-        .if_none_match("etag")
-        .await;
-    assert!(res.is_err());
-    assert_eq!(
-        res.unwrap_err().to_string(),
-        "Unsupported (permanent) at write, context: { service: memory } => The service does not support the operation write with the arguments if_none_match. Please verify if the relevant flags have been enabled, or submit an issue if you believe this is incorrect."
-    );
-
-    // Now try a wildcard if-none-match
-    let res = op
-        .write_with("path", "".as_bytes())
-        .if_none_match("*")
-        .await;
-    assert!(res.is_err());
-    assert_eq!(
-        res.unwrap_err().to_string(),
-        "Unsupported (permanent) at write, context: { hint: use if_not_exists instead, service: memory } => The service does not support the operation write with the arguments if_none_match. Please verify if the relevant flags have been enabled, or submit an issue if you believe this is incorrect."
-    );
+    for etag in ["etag", "*"] {
+        let err = op
+            .write_with("path", "".as_bytes())
+            .if_none_match(etag)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported, "{err:?}");
+        assert!(err.is_permanent(), "{err:?}");
+        let diagnostic = err.to_string();
+        assert!(diagnostic.contains(" at write,"), "{err:?}");
+        assert!(err.message().contains("if_none_match"), "{err:?}");
+        assert_eq!(diagnostic.contains("if_not_exists"), etag == "*", "{err:?}");
+    }
 
     let res = op
         .write_with("path", "".as_bytes())

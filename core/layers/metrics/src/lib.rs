@@ -57,28 +57,17 @@ use opendal_layer_observe_metrics_common as observe;
 ///
 /// # Output
 ///
-/// OpenDAL uses [`metrics`](https://docs.rs/metrics/latest/metrics/) internally.
-///
-/// To enable metrics output, please enable one of the exporters that `metrics` supports.
-///
-/// Take [`metrics_exporter_prometheus`](https://docs.rs/metrics-exporter-prometheus/latest/metrics_exporter_prometheus/) as an example:
+/// Install a `metrics` 0.25 recorder before running OpenDAL operations.
+/// With [`metrics-exporter-prometheus` 0.19](https://docs.rs/metrics-exporter-prometheus/0.19.0/metrics_exporter_prometheus/),
+/// call `handle.render()` after running operations to get the metrics in
+/// Prometheus text format.
 ///
 /// ```ignore
-/// let builder = PrometheusBuilder::new()
-///     .set_buckets_for_metric(
-///         Matcher::Suffix("bytes".into()),
-///         &observe::DEFAULT_BYTES_BUCKETS,
-///     )
-///     .set_buckets_for_metric(
-///         Matcher::Suffix("duration_seconds".into()),
-///         &observe::DEFAULT_DURATION_SECONDS_BUCKETS,
-///     )
-///     // ..
-///     .expect("failed to create builder");
-/// builder.install().expect("failed to install recorder/exporter");
-/// let handle = builder.install_recorder().expect("failed to install recorder");
-/// let (recorder, exporter) = builder.build().expect("failed to build recorder/exporter");
-/// let recorder = builder.build_recorder().expect("failed to build recorder");
+/// use metrics_exporter_prometheus::PrometheusBuilder;
+///
+/// let handle = PrometheusBuilder::new()
+///     .install_recorder()
+///     .expect("failed to install Prometheus recorder");
 /// ```
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]

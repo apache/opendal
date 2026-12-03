@@ -1153,7 +1153,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_delete_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv))
@@ -1172,7 +1172,7 @@ mod tests {
             .expect("this test should not exceed 2 seconds")
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_io_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv))
@@ -1187,7 +1187,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"))
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_list_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv)).layer(
@@ -1205,7 +1205,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"))
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_delete_io_timeout() {
         use oio::Delete;
 
@@ -1219,7 +1219,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_copy_io_timeout() {
         use oio::Copy;
 
@@ -1233,7 +1233,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_list_timeout_raw() {
         use oio::List;
 

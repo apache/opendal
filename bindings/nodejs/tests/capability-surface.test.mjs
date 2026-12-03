@@ -19,39 +19,27 @@
 
 import { assert, describe, test } from 'vitest'
 
-import { Capability, Operator } from '../index.mjs'
+import { Capability, Hints, Operator, layers } from '../index.mjs'
 import { declared } from './declarations.mjs'
 
-// Every `Capability` member as `generated.d.ts` declared it before
-// `Capability` was generated from core. Existing code relies on each name,
-// member kind, and type, so the generated class must keep them all.
-const FROZEN_MEMBERS = [
+// Previously exposed contract getters keep their TypeScript types and runtime shape.
+const RETAINED_MEMBERS = [
   'get stat(): boolean',
   'get statWithIfMatch(): boolean',
   'get statWithIfNoneMatch(): boolean',
   'get statWithIfModifiedSince(): boolean',
   'get statWithIfUnmodifiedSince(): boolean',
   'get statWithVersion(): boolean',
-  'get statWithOverrideContentType(): boolean',
-  'get statWithOverrideCacheControl(): boolean',
-  'get statWithOverrideContentDisposition(): boolean',
   'get read(): boolean',
   'get readWithVersion(): boolean',
   'get readWithIfModifiedSince(): boolean',
   'get readWithIfUnmodifiedSince(): boolean',
   'get readWithIfMatch(): boolean',
   'get readWithIfNoneMatch(): boolean',
-  'get readWithOverrideCacheControl(): boolean',
-  'get readWithOverrideContentDisposition(): boolean',
-  'get readWithOverrideContentType(): boolean',
   'get write(): boolean',
   'get writeCanMulti(): boolean',
   'get writeCanEmpty(): boolean',
   'get writeCanAppend(): boolean',
-  'get writeWithContentType(): boolean',
-  'get writeWithContentDisposition(): boolean',
-  'get writeWithCacheControl(): boolean',
-  'get writeWithContentEncoding(): boolean',
   'get writeWithUserMetadata(): boolean',
   'get writeWithIfMatch(): boolean',
   'get writeWithIfNoneMatch(): boolean',
@@ -65,7 +53,6 @@ const FROZEN_MEMBERS = [
   'get copy(): boolean',
   'get rename(): boolean',
   'get list(): boolean',
-  'get listWithLimit(): boolean',
   'get listWithStartAfter(): boolean',
   'get listWithRecursive(): boolean',
   'get listWithVersions(): boolean',
@@ -75,7 +62,6 @@ const FROZEN_MEMBERS = [
   'get presignStat(): boolean',
   'get presignWrite(): boolean',
   'get presignDelete(): boolean',
-  'get shared(): boolean',
 ]
 
 function matchesType(value, type) {
@@ -92,11 +78,11 @@ function matchesType(value, type) {
   })
 }
 
-describe('Capability keeps its historical surface', () => {
+describe('Capability keeps its contract getters', () => {
   const cap = new Operator('memory').capability()
   const members = declared('declare class', 'Capability')
 
-  for (const member of FROZEN_MEMBERS) {
+  for (const member of RETAINED_MEMBERS) {
     const [, name, type] = member.match(/^get (\w+)\(\): (.+)$/)
 
     test(member, () => {
@@ -108,4 +94,50 @@ describe('Capability keeps its historical surface', () => {
       assert.ok(matchesType(cap[name], type), `${name} returned ${String(cap[name])}, expected ${type}`)
     })
   }
+})
+
+test('exposes storage hints alongside capabilities', () => {
+  const op = new Operator('memory')
+  const layered = op.layer(
+    new layers.CapabilityOverrideLayer('shared=true,file_and_dir_coexist=true,dir_stat=false').build(),
+  )
+  assert.instanceOf(op.hints(), Hints)
+  assert.isFalse(op.hints().shared)
+  assert.isTrue(layered.hints().shared)
+  assert.isTrue(layered.hints().fileAndDirCoexist)
+  assert.isFalse(layered.hints().dirStat)
+  assert.notProperty(layered.capability(), 'shared')
+  assert.notProperty(layered.capability(), 'writeWithContentType')
+  assert.include(declared('declare class', 'Operator'), 'hints(): Hints')
+  assert.sameMembers(declared('declare class', 'Hints'), [
+    'get shared(): boolean',
+    'get fileAndDirCoexist(): boolean',
+    'get dirStat(): boolean',
+  ])
+})
+
+test('preserves unsigned limits and derives presign', () => {
+  const op = new Operator('memory')
+  const limits = [
+    ['write_multi_min_size', 'writeMultiMinSize'],
+    ['write_multi_max_size', 'writeMultiMaxSize'],
+    ['write_total_max_size', 'writeTotalMaxSize'],
+    ['copy_multi_min_size', 'copyMultiMinSize'],
+    ['copy_multi_max_size', 'copyMultiMaxSize'],
+    ['delete_max_size', 'deleteMaxSize'],
+  ]
+  const max = 2n ** 64n - 1n
+  const cap = op.capability()
+  const members = declared('declare class', 'Capability')
+  for (const [name, field] of limits) {
+    const limited = op.layer(new layers.CapabilityOverrideLayer(`${name}=${max}`).build())
+    assert.include(members, `get ${field}(): bigint | null`)
+    assert.isNull(cap[field])
+    assert.strictEqual(limited.capability()[field], max)
+  }
+
+  const presign = op.layer(new layers.CapabilityOverrideLayer('presign_delete=true').build())
+  assert.isFalse(cap.presign)
+  assert.isTrue(presign.capability().presignDelete)
+  assert.isTrue(presign.capability().presign)
 })

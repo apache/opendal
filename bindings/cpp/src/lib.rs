@@ -77,6 +77,7 @@ mod ffi {
     unsafe extern "C++" {
         include!("opendal-cpp/src/capability.rs.h");
         type Capability = crate::capability::ffi::Capability;
+        type Hints = crate::capability::ffi::Hints;
     }
 
     // Generated from core by `dev/src/generate/cpp.rs`; see src/metadata.rs.
@@ -176,6 +177,7 @@ mod ffi {
             opts: FfiWriteOptions,
         ) -> Result<*mut Writer>;
         fn info(self: &Operator) -> Result<Capability>;
+        fn hints(self: &Operator) -> Result<Hints>;
 
         unsafe fn delete_reader(reader: *mut Reader);
         fn read(self: &mut Reader, buf: &mut [u8]) -> Result<usize>;
@@ -424,5 +426,9 @@ impl Operator {
 
     fn info(&self) -> Result<capability::ffi::Capability> {
         Ok(self.0.info().capability().into())
+    }
+
+    fn hints(&self) -> Result<capability::ffi::Hints> {
+        Ok(self.0.info().hints().into())
     }
 }

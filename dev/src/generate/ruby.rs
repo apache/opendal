@@ -37,7 +37,11 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
     let manifest = capability::parse_manifest(&source)?;
-    let fields: Vec<_> = manifest.fields.into_iter().map(capability::CapabilityField::from).collect();
+    let fields: Vec<_> = manifest
+        .fields
+        .into_iter()
+        .map(capability::CapabilityField::from)
+        .collect();
 
     let mut env = Environment::new();
     env.add_template("capability_rs", include_str!("ruby/capability_rs.j2"))?;

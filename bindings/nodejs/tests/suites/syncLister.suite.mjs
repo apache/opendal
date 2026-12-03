@@ -137,7 +137,7 @@ export function run(op) {
         op.removeAllSync(dirname)
       })
 
-      test.runIf(capability.listWithLimit)('lister with limit', () => {
+      test('page size hint returns all lister files', () => {
         const dirname = `random_dir_${randomUUID()}/`
         op.createDirSync(dirname)
 
@@ -153,8 +153,7 @@ export function run(op) {
           actual.push(entry.path())
         }
 
-        // With limit, we should get the paginated results
-        expect(actual.length).toBeGreaterThan(0)
+        expect(actual.filter((entry) => entry !== dirname).sort()).toEqual(given.sort())
 
         op.removeAllSync(dirname)
       })

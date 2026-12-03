@@ -1092,24 +1092,28 @@ TEST(OptionsTest, WriteOptionsErrorsStartWithErrorKind) {
   EXPECT_EQ(op.Read("write_errors"), "hello");
 }
 
-TEST(OptionsTest, WriteOptionsWithoutCapabilityAreIgnored) {
-  // `dashmap` cannot store user metadata, and `fs` stores none of these
-  // headers, so each write succeeds without them.
-  ReaderOptionsTempDir dir;
-  opendal::Operator dashmap("dashmap");
-  opendal::Operator fs("fs", {{"root", dir.path()}});
-  ASSERT_FALSE(dashmap.Info().write_with_user_metadata);
-  const auto info = fs.Info();
-  ASSERT_FALSE(info.write_with_cache_control || info.write_with_content_type ||
-               info.write_with_content_disposition ||
-               info.write_with_content_encoding);
+TEST(OptionsTest, SuppliedUserMetadataRequiresCapability) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
 
-  opendal::WriteOptions user_metadata;
-  user_metadata.user_metadata =
-      std::unordered_map<std::string, std::string>{{"owner", "cpp"}};
-  dashmap.Write("ignored", "data", user_metadata);
-  EXPECT_EQ(dashmap.Read("ignored"), "data");
-  EXPECT_EQ(dashmap.Stat("ignored").user_metadata, std::nullopt);
+  opendal::Operator dashmap("dashmap");
+  ASSERT_FALSE(dashmap.Info().write_with_user_metadata);
+  dashmap.Write("file", "existing");
+
+  opendal::WriteOptions options;
+  options.user_metadata.emplace();
+  EXPECT_THAT([&] { dashmap.Write("file", "new", options); },
+              ThrowsMessage<std::exception>(AllOf(
+                  StartsWith("Unsupported"),
+                  HasSubstr("with the arguments user_metadata"))));
+  EXPECT_EQ(dashmap.Read("file"), "existing");
+}
+
+TEST(OptionsTest, FilesystemAcceptsBestEffortWriteHeaders) {
+  ReaderOptionsTempDir dir;
+  opendal::Operator fs("fs", {{"root", dir.path()}});
 
   opendal::WriteOptions headers;
   headers.cache_control = "max-age=60";
@@ -1119,10 +1123,8 @@ TEST(OptionsTest, WriteOptionsWithoutCapabilityAreIgnored) {
   fs.Write("ignored", "data", headers);
   EXPECT_EQ(fs.Read("ignored"), "data");
   const auto metadata = fs.Stat("ignored");
-  EXPECT_EQ(metadata.cache_control, std::nullopt);
-  EXPECT_EQ(metadata.content_type, std::nullopt);
-  EXPECT_EQ(metadata.content_disposition, std::nullopt);
-  EXPECT_EQ(metadata.content_encoding, std::nullopt);
+  EXPECT_TRUE(metadata.IsFile());
+  EXPECT_EQ(metadata.ContentLength(), 4);
 }
 
 TEST(OptionsTest, WriteOptionsAppendAndConditionOnFs) {

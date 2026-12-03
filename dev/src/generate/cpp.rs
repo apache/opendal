@@ -47,7 +47,7 @@ struct CapabilityField {
     name: String,
     /// Field name on the C++ side, escaped when it is a C++ keyword.
     cpp_name: String,
-    /// Plain `bool` flag when true, `Option<usize>` limit when false.
+    /// Plain `bool` flag when true, `Option<u64>` limit when false.
     is_bool: bool,
     /// Single-line doc text from core.
     doc: String,
@@ -111,16 +111,10 @@ const FROZEN_PUBLIC_ORDER: &[&str] = &[
     "read",
     "read_with_if_match",
     "read_with_if_none_match",
-    "read_with_override_cache_control",
-    "read_with_override_content_disposition",
-    "read_with_override_content_type",
     "write",
     "write_can_multi",
     "write_can_empty",
     "write_can_append",
-    "write_with_content_type",
-    "write_with_content_disposition",
-    "write_with_cache_control",
     "write_multi_max_size",
     "write_multi_min_size",
     "write_total_max_size",
@@ -129,21 +123,16 @@ const FROZEN_PUBLIC_ORDER: &[&str] = &[
     "copy",
     "rename",
     "list",
-    "list_with_limit",
     "list_with_start_after",
     "list_with_recursive",
     "presign",
     "presign_read",
     "presign_stat",
     "presign_write",
-    "shared",
     "stat_with_if_version_match",
     "stat_with_if_version_not_match",
     "stat_with_if_modified_since",
     "stat_with_if_unmodified_since",
-    "stat_with_override_cache_control",
-    "stat_with_override_content_disposition",
-    "stat_with_override_content_type",
     "stat_with_version",
     "read_with_if_version_match",
     "read_with_if_version_not_match",
@@ -151,10 +140,7 @@ const FROZEN_PUBLIC_ORDER: &[&str] = &[
     "read_with_if_unmodified_since",
     "read_with_version",
     "read_with_suffix",
-    "read_with_checksum",
     "write_can_copy_from",
-    "write_with_content_encoding",
-    "write_with_content_language",
     "write_with_if_match",
     "write_with_if_none_match",
     "write_with_if_version_match",
@@ -183,10 +169,6 @@ const FROZEN_PUBLIC_ORDER: &[&str] = &[
     "copy_multi_max_size",
     "copy_multi_min_size",
     "compose",
-    "compose_with_content_type",
-    "compose_with_content_disposition",
-    "compose_with_content_encoding",
-    "compose_with_cache_control",
     "compose_with_user_metadata",
     "compose_with_if_match",
     "compose_with_if_none_match",
@@ -252,16 +234,16 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
     let source = workspace_dir.join("core/core/src/types/capability.rs");
     // Core order. The cxx bridge and the Rust conversion use this order; the
     // converter copies by name, so it does not need to match the public class.
-    let fields: Vec<CapabilityField> = capability::parse(&source)?
-        .into_iter()
-        .map(|f| CapabilityField {
-            cpp_name: cpp_name(&f.name),
-            name: f.name,
-            is_bool: f.is_bool,
-            hpp_doc_lines: wrap_doc(&f.doc, HPP_DOC_PREFIX, HPP_COLUMN_LIMIT),
-            doc: f.doc,
-        })
-        .collect();
+    let manifest = capability::parse_manifest(&source)?;
+    let cpp_field = |field: capability::ManifestEntry| CapabilityField {
+        cpp_name: cpp_name(&field.name),
+        name: field.name,
+        is_bool: !matches!(field.kind, capability::ManifestKind::Limit { .. }),
+        hpp_doc_lines: wrap_doc(&field.doc, HPP_DOC_PREFIX, HPP_COLUMN_LIMIT),
+        doc: field.doc,
+    };
+    let fields: Vec<_> = manifest.fields.into_iter().map(cpp_field).collect();
+    let hints: Vec<_> = manifest.hints.into_iter().map(cpp_field).collect();
     let public_fields: Vec<&CapabilityField> =
         public_order(FROZEN_PUBLIC_ORDER, "FROZEN_PUBLIC_ORDER", &fields, |f| {
             f.name.as_str()
@@ -285,9 +267,10 @@ fn render_capability(workspace_dir: &Path) -> Result<Vec<(&'static str, String)>
     ];
     let mut rendered = Vec::with_capacity(outputs.len());
     for (template, relative) in outputs {
-        let content = env.get_template(template)?.render(
-            context! { fields => Serde(&fields), public_fields => Serde(&public_fields) },
-        )?;
+        let content = env.get_template(template)?.render(context! {
+            fields => Serde(&fields), public_fields => Serde(&public_fields),
+            hints => Serde(&hints),
+        })?;
         rendered.push((relative, content));
     }
     Ok(rendered)
@@ -686,15 +669,23 @@ const OPTIONS: &[OptionsSpec] = {
                 ("prefetch", Usize),
             ],
             cpp_doc: &[],
-            // Core documents `gap` for `Reader::fetch`, which C++ does not
-            // expose.
-            cpp_member_docs: &[(
-                "gap",
-                &[
-                    "Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a",
-                    "single byte range, so `gap` has no effect.",
-                ],
-            )],
+            cpp_member_docs: &[
+                (
+                    "chunk",
+                    &[
+                        "Set the chunk size in bytes. An omitted value or `0` reads the selected range in a single request.",
+                        "",
+                        "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
+                    ],
+                ),
+                (
+                    "gap",
+                    &[
+                        "Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a",
+                        "single byte range, so `gap` has no effect.",
+                    ],
+                ),
+            ],
             // `Operator::GetReader` stats the file before it creates the
             // reader, unless `content_length_hint` is set, so each condition
             // also needs its stat capability. `Reader::Read` and `Seek` take
@@ -761,19 +752,6 @@ const OPTIONS: &[OptionsSpec] = {
                      one request per merged range.",
                     "Without `chunk`, OpenDAL does not read concurrently.",
                 ),
-                (
-                    "A read with a positive `chunk` and an open-ended or suffix range first \
-                     stats the file to learn its length, unless `content_length_hint` is set \
-                     or an earlier read from this reader observed the length. Unlike with \
-                     [`ReadOptions::chunk`], an empty suffix range also stats the file. \
-                     That stat carries the reader's version and conditions, so each of them \
-                     also needs its stat capability, such as \
-                     [`crate::Capability::stat_with_if_modified_since`] for \
-                     `if_modified_since`; otherwise the read returns \
-                     [`crate::ErrorKind::Unsupported`].",
-                    "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with \
-                     an end, so a positive `chunk` does not make them stat the file.",
-                ),
             ],
         },
         OptionsSpec {
@@ -806,12 +784,6 @@ const OPTIONS: &[OptionsSpec] = {
                     "`opendal::Operator::GetWriter` does not access storage, so depending on \
                      the service, a check against the stored file fails the returned \
                      writer's `opendal::Writer::Write` or `opendal::Writer::Close`.",
-                ),
-                (
-                    "A later stat returns this metadata when the service exposes user metadata. \
-                     [`crate::Reader::metadata`] may omit it, for example on `fs`.",
-                    "A later `opendal::Operator::Stat` returns this metadata when the service \
-                     exposes user metadata.",
                 ),
                 (
                     "[`crate::Operator::write_with`] and [`crate::Operator::write_options`] \
@@ -1033,7 +1005,7 @@ fn option_member(
 ///   item keeps its indentation on each of its lines.
 /// - Rustdoc links become plain code spans, and reference-style links to
 ///   crate items keep their text, because Doxygen cannot resolve Rust paths:
-///   ``[`Capability::list_with_limit`](crate::Capability::list_with_limit)``
+///   ``[`Capability::list_with_recursive`](crate::Capability::list_with_recursive)``
 ///   and ``[`crate::layers::SimulateLayer`]`` keep only their code span, and
 ///   `[the specification][crate::docs::specs::checksum]` reads
 ///   `the specification`.
@@ -1060,6 +1032,12 @@ fn option_doc_lines(doc: &[String], prefix: &str, names: &CppNames) -> Vec<Strin
         if after_blank && !lines.is_empty() {
             lines.push(String::new());
         }
+        let text = if text.contains("`crate::Reader::metadata`") {
+            "A later `opendal::Operator::Stat` returns this metadata when the service exposes it."
+                .to_string()
+        } else {
+            text
+        };
         let text = text.replace(
             "`Some(0)` has the same behavior as `None`",
             "`0` has the same behavior as `std::nullopt`",
@@ -1514,8 +1492,8 @@ mod tests {
                 "bridge lacks `{cpp}`"
             );
             assert!(
-                bridge.contains(&format!("{cpp}: cap.{},", f.name))
-                    || bridge.contains(&format!("{cpp}: cap.{}.unwrap_or(0),", f.name)),
+                bridge.contains(&format!("{cpp}: cap.{}(),", f.name))
+                    || bridge.contains(&format!("{cpp}: cap.{}().unwrap_or(0),", f.name)),
                 "From<opendal::Capability> does not map `{}`",
                 f.name
             );
@@ -1905,6 +1883,13 @@ has no effect.",
             "Each call to `opendal::Reader::Read` or `opendal::Reader::ReadAt` reads a
 single byte range, so `gap` has no effect.",
         ),
+        (
+            "ReaderOptions",
+            "chunk",
+            "Set the chunk size in bytes. An omitted value or `0` reads the selected range in a single request.
+
+`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
+        ),
     ];
 
     /// C++ wording, as `(struct, core text, C++ text)`, that must replace core
@@ -1961,11 +1946,6 @@ single byte range, so `gap` has no effect.",
             "Without `chunk`, OpenDAL does not read concurrently.",
         ),
         (
-            "ReaderOptions",
-            "A read with a positive `chunk` and an open-ended or suffix range first stats the file to learn its length, unless `content_length_hint` is set or an earlier read from this reader observed the length. Unlike with [`ReadOptions::chunk`], an empty suffix range also stats the file. That stat carries the reader's version and conditions, so each of them also needs its stat capability, such as [`crate::Capability::stat_with_if_modified_since`] for `if_modified_since`; otherwise the read returns [`crate::ErrorKind::Unsupported`].",
-            "`opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an end, so a positive `chunk` does not make them stat the file.",
-        ),
-        (
             "WriteOptions",
             "Creating a writer does not access storage, so depending on the service, a check against the stored file fails while writing or when closing the writer. Combining `if_not_changed` with a conflicting `if_match` or `if_version_match` fails before the writer exists, without accessing storage.",
             "`opendal::Operator::GetWriter` does not access storage, so depending on the service, a check against the stored file fails the returned writer's `opendal::Writer::Write` or `opendal::Writer::Close`.",
@@ -1973,7 +1953,7 @@ single byte range, so `gap` has no effect.",
         (
             "WriteOptions",
             "A later stat returns this metadata when the service exposes user metadata. [`crate::Reader::metadata`] may omit it, for example on `fs`.",
-            "A later `opendal::Operator::Stat` returns this metadata when the service exposes user metadata.",
+            "A later `opendal::Operator::Stat` returns this metadata when the service exposes it.",
         ),
         (
             "WriteOptions",
@@ -2134,7 +2114,7 @@ single byte range, so `gap` has no effect.",
             let member = &reference[..reference.find('`').unwrap()];
             assert!(
                 capability_header.contains(&format!("  bool {member}{{false}};\n"))
-                    || capability_header.contains(&format!("  size_t {member}{{0}};\n")),
+                    || capability_header.contains(&format!("  std::uint64_t {member}{{0}};\n")),
                 "capability.hpp lacks `{member}`"
             );
         }
@@ -2204,7 +2184,7 @@ single byte range, so `gap` has no effect.",
     #[test]
     fn test_option_doc_lines_render_rustdoc_links_as_code() {
         let doc = [
-            "Requires [`Capability::list_with_limit`](crate::Capability::list_with_limit).",
+            "Requires [`Capability::list_with_recursive`](crate::Capability::list_with_recursive).",
             "",
             "Rely on [`crate::layers::SimulateLayer`] and [`Self::recursive`].",
             "A [plain](https://opendal.apache.org) link and `code` stay.",
@@ -2213,7 +2193,7 @@ single byte range, so `gap` has no effect.",
         assert_eq!(
             option_doc_lines(&doc, HPP_DOC_PREFIX, &core_names()),
             [
-                "Requires `opendal::Capability::list_with_limit`.",
+                "Requires `opendal::Capability::list_with_recursive`.",
                 "",
                 "Rely on `crate::layers::SimulateLayer` and `recursive`. A",
                 "[plain](https://opendal.apache.org) link and `code` stay.",
@@ -2444,14 +2424,14 @@ single byte range, so `gap` has no effect.",
         // A C++ note opens the doc, rendered like core's text, and the first
         // kind it names becomes the example.
         let note = [
-            "C++ exposes only `limit`. Setting it fails with",
-            "[`ErrorKind::Unsupported`] without [`Capability::list_with_limit`].",
+            "C++ exposes `recursive`. Setting it fails with",
+            "[`ErrorKind::Unsupported`] without [`Capability::list_with_recursive`].",
         ];
         assert_eq!(
             struct_doc_lines(&note, &doc, &[member], &names),
             [
-                "C++ exposes only `limit`. Setting it fails with `Unsupported` without",
-                "`opendal::Capability::list_with_limit`.",
+                "C++ exposes `recursive`. Setting it fails with `Unsupported` without",
+                "`opendal::Capability::list_with_recursive`.",
                 "",
                 "# Groups",
                 "- Pagination: `limit`, `start_after`.",
@@ -2467,8 +2447,8 @@ single byte range, so `gap` has no effect.",
         assert_eq!(
             struct_doc_lines(&note, &summary_only, &[&[]], &names),
             [
-                "C++ exposes only `limit`. Setting it fails with `Unsupported` without",
-                "`opendal::Capability::list_with_limit`.",
+                "C++ exposes `recursive`. Setting it fails with `Unsupported` without",
+                "`opendal::Capability::list_with_recursive`.",
                 "",
                 "When the operation fails with an error kind that these docs name, such as",
                 "`Unsupported`, it throws a `std::exception` whose `what()` starts with that",
@@ -2932,7 +2912,6 @@ single byte range, so `gap` has no effect.",
                 "with one request per merged range.",
                 "with a request per merged range.",
             ),
-            (Some("chunk"), "observed the length", "saw the length"),
         ];
         assert_eq!(rewordings.len(), reader.cpp_rewrites.len());
         for (i, (field, core_text, reworded_text)) in rewordings.into_iter().enumerate() {
@@ -2973,7 +2952,6 @@ single byte range, so `gap` has no effect.",
         let write = OPTIONS.iter().find(|s| s.name == "WriteOptions").unwrap();
         let rewordings = [
             (None, "without accessing", "without contacting"),
-            (Some("user_metadata"), "may omit it", "can omit it"),
             (
                 Some("concurrent"),
                 "pass the whole buffer",

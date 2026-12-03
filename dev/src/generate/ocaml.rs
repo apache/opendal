@@ -44,7 +44,10 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
         ("capability", "Capability", manifest.fields),
         ("hints", "Hints", manifest.hints),
     ] {
-        let fields: Vec<_> = entries.into_iter().map(capability::CapabilityField::from).collect();
+        let fields: Vec<_> = entries
+            .into_iter()
+            .map(capability::CapabilityField::from)
+            .collect();
         render_capability_view(workspace_dir, name, rust_type, &fields)?;
     }
     Ok(())
@@ -56,7 +59,6 @@ fn render_capability_view(
     rust_type: &str,
     fields: &[capability::CapabilityField],
 ) -> Result<()> {
-
     let mut env = Environment::new();
     env.add_filter("ocaml_doc", ocaml_doc);
     env.add_template("capability_rs", include_str!("ocaml/capability_rs.j2"))?;
@@ -64,7 +66,10 @@ fn render_capability_view(
     env.add_template("capability_mli", include_str!("ocaml/capability_mli.j2"))?;
 
     let outputs = [
-        ("capability_rs", format!("bindings/ocaml/src/operator/{name}.rs")),
+        (
+            "capability_rs",
+            format!("bindings/ocaml/src/operator/{name}.rs"),
+        ),
         ("capability_ml", format!("bindings/ocaml/lib/{name}.ml")),
         ("capability_mli", format!("bindings/ocaml/lib/{name}.mli")),
     ];

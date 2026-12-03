@@ -43,6 +43,13 @@ The Java binding removes `ServiceConfig.Alluxio` and the `alluxio` scheme.
 If you use this service, see the
 [Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
 
+## `RouteLayer` target overloads
+
+`RouteLayerBuilder.route` accepts either an `Operator` or an `AsyncOperator`.
+When recompiling `route(pattern, null)`, cast the null to the intended type,
+for example `route(pattern, (AsyncOperator) null)`. The selected overload
+throws `NullPointerException`.
+
 # Upgrade to v0.50
 
 ## Breaking change

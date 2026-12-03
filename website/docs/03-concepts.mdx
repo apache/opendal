@@ -87,9 +87,11 @@ same name, and whether stat resolves directories. The
 and hints declared by each service. Your binding's API exposes the effective
 values where it supports inspection.
 
-Paths follow one rule everywhere: they are always relative to the operator's
-root, and a trailing `/` means a directory. `logs/app/` is a directory;
-`logs/app` is a file.
+Paths are relative to the operator's root. A trailing `/` denotes a directory.
+For example, `logs/app/` addresses a directory and `logs/app` addresses a
+file. Directory creation requires its own capability. Some services can
+resolve a directory from the files under its prefix and return a directory
+stat even when explicit directory creation is unsupported.
 
 ## The model in code
 

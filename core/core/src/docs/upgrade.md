@@ -25,9 +25,14 @@ and declare storage properties in `Service::hints()`. Layer wrappers implement
 
 Pass presentation headers on write and compose, response overrides on stat
 and read, checksum metadata hints, and listing page size hints directly.
-Services can ignore them. Check `write_with_user_metadata()` before
-supplying user metadata on write. User metadata on compose and all three
-copy options for replacing metadata also require their own capabilities.
+Any reported presentation metadata follows the service's header policy. For
+example, RSilo stat can return its default `Cache-Control: no-cache` after a
+write with a different requested value. See the
+[metadata specification][crate::docs::specs::metadata#presentation-headers].
+
+Check `write_with_user_metadata()` and `compose_with_user_metadata()` before
+supplying a user metadata map, including an explicitly empty one. Each of
+the three copy options for replacing metadata requires its own capability.
 
 Remove `CapabilityCheckLayer` and the `layers-capability-check` feature from
 applications that used them. Core validates strict options at the operation
@@ -76,11 +81,14 @@ public types. When upgrading the `object_store_opendal`, `dav-server-opendalfs`,
 `parquet_opendal`, or `unftp-sbe-opendal` integration built on OpenDAL 0.60,
 use `opendal` or `opendal-core` 0.60 for the types you pass to it.
 
-With the generic `ObjectStoreBuilder`, directory creation returns
-`Unsupported`, including for the root. An injected `ObjectStore` can map
-`report/` and `report` to the same key. Use `CapabilityOverrideLayer` to
-report file and directory coexistence or write user metadata only when your
-specific store supports the corresponding behavior.
+The generic `ObjectStoreBuilder` advertises empty file writes. Directory
+creation returns `Unsupported`, including for the root, because an injected
+`ObjectStore` can map `report/` and `report` to the same key. With directory
+stat simulation enabled, a prefix with children can still stat as a directory.
+The generic builder leaves file and directory coexistence and write user
+metadata support unset. When your injected store supports them, use
+`CapabilityOverrideLayer::with_hints` to declare coexistence or override
+`write_with_user_metadata` to enable explicit user metadata.
 
 ## Native Alluxio service removal
 
@@ -113,6 +121,11 @@ use opendal::{layers::CacheLayer, services, Operator, Result};
 let cache = Operator::new(services::Foyer::new().cache(hybrid_cache))?;
 let op = source.layer(CacheLayer::new(cache)?);
 ```
+
+Foyer reports `shared()` as false for operators built with independent default
+caches. To share resident entries across operators with the same root, pass
+clones of the same live `HybridCache` to their builders. Foyer allows a file
+and a child key to coexist and reports `dir_stat()` as false in both modes.
 
 ## Minimum supported Rust version
 
@@ -187,10 +200,15 @@ treat `create_dir("/")` as a successful no-op.
 
 Check [`Hints::dir_stat`][crate::Hints::dir_stat] for directory stat support.
 Services can resolve directory paths directly. With directory stat simulation
-enabled, `SimulateLayer` uses a one-entry listing for an unconditional,
-unversioned directory stat when the inner stack supports stat and list and
-its directory stat hint is false. Conditional and versioned requests go to
-the inner stack.
+enabled, `SimulateLayer` resolves unconditional, unversioned stat on a non-root
+directory by asking for a listing page of one entry. This requires stat and
+list support and an inner directory stat hint of false. Conditional and
+versioned stat on non-root directories goes to the inner stack.
+
+The remoteStorage service supports empty document writes and resolves folders
+through native stat. With RSilo, a folder reports `NotFound` after its last
+document is removed. To establish a folder, write a child document.
+`create_dir` returns `Unsupported` for both the root and other paths.
 
 ## WebDAV recursive listing
 

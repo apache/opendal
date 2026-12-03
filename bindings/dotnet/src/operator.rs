@@ -373,10 +373,10 @@ fn operator_layer_timeout_inner(
 /// The current operator is not modified. Returned pointer must be released with
 /// `operator_free`.
 ///
-/// `bandwidth` is the maximum number of bytes allowed through per second, and
-/// `burst` is the maximum number of bytes allowed through at once. `burst` must
-/// exceed the largest possible operation size, otherwise that operation can
-/// never acquire enough quota to proceed.
+/// `bandwidth` is the rate in bytes per second. `burst` is the maximum number
+/// of bytes in one quota acquisition. Streaming reads acquire quota on delivery.
+/// Exact range reads and write buffers larger than `burst` fail with a rate
+/// limit error.
 /// # Safety
 ///
 /// - `op_handle` must be a valid operator pointer from `operator_construct`.

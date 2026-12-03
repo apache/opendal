@@ -450,8 +450,10 @@ impl NodeLayer for opendal::layers::ThrottleLayer {
 ///
 /// # Note
 ///
-/// When setting the ThrottleLayer, always consider the largest possible operation size as the burst size,
-/// as **the burst size should be larger than any possible byte length to allow it to pass through**.
+/// Streaming reads acquire quota as they deliver bytes. The underlying request
+/// can start before that quota is available. An exact range request from a
+/// chunked read or a write buffer fails with a rate limit error if it exceeds
+/// the burst.
 ///
 /// # Examples
 ///

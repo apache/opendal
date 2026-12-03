@@ -7428,6 +7428,7 @@ dependencies = [
  "opendal-core",
  "opendal-executor-tokio",
  "opendal-layer-checksum",
+ "opendal-layer-throttle",
  "opendal-service-fs",
  "opendal-service-http",
  "sha2 0.11.2",

@@ -1,4 +1,4 @@
-# Upgrade to v0.50
+# Unreleased
 
 ## Breaking change
 
@@ -35,7 +35,7 @@ return `null` when the value is unknown:
 ```
 
 A class that reports checksums declares `get checksum(): Checksum | null`
-instead. `Checksum` is new in v0.50.
+instead. The binding now exports `Checksum`.
 
 `Capability` gains getters for the core capabilities it did not expose before,
 such as `restore`, `deleteWithRecursive`, and `writeWithChecksum`. Declare each
@@ -69,8 +69,8 @@ wraps:
  }
 ```
 
-When upgrading from `opendal@0.49.13` to 0.50, wrappers that implement the full
-`Operator` also need to forward `restore()` and `restoreSync()` from #9420.
+When upgrading from `opendal@0.49.13`, wrappers that implement the full
+`Operator` also need to forward `restore()` and `restoreSync()`.
 
 A test double can instead share a narrower type with the code under test, such
 as `Pick<Operator, 'read' | 'write'>` when that code only calls those methods.

@@ -1,3 +1,17 @@
+# Unreleased
+
+## Upgrade OpenDAL to v0.60
+
+When upgrading to a `parquet_opendal` release built on OpenDAL 0.60, update
+your direct `opendal` dependency to `0.60`. `AsyncReader::new` and
+`AsyncWriter::new` expect the `Reader` and `Writer` types from that version.
+
+## Upgrade Arrow and Parquet to v60.2
+
+`parquet_opendal` now requires `parquet` 60.2 or later in the 60.x series.
+Update direct `parquet` and `arrow` dependencies to `60.2` so callers and
+the integration use the same Parquet traits and Arrow types.
+
 # Upgrade to v0.10
 
 ## Upgrade OpenDAL to v0.59

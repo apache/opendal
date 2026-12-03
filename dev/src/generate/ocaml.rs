@@ -61,6 +61,7 @@ fn render_capability_view(
 ) -> Result<()> {
     let mut env = Environment::new();
     env.add_filter("ocaml_doc", ocaml_doc);
+    env.add_filter("ocaml_doc_comment", ocaml_doc_comment);
     env.add_template("capability_rs", include_str!("ocaml/capability_rs.j2"))?;
     env.add_template("capability_ml", include_str!("ocaml/capability_ml.j2"))?;
     env.add_template("capability_mli", include_str!("ocaml/capability_mli.j2"))?;
@@ -214,6 +215,32 @@ fn ocaml_doc(doc: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Render a single-paragraph odoc comment within OCamlformat's default margin.
+fn ocaml_doc_comment(doc: &str) -> String {
+    const MARGIN: usize = 80;
+
+    let doc = ocaml_doc(doc);
+    let mut comment = String::from("(**");
+    let mut column = comment.len();
+    for word in doc.split_whitespace() {
+        if column + 1 + word.len() > MARGIN {
+            comment.push_str("\n    ");
+            column = 4;
+        } else {
+            comment.push(' ');
+            column += 1;
+        }
+        comment.push_str(word);
+        column += word.len();
+    }
+    if column + " *)".len() <= MARGIN {
+        comment.push_str(" *)");
+    } else {
+        comment.push_str("\n*)");
+    }
+    comment
 }
 
 #[cfg(test)]

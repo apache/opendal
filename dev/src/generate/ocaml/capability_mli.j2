@@ -29,7 +29,7 @@
     These flags describe the underlying OpenDAL operator. A flag can be true
     even when the OCaml binding does not expose the matching function (for
     example, [restore]). *)
-{%- else %}
+{%- else -%}
 (** Storage properties of the composed operator. *)
 {%- endif %}
 {%- for f in fields %}
@@ -38,5 +38,9 @@ val {{ f.name }} : Opendal_core.Operator.{{ name }} -> bool
 {%- else %}
 val {{ f.name }} : Opendal_core.Operator.capability -> int64 option
 {%- endif %}
+{%- if name == "hints" %}
+{{ f.doc | ocaml_doc_comment }}
+{%- else %}
 (** {{ f.doc | ocaml_doc }} *)
+{%- endif %}
 {%- endfor %}

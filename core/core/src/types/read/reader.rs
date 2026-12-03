@@ -456,9 +456,9 @@ impl Reader {
     /// ranges continue to reject seeks beyond their logical end.
     ///
     /// When a native suffix read has no complete object length, this adapter
-    /// streams the suffix directly. To seek relative to the end before learning
-    /// the suffix length, it can make a separate request for that suffix and
-    /// count its bytes.
+    /// streams the suffix directly. A seek that needs the suffix length can
+    /// drain the response to determine it. If that seek fails or is cancelled,
+    /// the next read can reopen the suffix and resume at the same logical position.
     ///
     /// # Notes
     ///

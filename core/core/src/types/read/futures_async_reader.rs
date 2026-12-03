@@ -188,7 +188,7 @@ impl FuturesAsyncReader {
             return Poll::Ready(Ok(None));
         }
         if self.suffix.is_some() {
-            // A read after a cancelled seek still uses its original stream.
+            // Release a cancelled length probe before reopening the suffix.
             self.end_fut = None;
         }
 
@@ -326,19 +326,38 @@ impl FuturesAsyncReader {
         }
     }
 
-    fn poll_suffix_length(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<u64>> {
+    fn replace_suffix_stream(&mut self, position: u64) -> BufferStream {
         let suffix = self.suffix.as_mut().expect("reader streams a suffix");
+        let size = if let Some(length) = suffix.length {
+            suffix.offset = position;
+            suffix.skip = 0;
+            length - position
+        } else {
+            suffix.offset = 0;
+            suffix.skip = position;
+            suffix.size
+        };
+        suffix.received = 0;
+        self.eof = false;
+        let stream = BufferStream::stream_suffix(self.ctx.clone(), size, None);
+        std::mem::replace(&mut self.stream, stream)
+    }
+
+    fn poll_suffix_length(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<u64>> {
+        let suffix = self.suffix.as_ref().expect("reader streams a suffix");
         if let Some(length) = suffix.length {
             return Poll::Ready(Ok(length));
         }
 
-        // Probe the same suffix with a separate stream. This bounds the buffer
-        // while keeping the current stream and cursor intact on failure or cancellation.
-        let future = self.end_fut.get_or_insert_with(|| {
+        let buffered_end = self.pos + self.buf.remaining() as u64;
+        if self.end_fut.is_none() {
             let size = suffix.size;
-            let mut stream = BufferStream::stream_suffix(self.ctx.clone(), size, None);
-            Box::pin(async move {
-                let mut length = 0;
+            let mut length = suffix.received;
+            // A layer may hold a read permit until the response body is dropped.
+            // Count the active response. Keep the next request unopened so a
+            // failed or cancelled seek can resume after the buffered bytes.
+            let mut stream = self.replace_suffix_stream(buffered_end);
+            self.end_fut = Some(Box::pin(async move {
                 while let Some(buf) = stream.next().await {
                     length += buf?.len() as u64;
                     if let Some(length) = stream.suffix_length() {
@@ -349,12 +368,20 @@ impl FuturesAsyncReader {
                     }
                 }
                 Ok(length)
-            })
-        });
+            }));
+        }
+        let future = self
+            .end_fut
+            .as_mut()
+            .expect("suffix length future must exist");
         let result = ready!(future.as_mut().poll(cx));
         self.end_fut = None;
         if let Ok(length) = result {
-            suffix.length = Some(length);
+            self.suffix
+                .as_mut()
+                .expect("reader streams a suffix")
+                .length = Some(length);
+            self.eof = buffered_end == length;
         }
         Poll::Ready(result.map_err(format_std_io_error))
     }
@@ -493,28 +520,17 @@ impl AsyncSeek for FuturesAsyncReader {
             if new_pos > self.pos && new_pos <= suffix.size && suffix.length.is_none() {
                 ready!(self.poll_suffix_length(cx))?;
             }
-            let suffix = self.suffix.as_mut().expect("reader streams a suffix");
+            let suffix = self.suffix.as_ref().expect("reader streams a suffix");
             if new_pos > suffix.length.unwrap_or(suffix.size) {
                 return Poll::Ready(Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "invalid seek to a position beyond the end of the range",
                 )));
             }
-            let size = if let Some(length) = suffix.length {
-                suffix.offset = new_pos;
-                suffix.skip = 0;
-                length - new_pos
-            } else {
-                suffix.offset = 0;
-                suffix.skip = new_pos;
-                suffix.size
-            };
-            suffix.received = 0;
             self.end_fut = None;
             self.buf = Buffer::new();
-            self.stream = BufferStream::stream_suffix(self.ctx.clone(), size, None);
+            drop(self.replace_suffix_stream(new_pos));
             self.pos = new_pos;
-            self.eof = false;
             return Poll::Ready(Ok(self.pos));
         }
 
@@ -902,13 +918,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_or_cancelled_suffix_seek_preserves_cursor_and_buffer() -> Result<()> {
+    async fn suffix_seek_counts_the_active_response() -> Result<()> {
         use ReadStep::{Chunk, Eof};
-        for failure in [ReadStep::Error, ReadStep::PendingThen(b"cd"), Eof] {
+        for seek in [SeekFrom::End(-2), SeekFrom::Start(4)] {
             let data = vec![Chunk(b"ab"), Chunk(b"cd"), Chunk(b"ef"), Eof];
             let (mut reader, script) =
-                scripted_suffix_reader(8, vec![(8, data), (8, vec![Chunk(b"ab"), failure])])
-                    .await?;
+                scripted_suffix_reader(8, vec![(8, data), (2, vec![Chunk(b"ef"), Eof])]).await?;
+            assert_eq!(reader.read_buffer(1).await.unwrap().to_bytes(), "a");
+            assert_eq!(reader.seek(seek).await.unwrap(), 4);
+            assert_eq!(reader.read_to_end_buffer().await.unwrap().to_bytes(), "ef");
+            assert!(script.responses.lock().unwrap().is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_or_cancelled_suffix_seek_preserves_cursor_and_buffer() -> Result<()> {
+        use ReadStep::{Chunk, Eof, Error, PendingThen};
+        for failure in [Error, PendingThen(b"ef"), Eof] {
+            let data = vec![Chunk(b"ab"), Chunk(b"cd"), Chunk(b"ef"), Eof];
+            let mut active = vec![Chunk(b"ab"), Chunk(b"cd")];
+            if matches!(failure, Eof) {
+                active.push(Chunk(b"ef"));
+            }
+            active.push(failure);
+            let (mut reader, script) =
+                scripted_suffix_reader(8, vec![(8, active), (8, data)]).await?;
             assert_eq!(reader.read_buffer(1).await.unwrap().to_bytes(), "a");
             match failure {
                 ReadStep::PendingThen(_) => {

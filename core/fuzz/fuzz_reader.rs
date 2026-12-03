@@ -102,7 +102,7 @@ static OPERATOR: LazyLock<Operator> = LazyLock::new(|| {
 });
 
 fuzz_target!(|input: FuzzInput| {
-    let _ = logforth::starter_log::stderr().try_install();
+    opendal_fuzz::logging::init(logforth::starter_log::stderr());
 
     let op = OPERATOR.clone();
     TEST_RUNTIME.block_on(async {

@@ -33,6 +33,7 @@ mod async_restore;
 mod async_stat;
 mod async_write;
 mod blocking_compose;
+mod logging;
 
 use std::future::Future;
 
@@ -103,7 +104,7 @@ fn main() -> anyhow::Result<()> {
 
     // Don't init logging while building operator which may break cargo
     // nextest output
-    let _ = logforth::starter_log::testing().try_install();
+    logging::init(logforth::starter_log::testing());
 
     let conclusion = libtest_mimic::run(&args, tests);
 

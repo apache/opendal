@@ -1425,25 +1425,19 @@ func WriteWithChunk(chunk uint) WithWriteFn {
 //
 // # Capability
 //
-// Check `Capability.WriteWithUserMetadata` before using this feature.
+// A nonempty map requires `Capability.WriteWithUserMetadata`.
+// The write returns an `*Error` whose `Code()` is `CodeUnsupported` when the operator lacks
+// this capability.
 //
-// # Behavior
+// Keys and values are strings. Services may limit their sizes or restrict
+// which characters keys can contain. Some services, such as `s3`, return
+// keys in lowercase.
 //
-//   - If supported, the user metadata will be attached to the object during write
-//   - Accepts key-value pairs where both key and value are strings
-//   - Some services, such as `s3`, return keys in lowercase
-//   - Services may have limitations for user metadata, for example:
-//   - Key length is typically limited (e.g., 1024 bytes)
-//   - Value length is typically limited (e.g., 4096 bytes)
-//   - Total metadata size might be limited
-//   - Some characters might be forbidden in keys
-//   - If not supported, the metadata will be ignored
-//
-// User metadata provides a way to attach custom metadata to objects during write operations.
 // When the service exposes user metadata, `Metadata.UserMetadata` on the
 // result of a later `Operator.Stat` returns it.
 //
-// An empty map leaves it unset.
+// A nil or empty map leaves metadata unset for this operation. It overrides any
+// earlier value of this option.
 func WriteWithUserMetadata(userMetadata map[string]string) WithWriteFn {
 	return func(o *writeOptions) {
 		o.userMetadata = userMetadata

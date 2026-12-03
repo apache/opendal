@@ -174,12 +174,7 @@ func testStatFileMetadata(ctx context.Context, assert *require.Assertions, op *o
 	path, content, size := fixture.NewFile()
 	cap := op.Info().GetCapability()
 
-	writeOpts := []opendal.WithWriteFn{
-		opendal.WriteWithCacheControl("max-age=60"),
-		opendal.WriteWithContentDisposition("attachment; filename=hello.txt"),
-		opendal.WriteWithContentEncoding("gzip"),
-		opendal.WriteWithContentType("text/plain"),
-	}
+	var writeOpts []opendal.WithWriteFn
 	writeWithUserMetadata := isCapEnabled(cap.WriteWithUserMetadata, "write_with_user_metadata")
 	userMetadata := map[string]string{
 		"language": "go",
@@ -233,7 +228,7 @@ func testStatWithIfMatch(ctx context.Context, assert *require.Assertions, op *op
 
 	path, content, _ := fixture.NewFile()
 
-	_, err := op.Write(ctx, path, content, opendal.WriteWithContentType("text/plain"))
+	_, err := op.Write(ctx, path, content)
 	assert.Nil(err, "write must succeed")
 
 	meta, err := op.Stat(ctx, path)

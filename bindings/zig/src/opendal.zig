@@ -594,6 +594,11 @@ test "metadata optional fields" {
 
     var typed_meta = try op.stat("/typed.txt");
     defer typed_meta.deinit();
+    try testing.expect(typed_meta.isFile());
+    try testing.expectEqual(@as(u64, payload.len), typed_meta.contentLength());
+    var typed_data = try op.read("/typed.txt");
+    defer typed_data.deinit();
+    try testing.expectEqualStrings(payload, typed_data.slice());
     var content_type = typed_meta.contentType() orelse return error.TestExpectedContentType;
     defer content_type.deinit();
     try testing.expectEqualStrings("text/plain", content_type.slice());

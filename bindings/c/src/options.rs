@@ -1791,21 +1791,15 @@ impl opendal_write_options {
     ///
     /// ### Capability
     ///
-    /// Check `OPENDAL_CAP_WRITE_WITH_USER_METADATA` before using this feature.
+    /// A non-NULL array with a positive `len` requires
+    /// `OPENDAL_CAP_WRITE_WITH_USER_METADATA`, even if all pairs are skipped.
+    /// The write returns `OPENDAL_UNSUPPORTED` when the operator lacks
+    /// this capability.
     ///
-    /// ### Behavior
+    /// Keys and values are strings. Services may limit their sizes or restrict
+    /// which characters keys can contain. Some services, such as `s3`, return
+    /// keys in lowercase.
     ///
-    /// - If supported, the user metadata will be attached to the object during write
-    /// - Accepts key-value pairs where both key and value are strings
-    /// - Some services, such as `s3`, return keys in lowercase
-    /// - Services may have limitations for user metadata, for example:
-    ///   - Key length is typically limited (e.g., 1024 bytes)
-    ///   - Value length is typically limited (e.g., 4096 bytes)
-    ///   - Total metadata size might be limited
-    ///   - Some characters might be forbidden in keys
-    /// - If not supported, the metadata will be ignored
-    ///
-    /// User metadata provides a way to attach custom metadata to objects during write operations.
     /// When the service exposes user metadata, `opendal_metadata_get_user_metadata()`
     /// on the result of a later `opendal_operator_stat()` returns it.
     ///

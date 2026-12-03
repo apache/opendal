@@ -351,6 +351,18 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                      returned `Writer`.",
             },
             Rewrite {
+                core: "Supplying a map, including an empty one, requires\n\
+                       [`crate::Capability::write_with_user_metadata`]. The write returns\n\
+                       [`crate::ErrorKind::Unsupported`] when the operator lacks this capability.",
+                c: "A non-NULL array with a positive `len` requires\n\
+                    [`crate::Capability::write_with_user_metadata`], even if all pairs are skipped.\n\
+                    The write returns [`crate::ErrorKind::Unsupported`] when the operator lacks\n\
+                    this capability.",
+                go: "A nonempty map requires [`crate::Capability::write_with_user_metadata`].\n\
+                     The write returns [`crate::ErrorKind::Unsupported`] when the operator lacks\n\
+                     this capability.",
+            },
+            Rewrite {
                 core: "A later stat returns this metadata when the service exposes user metadata.\n\
                        [`crate::Reader::metadata`] may omit it, for example on `fs`.",
                 c: "When the service exposes user metadata, `opendal_metadata_get_user_metadata()`\n\
@@ -764,7 +776,11 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
                 "An empty string is an explicit value. Omit this option to leave it unset."
                     .to_owned(),
             ),
-            Repr::MetadataPairs => Some("An empty map leaves it unset.".to_owned()),
+            Repr::MetadataPairs => Some(
+                "A nil or empty map leaves metadata unset for this operation. It overrides any \
+                 earlier value of this option."
+                    .to_owned(),
+            ),
             Repr::Millis => Some(format!(
                 "Go passes `{go_param}.UnixMilli()`. A time out of range fails the operation \
                      with an `*Error` whose `Code()` is `CodeConfigInvalid`."
@@ -1477,6 +1493,10 @@ mod tests {
                     " `opendal_operator_writer_with()` does not access storage, so depending on the service, a check against the stored file fails `opendal_writer_write()` or `opendal_writer_close()` on the returned writer.",
                 ),
                 (
+                    "Supplying a map, including an empty one, requires\n[`crate::Capability::write_with_user_metadata`]. The write returns\n[`crate::ErrorKind::Unsupported`] when the operator lacks this capability.",
+                    "A non-NULL array with a positive `len` requires [`crate::Capability::write_with_user_metadata`], even if all pairs are skipped. The write returns [`crate::ErrorKind::Unsupported`] when the operator lacks this capability.",
+                ),
+                (
                     "A later stat returns this metadata when the service exposes user metadata.\n[`crate::Reader::metadata`] may omit it, for example on `fs`.",
                     "When the service exposes user metadata, `opendal_metadata_get_user_metadata()` on the result of a later `opendal_operator_stat()` returns it.",
                 ),
@@ -1489,6 +1509,10 @@ mod tests {
                 (
                     " Creating a writer does not access storage, so\ndepending on the service, a check against the stored file fails while\nwriting or when closing the writer. Combining `if_not_changed` with a\nconflicting `if_match` or `if_version_match` fails before the writer\nexists, without accessing storage.",
                     " `Operator.Writer` does not access storage, so depending on the service, a check against the stored file fails `Writer.Write` or `Writer.Close` on the returned `Writer`.",
+                ),
+                (
+                    "Supplying a map, including an empty one, requires\n[`crate::Capability::write_with_user_metadata`]. The write returns\n[`crate::ErrorKind::Unsupported`] when the operator lacks this capability.",
+                    "A nonempty map requires [`crate::Capability::write_with_user_metadata`]. The write returns [`crate::ErrorKind::Unsupported`] when the operator lacks this capability.",
                 ),
                 (
                     "A later stat returns this metadata when the service exposes user metadata.\n[`crate::Reader::metadata`] may omit it, for example on `fs`.",
@@ -2210,7 +2234,13 @@ mod tests {
             );
         }
         let doc = doc_above(&go, "//", "func WriteWithUserMetadata(").join(" ");
-        assert!(doc.ends_with("An empty map leaves it unset."), "{doc}");
+        assert!(
+            doc.ends_with(
+                "A nil or empty map leaves metadata unset for this operation. It overrides any \
+                 earlier value of this option."
+            ),
+            "{doc}"
+        );
     }
 
     /// A rewrite that no longer matches core's docs fails generation, so it

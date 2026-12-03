@@ -1231,6 +1231,10 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 			WriteWithContentDisposition("attachment"), WriteWithContentEncoding("identity"),
 		}, nil},
 		{"user_metadata", []WithWriteFn{WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"})}, map[string]string{"a": "1", "b": "2"}},
+		{"empty_map_clears_user_metadata", []WithWriteFn{
+			WriteWithUserMetadata(map[string]string{"a": "1"}),
+			WriteWithUserMetadata(map[string]string{}),
+		}, nil},
 		{"zero_values", []WithWriteFn{
 			WriteWithAppend(false), WriteWithCacheControl(""), WriteWithContentType(""),
 			WriteWithContentDisposition(""), WriteWithContentEncoding(""),
@@ -1299,8 +1303,7 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 }
 
 // TestWriteOptionsReachC checks the values passed to C, including empty strings
-// and the default booleans. Zero counts and an empty map skip setters. The
-// strings and pairs that C borrows are returned to keep alive.
+// and the default booleans. Zero counts and an empty map skip setters.
 func TestWriteOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}

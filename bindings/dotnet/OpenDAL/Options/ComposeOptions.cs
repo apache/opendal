@@ -32,21 +32,33 @@ public sealed class ComposeOptions : IOptions<OpenDALComposeOptions>
     /// <summary>
     /// Sets Cache-Control metadata on the destination object.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? CacheControl { get; init; }
 
     /// <summary>
     /// Sets Content-Type metadata on the destination object.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? ContentType { get; init; }
 
     /// <summary>
     /// Sets Content-Disposition metadata on the destination object.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? ContentDisposition { get; init; }
 
     /// <summary>
     /// Sets Content-Encoding metadata on the destination object.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? ContentEncoding { get; init; }
 
     /// <summary>
@@ -57,21 +69,33 @@ public sealed class ComposeOptions : IOptions<OpenDALComposeOptions>
     /// <summary>
     /// Compose only when the destination has this exact ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? IfMatch { get; init; }
 
     /// <summary>
     /// Compose only when the destination does not have this ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? IfNoneMatch { get; init; }
 
     /// <summary>
     /// Compose only when the destination has this exact version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? IfVersionMatch { get; init; }
 
     /// <summary>
     /// Compose only when the destination does not have this version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? IfVersionNotMatch { get; init; }
 
     /// <summary>

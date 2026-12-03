@@ -32,12 +32,18 @@ public sealed class ComposeSourceOptions : IOptions<OpenDALComposeSourceOptions>
     /// <summary>
     /// Compose this version of the source object.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ComposeWithSourceVersion"/>
     public string? Version { get; init; }
 
     /// <summary>
     /// Compose only when the selected source has this exact ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ComposeWithSourceIfMatch"/>
     public string? IfMatch { get; init; }
 

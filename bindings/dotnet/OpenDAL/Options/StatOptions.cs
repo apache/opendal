@@ -32,30 +32,45 @@ public sealed class StatOptions : IOptions<OpenDALStatOptions>
     /// <summary>
     /// Stat the given version of the file instead of the current one.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.StatWithVersion"/>
     public string? Version { get; init; }
 
     /// <summary>
     /// Stat only when the file has this exact ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.StatWithIfMatch"/>
     public string? IfMatch { get; init; }
 
     /// <summary>
     /// Stat only when the file does not have this ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.StatWithIfNoneMatch"/>
     public string? IfNoneMatch { get; init; }
 
     /// <summary>
     /// Stat only when the file has this exact version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.StatWithIfVersionMatch"/>
     public string? IfVersionMatch { get; init; }
 
     /// <summary>
     /// Stat only when the file does not have this version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.StatWithIfVersionNotMatch"/>
     public string? IfVersionNotMatch { get; init; }
 
@@ -74,16 +89,25 @@ public sealed class StatOptions : IOptions<OpenDALStatOptions>
     /// <summary>
     /// Request a <c>content-type</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? OverrideContentType { get; init; }
 
     /// <summary>
     /// Request a <c>cache-control</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? OverrideCacheControl { get; init; }
 
     /// <summary>
     /// Request a <c>content-disposition</c> response header override from services that support it, including for presigned stat requests.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? OverrideContentDisposition { get; init; }
 
     /// <summary>

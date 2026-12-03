@@ -38,30 +38,45 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <summary>
     /// Sets Cache-Control header for this write operation.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithCacheControl"/>
     public string? CacheControl { get; init; }
 
     /// <summary>
     /// Sets <c>Content-Type</c> header for this write operation.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithContentType"/>
     public string? ContentType { get; init; }
 
     /// <summary>
     /// Sets Content-Disposition header for this write request.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithContentDisposition"/>
     public string? ContentDisposition { get; init; }
 
     /// <summary>
     /// Sets Content-Encoding header for this write request.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithContentEncoding"/>
     public string? ContentEncoding { get; init; }
 
     /// <summary>
     /// Sets Content-Language system metadata on the object being written.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithContentLanguage"/>
     public string? ContentLanguage { get; init; }
 
@@ -80,24 +95,36 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <summary>
     /// Write only when the file at the write path has this exact ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithIfMatch"/>
     public string? IfMatch { get; init; }
 
     /// <summary>
     /// Write only when the file at the write path does not have this ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithIfNoneMatch"/>
     public string? IfNoneMatch { get; init; }
 
     /// <summary>
     /// Write only when the file at the write path has this exact version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithIfVersionMatch"/>
     public string? IfVersionMatch { get; init; }
 
     /// <summary>
     /// Write only when the file at the write path does not have this version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithIfVersionNotMatch"/>
     public string? IfVersionNotMatch { get; init; }
 

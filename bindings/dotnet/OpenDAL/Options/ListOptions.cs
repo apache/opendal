@@ -37,6 +37,9 @@ public sealed class ListOptions : IOptions<OpenDALListOptions>
     /// <summary>
     /// Start listing after this key, excluding the key itself.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ListWithStartAfter"/>
     public string? StartAfter { get; init; }
 
@@ -61,6 +64,9 @@ public sealed class ListOptions : IOptions<OpenDALListOptions>
     /// <summary>
     /// Filter entries with a case-sensitive Unix shell style glob pattern.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ListWithGlob"/>
     /// <seealso cref="Capability.ListWithRecursive"/>
     public string? Glob { get; init; }

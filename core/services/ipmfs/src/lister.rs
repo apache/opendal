@@ -177,10 +177,7 @@ mod tests {
     fn make_lister(root: &str, path: &str, status: StatusCode, body: &str) -> IpmfsLister {
         let core = Arc::new(IpmfsCore {
             info: ServiceInfo::new(IPMFS_SCHEME, root, ""),
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             root: root.to_string(),
             endpoint: "http://127.0.0.1:5001".to_string(),
         });

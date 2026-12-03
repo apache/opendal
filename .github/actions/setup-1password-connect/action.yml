@@ -15,25 +15,24 @@
 # specific language governing permissions and limitations
 # under the License.
 
-[package]
-description = "Apache OpenDAL capability-check layer"
-name = "opendal-layer-capability-check"
-readme = "README.md"
+name: Setup 1Password Connect
+description: Expose the 1Password Connect settings to a behavior fixture job
+inputs:
+  host:
+    description: The 1Password Connect server URL
+    required: true
+  token:
+    description: The 1Password Connect access token
+    required: true
 
-authors = { workspace = true }
-edition = { workspace = true }
-homepage = { workspace = true }
-license = { workspace = true }
-repository = { workspace = true }
-rust-version = { workspace = true }
-version = { workspace = true }
-
-[package.metadata.docs.rs]
-all-features = true
-
-[dependencies]
-opendal-core = { path = "../../core", version = "0.59.5", default-features = false }
-
-[dev-dependencies]
-opendal-core = { path = "../../core", version = "0.59.5" }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+runs:
+  using: composite
+  steps:
+    - name: Mask and export Connect settings
+      shell: bash
+      env:
+        OP_CONNECT_HOST: ${{ inputs.host }}
+        OP_CONNECT_TOKEN: ${{ inputs.token }}
+      run: |
+        printf '::add-mask::%s\n' "$OP_CONNECT_HOST" "$OP_CONNECT_TOKEN"
+        printf 'OP_CONNECT_HOST=%s\nOP_CONNECT_TOKEN=%s\n' "$OP_CONNECT_HOST" "$OP_CONNECT_TOKEN" >> "$GITHUB_ENV"

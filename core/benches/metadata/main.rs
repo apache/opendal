@@ -273,16 +273,14 @@ fn make_op_read() -> OpRead {
 }
 
 fn bench_write_capability() -> Capability {
-    Capability {
-        write: true,
-        write_can_append: true,
-        write_with_if_match: true,
-        write_with_if_none_match: true,
-        write_with_if_version_match: true,
-        write_with_if_version_not_match: true,
-        write_with_if_not_exists: true,
-        ..Default::default()
-    }
+    Capability::new()
+        .with_write(true)
+        .with_write_can_append(true)
+        .with_write_with_if_match(true)
+        .with_write_with_if_none_match(true)
+        .with_write_with_if_version_match(true)
+        .with_write_with_if_version_not_match(true)
+        .with_write_with_if_not_exists(true)
 }
 
 fn make_op_write() -> OpWrite {

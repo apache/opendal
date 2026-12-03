@@ -60,7 +60,7 @@ async fn test_empty_and_serial_multipart_writes() -> anyhow::Result<()> {
             assert_eq!(op.stat(path).await?.content_length(), 11);
             assert_eq!(op.read(path).await?.to_bytes(), "firstsecond");
         }
-        assert!(op.info().capability().write_can_multi);
+        assert!(op.info().capability().write_can_multi());
     }
     Ok(())
 }
@@ -324,7 +324,7 @@ async fn test_delete_batch_limit() -> anyhow::Result<()> {
             op.stat("last").await.unwrap_err().kind(),
             ErrorKind::NotFound
         );
-        assert_eq!(op.info().capability().delete_max_size, Some(1000));
+        assert_eq!(op.info().capability().delete_max_size(), Some(1000));
     }
     Ok(())
 }

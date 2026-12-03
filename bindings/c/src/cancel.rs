@@ -538,9 +538,11 @@ mod tests {
         }
 
         fn capability(&self) -> core::Capability {
-            let mut cap = self.inner.capability();
-            cap.copy = true;
-            cap
+            self.inner.capability().with_copy(true)
+        }
+
+        fn hints(&self) -> core::Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(

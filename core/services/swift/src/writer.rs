@@ -212,16 +212,10 @@ mod tests {
     fn build_writer(op: OpWrite) -> (SwiftWriter, Arc<RecordingTransport>) {
         let core = Arc::new(SwiftCore {
             info: ServiceInfo::new(crate::SWIFT_SCHEME, "/", "container"),
-            capability: Capability {
-                write: true,
-                write_can_multi: true,
-                write_with_content_type: true,
-                write_with_content_disposition: true,
-                write_with_content_encoding: true,
-                write_with_cache_control: true,
-                write_with_user_metadata: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_write(true)
+                .with_write_can_multi(true)
+                .with_write_with_user_metadata(true),
             root: "/".to_string(),
             endpoint: Some("http://127.0.0.1:8080/v1/AUTH_test".to_string()),
             container: "container".to_string(),
@@ -241,16 +235,10 @@ mod tests {
 
     #[tokio::test]
     async fn complete_part_forwards_object_metadata_headers_without_overwriting_content_type() {
-        let cap = Capability {
-            write: true,
-            write_can_multi: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: true,
-            write_with_cache_control: true,
-            write_with_user_metadata: true,
-            ..Default::default()
-        };
+        let cap = Capability::new()
+            .with_write(true)
+            .with_write_can_multi(true)
+            .with_write_with_user_metadata(true);
         let (op, _) = OpWrite::from_options(
             &cap,
             options::WriteOptions {

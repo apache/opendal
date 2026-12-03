@@ -47,12 +47,6 @@ pub struct Capability {
     pub stat_with_if_modified_since: bool,
     /// Indicates if conditional stat operations using If-Unmodified-Since are supported.
     pub stat_with_if_unmodified_since: bool,
-    /// Indicates if Cache-Control header override is supported during stat operations.
-    pub stat_with_override_cache_control: bool,
-    /// Indicates if Content-Disposition header override is supported during stat operations.
-    pub stat_with_override_content_disposition: bool,
-    /// Indicates if Content-Type header override is supported during stat operations.
-    pub stat_with_override_content_type: bool,
     /// Indicates if versions stat operations are supported.
     pub stat_with_version: bool,
     /// Indicates if the operator supports read operations.
@@ -69,18 +63,10 @@ pub struct Capability {
     pub read_with_if_modified_since: bool,
     /// Indicates if conditional read operations using If-Unmodified-Since are supported.
     pub read_with_if_unmodified_since: bool,
-    /// Indicates if Cache-Control header override is supported during read operations.
-    pub read_with_override_cache_control: bool,
-    /// Indicates if Content-Disposition header override is supported during read operations.
-    pub read_with_override_content_disposition: bool,
-    /// Indicates if Content-Type header override is supported during read operations.
-    pub read_with_override_content_type: bool,
     /// Indicates if versions read operations are supported.
     pub read_with_version: bool,
     /// Indicates if suffix read operations are supported.
     pub read_with_suffix: bool,
-    /// Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested.
-    pub read_with_checksum: bool,
     /// Indicates if the operator supports write operations.
     pub write: bool,
     /// Indicates if multiple write operations can be performed on the same object.
@@ -91,16 +77,6 @@ pub struct Capability {
     pub write_can_append: bool,
     /// Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability.
     pub write_can_copy_from: bool,
-    /// Indicates if Content-Type can be specified during write operations.
-    pub write_with_content_type: bool,
-    /// Indicates if Content-Disposition can be specified during write operations.
-    pub write_with_content_disposition: bool,
-    /// Indicates if Content-Encoding can be specified during write operations.
-    pub write_with_content_encoding: bool,
-    /// Indicates if a write can store Content-Language and a subsequent stat can retrieve it.
-    pub write_with_content_language: bool,
-    /// Indicates if Cache-Control can be specified during write operations.
-    pub write_with_cache_control: bool,
     /// Indicates if conditional write operations using If-Match are supported.
     pub write_with_if_match: bool,
     /// Indicates if conditional write operations using If-None-Match are supported.
@@ -117,14 +93,12 @@ pub struct Capability {
     pub write_with_expires: bool,
     /// Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O.
     pub write_with_checksum: bool,
-    /// Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
-    pub write_multi_max_size: Option<usize>,
     /// Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part.
-    pub write_multi_min_size: Option<usize>,
+    pub write_multi_min_size: Option<u64>,
+    /// Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
+    pub write_multi_max_size: Option<u64>,
     /// Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit.
-    pub write_total_max_size: Option<usize>,
-    /// Indicates if directory creation is supported.
-    pub create_dir: bool,
+    pub write_total_max_size: Option<u64>,
     /// Indicates if delete operations are supported.
     pub delete: bool,
     /// Indicates if versions delete operations are supported.
@@ -140,7 +114,7 @@ pub struct Capability {
     /// Indicates if conditional delete operations using version non-match are supported.
     pub delete_with_if_version_not_match: bool,
     /// Maximum size supported for single delete operations.
-    pub delete_max_size: Option<usize>,
+    pub delete_max_size: Option<u64>,
     /// Indicates if copy operations are supported.
     pub copy: bool,
     /// Indicates if conditional copy operations with if-not-exists are supported.
@@ -163,20 +137,12 @@ pub struct Capability {
     pub copy_with_content_language: bool,
     /// Indicates if copy operations can be split into multiple server-side tasks.
     pub copy_can_multi: bool,
-    /// Maximum size supported for segmented copy tasks.
-    pub copy_multi_max_size: Option<usize>,
     /// Minimum size required for segmented copy tasks.
-    pub copy_multi_min_size: Option<usize>,
+    pub copy_multi_min_size: Option<u64>,
+    /// Maximum size supported for segmented copy tasks.
+    pub copy_multi_max_size: Option<u64>,
     /// Indicates if the operator supports composing complete source objects.
     pub compose: bool,
-    /// Indicates if Content-Type can be specified during composition.
-    pub compose_with_content_type: bool,
-    /// Indicates if Content-Disposition can be specified during composition.
-    pub compose_with_content_disposition: bool,
-    /// Indicates if Content-Encoding can be specified during composition.
-    pub compose_with_content_encoding: bool,
-    /// Indicates if Cache-Control can be specified during composition.
-    pub compose_with_cache_control: bool,
     /// Indicates if custom user metadata can be attached during composition.
     pub compose_with_user_metadata: bool,
     /// Indicates if composition supports a destination ETag match condition.
@@ -205,8 +171,6 @@ pub struct Capability {
     pub rename_with_if_not_exists: bool,
     /// Indicates if list operations are supported.
     pub list: bool,
-    /// Indicates if list operations support result limiting.
-    pub list_with_limit: bool,
     /// Indicates if list operations support continuation from a specific point.
     pub list_with_start_after: bool,
     /// Indicates if recursive listing is supported.
@@ -217,8 +181,6 @@ pub struct Capability {
     pub list_with_deleted: bool,
     /// Indicates if listing with a glob pattern is supported by this service stack.
     pub list_with_glob: bool,
-    /// Indicates if presigned URL generation is supported.
-    pub presign: bool,
     /// Indicates if presigned URLs for read operations are supported.
     pub presign_read: bool,
     /// Indicates if presigned URLs for stat operations are supported.
@@ -227,113 +189,116 @@ pub struct Capability {
     pub presign_write: bool,
     /// Indicates if presigned URLs for delete operations are supported.
     pub presign_delete: bool,
-    /// Indicate if the operator supports shared access.
-    pub shared: bool,
+    /// Indicates if directory creation is supported.
+    pub create_dir: bool,
+    /// Indicates if any operation supports presigned URL generation.
+    pub presign: bool,
 }
 
 impl Capability {
     pub fn new(capability: opendal::Capability) -> Self {
         Self {
-            stat: capability.stat,
-            stat_with_if_match: capability.stat_with_if_match,
-            stat_with_if_none_match: capability.stat_with_if_none_match,
-            stat_with_if_version_match: capability.stat_with_if_version_match,
-            stat_with_if_version_not_match: capability.stat_with_if_version_not_match,
-            stat_with_if_modified_since: capability.stat_with_if_modified_since,
-            stat_with_if_unmodified_since: capability.stat_with_if_unmodified_since,
-            stat_with_override_cache_control: capability.stat_with_override_cache_control,
-            stat_with_override_content_disposition: capability
-                .stat_with_override_content_disposition,
-            stat_with_override_content_type: capability.stat_with_override_content_type,
-            stat_with_version: capability.stat_with_version,
-            read: capability.read,
-            read_with_if_match: capability.read_with_if_match,
-            read_with_if_none_match: capability.read_with_if_none_match,
-            read_with_if_version_match: capability.read_with_if_version_match,
-            read_with_if_version_not_match: capability.read_with_if_version_not_match,
-            read_with_if_modified_since: capability.read_with_if_modified_since,
-            read_with_if_unmodified_since: capability.read_with_if_unmodified_since,
-            read_with_override_cache_control: capability.read_with_override_cache_control,
-            read_with_override_content_disposition: capability
-                .read_with_override_content_disposition,
-            read_with_override_content_type: capability.read_with_override_content_type,
-            read_with_version: capability.read_with_version,
-            read_with_suffix: capability.read_with_suffix,
-            read_with_checksum: capability.read_with_checksum,
-            write: capability.write,
-            write_can_multi: capability.write_can_multi,
-            write_can_empty: capability.write_can_empty,
-            write_can_append: capability.write_can_append,
-            write_can_copy_from: capability.write_can_copy_from,
-            write_with_content_type: capability.write_with_content_type,
-            write_with_content_disposition: capability.write_with_content_disposition,
-            write_with_content_encoding: capability.write_with_content_encoding,
-            write_with_content_language: capability.write_with_content_language,
-            write_with_cache_control: capability.write_with_cache_control,
-            write_with_if_match: capability.write_with_if_match,
-            write_with_if_none_match: capability.write_with_if_none_match,
-            write_with_if_version_match: capability.write_with_if_version_match,
-            write_with_if_version_not_match: capability.write_with_if_version_not_match,
-            write_with_if_not_exists: capability.write_with_if_not_exists,
-            write_with_user_metadata: capability.write_with_user_metadata,
-            write_with_expires: capability.write_with_expires,
-            write_with_checksum: capability.write_with_checksum,
-            write_multi_max_size: capability.write_multi_max_size,
-            write_multi_min_size: capability.write_multi_min_size,
-            write_total_max_size: capability.write_total_max_size,
-            create_dir: capability.create_dir,
-            delete: capability.delete,
-            delete_with_version: capability.delete_with_version,
-            delete_with_recursive: capability.delete_with_recursive,
-            delete_with_if_match: capability.delete_with_if_match,
-            delete_with_if_none_match: capability.delete_with_if_none_match,
-            delete_with_if_version_match: capability.delete_with_if_version_match,
-            delete_with_if_version_not_match: capability.delete_with_if_version_not_match,
-            delete_max_size: capability.delete_max_size,
-            copy: capability.copy,
-            copy_with_if_not_exists: capability.copy_with_if_not_exists,
-            copy_with_if_match: capability.copy_with_if_match,
-            copy_with_if_none_match: capability.copy_with_if_none_match,
-            copy_with_if_version_match: capability.copy_with_if_version_match,
-            copy_with_if_version_not_match: capability.copy_with_if_version_not_match,
-            copy_with_source_version: capability.copy_with_source_version,
-            copy_with_user_metadata: capability.copy_with_user_metadata,
-            copy_with_content_type: capability.copy_with_content_type,
-            copy_with_content_language: capability.copy_with_content_language,
-            copy_can_multi: capability.copy_can_multi,
-            copy_multi_max_size: capability.copy_multi_max_size,
-            copy_multi_min_size: capability.copy_multi_min_size,
-            compose: capability.compose,
-            compose_with_content_type: capability.compose_with_content_type,
-            compose_with_content_disposition: capability.compose_with_content_disposition,
-            compose_with_content_encoding: capability.compose_with_content_encoding,
-            compose_with_cache_control: capability.compose_with_cache_control,
-            compose_with_user_metadata: capability.compose_with_user_metadata,
-            compose_with_if_match: capability.compose_with_if_match,
-            compose_with_if_none_match: capability.compose_with_if_none_match,
-            compose_with_if_version_match: capability.compose_with_if_version_match,
-            compose_with_if_version_not_match: capability.compose_with_if_version_not_match,
-            compose_with_if_not_exists: capability.compose_with_if_not_exists,
-            compose_with_source_version: capability.compose_with_source_version,
-            compose_with_source_if_match: capability.compose_with_source_if_match,
-            restore: capability.restore,
-            restore_with_version: capability.restore_with_version,
-            restore_with_if_not_exists: capability.restore_with_if_not_exists,
-            rename: capability.rename,
-            rename_with_if_not_exists: capability.rename_with_if_not_exists,
-            list: capability.list,
-            list_with_limit: capability.list_with_limit,
-            list_with_start_after: capability.list_with_start_after,
-            list_with_recursive: capability.list_with_recursive,
-            list_with_versions: capability.list_with_versions,
-            list_with_deleted: capability.list_with_deleted,
-            list_with_glob: capability.list_with_glob,
-            presign: capability.presign,
-            presign_read: capability.presign_read,
-            presign_stat: capability.presign_stat,
-            presign_write: capability.presign_write,
-            presign_delete: capability.presign_delete,
-            shared: capability.shared,
+            stat: capability.stat(),
+            stat_with_if_match: capability.stat_with_if_match(),
+            stat_with_if_none_match: capability.stat_with_if_none_match(),
+            stat_with_if_version_match: capability.stat_with_if_version_match(),
+            stat_with_if_version_not_match: capability.stat_with_if_version_not_match(),
+            stat_with_if_modified_since: capability.stat_with_if_modified_since(),
+            stat_with_if_unmodified_since: capability.stat_with_if_unmodified_since(),
+            stat_with_version: capability.stat_with_version(),
+            read: capability.read(),
+            read_with_if_match: capability.read_with_if_match(),
+            read_with_if_none_match: capability.read_with_if_none_match(),
+            read_with_if_version_match: capability.read_with_if_version_match(),
+            read_with_if_version_not_match: capability.read_with_if_version_not_match(),
+            read_with_if_modified_since: capability.read_with_if_modified_since(),
+            read_with_if_unmodified_since: capability.read_with_if_unmodified_since(),
+            read_with_version: capability.read_with_version(),
+            read_with_suffix: capability.read_with_suffix(),
+            write: capability.write(),
+            write_can_multi: capability.write_can_multi(),
+            write_can_empty: capability.write_can_empty(),
+            write_can_append: capability.write_can_append(),
+            write_can_copy_from: capability.write_can_copy_from(),
+            write_with_if_match: capability.write_with_if_match(),
+            write_with_if_none_match: capability.write_with_if_none_match(),
+            write_with_if_version_match: capability.write_with_if_version_match(),
+            write_with_if_version_not_match: capability.write_with_if_version_not_match(),
+            write_with_if_not_exists: capability.write_with_if_not_exists(),
+            write_with_user_metadata: capability.write_with_user_metadata(),
+            write_with_expires: capability.write_with_expires(),
+            write_with_checksum: capability.write_with_checksum(),
+            write_multi_min_size: capability.write_multi_min_size(),
+            write_multi_max_size: capability.write_multi_max_size(),
+            write_total_max_size: capability.write_total_max_size(),
+            delete: capability.delete(),
+            delete_with_version: capability.delete_with_version(),
+            delete_with_recursive: capability.delete_with_recursive(),
+            delete_with_if_match: capability.delete_with_if_match(),
+            delete_with_if_none_match: capability.delete_with_if_none_match(),
+            delete_with_if_version_match: capability.delete_with_if_version_match(),
+            delete_with_if_version_not_match: capability.delete_with_if_version_not_match(),
+            delete_max_size: capability.delete_max_size(),
+            copy: capability.copy(),
+            copy_with_if_not_exists: capability.copy_with_if_not_exists(),
+            copy_with_if_match: capability.copy_with_if_match(),
+            copy_with_if_none_match: capability.copy_with_if_none_match(),
+            copy_with_if_version_match: capability.copy_with_if_version_match(),
+            copy_with_if_version_not_match: capability.copy_with_if_version_not_match(),
+            copy_with_source_version: capability.copy_with_source_version(),
+            copy_with_user_metadata: capability.copy_with_user_metadata(),
+            copy_with_content_type: capability.copy_with_content_type(),
+            copy_with_content_language: capability.copy_with_content_language(),
+            copy_can_multi: capability.copy_can_multi(),
+            copy_multi_min_size: capability.copy_multi_min_size(),
+            copy_multi_max_size: capability.copy_multi_max_size(),
+            compose: capability.compose(),
+            compose_with_user_metadata: capability.compose_with_user_metadata(),
+            compose_with_if_match: capability.compose_with_if_match(),
+            compose_with_if_none_match: capability.compose_with_if_none_match(),
+            compose_with_if_version_match: capability.compose_with_if_version_match(),
+            compose_with_if_version_not_match: capability.compose_with_if_version_not_match(),
+            compose_with_if_not_exists: capability.compose_with_if_not_exists(),
+            compose_with_source_version: capability.compose_with_source_version(),
+            compose_with_source_if_match: capability.compose_with_source_if_match(),
+            restore: capability.restore(),
+            restore_with_version: capability.restore_with_version(),
+            restore_with_if_not_exists: capability.restore_with_if_not_exists(),
+            rename: capability.rename(),
+            rename_with_if_not_exists: capability.rename_with_if_not_exists(),
+            list: capability.list(),
+            list_with_start_after: capability.list_with_start_after(),
+            list_with_recursive: capability.list_with_recursive(),
+            list_with_versions: capability.list_with_versions(),
+            list_with_deleted: capability.list_with_deleted(),
+            list_with_glob: capability.list_with_glob(),
+            presign_read: capability.presign_read(),
+            presign_stat: capability.presign_stat(),
+            presign_write: capability.presign_write(),
+            presign_delete: capability.presign_delete(),
+            create_dir: capability.create_dir(),
+            presign: capability.presign(),
+        }
+    }
+}
+
+/// Storage properties of the composed operator.
+#[pyclass(get_all, module = "opendal.capability")]
+pub struct Hints {
+    /// Independently constructed operators with the same configuration share storage.
+    pub shared: bool,
+    /// A file `a` and a directory prefix `a/b` can coexist.
+    pub file_and_dir_coexist: bool,
+    /// Stat resolves existing directories and returns `NotFound` for absent ones.
+    pub dir_stat: bool,
+}
+
+impl Hints {
+    pub fn new(hints: opendal::Hints) -> Self {
+        Self {
+            shared: hints.shared(),
+            file_and_dir_coexist: hints.file_and_dir_coexist(),
+            dir_stat: hints.dir_stat(),
         }
     }
 }

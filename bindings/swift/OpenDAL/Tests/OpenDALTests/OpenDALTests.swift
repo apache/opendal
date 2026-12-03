@@ -21,6 +21,17 @@ import XCTest
 @testable import OpenDAL
 
 final class OpenDALTests: XCTestCase {
+    func testCapabilityAndHints() throws {
+        let op = try Operator(scheme: "memory")
+        let capability = op.capability()
+        XCTAssertTrue(capability.read)
+        XCTAssertTrue(capability.list)
+        XCTAssertFalse(capability.presign)
+        XCTAssertNil(capability.writeMultiMaxSize)
+        let hints = op.hints()
+        XCTAssertFalse(hints.shared)
+    }
+
     func testSimple() throws {
         let op = try Operator(
             scheme: "memory",

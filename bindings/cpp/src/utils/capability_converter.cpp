@@ -33,9 +33,6 @@ Capability parse_capability(const ffi::Capability &cap) {
   capability.stat_with_if_version_not_match = cap.stat_with_if_version_not_match;
   capability.stat_with_if_modified_since = cap.stat_with_if_modified_since;
   capability.stat_with_if_unmodified_since = cap.stat_with_if_unmodified_since;
-  capability.stat_with_override_cache_control = cap.stat_with_override_cache_control;
-  capability.stat_with_override_content_disposition = cap.stat_with_override_content_disposition;
-  capability.stat_with_override_content_type = cap.stat_with_override_content_type;
   capability.stat_with_version = cap.stat_with_version;
   capability.read = cap.read;
   capability.read_with_if_match = cap.read_with_if_match;
@@ -44,22 +41,13 @@ Capability parse_capability(const ffi::Capability &cap) {
   capability.read_with_if_version_not_match = cap.read_with_if_version_not_match;
   capability.read_with_if_modified_since = cap.read_with_if_modified_since;
   capability.read_with_if_unmodified_since = cap.read_with_if_unmodified_since;
-  capability.read_with_override_cache_control = cap.read_with_override_cache_control;
-  capability.read_with_override_content_disposition = cap.read_with_override_content_disposition;
-  capability.read_with_override_content_type = cap.read_with_override_content_type;
   capability.read_with_version = cap.read_with_version;
   capability.read_with_suffix = cap.read_with_suffix;
-  capability.read_with_checksum = cap.read_with_checksum;
   capability.write = cap.write;
   capability.write_can_multi = cap.write_can_multi;
   capability.write_can_empty = cap.write_can_empty;
   capability.write_can_append = cap.write_can_append;
   capability.write_can_copy_from = cap.write_can_copy_from;
-  capability.write_with_content_type = cap.write_with_content_type;
-  capability.write_with_content_disposition = cap.write_with_content_disposition;
-  capability.write_with_content_encoding = cap.write_with_content_encoding;
-  capability.write_with_content_language = cap.write_with_content_language;
-  capability.write_with_cache_control = cap.write_with_cache_control;
   capability.write_with_if_match = cap.write_with_if_match;
   capability.write_with_if_none_match = cap.write_with_if_none_match;
   capability.write_with_if_version_match = cap.write_with_if_version_match;
@@ -68,10 +56,9 @@ Capability parse_capability(const ffi::Capability &cap) {
   capability.write_with_user_metadata = cap.write_with_user_metadata;
   capability.write_with_expires = cap.write_with_expires;
   capability.write_with_checksum = cap.write_with_checksum;
-  capability.write_multi_max_size = cap.write_multi_max_size;
   capability.write_multi_min_size = cap.write_multi_min_size;
+  capability.write_multi_max_size = cap.write_multi_max_size;
   capability.write_total_max_size = cap.write_total_max_size;
-  capability.create_dir = cap.create_dir;
   capability.delete_feature = cap.delete_feature;
   capability.delete_with_version = cap.delete_with_version;
   capability.delete_with_recursive = cap.delete_with_recursive;
@@ -91,13 +78,9 @@ Capability parse_capability(const ffi::Capability &cap) {
   capability.copy_with_content_type = cap.copy_with_content_type;
   capability.copy_with_content_language = cap.copy_with_content_language;
   capability.copy_can_multi = cap.copy_can_multi;
-  capability.copy_multi_max_size = cap.copy_multi_max_size;
   capability.copy_multi_min_size = cap.copy_multi_min_size;
+  capability.copy_multi_max_size = cap.copy_multi_max_size;
   capability.compose = cap.compose;
-  capability.compose_with_content_type = cap.compose_with_content_type;
-  capability.compose_with_content_disposition = cap.compose_with_content_disposition;
-  capability.compose_with_content_encoding = cap.compose_with_content_encoding;
-  capability.compose_with_cache_control = cap.compose_with_cache_control;
   capability.compose_with_user_metadata = cap.compose_with_user_metadata;
   capability.compose_with_if_match = cap.compose_with_if_match;
   capability.compose_with_if_none_match = cap.compose_with_if_none_match;
@@ -112,19 +95,26 @@ Capability parse_capability(const ffi::Capability &cap) {
   capability.rename = cap.rename;
   capability.rename_with_if_not_exists = cap.rename_with_if_not_exists;
   capability.list = cap.list;
-  capability.list_with_limit = cap.list_with_limit;
   capability.list_with_start_after = cap.list_with_start_after;
   capability.list_with_recursive = cap.list_with_recursive;
   capability.list_with_versions = cap.list_with_versions;
   capability.list_with_deleted = cap.list_with_deleted;
   capability.list_with_glob = cap.list_with_glob;
-  capability.presign = cap.presign;
   capability.presign_read = cap.presign_read;
   capability.presign_stat = cap.presign_stat;
   capability.presign_write = cap.presign_write;
   capability.presign_delete = cap.presign_delete;
-  capability.shared = cap.shared;
+  capability.create_dir = cap.create_dir;
+  capability.presign = cap.presign;
   return capability;
+}
+
+Hints parse_hints(const ffi::Hints &hints) {
+  Hints result;
+  result.shared = hints.shared;
+  result.file_and_dir_coexist = hints.file_and_dir_coexist;
+  result.dir_stat = hints.dir_stat;
+  return result;
 }
 
 }  // namespace opendal::utils

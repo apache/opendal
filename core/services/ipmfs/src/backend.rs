@@ -127,20 +127,13 @@ impl Builder for IpmfsBuilder {
             .unwrap_or_else(|| "http://localhost:5001".to_string());
 
         let info = ServiceInfo::new(IPMFS_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-
-            write: true,
-            delete: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_create_dir(true)
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_delete(true)
+            .with_list(true);
 
         let accessor_info = info;
         let core = Arc::new(IpmfsCore {
@@ -173,6 +166,10 @@ impl Service for IpmfsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

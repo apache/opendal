@@ -193,10 +193,11 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                copy: true,
-                ..Default::default()
-            }
+            Capability::new().with_copy(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

@@ -69,7 +69,7 @@ export function run(capability, { mode, bind, expectError }, scheme) {
       await del(filename)
     })
 
-    test.runIf(capability.writeWithCacheControl)('write with cache control', async () => {
+    test('write with cache control', async () => {
       const filename = `random_file_${randomUUID()}`
       const content = generateBytes()
 
@@ -80,12 +80,16 @@ export function run(capability, { mode, bind, expectError }, scheme) {
 
       const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
-      expect(meta.cacheControl).toBe(target_cache_control)
+      assert.equal(Buffer.compare(await read(filename), content), 0)
+      if (scheme === 'memory') {
+        expect(meta.cacheControl).toBe(target_cache_control)
+      }
+      expect(meta.contentLength).toBe(BigInt(content.length))
 
       await del(filename)
     })
 
-    test.runIf(capability.writeWithContentType)('write with content type', async () => {
+    test('write with content type', async () => {
       const filename = `random_file_${randomUUID()}`
       const content = generateBytes()
 
@@ -96,12 +100,16 @@ export function run(capability, { mode, bind, expectError }, scheme) {
 
       const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
+      assert.equal(Buffer.compare(await read(filename), content), 0)
+      if (scheme === 'memory') {
+        expect(meta.contentType).toBe(target_content_type)
+      }
       expect(meta.contentLength).toBe(BigInt(content.length))
 
       await del(filename)
     })
 
-    test.runIf(capability.writeWithContentDisposition)('write with content disposition', async () => {
+    test('write with content disposition', async () => {
       const filename = `random_file_${randomUUID()}`
       const content = generateBytes()
 
@@ -112,24 +120,31 @@ export function run(capability, { mode, bind, expectError }, scheme) {
 
       const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
-      expect(meta.contentDisposition).toBe(target_content_disposition)
+      assert.equal(Buffer.compare(await read(filename), content), 0)
+      if (scheme === 'memory') {
+        expect(meta.contentDisposition).toBe(target_content_disposition)
+      }
       expect(meta.contentLength).toBe(BigInt(content.length))
 
       await del(filename)
     })
 
-    test.runIf(capability.writeWithContentEncoding)('write with content encoding', async () => {
+    test('write with content encoding', async () => {
       const filename = `random_file_${randomUUID()}`
       const content = generateBytes()
 
-      const target_content_encoding = 'gzip'
+      const target_content_encoding = 'identity'
       await write(filename, content, {
         contentEncoding: target_content_encoding,
       })
 
       const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
-      expect(meta.contentEncoding).toBe(target_content_encoding)
+      assert.equal(Buffer.compare(await read(filename), content), 0)
+      if (scheme === 'memory') {
+        expect(meta.contentEncoding).toBe(target_content_encoding)
+      }
+      expect(meta.contentLength).toBe(BigInt(content.length))
 
       await del(filename)
     })

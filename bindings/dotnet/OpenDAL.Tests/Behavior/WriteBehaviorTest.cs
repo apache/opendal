@@ -446,7 +446,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     {
         // This exercises the binding, not the service, and real services cap
         // the content type length (B2 answers 415), so only memory runs it.
-        if (!IsService("memory") || !Supports(c => c.Write && c.Stat && c.WriteWithContentType))
+        if (!IsService("memory") || !Supports(c => c.Write && c.Stat))
         {
             return;
         }
@@ -469,7 +469,7 @@ public sealed class WriteBehaviorTest : BehaviorTestBase
     {
         // The race this guards against is in the binding, not the service, and
         // it needs many concurrent calls to show, so only memory runs it.
-        if (!IsService("memory") || !Supports(c => c.Write && c.Stat && c.WriteWithContentType))
+        if (!IsService("memory") || !Supports(c => c.Write && c.Stat))
         {
             return;
         }

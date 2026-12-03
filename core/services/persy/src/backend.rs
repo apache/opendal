@@ -115,14 +115,12 @@ pub struct PersyBackend {
 impl PersyBackend {
     pub fn new(core: PersyCore) -> Self {
         let info = ServiceInfo::new(PERSY_SCHEME, "/", &core.datafile);
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -147,6 +145,10 @@ impl Service for PersyBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

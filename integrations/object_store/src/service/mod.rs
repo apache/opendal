@@ -44,7 +44,7 @@ use crate::service::core::format_metadata as parse_metadata;
 use crate::service::core::parse_op_stat;
 
 pub const OBJECT_STORE_SCHEME: &str = "object_store";
-const DELETE_BATCH_SIZE: usize = 1000;
+const DELETE_BATCH_SIZE: u64 = 1000;
 
 /// Expose an [`ObjectStore`] through an OpenDAL [`Operator`].
 ///
@@ -68,7 +68,10 @@ impl Debug for ObjectStoreBuilder {
 }
 
 impl ObjectStoreBuilder {
-    /// Set the object store instance
+    /// Wrap an object store as an OpenDAL service.
+    ///
+    /// The resulting operator supports empty files. It resolves directory
+    /// prefixes through listing and returns `Unsupported` from `create_dir`.
     pub fn new(store: Arc<dyn ObjectStore + 'static>) -> Self {
         Self { store: Some(store) }
     }
@@ -86,31 +89,27 @@ impl Builder for ObjectStoreBuilder {
         Ok(ObjectStoreService {
             store,
             info: ServiceInfo::new(OBJECT_STORE_SCHEME, "/", "object_store"),
-            capability: Capability {
-                stat: true,
-                stat_with_if_match: true,
-                stat_with_if_none_match: true,
-                stat_with_if_modified_since: true,
-                stat_with_if_unmodified_since: true,
-                read: true,
-                read_with_if_match: true,
-                read_with_if_none_match: true,
-                read_with_if_modified_since: true,
-                read_with_if_unmodified_since: true,
-                read_with_suffix: true,
-                write: true,
-                write_can_multi: true,
-                // Advertising empty writes would enable simulated create_dir.
-                // ObjectStorePath strips the trailing slash and targets the same-named file.
-                write_can_empty: false,
-                delete: true,
-                delete_max_size: Some(DELETE_BATCH_SIZE),
-                list: true,
-                list_with_start_after: true,
-                list_with_recursive: true,
-                delete_with_version: false,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_stat(true)
+                .with_stat_with_if_match(true)
+                .with_stat_with_if_none_match(true)
+                .with_stat_with_if_modified_since(true)
+                .with_stat_with_if_unmodified_since(true)
+                .with_read(true)
+                .with_read_with_if_match(true)
+                .with_read_with_if_none_match(true)
+                .with_read_with_if_modified_since(true)
+                .with_read_with_if_unmodified_since(true)
+                .with_read_with_suffix(true)
+                .with_write(true)
+                .with_write_can_multi(true)
+                .with_write_can_empty(true)
+                .with_delete(true)
+                .with_delete_max_size(Some(DELETE_BATCH_SIZE))
+                .with_list(true)
+                .with_list_with_start_after(true)
+                .with_list_with_recursive(true)
+                .with_delete_with_version(false),
         })
     }
 }
@@ -143,6 +142,10 @@ impl Service for ObjectStoreService {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(
@@ -240,6 +243,7 @@ impl Service for ObjectStoreService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use object_store::local::LocalFileSystem;
     use object_store::memory::InMemory;
     use opendal::Buffer;
     use opendal::raw::oio::{Delete, List, Read, ReadStream, Write};
@@ -261,14 +265,53 @@ mod tests {
         assert_eq!(info.root(), "/".into());
 
         let cap = backend.capability();
-        assert!(cap.stat);
-        assert!(cap.read);
-        assert!(cap.write);
-        assert!(cap.delete);
-        assert!(cap.list);
-        assert!(cap.list_with_recursive);
-        assert!(cap.list_with_start_after);
-        assert!(!cap.list_with_limit);
+        assert!(cap.stat());
+        assert!(cap.read());
+        assert!(cap.write());
+        assert!(cap.write_can_empty());
+        assert!(cap.delete());
+        assert!(cap.list());
+        assert!(cap.list_with_recursive());
+        assert!(cap.list_with_start_after());
+        assert!(!cap.create_dir());
+        assert!(!cap.write_with_user_metadata());
+        assert!(!backend.hints().dir_stat());
+        assert!(!backend.hints().file_and_dir_coexist());
+    }
+
+    #[tokio::test]
+    async fn create_dir_preserves_same_name_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let local = LocalFileSystem::new_with_prefix(directory.path()).unwrap();
+        for store in [
+            Arc::new(InMemory::new()) as Arc<dyn ObjectStore>,
+            Arc::new(local),
+        ] {
+            let op = Operator::new(ObjectStoreBuilder::new(store)).unwrap();
+            assert!(!op.info().capability().create_dir());
+            assert!(op.info().hints().dir_stat());
+            assert!(!op.info().hints().file_and_dir_coexist());
+
+            op.write("empty", Buffer::new()).await.unwrap();
+            assert_eq!(op.stat("empty").await.unwrap().content_length(), 0);
+            assert!(op.read("empty").await.unwrap().is_empty());
+            op.write("prefix/child", "child data").await.unwrap();
+            assert!(op.stat("prefix/").await.unwrap().is_dir());
+
+            let report = b"quarterly report".as_slice();
+            op.write("report", report).await.unwrap();
+            for path in ["/", "report/"] {
+                assert_eq!(
+                    op.create_dir(path).await.unwrap_err().kind(),
+                    ErrorKind::Unsupported
+                );
+                assert_eq!(op.read("report").await.unwrap().to_bytes(), report);
+            }
+            assert_eq!(
+                op.stat("report/").await.unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
+        }
     }
 
     #[tokio::test]
@@ -882,7 +925,7 @@ mod tests {
         let store: Arc<dyn ObjectStore> = Arc::new(FailingRangeStore {
             inner: InMemory::new(),
         });
-        let op = Operator::new(ObjectStoreBuilder::new(store))?;
+        let op = Operator::new(ObjectStoreBuilder::new(store)).unwrap();
         op.write("file.txt", "hello").await?;
 
         let err = op

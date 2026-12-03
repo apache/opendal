@@ -107,6 +107,7 @@ pub mod constants {
 pub struct S3Core {
     pub info: ServiceInfo,
     pub capability: Capability,
+    pub(crate) read_checksum_mode: bool,
 
     pub bucket: String,
     pub endpoint: String,
@@ -762,7 +763,7 @@ impl S3Core {
         args: &OpRead,
     ) -> Result<Response<HttpBody>> {
         let mut req = self.s3_get_object_request(path, range, args)?;
-        if args.checksum_for_range(range) && self.capability.read_with_checksum {
+        if args.checksum_for_range(range) && self.read_checksum_mode {
             req.headers_mut().insert(
                 constants::X_AMZ_CHECKSUM_MODE,
                 HeaderValue::from_static("ENABLED"),
@@ -905,7 +906,7 @@ impl S3Core {
         path: &str,
         args: OpStat,
     ) -> Result<Response<Buffer>> {
-        let checksum = args.checksum() && self.capability.read_with_checksum;
+        let checksum = args.checksum() && self.read_checksum_mode;
         let mut req = self.s3_head_object_request(path, args)?;
         if checksum {
             req.headers_mut().insert(

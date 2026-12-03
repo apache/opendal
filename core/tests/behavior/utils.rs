@@ -27,9 +27,86 @@ use sha2::Sha256;
 
 const DEFAULT_CONTENT_MAX_SIZE: usize = 4 * 1024 * 1024;
 
+// A gzip representation of "hello".
+pub(crate) const GZIP_HELLO: &[u8] = &[
+    31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 203, 72, 205, 201, 201, 7, 0, 134, 166, 16, 54, 5, 0, 0, 0,
+];
+
 pub fn aws_s3_checksum_fixture(op: &Operator) -> bool {
     op.info().scheme() == "s3"
         && std::env::var("OPENDAL_TEST_AWS_S3_CHECKSUMS").as_deref() == Ok("true")
+}
+
+// These services use the S3 connector and share its response-override contract.
+pub fn uses_s3_presign(op: &Operator) -> bool {
+    matches!(
+        op.info().scheme(),
+        "s3" | "akamai"
+            | "b2-s3"
+            | "ceph-rgw"
+            | "cos-s3"
+            | "exoscale"
+            | "garage"
+            | "gcs-s3"
+            | "hetzner"
+            | "ibm-cos"
+            | "idrive-e2"
+            | "ionos"
+            | "lakefs-s3"
+            | "minio"
+            | "neon"
+            | "obs-s3"
+            | "oci"
+            | "oss-s3"
+            | "ovhcloud"
+            | "qingstor"
+            | "r2"
+            | "rustfs"
+            | "scaleway"
+            | "seaweedfs"
+            | "spaces"
+            | "storj"
+            | "supabase"
+            | "swift-s3api"
+            | "tigris"
+            | "tos-s3"
+            | "wasabi"
+    )
+}
+
+pub(crate) async fn stat_and_check_contents(
+    op: &Operator,
+    path: &str,
+    contents: &Buffer,
+) -> anyhow::Result<Metadata> {
+    let metadata = op.stat(path).await?;
+    assert!(metadata.is_file());
+    assert_eq!(metadata.content_length(), contents.len() as u64);
+    assert_eq!(op.read(path).await?.to_bytes(), contents.to_bytes());
+    Ok(metadata)
+}
+
+pub(crate) async fn assert_presentation_header(
+    metadata: &Metadata,
+    field: fn(&Metadata) -> Option<&str>,
+    requested: &str,
+    require_persistence: bool,
+    unhinted: impl AsyncFnOnce() -> anyhow::Result<Metadata>,
+) -> anyhow::Result<()> {
+    let actual = field(metadata);
+    if require_persistence {
+        assert_eq!(actual, Some(requested));
+    } else if let Some(actual) = actual
+        && actual != requested
+    {
+        let metadata = unhinted().await?;
+        assert_eq!(
+            Some(actual),
+            field(&metadata),
+            "stat should return the requested header ({requested:?}) or the service default"
+        );
+    }
+    Ok(())
 }
 
 pub fn sha256_digest(data: impl AsRef<[u8]>) -> String {
@@ -172,7 +249,7 @@ impl Fixture {
     pub async fn cleanup(&self, op: impl Into<Operator>) {
         let op = op.into();
         // Don't cleanup data if delete is not supported
-        if !op.info().capability().delete {
+        if !op.info().capability().delete() {
             return;
         }
 
@@ -188,8 +265,8 @@ impl Fixture {
 }
 
 fn content_max_size(cap: Capability) -> usize {
-    cap.write_total_max_size
+    cap.write_total_max_size()
         .map_or(DEFAULT_CONTENT_MAX_SIZE, |size| {
-            size.min(DEFAULT_CONTENT_MAX_SIZE)
+            size.min(DEFAULT_CONTENT_MAX_SIZE as u64) as usize
         })
 }

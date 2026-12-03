@@ -112,7 +112,7 @@ impl {{ o.c_name }} {
         {{ f.name }}: {{ f.c_param_type }},
     ) {
         if let Some(opts) = opts.as_mut() {
-{%- if f.repr in ["string", "string_keep_alive"] %}
+{%- if f.repr == "string" %}
             let field_name = "{{ f.name }}";
             opts.inner.{{ f.name }} = if {{ f.name }}.is_null() {
                 None

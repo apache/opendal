@@ -92,12 +92,10 @@ jobs:
 
       - name: Setup 1Password Connect
         if: inputs.enable_secrets
-        shell: bash
-        run: |
-          echo "::add-mask::${{ secrets.OP_CONNECT_HOST }}"
-          echo "::add-mask::${{ secrets.OP_CONNECT_TOKEN }}"
-          echo "OP_CONNECT_HOST=${{ secrets.OP_CONNECT_HOST }}" >> "$GITHUB_ENV"
-          echo "OP_CONNECT_TOKEN=${{ secrets.OP_CONNECT_TOKEN }}" >> "$GITHUB_ENV"
+        uses: ./.github/actions/setup-1password-connect
+        with:
+          host: ${{ secrets.OP_CONNECT_HOST }}
+          token: ${{ secrets.OP_CONNECT_TOKEN }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -119,7 +117,7 @@ jobs:
         id: test
         continue-on-error: ${{ env.RETRY_ENABLED == 'true' }}
         uses: ./.github/actions/test_behavior_binding_nodejs
-        with:
+        with: &test-inputs
           setup: ${{ matrix.cases.setup }}
           service: ${{ matrix.cases.service }}
           feature: ${{ matrix.cases.feature }}
@@ -127,7 +125,4 @@ jobs:
       - name: Retry Test Core
         if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
         uses: ./.github/actions/test_behavior_binding_nodejs
-        with:
-          setup: ${{ matrix.cases.setup }}
-          service: ${{ matrix.cases.service }}
-          feature: ${{ matrix.cases.feature }}
+        with: *test-inputs

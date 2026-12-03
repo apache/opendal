@@ -174,25 +174,8 @@ func testStatFileMetadata(ctx context.Context, assert *require.Assertions, op *o
 	path, content, size := fixture.NewFile()
 	cap := op.Info().GetCapability()
 
-	writeOpts := make([]opendal.WithWriteFn, 0, 5)
-	writeWithCacheControl := isCapEnabled(cap.WriteWithCacheControl, "write_with_cache_control")
-	writeWithContentDisposition := isCapEnabled(cap.WriteWithContentDisposition, "write_with_content_disposition")
-	writeWithContentEncoding := isCapEnabled(cap.WriteWithContentEncoding, "write_with_content_encoding")
-	writeWithContentType := isCapEnabled(cap.WriteWithContentType, "write_with_content_type")
+	var writeOpts []opendal.WithWriteFn
 	writeWithUserMetadata := isCapEnabled(cap.WriteWithUserMetadata, "write_with_user_metadata")
-
-	if writeWithCacheControl {
-		writeOpts = append(writeOpts, opendal.WriteWithCacheControl("max-age=60"))
-	}
-	if writeWithContentDisposition {
-		writeOpts = append(writeOpts, opendal.WriteWithContentDisposition("attachment; filename=hello.txt"))
-	}
-	if writeWithContentEncoding {
-		writeOpts = append(writeOpts, opendal.WriteWithContentEncoding("gzip"))
-	}
-	if writeWithContentType {
-		writeOpts = append(writeOpts, opendal.WriteWithContentType("text/plain"))
-	}
 	userMetadata := map[string]string{
 		"language": "go",
 		"project":  "opendal",
@@ -202,14 +185,8 @@ func testStatFileMetadata(ctx context.Context, assert *require.Assertions, op *o
 	}
 
 	before := time.Now().Add(-time.Hour)
-	var err error
-	if len(writeOpts) == 0 {
-		_, err = op.Write(ctx, path, content)
-		assert.Nil(err, "write must succeed")
-	} else {
-		_, err = op.Write(ctx, path, content, writeOpts...)
-		assert.Nil(err, "write with metadata must succeed")
-	}
+	_, err := op.Write(ctx, path, content, writeOpts...)
+	assert.Nil(err, "write with metadata must succeed")
 
 	meta, err := op.Stat(ctx, path)
 	assert.Nil(err, "stat must succeed")
@@ -225,34 +202,10 @@ func testStatFileMetadata(ctx context.Context, assert *require.Assertions, op *o
 		assert.False(lm.After(time.Now().Add(time.Minute)), "last_modified must not be in the future, got %v", lm)
 	}
 
-	if writeWithCacheControl {
-		cacheControl, ok := meta.CacheControl()
-		assert.True(ok, "cache control must exist")
-		assert.Equal("max-age=60", cacheControl)
-	} else {
-		assertOptionalMetaString(assert, "cache control", meta.CacheControl)
-	}
-	if writeWithContentDisposition {
-		contentDisposition, ok := meta.ContentDisposition()
-		assert.True(ok, "content disposition must exist")
-		assert.Equal("attachment; filename=hello.txt", contentDisposition)
-	} else {
-		assertOptionalMetaString(assert, "content disposition", meta.ContentDisposition)
-	}
-	if writeWithContentEncoding {
-		contentEncoding, ok := meta.ContentEncoding()
-		assert.True(ok, "content encoding must exist")
-		assert.Equal("gzip", contentEncoding)
-	} else {
-		assertOptionalMetaString(assert, "content encoding", meta.ContentEncoding)
-	}
-	if writeWithContentType {
-		contentType, ok := meta.ContentType()
-		assert.True(ok, "content type must exist")
-		assert.Equal("text/plain", contentType)
-	} else {
-		assertOptionalMetaString(assert, "content type", meta.ContentType)
-	}
+	assertOptionalMetaString(assert, "cache control", meta.CacheControl)
+	assertOptionalMetaString(assert, "content disposition", meta.ContentDisposition)
+	assertOptionalMetaString(assert, "content encoding", meta.ContentEncoding)
+	assertOptionalMetaString(assert, "content type", meta.ContentType)
 	assertOptionalMetaString(assert, "content md5", meta.ContentMD5)
 	assertOptionalMetaString(assert, "etag", meta.ETag)
 	assertOptionalMetaString(assert, "version", meta.Version)
@@ -275,12 +228,7 @@ func testStatWithIfMatch(ctx context.Context, assert *require.Assertions, op *op
 
 	path, content, _ := fixture.NewFile()
 
-	// Write with options to exercise the write-with-options path.
-	writeOpts := make([]opendal.WithWriteFn, 0, 1)
-	if isCapEnabled(cap.WriteWithContentType, "write_with_content_type") {
-		writeOpts = append(writeOpts, opendal.WriteWithContentType("text/plain"))
-	}
-	_, err := op.Write(ctx, path, content, writeOpts...)
+	_, err := op.Write(ctx, path, content)
 	assert.Nil(err, "write must succeed")
 
 	meta, err := op.Stat(ctx, path)

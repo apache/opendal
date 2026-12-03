@@ -347,6 +347,10 @@ mod tests {
                 self.inner.capability()
             }
 
+            fn hints(&self) -> core::Hints {
+                self.inner.hints()
+            }
+
             async fn create_dir(
                 &self,
                 ctx: &core::OperationContext,

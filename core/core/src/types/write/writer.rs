@@ -510,6 +510,7 @@ mod tests {
     use crate::Capability;
     use crate::Error;
     use crate::ErrorKind;
+    use crate::Hints;
     use crate::Metadata;
     use crate::OperationContext;
     use crate::Operator;
@@ -765,10 +766,11 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                read_with_version: true,
-                ..self.inner.capability()
-            }
+            self.inner.capability().with_read_with_version(true)
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(
@@ -1107,6 +1109,10 @@ mod tests {
                 self.inner.capability()
             }
 
+            fn hints(&self) -> Hints {
+                self.inner.hints()
+            }
+
             async fn create_dir(
                 &self,
                 _: &OperationContext,
@@ -1288,6 +1294,10 @@ mod tests {
 
             fn capability(&self) -> Capability {
                 self.inner.capability()
+            }
+
+            fn hints(&self) -> Hints {
+                self.inner.hints()
             }
 
             async fn create_dir(

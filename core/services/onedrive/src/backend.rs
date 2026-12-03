@@ -126,37 +126,27 @@ impl Builder for OnedriveBuilder {
         debug!("backend use root {root}");
 
         let info = ServiceInfo::new(ONEDRIVE_SCHEME, &root, "");
-        let capability = Capability {
-            read: true,
-            read_with_suffix: true,
-            read_with_if_none_match: true,
-
-            write: true,
-            write_with_if_match: true,
+        let capability = Capability::new()
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_read_with_if_none_match(true)
+            .with_write(true)
+            .with_write_with_if_match(true)
             // disable because usize is too small on armhf and other arch to represent more than 4GB
-            #[cfg(target_pointer_width = "64")]
             // Read more at https://support.microsoft.com/en-us/office/restrictions-and-limitations-in-onedrive-and-sharepoint-64883a5d-228e-48f5-b3d2-eb39e07630fa#individualfilesize
-            write_total_max_size: Some(250 * 1024 * 1024 * 1024), // 250GB
-            copy: true,
-            rename: true,
-
-            stat: true,
-            stat_with_if_none_match: true,
+            .with_write_total_max_size(Some(250 * 1024 * 1024 * 1024)) // 250GB
+            .with_copy(true)
+            .with_rename(true)
+            .with_stat(true)
+            .with_stat_with_if_none_match(true)
             // Microsoft Graph doesn't preserve complete metadata for previous
             // file versions, so OneDrive can't implement stat_with_version.
             // See https://learn.microsoft.com/en-us/graph/api/driveitem-list-versions?view=graph-rest-1.0#remarks
-            delete: true,
-            create_dir: true,
-
-            list: true,
-            list_with_limit: true,
-            list_with_start_after: true,
-            list_with_versions: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_delete(true)
+            .with_create_dir(true)
+            .with_list(true)
+            .with_list_with_start_after(true)
+            .with_list_with_versions(true);
 
         let mut session = OneDriveSession::new();
 
@@ -230,6 +220,10 @@ impl Service for OnedriveBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

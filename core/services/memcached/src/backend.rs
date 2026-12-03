@@ -236,16 +236,13 @@ pub struct MemcachedBackend {
 impl MemcachedBackend {
     pub fn new(core: MemcachedCore) -> Self {
         let info = ServiceInfo::new(MEMCACHED_SCHEME, "/", "memcached");
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            write_with_expires: true,
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_write_with_expires(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -276,6 +273,12 @@ impl Service for MemcachedBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

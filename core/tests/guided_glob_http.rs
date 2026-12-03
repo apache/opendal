@@ -46,10 +46,11 @@ impl Service for Fixture {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            list: true,
-            ..Default::default()
-        }
+        Capability::new().with_list(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {

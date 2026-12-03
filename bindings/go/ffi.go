@@ -26,7 +26,7 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-const expectedABIVersion = 1
+const expectedABIVersion = 2
 
 // bindings holds the native call targets shared by operators and their handles.
 type bindings struct {
@@ -63,7 +63,8 @@ type bindings struct {
 	cOperatorDeleter            func(op *opendalOperator, cancel *opendalCancelToken, deleter **opendalDeleter) *opendalError
 	cOperatorFree               func(op *opendalOperator)
 	cOperatorInfoFree           func(info *opendalOperatorInfo)
-	cOperatorInfoGetCapability  func(info *opendalOperatorInfo, cap *opendalCapability)
+	cOperatorInfoGetCapability  func(info *opendalOperatorInfo, cap *opendalCapability, capacity uintptr) uintptr
+	cOperatorInfoGetHints       func(info *opendalOperatorInfo) uint64
 	cOperatorInfoGetName        func(info *opendalOperatorInfo) *byte
 	cOperatorInfoGetRoot        func(info *opendalOperatorInfo) *byte
 	cOperatorInfoGetScheme      func(info *opendalOperatorInfo) *byte
@@ -119,8 +120,8 @@ func loadBindings() (*bindings, error) {
 	if version := ffi.cABIVersion(); version != expectedABIVersion {
 		return nil, fmt.Errorf("OpenDAL C library %q ABI version %d, want %d", library.Path(), version, expectedABIVersion)
 	}
-	if size, want := ffi.cCapabilitySize(), unsafe.Sizeof(opendalCapability{}); size != want {
-		return nil, fmt.Errorf("OpenDAL C library %q capability size %d, want %d", library.Path(), size, want)
+	if size, want := ffi.cCapabilitySize(), unsafe.Sizeof(opendalCapability{}); size < want {
+		return nil, fmt.Errorf("OpenDAL C library %q capability size %d, want at least %d", library.Path(), size, want)
 	}
 	if err := registerSymbols(library, ffi.operationSymbols()); err != nil {
 		return nil, err
@@ -182,6 +183,7 @@ func (ffi *bindings) operationSymbols() []ffiSymbol {
 		{"opendal_operator_free", &ffi.cOperatorFree},
 		{"opendal_operator_info_free", &ffi.cOperatorInfoFree},
 		{"opendal_operator_info_get_capability", &ffi.cOperatorInfoGetCapability},
+		{"opendal_operator_info_get_hints", &ffi.cOperatorInfoGetHints},
 		{"opendal_operator_info_get_name", &ffi.cOperatorInfoGetName},
 		{"opendal_operator_info_get_root", &ffi.cOperatorInfoGetRoot},
 		{"opendal_operator_info_get_scheme", &ffi.cOperatorInfoGetScheme},

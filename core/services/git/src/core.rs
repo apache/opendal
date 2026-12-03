@@ -103,7 +103,6 @@ pub(super) struct GitCore {
 impl std::fmt::Debug for GitCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GitCore")
-            .field("repository", &self.repository)
             .field("reference", &self.reference)
             .field("root", &self.root)
             .field("username", &self.username)

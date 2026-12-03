@@ -23,7 +23,7 @@ import opendal
 from opendal.exceptions import Unsupported
 
 
-@pytest.mark.need_capability("shared")
+@pytest.mark.need_hint("shared")
 def test_from_uri_constructs_configured_service(service_name, setup_config):
     uri_scheme = service_name.replace("_", "-")
     operator = opendal.Operator.from_uri(uri_scheme, **setup_config)

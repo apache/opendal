@@ -769,6 +769,10 @@ impl<I: MetricsIntercept> Service for MetricsService<I> {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         let labels = MetricLabels::new(self.info.clone(), Operation::Compose.into_static());
 
@@ -1114,6 +1118,10 @@ impl<R, I: MetricsIntercept> MetricsReader<R, I> {
 }
 
 impl<R: oio::Read, I: MetricsIntercept> oio::Read for MetricsReader<R, I> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let labels = self.labels.clone();
         let start = Instant::now();
@@ -2105,6 +2113,10 @@ mod tests {
             Capability::default()
         }
 
+        fn hints(&self) -> Hints {
+            Hints::new()
+        }
+
         async fn create_dir(
             &self,
             _: &OperationContext,
@@ -2585,6 +2597,10 @@ mod tests {
 
         fn capability(&self) -> Capability {
             Capability::default()
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

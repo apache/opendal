@@ -681,6 +681,12 @@ impl oio::Read for SimulateReader {
     }
 }
 
+// A signing failure can also be PermissionDenied, but the storage service
+// did not deny access to the directory. Propagate it to the caller.
+fn is_directory_permission_denied(error: &Error) -> bool {
+    error.kind() == ErrorKind::PermissionDenied && !error.is_request_signing_failure()
+}
+
 /// A directory waiting to be listed.
 ///
 /// The initial directory comes from the caller and has not been validated yet.
@@ -777,7 +783,7 @@ impl ServicerFlatLister {
                     .list(&self.ctx, de.path(), self.directory_args.clone())
                 {
                     Ok(v) => v,
-                    Err(e) if e.kind() == ErrorKind::PermissionDenied && de.is_discovered() => {
+                    Err(e) if de.is_discovered() && is_directory_permission_denied(&e) => {
                         log::warn!(
                             "ServicerFlatLister skipping directory due to permission denied: {}",
                             de.path()
@@ -819,7 +825,7 @@ impl ServicerFlatLister {
                         );
                         continue;
                     }
-                    Err(e) if e.kind() == ErrorKind::PermissionDenied && de.is_discovered() => {
+                    Err(e) if de.is_discovered() && is_directory_permission_denied(&e) => {
                         log::warn!(
                             "ServicerFlatLister skipping directory due to permission denied during listing: {}",
                             de.path()
@@ -878,7 +884,7 @@ impl ServicerFlatLister {
                     let _ = self.active_lister.pop();
                     continue;
                 }
-                Err(e) if e.kind() == ErrorKind::PermissionDenied && active.discovered => {
+                Err(e) if active.discovered && is_directory_permission_denied(&e) => {
                     log::warn!(
                         "ServicerFlatLister skipping directory due to permission denied during recursive listing: {}",
                         active.entry.path()
@@ -2423,7 +2429,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn servicer_flat_lister_permission_denied_parity() -> Result<()> {
+    async fn simulated_listing_distinguishes_permission_denials() -> Result<()> {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         #[derive(Debug, Clone)]
@@ -2450,6 +2456,7 @@ mod tests {
         #[derive(Debug)]
         struct PermissionService {
             dirs: HashMap<String, (DirBehavior, Arc<AtomicUsize>)>,
+            deny: fn(&str) -> Error,
         }
 
         impl Service for PermissionService {
@@ -2482,13 +2489,9 @@ mod tests {
                     });
                 };
                 match behavior {
-                    DirBehavior::SyncDenied => Err(Error::new(
-                        ErrorKind::PermissionDenied,
-                        "sync permission denied",
-                    )),
+                    DirBehavior::SyncDenied => Err((self.deny)("sync permission denied")),
                     DirBehavior::AsyncFirstDenied => Ok(ScriptedLister {
-                        steps: std::collections::VecDeque::from([Err(Error::new(
-                            ErrorKind::PermissionDenied,
+                        steps: std::collections::VecDeque::from([Err((self.deny)(
                             "async permission denied on first poll",
                         ))]),
                         calls,
@@ -2496,10 +2499,7 @@ mod tests {
                     DirBehavior::AsyncSecondDenied(entries) => {
                         let mut steps: std::collections::VecDeque<_> =
                             entries.into_iter().map(|e| Ok(Some(e))).collect();
-                        steps.push_back(Err(Error::new(
-                            ErrorKind::PermissionDenied,
-                            "async permission denied on second poll",
-                        )));
+                        steps.push_back(Err((self.deny)("async permission denied on second poll")));
                         Ok(ScriptedLister { steps, calls })
                     }
                     DirBehavior::Entries(entries) => Ok(ScriptedLister {
@@ -2564,7 +2564,11 @@ mod tests {
             }
         }
 
-        // Initial starting directory propagates PermissionDenied for sync, first-poll, and second-poll failures.
+        fn storage_denied(message: &str) -> Error {
+            Error::new(ErrorKind::PermissionDenied, message)
+        }
+
+        // A directory requested by the caller always reports PermissionDenied.
         for behavior in [
             DirBehavior::SyncDenied,
             DirBehavior::AsyncFirstDenied,
@@ -2575,6 +2579,7 @@ mod tests {
         ] {
             let srv = Arc::new(PermissionService {
                 dirs: HashMap::from([("forbidden/".to_string(), (behavior, Arc::default()))]),
+                deny: storage_denied,
             }) as Servicer;
             let op =
                 Operator::from_parts(OperationContext::new(), srv).layer(SimulateLayer::default());
@@ -2586,7 +2591,7 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::PermissionDenied);
         }
 
-        // Discovered subdirectory skips PermissionDenied for sync, first-poll, and second-poll failures.
+        // Check all three failure points when the traversal discovers the directory.
         let cases = [
             (DirBehavior::SyncDenied, vec!["ok/file", "ok/", "/"], 0usize),
             (
@@ -2605,38 +2610,61 @@ mod tests {
         ];
 
         for (behavior, expected_paths, expected_polls) in cases {
-            let calls = Arc::new(AtomicUsize::new(0));
-            let srv = Arc::new(PermissionService {
-                dirs: HashMap::from([
-                    (
-                        "/".to_string(),
-                        (
-                            DirBehavior::Entries(vec![
-                                oio::Entry::new("forbidden/", MetadataBuilder::dir().build()),
-                                oio::Entry::new("ok/", MetadataBuilder::dir().build()),
-                            ]),
-                            Arc::default(),
-                        ),
-                    ),
-                    ("forbidden/".to_string(), (behavior, calls.clone())),
-                    (
-                        "ok/".to_string(),
-                        (
-                            DirBehavior::Entries(vec![oio::Entry::new(
-                                "ok/file",
-                                MetadataBuilder::file(1).build(),
-                            )]),
-                            Arc::default(),
-                        ),
-                    ),
-                ]),
-            }) as Servicer;
-            let op =
-                Operator::from_parts(OperationContext::new(), srv).layer(SimulateLayer::default());
+            let operator = |deny| {
+                let calls = Arc::new(AtomicUsize::new(0));
+                let root = DirBehavior::Entries(vec![
+                    oio::Entry::new("forbidden/", MetadataBuilder::dir().build()),
+                    oio::Entry::new("ok/", MetadataBuilder::dir().build()),
+                ]);
+                let accessible = DirBehavior::Entries(vec![oio::Entry::new(
+                    "ok/file",
+                    MetadataBuilder::file(1).build(),
+                )]);
+                let dirs = HashMap::from([
+                    ("/".to_string(), (root, Arc::default())),
+                    ("forbidden/".to_string(), (behavior.clone(), calls.clone())),
+                    ("ok/".to_string(), (accessible, Arc::default())),
+                ]);
+                let srv = Arc::new(PermissionService { dirs, deny }) as Servicer;
+                let op = Operator::from_parts(OperationContext::new(), srv)
+                    .layer(crate::layers::ErrorContextLayer)
+                    .layer(SimulateLayer::default());
+                (op, calls)
+            };
+
+            let (op, calls) = operator(storage_denied);
             let entries = op.list_with("/").recursive(true).await?;
             let paths: Vec<_> = entries.iter().map(Entry::path).collect();
             assert_eq!(paths, expected_paths);
             assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
+
+            let (op, calls) = operator(storage_denied);
+            let entries = op.list_with("/").glob("**/file").await?;
+            let paths: Vec<_> = entries.iter().map(Entry::path).collect();
+            assert_eq!(paths, ["ok/file"]);
+            assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
+
+            #[cfg(feature = "reqsign")]
+            {
+                let sign_denied = |message: &str| {
+                    let source = reqsign_core::Error::permission_denied(message);
+                    new_request_sign_error(anyhow::Error::new(source).context("credential refresh"))
+                };
+                for glob in [None, Some("**/file")] {
+                    let (op, calls) = operator(sign_denied);
+                    let list = op.list_with("/");
+                    let result = match glob {
+                        Some(pattern) => list.glob(pattern).await,
+                        None => list.recursive(true).await,
+                    };
+                    let error =
+                        result.expect_err("listing must propagate signer permission denial");
+                    assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+                    assert!(error.is_permanent(), "{error}");
+                    assert!(error.to_string().contains("credential refresh"), "{error}");
+                    assert_eq!(calls.load(Ordering::SeqCst), expected_polls);
+                }
+            }
         }
 
         Ok(())

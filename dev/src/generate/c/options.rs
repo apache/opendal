@@ -17,12 +17,10 @@
 
 //! Operation options for the C binding and the Go options that fill them.
 //!
-//! Released option structs are C ABI: `opendal.h` fixes their member order
-//! and types, and C and Zig callers may read or set members directly.
-//! [`RELEASED_OPTIONS`] records that surface. Docs come from the core doc
-//! comments, plus how C and Go encode an unset option and who owns a string.
-//! Core fields it does not list keep their core default in the conversion and
-//! stay out of C and Go.
+//! The C ABI exposes option handles through constructors, setters, and destructors.
+//! [`RELEASED_OPTIONS`] records the fields those setters support and how Go
+//! passes them. Each handle stores the core options directly, so fields without
+//! setters retain their core defaults.
 //!
 //! C and Go release `ListOptions`, `StatOptions`, `DeleteOptions`,
 //! `ReadOptions`, `ReaderOptions`, `WriteOptions`, and `CopyOptions`, and no
@@ -40,90 +38,59 @@ use crate::generate::capability::{self, CapabilityField};
 use crate::generate::core_options::{self, OptionField, OptionKind, OptionsStruct};
 use crate::generate::rustdoc::rewrite_code_spans;
 
-/// How a released C struct stores one core field, and how Go fills it.
+/// How a setter accepts a core option and how Go passes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Repr {
     /// `bool`. Go always calls the setter.
     Bool,
-    /// `Option<usize>` as `usize`, where `0` means unset. Go skips `0`.
+    /// `Option<usize>` as `usize`, where `0` clears the option. Go skips `0`.
     UsizeZeroUnset,
-    /// `Option<String>` as a `char *` that the setter copies and `_free`
-    /// releases. Go passes any string the caller set, including an empty one.
-    OwnedString,
-    /// `Option<String>` stored in C as for `OwnedString`. Go also passes any
-    /// string the caller set, and returns the bytes it passed so that the
-    /// caller keeps them alive until the operation returns.
-    OwnedStringKeepAlive,
-    /// `Option<String>` as a `const char *` that the setter stores without
-    /// copying, so the string must outlive the operation, and `_free` leaves
-    /// it alone. Go passes any string the caller set and returns the bytes so
-    /// that the caller keeps them alive until the operation returns.
-    BorrowedString,
-    /// `Option<Timestamp>` as a `has_<name>` `bool` followed by `<name>`, an
-    /// `i64` of milliseconds since the Unix epoch. The setter sets both, and
-    /// the conversion fails with `ConfigInvalid` when the value is out of
-    /// range. Go skips a nil time and passes `UnixMilli()`.
-    FlaggedMillis,
-    /// `usize` as `usize`, whose default is `0`, which the C docs state. Go
-    /// skips `0`.
+    /// `Option<String>` as a C string that the setter copies. Go passes any
+    /// supplied string, including an empty one.
+    String,
+    /// As for `String`, with Go keeping the argument alive through the
+    /// operation for older development builds of the ABI 1 library.
+    StringKeepAlive,
+    /// `Option<Timestamp>` as milliseconds since the Unix epoch. The operation
+    /// converts the stored milliseconds and rejects out-of-range values.
+    Millis,
+    /// `usize`, with a default of `0`. Go skips `0`.
     Usize,
-    /// `Option<usize>` as a `has_<name>` `bool` followed by `<name>`, a
-    /// `usize`. The setter sets both. Go skips `0`, so it cannot set `0`.
-    FlaggedUsize,
-    /// `Option<u64>` as a `has_<name>` `bool` followed by `<name>`, a `u64`.
-    /// The setter sets both. Go passes any value that the caller set,
-    /// including `0`.
-    FlaggedU64,
-    /// `BytesRange` as an `offset` `u64`, a `has_length` `bool`, and a
-    /// `length` `u64`. `_set_range` sets all three, and `_set_range_from`
-    /// sets `offset` and clears the length. Go has an option for each setter
-    /// and calls the setter of the last one the caller passed. Only a field
-    /// named `range` takes it.
+    /// `Option<usize>` as `usize`. C can set `0`. Go skips `0`.
+    OptionalUsize,
+    /// `Option<u64>` as `u64`. Go passes any supplied value, including `0`.
+    OptionalU64,
+    /// `BytesRange` through separate bounded and open-ended range setters.
     Range,
-    /// `Option<HashMap<String, String>>` as `<name>`, a pointer to an array
-    /// of `opendal_<base>_<name>_pair`, followed by `<name>_len`, its length.
-    /// The setter stores both without copying, and `_free` leaves the pairs
-    /// alone. The conversion skips a pair whose key or value is NULL, lets a
-    /// later pair replace an earlier one with the same key, and leaves the
-    /// option unset for NULL or a length of `0`. Go skips an empty map, and
-    /// returns the pairs and bytes it passed so that the caller keeps them
-    /// alive until the operation returns.
-    BorrowedPairs,
+    /// `Option<HashMap<String, String>>` as an array of key-value pairs that
+    /// the setter copies. Go skips an empty map and keeps the array and strings
+    /// alive through the operation for older development builds.
+    MetadataPairs,
 }
 
 impl Repr {
-    /// The core field shape this representation carries.
+    /// The core field shape the setter supports.
     fn kind(self) -> OptionKind {
         match self {
             Repr::Bool => OptionKind::Bool,
-            Repr::UsizeZeroUnset | Repr::FlaggedUsize => OptionKind::OptionUsize,
-            Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString => {
-                OptionKind::OptionString
-            }
-            Repr::FlaggedMillis => OptionKind::OptionTimestamp,
+            Repr::UsizeZeroUnset | Repr::OptionalUsize => OptionKind::OptionUsize,
+            Repr::String | Repr::StringKeepAlive => OptionKind::OptionString,
+            Repr::Millis => OptionKind::OptionTimestamp,
             Repr::Usize => OptionKind::Usize,
-            Repr::FlaggedU64 => OptionKind::OptionU64,
+            Repr::OptionalU64 => OptionKind::OptionU64,
             Repr::Range => OptionKind::BytesRange,
-            Repr::BorrowedPairs => OptionKind::OptionStringMap,
+            Repr::MetadataPairs => OptionKind::OptionStringMap,
         }
-    }
-
-    /// Whether C stores the field as a `has_<name>` flag and a value.
-    fn flagged(self) -> bool {
-        matches!(
-            self,
-            Repr::FlaggedMillis | Repr::FlaggedUsize | Repr::FlaggedU64
-        )
     }
 }
 
-/// One released C option struct and the Go options that fill them.
+/// One C option handle and the Go options that fill it.
 struct OptionsSpec {
     /// Core struct name, e.g. `ListOptions`.
     core: &'static str,
-    /// Released core fields in C member order, each with its representation
-    /// and the parameter name of its released Go option.
+    /// Core fields with a C setter, its argument representation, and the
+    /// parameter name of the corresponding Go option.
     fields: &'static [(&'static str, Repr, &'static str)],
     /// A binding-specific paragraph, in core's doc syntax, that follows the
     /// summary paragraph of the C struct doc and the Go function type doc.
@@ -148,15 +115,14 @@ struct Rewrite {
     go: &'static str,
 }
 
-/// The released C option structs. cbindgen writes their functions in this
-/// order, before those of `opendal_operator_options` in `types.rs`.
+/// The public C and Go option surface and its setter order.
 const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "ListOptions",
         fields: &[
             ("recursive", Repr::Bool, "recursive"),
             ("limit", Repr::UsizeZeroUnset, "limit"),
-            ("start_after", Repr::OwnedString, "startAfter"),
+            ("start_after", Repr::String, "startAfter"),
             ("versions", Repr::Bool, "versions"),
             ("deleted", Repr::Bool, "deleted"),
         ],
@@ -167,20 +133,24 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "StatOptions",
         fields: &[
-            ("version", Repr::BorrowedString, "version"),
-            ("if_match", Repr::BorrowedString, "ifMatch"),
-            ("if_none_match", Repr::BorrowedString, "ifNoneMatch"),
-            ("if_modified_since", Repr::FlaggedMillis, "t"),
-            ("if_unmodified_since", Repr::FlaggedMillis, "t"),
-            ("override_content_type", Repr::BorrowedString, "contentType"),
+            ("version", Repr::StringKeepAlive, "version"),
+            ("if_match", Repr::StringKeepAlive, "ifMatch"),
+            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("if_modified_since", Repr::Millis, "t"),
+            ("if_unmodified_since", Repr::Millis, "t"),
+            (
+                "override_content_type",
+                Repr::StringKeepAlive,
+                "contentType",
+            ),
             (
                 "override_cache_control",
-                Repr::BorrowedString,
+                Repr::StringKeepAlive,
                 "cacheControl",
             ),
             (
                 "override_content_disposition",
-                Repr::BorrowedString,
+                Repr::StringKeepAlive,
                 "contentDisposition",
             ),
         ],
@@ -191,7 +161,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "DeleteOptions",
         fields: &[
-            ("version", Repr::OwnedStringKeepAlive, "version"),
+            ("version", Repr::StringKeepAlive, "version"),
             ("recursive", Repr::Bool, "recursive"),
         ],
         // Core's struct doc is about delete conditions, which C and Go do not
@@ -209,24 +179,28 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "ReadOptions",
         fields: &[
             ("range", Repr::Range, "offset"),
-            ("version", Repr::BorrowedString, "version"),
-            ("if_match", Repr::BorrowedString, "ifMatch"),
-            ("if_none_match", Repr::BorrowedString, "ifNoneMatch"),
-            ("if_modified_since", Repr::FlaggedMillis, "t"),
-            ("if_unmodified_since", Repr::FlaggedMillis, "t"),
+            ("version", Repr::StringKeepAlive, "version"),
+            ("if_match", Repr::StringKeepAlive, "ifMatch"),
+            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("if_modified_since", Repr::Millis, "t"),
+            ("if_unmodified_since", Repr::Millis, "t"),
             ("concurrent", Repr::Usize, "concurrent"),
-            ("chunk", Repr::FlaggedUsize, "chunk"),
-            ("gap", Repr::FlaggedUsize, "gap"),
-            ("content_length_hint", Repr::FlaggedU64, "length"),
-            ("override_content_type", Repr::BorrowedString, "contentType"),
+            ("chunk", Repr::OptionalUsize, "chunk"),
+            ("gap", Repr::OptionalUsize, "gap"),
+            ("content_length_hint", Repr::OptionalU64, "length"),
+            (
+                "override_content_type",
+                Repr::StringKeepAlive,
+                "contentType",
+            ),
             (
                 "override_cache_control",
-                Repr::BorrowedString,
+                Repr::StringKeepAlive,
                 "cacheControl",
             ),
             (
                 "override_content_disposition",
-                Repr::BorrowedString,
+                Repr::StringKeepAlive,
                 "contentDisposition",
             ),
         ],
@@ -282,15 +256,15 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "ReaderOptions",
         fields: &[
-            ("version", Repr::BorrowedString, "version"),
-            ("if_match", Repr::BorrowedString, "ifMatch"),
-            ("if_none_match", Repr::BorrowedString, "ifNoneMatch"),
-            ("if_modified_since", Repr::FlaggedMillis, "t"),
-            ("if_unmodified_since", Repr::FlaggedMillis, "t"),
-            ("content_length_hint", Repr::FlaggedU64, "length"),
+            ("version", Repr::StringKeepAlive, "version"),
+            ("if_match", Repr::StringKeepAlive, "ifMatch"),
+            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("if_modified_since", Repr::Millis, "t"),
+            ("if_unmodified_since", Repr::Millis, "t"),
+            ("content_length_hint", Repr::OptionalU64, "length"),
             ("concurrent", Repr::Usize, "concurrent"),
-            ("chunk", Repr::FlaggedUsize, "chunk"),
-            ("gap", Repr::FlaggedUsize, "gap"),
+            ("chunk", Repr::OptionalUsize, "chunk"),
+            ("gap", Repr::OptionalUsize, "gap"),
             ("prefetch", Repr::Usize, "prefetch"),
         ],
         binding_note: None,
@@ -362,20 +336,20 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "WriteOptions",
         fields: &[
             ("append", Repr::Bool, "append"),
-            ("cache_control", Repr::BorrowedString, "cacheControl"),
-            ("content_type", Repr::BorrowedString, "contentType"),
+            ("cache_control", Repr::StringKeepAlive, "cacheControl"),
+            ("content_type", Repr::StringKeepAlive, "contentType"),
             (
                 "content_disposition",
-                Repr::BorrowedString,
+                Repr::StringKeepAlive,
                 "contentDisposition",
             ),
-            ("content_encoding", Repr::BorrowedString, "contentEncoding"),
-            ("if_match", Repr::BorrowedString, "ifMatch"),
-            ("if_none_match", Repr::BorrowedString, "ifNoneMatch"),
+            ("content_encoding", Repr::StringKeepAlive, "contentEncoding"),
+            ("if_match", Repr::StringKeepAlive, "ifMatch"),
+            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
             ("if_not_exists", Repr::Bool, "ifNotExists"),
             ("concurrent", Repr::Usize, "concurrent"),
-            ("chunk", Repr::FlaggedUsize, "chunk"),
-            ("user_metadata", Repr::BorrowedPairs, "userMetadata"),
+            ("chunk", Repr::OptionalUsize, "chunk"),
+            ("user_metadata", Repr::MetadataPairs, "userMetadata"),
         ],
         binding_note: None,
         docs: &[],
@@ -423,11 +397,11 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "CopyOptions",
         fields: &[
             ("if_not_exists", Repr::Bool, "ifNotExists"),
-            ("if_match", Repr::BorrowedString, "ifMatch"),
-            ("source_version", Repr::BorrowedString, "sourceVersion"),
-            ("source_content_length_hint", Repr::FlaggedU64, "length"),
+            ("if_match", Repr::StringKeepAlive, "ifMatch"),
+            ("source_version", Repr::StringKeepAlive, "sourceVersion"),
+            ("source_content_length_hint", Repr::OptionalU64, "length"),
             ("concurrent", Repr::Usize, "concurrent"),
-            ("chunk", Repr::FlaggedUsize, "chunk"),
+            ("chunk", Repr::OptionalUsize, "chunk"),
         ],
         binding_note: None,
         docs: &[],
@@ -481,9 +455,7 @@ struct OptionsModel {
     c_doc: Vec<String>,
     new_doc: Vec<String>,
     free_doc: Vec<String>,
-    /// Whether `_free` releases strings that the setters copied.
-    owns_strings: bool,
-    /// Whether the conversion can fail, so it returns `opendal::Result`.
+    /// Whether the handle stores raw timestamps to validate at operation entry.
     fallible: bool,
     /// Go operation prefix, e.g. `List` in `ListWithLimit`.
     go_prefix: &'static str,
@@ -493,19 +465,14 @@ struct OptionsModel {
     /// Whether Go returns the bytes it passed to C so that the caller keeps
     /// them alive.
     go_keep_alive: bool,
-    /// Whether the C options borrow those bytes.
-    go_borrows: bool,
     /// Lines of the Go private options struct, padded as gofmt aligns them.
     go_struct: Vec<String>,
     /// Go type of the memory that Go keeps alive: `[][]byte`, or the struct
-    /// that `go_keep_alive_struct` defines when the C options borrow pairs.
+    /// that `go_keep_alive_struct` defines for metadata pairs.
     go_keep_alive_type: String,
     /// Lines of that struct, padded as gofmt aligns them, or empty.
     go_keep_alive_struct: Vec<String>,
     fields: Vec<FieldModel>,
-    /// Conversion struct literal lines in core order, defaults included,
-    /// indented relative to the struct literal fields.
-    conversion: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -513,8 +480,6 @@ struct FieldModel {
     /// Core field name, which is also the C setter suffix.
     name: &'static str,
     repr: Repr,
-    /// The C members that store this field, in order.
-    members: Vec<MemberModel>,
     /// Type of the C setter parameter.
     c_param_type: &'static str,
     setter_doc: Vec<String>,
@@ -536,18 +501,10 @@ struct FieldModel {
     /// Doc of `<go_option>From`, the second Go option of a `Repr::Range`
     /// field.
     range_from_go_doc: Vec<String>,
-    /// C and Go pair types of a `Repr::BorrowedPairs` field, e.g.
+    /// C and Go pair types of a `Repr::MetadataPairs` field, e.g.
     /// `opendal_write_user_metadata_pair` and `opendalWriteUserMetadataPair`.
     pair_c_type: String,
     pair_go_type: String,
-}
-
-#[derive(Serialize)]
-struct MemberModel {
-    name: String,
-    c_type: String,
-    c_default: &'static str,
-    doc: Vec<String>,
 }
 
 /// The binding names that code spans in core docs translate to.
@@ -674,16 +631,16 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
             .any(|model| model.fields.iter().any(|f| f.repr == repr))
     };
     let mut go_imports = Vec::new();
-    if has(Repr::OwnedString) || has(Repr::BorrowedPairs) {
+    if has(Repr::String) || has(Repr::MetadataPairs) {
         go_imports.push("runtime");
     }
-    if has(Repr::FlaggedMillis) {
+    if has(Repr::Millis) {
         go_imports.push("time");
     }
     let pair_types: Vec<String> = models
         .iter()
         .flat_map(|model| &model.fields)
-        .filter(|f| f.repr == Repr::BorrowedPairs)
+        .filter(|f| f.repr == Repr::MetadataPairs)
         .map(|f| f.pair_c_type.clone())
         .collect();
     let go_ffi_width = models
@@ -703,7 +660,7 @@ fn render_context(models: &[OptionsModel]) -> minijinja::Value {
         options => Serde(models),
         go_ffi_width => go_ffi_width,
         pair_types => pair_types,
-        uses_optional_timestamp => has(Repr::FlaggedMillis),
+        uses_optional_timestamp => has(Repr::Millis),
         uses_bytes_range => has(Repr::Range),
         go_imports => go_imports,
     }
@@ -789,185 +746,87 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         let c_doc = binding_doc(&doc, spec, names, Lang::C);
         let go_doc = binding_doc(&doc, spec, names, Lang::Go);
         let (pair_c_type, pair_go_type) = match repr {
-            Repr::BorrowedPairs => (
+            Repr::MetadataPairs => (
                 format!("opendal_{base}_{name}_pair"),
                 format!("opendal{go_prefix}{pascal}Pair"),
             ),
             _ => (String::new(), String::new()),
         };
-        // Core options have no C or Go encoding of "unset" or of string
-        // ownership, so the binding states its own.
-        let setter = format!("{c_name}_set_{name}()");
-        let pairs_rule = "A pair whose `key` or `value` is NULL is skipped, and a later pair \
-                          replaces an earlier pair with the same key.";
-        let (c_type, c_default, c_note, setter_note, c_param) = match repr {
-            Repr::Bool => ("bool", "false", None, None, "The value to set."),
-            Repr::UsizeZeroUnset => (
-                "usize",
-                "0",
-                Some("`0` means unset.".to_owned()),
-                None,
-                "The value to set; `0` unsets it.",
+        let (setter_note, c_param) = match repr {
+            Repr::Bool | Repr::OptionalUsize | Repr::OptionalU64 => (None, "The value to set."),
+            Repr::UsizeZeroUnset => (None, "The value to set. A value of 0 clears the option."),
+            Repr::String | Repr::StringKeepAlive => (
+                Some(
+                    "The setter copies the string before returning. An empty string is an \
+                     explicit value.",
+                ),
+                "A readable NUL-terminated UTF-8 string, or NULL to clear.",
             ),
-            Repr::OwnedString | Repr::OwnedStringKeepAlive => (
-                "*mut c_char",
-                "std::ptr::null_mut()",
-                Some(format!(
-                    "NULL means unset. `{setter}` stores a copy of the string, and \
-                     `{c_name}_free()` frees it."
-                )),
-                None,
-                "The string to copy; NULL unsets it.",
-            ),
-            Repr::BorrowedString => (
-                "*const c_char",
-                "std::ptr::null()",
-                Some(format!(
-                    "NULL means unset. A non-NULL value must point to a readable, \
-                     nul-terminated UTF-8 string. `{setter}` stores this pointer without \
-                     copying the string, and `{c_name}_free()` does not free it, so the \
-                     string must stay valid until the function that takes these options \
-                     returns."
-                )),
-                Some(format!(
-                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 \
-                     string. The setter stores it without copying it, so the string must stay \
-                     valid until a function that takes `opts`, such as \
-                     `opendal_operator_{base}_with()`, returns."
-                )),
-                "The string to borrow; NULL unsets it.",
-            ),
-            Repr::FlaggedMillis => (
-                "i64",
-                "0",
-                Some(format!(
-                    "Milliseconds since the Unix epoch. `has_{name}` controls whether this \
-                     value applies. When it applies, a value out of range fails the \
-                     operation with `OPENDAL_CONFIG_INVALID`."
-                )),
-                Some(format!(
-                    "The setter also sets `has_{name}`. A value out of range fails the \
-                     operation with `OPENDAL_CONFIG_INVALID`."
-                )),
+            Repr::Millis => (
+                Some("An out-of-range value fails the operation with `OPENDAL_CONFIG_INVALID`."),
                 "Milliseconds since the Unix epoch.",
             ),
-            Repr::Usize => (
-                "usize",
-                "0",
-                Some("`0` is the default.".to_owned()),
-                None,
-                "The value to set; `0` is the default.",
-            ),
-            Repr::FlaggedUsize | Repr::FlaggedU64 => (
-                if repr == Repr::FlaggedUsize {
-                    "usize"
-                } else {
-                    "u64"
-                },
-                "0",
-                Some(format!("`has_{name}` controls whether this value applies.")),
-                Some(format!("The setter also sets `has_{name}`.")),
-                "The value to set.",
-            ),
-            Repr::BorrowedPairs => (
-                "",
-                "std::ptr::null()",
-                Some(format!(
-                    "NULL or a `{name}_len` of `0` means unset. `{setter}` stores this pointer \
-                     without copying the pairs or their strings, and `{c_name}_free()` does \
-                     not free them, so they must stay valid until the function that takes \
-                     these options returns. {pairs_rule}"
-                )),
-                Some(format!(
-                    "The setter stores `pairs` without copying the pairs or their strings, so \
-                     they must stay valid until a function that takes `opts`, such as \
-                     `opendal_operator_{base}_with()`, returns. {pairs_rule}"
-                )),
+            Repr::Usize => (None, "The value to set. The default is 0."),
+            Repr::MetadataPairs => (
+                Some(
+                    "The setter copies the array and its strings before returning. It skips \
+                     pairs with a NULL key or value and keeps the last value for a duplicate key.",
+                ),
                 "",
             ),
             Repr::Range => unreachable!("handled above"),
         };
-        let c_type = match repr {
-            Repr::BorrowedPairs => format!("*const {pair_c_type}"),
-            _ => c_type.to_owned(),
-        };
         let c_params = match repr {
-            Repr::BorrowedPairs => vec![
-                "@param pairs The pairs to borrow; NULL unsets it.".to_owned(),
-                "@param len The number of pairs at `pairs`; `0` unsets it.".to_owned(),
+            Repr::MetadataPairs => vec![
+                "@param pairs Pairs with nul-terminated UTF-8 strings. NULL clears the option."
+                    .to_owned(),
+                "@param len The number of pairs. A value of 0 clears the option.".to_owned(),
             ],
             _ => vec![format!("@param {name} {c_param}")],
         };
         let go_note = match repr {
-            Repr::Bool | Repr::FlaggedU64 => None,
-            Repr::UsizeZeroUnset | Repr::Usize | Repr::FlaggedUsize => {
+            Repr::Bool | Repr::OptionalU64 => None,
+            Repr::UsizeZeroUnset | Repr::Usize | Repr::OptionalUsize => {
                 Some("A value of 0 leaves it unset.".to_owned())
             }
-            Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString => Some(
+            Repr::String | Repr::StringKeepAlive => Some(
                 "An empty string is an explicit value. Omit this option to leave it unset."
                     .to_owned(),
             ),
-            Repr::BorrowedPairs => Some("An empty map leaves it unset.".to_owned()),
-            Repr::FlaggedMillis => Some(format!(
+            Repr::MetadataPairs => Some("An empty map leaves it unset.".to_owned()),
+            Repr::Millis => Some(format!(
                 "Go passes `{go_param}.UnixMilli()`. A time out of range fails the operation \
-                 with an `*Error` whose `Code()` is `CodeConfigInvalid`."
+                     with an `*Error` whose `Code()` is `CodeConfigInvalid`."
             )),
             Repr::Range => unreachable!("handled above"),
         };
-        let mut members = Vec::new();
-        if repr.flagged() {
-            members.push(MemberModel {
-                name: format!("has_{name}"),
-                c_type: "bool".to_owned(),
-                c_default: "false",
-                doc: vec![format!("Whether `{name}` has been set.")],
-            });
-        }
-        members.push(MemberModel {
-            name: name.to_owned(),
-            c_type,
-            c_default,
-            doc: with_note(&c_doc, c_note.as_deref()),
-        });
-        if repr == Repr::BorrowedPairs {
-            members.push(MemberModel {
-                name: format!("{name}_len"),
-                c_type: "usize".to_owned(),
-                c_default: "0",
-                doc: vec![format!("The number of pairs at `{name}`.")],
-            });
-        }
-
         let (c_param_type, go_param_type, go_type, go_ffi_type) = match repr {
             Repr::Bool => ("bool", "bool", "bool", "bool"),
-            Repr::UsizeZeroUnset | Repr::Usize | Repr::FlaggedUsize => {
+            Repr::UsizeZeroUnset | Repr::Usize | Repr::OptionalUsize => {
                 ("usize", "uint", "uint", "uint")
             }
-            Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString => {
-                ("*const c_char", "string", "*string", "")
-            }
-            Repr::FlaggedMillis => ("i64", "time.Time", "*time.Time", "int64"),
-            Repr::FlaggedU64 => ("u64", "uint64", "*uint64", "uint64"),
-            Repr::BorrowedPairs => ("", "map[string]string", "map[string]string", ""),
+            Repr::String | Repr::StringKeepAlive => ("*const c_char", "string", "*string", ""),
+            Repr::Millis => ("i64", "time.Time", "*time.Time", "int64"),
+            Repr::OptionalU64 => ("u64", "uint64", "*uint64", "uint64"),
+            Repr::MetadataPairs => ("", "map[string]string", "map[string]string", ""),
             Repr::Range => unreachable!("handled above"),
         };
         go_struct.push((go_field.clone(), go_type));
         fields.push(FieldModel {
             name,
             repr,
-            members,
             c_param_type,
             setter_doc: with_note(
                 &[format!("\\brief Set `{name}`."), String::new()]
                     .into_iter()
                     .chain(c_doc.iter().cloned())
                     .collect::<Vec<_>>(),
-                setter_note.as_deref(),
+                setter_note,
             )
             .into_iter()
             .chain([
                 String::new(),
-                format!("@param opts The {c_name} to modify."),
+                format!("@param opts The {c_name} to modify, or NULL for a no-op."),
             ])
             .chain(c_params)
             .collect(),
@@ -1011,23 +870,11 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     if let Some(first) = c_doc.first_mut() {
         *first = format!("\\brief {first}");
     }
-    c_doc.extend([
-        String::new(),
-        format!("Use `{c_name}_new()` to construct and `{c_name}_free()` to free."),
-        String::new(),
-    ]);
-    let inactive = if fields
-        .iter()
-        .any(|f| f.repr.flagged() || f.repr == Repr::Range)
-    {
-        ", also one whose `has_*` member is false"
-    } else {
-        ""
-    };
+    c_doc.push(String::new());
     c_doc.extend(wrap(&format!(
-        "A caller that declares the struct itself must initialize every member, for \
-         example with `{c_name} opts = {{0}};`, because a function that takes these \
-         options reads every member{inactive}."
+        "Allocate with `{c_name}_new()` and release with `{c_name}_free()`. \
+                     Pass NULL to an operation to use its default options. The handle can be reused \
+                     across operations. Keep it valid and unchanged until each call using it returns."
     )));
     c_doc.extend([
         String::new(),
@@ -1049,10 +896,10 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     }
 
     let go_private = format!("{}Options", super::lower_first(go_prefix));
-    // Go keeps the pairs that C borrows alive with the bytes they point to.
+    // Older C libraries can borrow both the pair array and its strings.
     let pairs: Vec<(String, String)> = fields
         .iter()
-        .filter(|f| f.repr == Repr::BorrowedPairs)
+        .filter(|f| f.repr == Repr::MetadataPairs)
         .map(|f| (f.go_field.clone(), format!("[]{}", f.pair_go_type)))
         .collect();
     let (go_keep_alive_type, go_keep_alive_struct) = if pairs.is_empty() {
@@ -1077,38 +924,26 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     };
 
     let model = OptionsModel {
-        conversion: conversion(core, &fields)?,
         core: spec.core,
         new_doc: vec![
-            format!("\\brief Construct a heap-allocated {c_name} with default values."),
+            format!("\\brief Allocate an opaque {c_name} handle with default options."),
             String::new(),
-            format!("@return A new {c_name} with all options set to their defaults."),
-            String::new(),
-            format!("@see {c_name}_free"),
+            format!("@return A handle to release with {c_name}_free()."),
         ],
         free_doc: vec![
-            format!("\\brief Free the heap memory used by {c_name}."),
+            format!("\\brief Release a {c_name} handle."),
             String::new(),
-            format!("@param opts The {c_name} to free."),
+            format!("@param opts A handle returned by {c_name}_new(), or NULL."),
         ],
-        owns_strings: fields
-            .iter()
-            .any(|f| matches!(f.repr, Repr::OwnedString | Repr::OwnedStringKeepAlive)),
-        fallible: fields.iter().any(|f| f.repr == Repr::FlaggedMillis),
+        fallible: fields.iter().any(|f| f.repr == Repr::Millis),
         c_name,
         c_doc,
         go_prefix,
         go_fn_doc,
         go_private,
-        go_keep_alive: fields.iter().any(|f| {
-            matches!(
-                f.repr,
-                Repr::OwnedStringKeepAlive | Repr::BorrowedString | Repr::BorrowedPairs
-            )
-        }),
-        go_borrows: fields
+        go_keep_alive: fields
             .iter()
-            .any(|f| matches!(f.repr, Repr::BorrowedString | Repr::BorrowedPairs)),
+            .any(|f| matches!(f.repr, Repr::StringKeepAlive | Repr::MetadataPairs)),
         go_struct,
         go_keep_alive_type,
         go_keep_alive_struct,
@@ -1118,10 +953,8 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     Ok(model)
 }
 
-/// The model of core's `range`, which C stores as the `offset`, `has_length`,
-/// and `length` members that `_set_range` and `_set_range_from` set, and Go
-/// as the `ReadWithRange` and `ReadWithRangeFrom` options. `offset` and
-/// `length` are the docs of those members, in core's doc syntax.
+/// The bounded and open-ended setters for core's `range`. `offset` and
+/// `length` supply their documentation in core's syntax.
 fn range_model(
     spec: &OptionsSpec,
     names: &Names,
@@ -1146,14 +979,16 @@ fn range_model(
     let (c_offset, c_length) = (doc(offset, Lang::C), doc(length, Lang::C));
     let (go_offset, go_length) = (doc(offset, Lang::Go), doc(length, Lang::Go));
     let params = |names: &[(&str, &str)]| -> Vec<String> {
-        [format!("@param opts The {c_name} to modify.")]
-            .into_iter()
-            .chain(
-                names
-                    .iter()
-                    .map(|(name, doc)| format!("@param {name} {doc}")),
-            )
-            .collect()
+        [format!(
+            "@param opts The {c_name} to modify, or NULL for a no-op."
+        )]
+        .into_iter()
+        .chain(
+            names
+                .iter()
+                .map(|(name, doc)| format!("@param {name} {doc}")),
+        )
+        .collect()
     };
     let offset_param = ("offset", "The byte offset to read from.");
     let length_param = ("length", "The number of bytes to read.");
@@ -1161,45 +996,16 @@ fn range_model(
     FieldModel {
         name: "range",
         repr: Repr::Range,
-        members: vec![
-            MemberModel {
-                name: "offset".to_owned(),
-                c_type: "u64".to_owned(),
-                c_default: "0",
-                doc: c_offset.clone(),
-            },
-            MemberModel {
-                name: "has_length".to_owned(),
-                c_type: "bool".to_owned(),
-                c_default: "false",
-                doc: vec![
-                    "Whether `length` has been set. Without it, the read continues to the end"
-                        .to_owned(),
-                    "of the file.".to_owned(),
-                ],
-            },
-            MemberModel {
-                name: "length".to_owned(),
-                c_type: "u64".to_owned(),
-                c_default: "0",
-                doc: with_note(
-                    &c_length,
-                    Some("`has_length` controls whether this value applies."),
-                ),
-            },
-        ],
         c_param_type: "",
         setter_doc: paragraphs(&[
             line("\\brief Set the range to `length` bytes from `offset`."),
             c_offset.clone(),
             c_length,
-            line("The setter also sets `has_length`."),
             params(&[offset_param, length_param]),
         ]),
         range_from_setter_doc: paragraphs(&[
             line("\\brief Set the range to start at `offset` and continue to the end of the file."),
             c_offset,
-            line("The setter also clears `has_length` and sets `length` to `0`."),
             params(&[offset_param]),
         ]),
         go_doc: paragraphs(&[
@@ -1259,15 +1065,15 @@ fn check_rewrites(core: &OptionsStruct, spec: &OptionsSpec) -> Result<()> {
     Ok(())
 }
 
-/// The core field of a released C member. Fail when it is gone from core or
-/// changed its shape, since the member and its setter are ABI.
+/// The core field of a C setter. A missing field or a different type requires
+/// a deliberate decision about the existing setter's contract.
 fn core_field<'a>(core: &'a OptionsStruct, name: &str, repr: Repr) -> Result<&'a OptionField> {
     let Some(field) = core.fields.iter().find(|f| f.name == name) else {
         bail!("core {} is missing released C field `{name}`", core.name);
     };
     if field.kind != repr.kind() {
         bail!(
-            "core {} field `{name}` has kind {:?}; its released C member needs {:?}",
+            "core {} field `{name}` has kind {:?}; its released C setter needs {:?}",
             core.name,
             field.kind,
             repr.kind()
@@ -1284,11 +1090,12 @@ fn check_c_comments(model: &OptionsModel) -> Result<()> {
         .iter()
         .chain(&model.new_doc)
         .chain(&model.free_doc)
-        .chain(model.fields.iter().flat_map(|f| {
-            f.setter_doc
+        .chain(
+            model
+                .fields
                 .iter()
-                .chain(f.members.iter().flat_map(|m| &m.doc))
-        }));
+                .flat_map(|f| f.setter_doc.iter().chain(&f.range_from_setter_doc)),
+        );
     for line in docs {
         if line.contains("*/") || line.contains("/*") {
             bail!("{} doc line would break a C comment: {line}", model.c_name);
@@ -1531,147 +1338,6 @@ fn wrap(text: &str) -> Vec<String> {
     lines
 }
 
-/// Width limits of rustfmt's default configuration.
-const MAX_WIDTH: usize = 100;
-const CHAIN_WIDTH: usize = 60;
-const FN_CALL_WIDTH: usize = 60;
-/// Indent of the fields of the conversion struct literal.
-const FIELD_INDENT: usize = 12;
-
-/// The conversion struct literal lines in core order. Fields without a C
-/// member, and fields that the core options parser skips, keep their core
-/// default.
-///
-/// The Go generated-code check does not run `cargo fmt`, so the lines are
-/// laid out as rustfmt formats them.
-fn conversion(core: &OptionsStruct, fields: &[FieldModel]) -> Result<Vec<String>> {
-    let mut lines = Vec::new();
-    for core_field in &core.fields {
-        let name = &core_field.name;
-        let entry = match fields.iter().find(|f| f.name == name).map(|f| f.repr) {
-            Some(Repr::Bool | Repr::Usize) => vec![format!("{name}: self.{name},")],
-            Some(Repr::FlaggedUsize | Repr::FlaggedU64) => {
-                // rustfmt breaks a chain wider than `CHAIN_WIDTH` before each
-                // `.`, keeping `self` on the first line.
-                let chain = format!("self.has_{name}.then_some(self.{name})");
-                if chain.len() <= CHAIN_WIDTH {
-                    vec![format!("{name}: {chain},")]
-                } else {
-                    vec![
-                        format!("{name}: self"),
-                        format!("    .has_{name}"),
-                        format!("    .then_some(self.{name}),"),
-                    ]
-                }
-            }
-            Some(Repr::Range) => vec![format!(
-                "{name}: BytesRange::new(self.offset, self.has_length.then_some(self.length)),"
-            )],
-            Some(Repr::UsizeZeroUnset) => {
-                let chain = format!("(self.{name} != 0).then_some(self.{name})");
-                if chain.len() > CHAIN_WIDTH {
-                    bail!("conversion of `{name}` would be rewrapped by rustfmt");
-                }
-                vec![format!("{name}: {chain},")]
-            }
-            Some(Repr::OwnedString | Repr::OwnedStringKeepAlive | Repr::BorrowedString) => {
-                let args = [format!("self.{name}"), format!("\"{name}\"")];
-                unsafe_call_field(name, "optional_string", &args)?
-            }
-            Some(Repr::FlaggedMillis) => {
-                let args = [
-                    format!("self.has_{name}"),
-                    format!("self.{name}"),
-                    format!("\"{name}\""),
-                ];
-                layout_call(
-                    FIELD_INDENT,
-                    &format!("{name}: "),
-                    "optional_timestamp",
-                    &args,
-                    ")?,",
-                )?
-            }
-            Some(Repr::BorrowedPairs) => vec![format!("{name}: unsafe {{ self.{name}_map() }},")],
-            None => vec![format!("{name}: {},", default_value(core_field.kind))],
-        };
-        if let Some(line) = entry
-            .iter()
-            .find(|line| FIELD_INDENT + line.len() > MAX_WIDTH)
-        {
-            bail!("conversion of `{name}` would be rewrapped by rustfmt: {line}");
-        }
-        lines.extend(entry);
-    }
-    // The core options parser skips the fields that no binding mirrors yet,
-    // so they keep their core default.
-    if core.has_unmirrored_fields {
-        lines.push("..Default::default()".to_owned());
-    }
-    Ok(lines)
-}
-
-/// `lead`, the call `func(args)`, and `close` as rustfmt lays them out at
-/// `indent`, where `close` starts with the closing parenthesis.
-///
-/// rustfmt keeps the call on one line when its arguments fit in
-/// `FN_CALL_WIDTH` and the line fits in `MAX_WIDTH`, and otherwise puts each
-/// argument on its own line.
-fn layout_call(
-    indent: usize,
-    lead: &str,
-    func: &str,
-    args: &[String],
-    close: &str,
-) -> Result<Vec<String>> {
-    let joined = args.join(", ");
-    let line = format!("{lead}{func}({joined}{close}");
-    if joined.len() <= FN_CALL_WIDTH && indent + line.len() <= MAX_WIDTH {
-        return Ok(vec![line]);
-    }
-    let mut lines = vec![format!("{lead}{func}(")];
-    lines.extend(args.iter().map(|arg| format!("    {arg},")));
-    lines.push(close.to_owned());
-    if let Some(line) = lines.iter().find(|line| indent + line.len() > MAX_WIDTH) {
-        bail!("`{func}` call would be rewrapped by rustfmt: {line}");
-    }
-    Ok(lines)
-}
-
-/// The struct literal field `name: unsafe { func(args) },` as rustfmt lays it
-/// out: on one line when it fits, otherwise with the call in its own block
-/// line.
-fn unsafe_call_field(name: &str, func: &str, args: &[String]) -> Result<Vec<String>> {
-    let joined = args.join(", ");
-    let line = format!("{name}: unsafe {{ {func}({joined}) }},");
-    if joined.len() <= FN_CALL_WIDTH && FIELD_INDENT + line.len() <= MAX_WIDTH {
-        return Ok(vec![line]);
-    }
-    let mut lines = vec![format!("{name}: unsafe {{")];
-    lines.extend(
-        layout_call(FIELD_INDENT + 4, "", func, args, ")")?
-            .into_iter()
-            .map(|line| format!("    {line}")),
-    );
-    lines.push("},".to_owned());
-    Ok(lines)
-}
-
-fn default_value(kind: OptionKind) -> &'static str {
-    match kind {
-        OptionKind::Bool => "false",
-        OptionKind::Usize => "0",
-        OptionKind::BytesRange => "Default::default()",
-        OptionKind::OptionUsize
-        | OptionKind::OptionU64
-        | OptionKind::OptionString
-        | OptionKind::OptionTimestamp
-        | OptionKind::OptionDuration
-        | OptionKind::OptionStringMap
-        | OptionKind::OptionMetadata => "None",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1751,15 +1417,6 @@ mod tests {
             .filter_map(|decl| decl.rsplit([' ', '*']).next())
             .map(str::to_owned)
             .collect()
-    }
-
-    /// The `pub struct name { ... }` block of the rendered C options.
-    fn c_struct<'a>(rendered: &'a str, name: &str) -> &'a str {
-        let start = rendered
-            .find(&format!("\npub struct {name} {{\n"))
-            .unwrap_or_else(|| panic!("`{name}` must be rendered"));
-        let body = &rendered[start + 1..];
-        &body[..body.find("\n}\n").unwrap()]
     }
 
     /// Split doc lines into paragraphs, each joined into one line of words.
@@ -1984,7 +1641,7 @@ mod tests {
         paragraphs(text.lines())
     }
 
-    /// Every C member, C setter, and Go option documents its core field with
+    /// Each C setter and Go option documents its core field with
     /// the field's full core doc, and the C struct and Go function type with
     /// the struct's, before what the binding adds.
     #[test]
@@ -2005,15 +1662,6 @@ mod tests {
 
                 let expected = own_paragraphs(spec.core, name, Lang::C)
                     .unwrap_or_else(|| expected_paragraphs(&core_field.doc, spec, Lang::C));
-                let members = format!("\n{}", c_struct(&c, &c_name));
-                let member =
-                    paragraphs(doc_above(&members, "    ///", &format!("    pub {name}: ")));
-                assert_eq!(member[..expected.len()], expected, "C member `{at}`");
-                assert!(
-                    member.len() <= expected.len() + 1,
-                    "C member `{at}`: {member:?}"
-                );
-
                 let setter = format!("    pub unsafe extern \"C\" fn {c_name}_set_{name}(");
                 let setter = paragraphs(doc_above(&c, "    ///", &setter));
                 assert_eq!(
@@ -2048,10 +1696,10 @@ mod tests {
             let (note, rest) = rest.split_at(c_note.len());
             assert_eq!(note, c_note, "C `{c_name}` note");
             assert_eq!(rest[..expected.len() - 1], expected[1..], "C `{c_name}`");
-            assert_eq!(
-                rest[expected.len() - 1],
-                format!("Use `{c_name}_new()` to construct and `{c_name}_free()` to free.")
-            );
+            let lifecycle = &rest[expected.len() - 1];
+            assert!(lifecycle.contains(&format!("`{c_name}_new()`")));
+            assert!(lifecycle.contains(&format!("`{c_name}_free()`")));
+            assert!(lifecycle.contains("Pass NULL to an operation to use its default options."));
 
             let expected = expected_paragraphs(&core.doc, spec, Lang::Go);
             let go_fn = format!("With{go_prefix}Fn");
@@ -2090,7 +1738,7 @@ mod tests {
         Some(vec![doc.to_owned()])
     }
 
-    /// The C members and setters and the Go options of core `range` carry the
+    /// The C setters and Go options for core `range` carry the
     /// docs written for them, since core's describes Rust range syntax.
     fn check_range_docs(c: &str, go: &str, c_name: &str, go_prefix: &str) {
         let offset = |chunk: &str| {
@@ -2112,25 +1760,6 @@ mod tests {
         let doc = |items: &[&[String]]| -> Vec<String> { items.concat() };
         let line = |text: &str| vec![text.to_owned()];
 
-        let members = format!("\n{}", c_struct(c, c_name));
-        let member =
-            |name: &str| paragraphs(doc_above(&members, "    ///", &format!("    pub {name}: ")));
-        assert_eq!(member("offset"), offset("chunk"), "C member `offset`");
-        assert_eq!(
-            member("has_length"),
-            [
-                "Whether `length` has been set. Without it, the read continues to the end of the file."
-            ]
-        );
-        assert_eq!(
-            member("length"),
-            doc(&[
-                &length,
-                &line("`has_length` controls whether this value applies.")
-            ]),
-            "C member `length`"
-        );
-
         let setter = |name: &str| {
             paragraphs(doc_above(
                 c,
@@ -2139,7 +1768,7 @@ mod tests {
             ))
         };
         let params = format!(
-            "@param opts The {c_name} to modify. @param offset The byte offset to read from."
+            "@param opts The {c_name} to modify, or NULL for a no-op. @param offset The byte offset to read from."
         );
         assert_eq!(
             setter("range"),
@@ -2147,7 +1776,6 @@ mod tests {
                 &line("\\brief Set the range to `length` bytes from `offset`."),
                 &offset("chunk"),
                 &length,
-                &line("The setter also sets `has_length`."),
                 &line(&format!(
                     "{params} @param length The number of bytes to read."
                 )),
@@ -2161,7 +1789,6 @@ mod tests {
                     "\\brief Set the range to start at `offset` and continue to the end of the file."
                 ),
                 &offset("chunk"),
-                &line("The setter also clears `has_length` and sets `length` to `0`."),
                 &line(&params),
             ]),
             "C setter `range_from`"
@@ -2461,21 +2088,10 @@ mod tests {
         let capability_members = header_names(&header, "struct", "opendal_capability");
         let codes = header_names(&header, "enum", "opendal_code");
         assert!(codes.iter().any(|code| code == "OPENDAL_CONFIG_INVALID"));
-        let mut released = Vec::new();
-        for spec in RELEASED_OPTIONS {
-            let base = heck::AsSnakeCase(spec.core.strip_suffix("Options").unwrap());
-            let members = header_names(&header, "struct", &format!("opendal_{base}_options"));
-            for &(name, repr, _) in spec.fields {
-                let stored: &[&str] = match repr {
-                    Repr::Range => &["offset", "has_length", "length"],
-                    _ => &[name],
-                };
-                for member in stored {
-                    assert!(members.iter().any(|m| m == member), "{name}: {member}");
-                }
-                released.push(name);
-            }
-        }
+        let released: Vec<_> = RELEASED_OPTIONS
+            .iter()
+            .flat_map(|spec| spec.fields.iter().map(|&(name, _, _)| name))
+            .collect();
         for code in doc_code_spans(&c, "///") {
             assert!(!code.contains("::"), "{code}");
             if let Some((function, _)) = code.split_once('(') {
@@ -2587,464 +2203,80 @@ mod tests {
     }
 
     #[test]
-    fn test_docs_state_string_ownership() {
+    fn test_setter_docs_state_input_lifetimes() {
         let (c, go) = render(&core_options());
-        let doc =
-            |rendered: &str, prefix: &str, item: &str| doc_above(rendered, prefix, item).join(" ");
-
-        let list = format!("\n{}", c_struct(&c, "opendal_list_options"));
-        let member = doc(&list, "    ///", "    pub start_after: ");
-        assert!(
-            member.contains("`opendal_list_options_set_start_after()` stores a copy"),
-            "{member}"
-        );
-        assert!(
-            member.contains("`opendal_list_options_free()` frees it"),
-            "{member}"
-        );
-        let setter = doc(
-            &c,
-            "    ///",
-            "    pub unsafe extern \"C\" fn opendal_list_options_set_start_after(",
-        );
-        assert!(
-            setter.contains("@param start_after The string to copy; NULL unsets it."),
-            "{setter}"
-        );
-
-        let stat = format!("\n{}", c_struct(&c, "opendal_stat_options"));
-        for name in ["version", "if_match", "override_content_disposition"] {
-            let member = doc(&stat, "    ///", &format!("    pub {name}: "));
-            assert!(
-                member.contains(&format!(
-                    "`opendal_stat_options_set_{name}()` stores this pointer without copying"
-                )),
-                "{member}"
-            );
-            assert!(
-                member.contains("`opendal_stat_options_free()` does not free it"),
-                "{member}"
-            );
-            let setter = doc(
-                &c,
-                "    ///",
-                &format!("    pub unsafe extern \"C\" fn opendal_stat_options_set_{name}("),
-            );
-            assert!(
-                setter.contains(&format!(
-                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 string. \
-                     The setter stores it without copying it"
-                )),
-                "{setter}"
-            );
-            assert!(
-                setter.contains(&format!(
-                    "@param {name} The string to borrow; NULL unsets it."
-                )),
-                "{setter}"
-            );
+        for spec in RELEASED_OPTIONS {
+            let prefix = spec.core.strip_suffix("Options").unwrap();
+            let c_type = format!("opendal_{}_options", heck::AsSnakeCase(prefix));
+            for &(name, repr, _) in spec.fields {
+                let setter_name = format!("    pub unsafe extern \"C\" fn {c_type}_set_{name}(");
+                let setter = doc_above(&c, "    ///", &setter_name).join(" ");
+                let go_name = format!("func {prefix}With{}(", super::super::to_pascal(name));
+                let go_option = doc_above(&go, "//", &go_name).join(" ");
+                match repr {
+                    Repr::String | Repr::StringKeepAlive => {
+                        assert!(
+                            setter.contains("copies the string before returning"),
+                            "{setter}"
+                        );
+                        assert!(setter.contains("NULL to clear"), "{setter}");
+                        assert!(
+                            go_option.contains("An empty string is an explicit value"),
+                            "{go_option}"
+                        );
+                    }
+                    Repr::MetadataPairs => {
+                        assert!(
+                            setter.contains("copies the array and its strings before returning"),
+                            "{setter}"
+                        );
+                        assert!(setter.contains("NULL clears the option"), "{setter}");
+                    }
+                    Repr::Millis => {
+                        assert!(setter.contains("`OPENDAL_CONFIG_INVALID`"), "{setter}");
+                        assert!(
+                            go_option.contains("`t.UnixMilli()`")
+                                && go_option.contains("`CodeConfigInvalid`"),
+                            "{go_option}"
+                        );
+                    }
+                    _ => {}
+                }
+            }
         }
+    }
 
-        // Delete `version` is copied as list `start_after` is.
-        let delete = format!("\n{}", c_struct(&c, "opendal_delete_options"));
-        let member = doc(&delete, "    ///", "    pub version: ");
-        assert!(
-            member.contains("`opendal_delete_options_set_version()` stores a copy")
-                && member.contains("`opendal_delete_options_free()` frees it"),
-            "{member}"
-        );
-        let setter = doc(
-            &c,
-            "    ///",
-            "    pub unsafe extern \"C\" fn opendal_delete_options_set_version(",
-        );
-        assert!(
-            setter.contains("@param version The string to copy; NULL unsets it."),
-            "{setter}"
-        );
-
-        // Read strings are borrowed as stat strings are.
-        let read = format!("\n{}", c_struct(&c, "opendal_read_options"));
-        for name in ["version", "if_none_match", "override_cache_control"] {
-            let member = doc(&read, "    ///", &format!("    pub {name}: "));
-            assert!(
-                member.contains(&format!(
-                    "`opendal_read_options_set_{name}()` stores this pointer without copying"
-                )) && member.contains("`opendal_read_options_free()` does not free it"),
-                "{member}"
-            );
-            let setter = doc(
-                &c,
-                "    ///",
-                &format!("    pub unsafe extern \"C\" fn opendal_read_options_set_{name}("),
-            );
-            assert!(
-                setter.contains(&format!(
-                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 string. \
-                     The setter stores it without copying it"
-                )) && setter.contains(&format!(
-                    "@param {name} The string to borrow; NULL unsets it."
-                )),
-                "{setter}"
-            );
-            let option = doc(
-                &go,
-                "//",
-                &format!("func ReadWith{}(", super::super::to_pascal(name)),
-            );
-            assert!(
-                option.contains(
-                    "An empty string is an explicit value. Omit this option to leave it unset."
-                ),
-                "{option}"
-            );
-        }
-        for name in ["chunk", "gap", "content_length_hint"] {
-            let member = doc(&read, "    ///", &format!("    pub {name}: "));
-            assert!(
-                member.ends_with(&format!(
-                    "`has_{name}` controls whether this value applies."
-                )),
-                "{member}"
-            );
-            let setter = doc(
-                &c,
-                "    ///",
-                &format!("    pub unsafe extern \"C\" fn opendal_read_options_set_{name}("),
-            );
-            assert!(
-                setter.contains(&format!("The setter also sets `has_{name}`.")),
-                "{setter}"
-            );
-        }
-        // Go skips a zero count, but passes a zero content length hint.
+    #[test]
+    fn test_go_docs_describe_zero_and_empty_values() {
+        let (_, go) = render(&core_options());
         for (option, skips_zero) in [
             ("ReadWithConcurrent", true),
             ("ReadWithChunk", true),
             ("ReadWithGap", true),
             ("ReadWithContentLengthHint", false),
-        ] {
-            let option = doc(&go, "//", &format!("func {option}("));
-            assert_eq!(
-                option.ends_with("A value of 0 leaves it unset."),
-                skips_zero,
-                "{option}"
-            );
-        }
-
-        // Reader strings are borrowed as read strings are.
-        let reader = format!("\n{}", c_struct(&c, "opendal_reader_options"));
-        for name in ["version", "if_match", "if_none_match"] {
-            let member = doc(&reader, "    ///", &format!("    pub {name}: "));
-            assert!(
-                member.contains(&format!(
-                    "`opendal_reader_options_set_{name}()` stores this pointer without copying"
-                )) && member.contains("`opendal_reader_options_free()` does not free it"),
-                "{member}"
-            );
-            let setter = doc(
-                &c,
-                "    ///",
-                &format!("    pub unsafe extern \"C\" fn opendal_reader_options_set_{name}("),
-            );
-            assert!(
-                setter.contains(&format!(
-                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 string. \
-                     The setter stores it without copying it"
-                )) && setter.contains(&format!(
-                    "@param {name} The string to borrow; NULL unsets it."
-                )),
-                "{setter}"
-            );
-            let option = doc(
-                &go,
-                "//",
-                &format!("func ReaderWith{}(", super::super::to_pascal(name)),
-            );
-            assert!(
-                option.contains(
-                    "An empty string is an explicit value. Omit this option to leave it unset."
-                ),
-                "{option}"
-            );
-        }
-        for name in ["content_length_hint", "chunk", "gap"] {
-            let member = doc(&reader, "    ///", &format!("    pub {name}: "));
-            assert!(
-                member.ends_with(&format!(
-                    "`has_{name}` controls whether this value applies."
-                )),
-                "{member}"
-            );
-            let setter = doc(
-                &c,
-                "    ///",
-                &format!("    pub unsafe extern \"C\" fn opendal_reader_options_set_{name}("),
-            );
-            assert!(
-                setter.contains(&format!("The setter also sets `has_{name}`.")),
-                "{setter}"
-            );
-        }
-        // `concurrent` and `prefetch` have no `has_*` member, so C states
-        // what `0` means, as `main`'s hand-written reader docs did.
-        for (members, name) in [
-            (&reader, "concurrent"),
-            (&reader, "prefetch"),
-            (&read, "concurrent"),
-        ] {
-            let member = doc(members, "    ///", &format!("    pub {name}: "));
-            assert!(!member.contains("has_"), "{member}");
-            assert!(member.ends_with("`0` is the default."), "{member}");
-        }
-        let setter = doc(
-            &c,
-            "    ///",
-            "    pub unsafe extern \"C\" fn opendal_reader_options_set_prefetch(",
-        );
-        assert!(
-            setter.ends_with("@param prefetch The value to set; `0` is the default."),
-            "{setter}"
-        );
-        for (option, skips_zero) in [
             ("ReaderWithContentLengthHint", false),
             ("ReaderWithConcurrent", true),
             ("ReaderWithChunk", true),
             ("ReaderWithGap", true),
             ("ReaderWithPrefetch", true),
-        ] {
-            let option = doc(&go, "//", &format!("func {option}("));
-            assert_eq!(
-                option.ends_with("A value of 0 leaves it unset."),
-                skips_zero,
-                "{option}"
-            );
-        }
-
-        // Write strings are borrowed as read strings are, and so are the user
-        // metadata pairs, which have their own NULL and duplicate rules.
-        let write = format!("\n{}", c_struct(&c, "opendal_write_options"));
-        for name in [
-            "cache_control",
-            "content_type",
-            "content_disposition",
-            "content_encoding",
-            "if_match",
-            "if_none_match",
-        ] {
-            let member = doc(&write, "    ///", &format!("    pub {name}: "));
-            assert!(
-                member.contains(&format!(
-                    "`opendal_write_options_set_{name}()` stores this pointer without copying"
-                )) && member.contains("`opendal_write_options_free()` does not free it"),
-                "{member}"
-            );
-            let option = doc(
-                &go,
-                "//",
-                &format!("func WriteWith{}(", super::super::to_pascal(name)),
-            );
-            assert!(
-                option.ends_with(
-                    "An empty string is an explicit value. Omit this option to leave it unset."
-                ),
-                "{option}"
-            );
-        }
-        let rules = "A pair whose `key` or `value` is NULL is skipped, and a later pair \
-                     replaces an earlier pair with the same key.";
-        let words = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let member = words(doc(&write, "    ///", "    pub user_metadata: "));
-        assert!(
-            member.ends_with(&format!(
-                "NULL or a `user_metadata_len` of `0` means unset. \
-                 `opendal_write_options_set_user_metadata()` stores this pointer without \
-                 copying the pairs or their strings, and `opendal_write_options_free()` does \
-                 not free them, so they must stay valid until the function that takes these \
-                 options returns. {rules}"
-            )),
-            "{member}"
-        );
-        assert_eq!(
-            doc(&write, "    ///", "    pub user_metadata_len: "),
-            "The number of pairs at `user_metadata`."
-        );
-        let setter = words(doc(
-            &c,
-            "    ///",
-            "    pub unsafe extern \"C\" fn opendal_write_options_set_user_metadata(",
-        ));
-        assert!(
-            setter.ends_with(&format!(
-                "The setter stores `pairs` without copying the pairs or their strings, so \
-                 they must stay valid until a function that takes `opts`, such as \
-                 `opendal_operator_write_with()`, returns. {rules} \
-                 @param opts The opendal_write_options to modify. \
-                 @param pairs The pairs to borrow; NULL unsets it. \
-                 @param len The number of pairs at `pairs`; `0` unsets it."
-            )),
-            "{setter}"
-        );
-        let option = doc(&go, "//", "func WriteWithUserMetadata(");
-        assert!(
-            option.ends_with("An empty map leaves it unset."),
-            "{option}"
-        );
-        let member = doc(&write, "    ///", "    pub chunk: ");
-        assert!(
-            member.ends_with("`has_chunk` controls whether this value applies."),
-            "{member}"
-        );
-        let member = doc(&write, "    ///", "    pub concurrent: ");
-        assert!(member.ends_with("`0` is the default."), "{member}");
-        for (option, skips_zero) in [
             ("WriteWithAppend", false),
             ("WriteWithIfNotExists", false),
             ("WriteWithConcurrent", true),
             ("WriteWithChunk", true),
-        ] {
-            let option = doc(&go, "//", &format!("func {option}("));
-            assert_eq!(
-                option.ends_with("A value of 0 leaves it unset."),
-                skips_zero,
-                "{option}"
-            );
-        }
-
-        // Copy strings are borrowed as write strings are.
-        let copy = format!("\n{}", c_struct(&c, "opendal_copy_options"));
-        for name in ["if_match", "source_version"] {
-            let member = doc(&copy, "    ///", &format!("    pub {name}: "));
-            assert!(
-                member.ends_with(&format!(
-                    "NULL means unset. A non-NULL value must point to a readable, \
-                     nul-terminated UTF-8 string. `opendal_copy_options_set_{name}()` stores this \
-                     pointer without copying the string, and `opendal_copy_options_free()` does \
-                     not free it, so the string must stay valid until the function that takes \
-                     these options returns."
-                )),
-                "{member}"
-            );
-            let setter = doc(
-                &c,
-                "    ///",
-                &format!("    pub unsafe extern \"C\" fn opendal_copy_options_set_{name}("),
-            );
-            assert!(
-                setter.contains(&format!(
-                    "A non-NULL `{name}` must point to a readable, nul-terminated UTF-8 string. \
-                     The setter stores it without copying it"
-                )) && setter.ends_with(&format!(
-                    "@param {name} The string to borrow; NULL unsets it."
-                )),
-                "{setter}"
-            );
-            let option = doc(
-                &go,
-                "//",
-                &format!("func CopyWith{}(", super::super::to_pascal(name)),
-            );
-            assert!(
-                option.ends_with(
-                    "An empty string is an explicit value. Omit this option to leave it unset."
-                ),
-                "{option}"
-            );
-        }
-        for name in ["source_content_length_hint", "chunk"] {
-            let member = doc(&copy, "    ///", &format!("    pub {name}: "));
-            assert!(
-                member.ends_with(&format!(
-                    "`has_{name}` controls whether this value applies."
-                )),
-                "{member}"
-            );
-            let setter = doc(
-                &c,
-                "    ///",
-                &format!("    pub unsafe extern \"C\" fn opendal_copy_options_set_{name}("),
-            );
-            assert!(
-                setter.contains(&format!("The setter also sets `has_{name}`.")),
-                "{setter}"
-            );
-        }
-        let member = doc(&copy, "    ///", "    pub concurrent: ");
-        assert!(member.ends_with("`0` is the default."), "{member}");
-        // Go skips a zero count, but passes a zero content length hint.
-        for (option, skips_zero) in [
             ("CopyWithIfNotExists", false),
             ("CopyWithSourceContentLengthHint", false),
             ("CopyWithConcurrent", true),
             ("CopyWithChunk", true),
         ] {
-            let option = doc(&go, "//", &format!("func {option}("));
+            let doc = doc_above(&go, "//", &format!("func {option}(")).join(" ");
             assert_eq!(
-                option.ends_with("A value of 0 leaves it unset."),
+                doc.ends_with("A value of 0 leaves it unset."),
                 skips_zero,
-                "{option}"
+                "{doc}"
             );
         }
-
-        let setter = doc(
-            &c,
-            "    ///",
-            "    pub unsafe extern \"C\" fn opendal_stat_options_set_if_modified_since(",
-        );
-        assert!(
-            setter.contains("also sets `has_if_modified_since`"),
-            "{setter}"
-        );
-        assert!(setter.contains("`OPENDAL_CONFIG_INVALID`"), "{setter}");
-
-        let option = doc(&go, "//", "func StatWithVersion(");
-        assert!(
-            option.contains(
-                "An empty string is an explicit value. Omit this option to leave it unset."
-            ),
-            "{option}"
-        );
-        let option = doc(&go, "//", "func StatWithIfModifiedSince(");
-        assert!(
-            option.contains("`t.UnixMilli()`") && option.contains("`CodeConfigInvalid`"),
-            "{option}"
-        );
-    }
-
-    /// The conversion reads every member, so each struct doc tells a caller
-    /// that declares the struct to initialize all of them. Ownership and
-    /// lifetime differ per member, so only member and setter docs state them.
-    #[test]
-    fn test_c_struct_docs_state_initialization() {
-        let (c, _) = render(&core_options());
-        let struct_doc =
-            |name: &str| paragraphs(doc_above(&c, "///", &format!("pub struct {name} {{")));
-        let rule = |name: &str, inactive: &str| {
-            format!(
-                "A caller that declares the struct itself must initialize every member, for \
-                 example with `{name} opts = {{0}};`, because a function that takes these options \
-                 reads every member{inactive}."
-            )
-        };
-        for (name, inactive) in [
-            ("opendal_list_options", ""),
-            ("opendal_delete_options", ""),
-            (
-                "opendal_copy_options",
-                ", also one whose `has_*` member is false",
-            ),
-            (
-                "opendal_read_options",
-                ", also one whose `has_*` member is false",
-            ),
-        ] {
-            let doc = struct_doc(name);
-            let at = doc
-                .iter()
-                .position(|p| p.starts_with(&format!("Use `{name}_new()`")))
-                .unwrap_or_else(|| panic!("{name}: {doc:?}"));
-            assert_eq!(doc[at + 1], rule(name, inactive), "{name}");
-        }
+        let doc = doc_above(&go, "//", "func WriteWithUserMetadata(").join(" ");
+        assert!(doc.ends_with("An empty map leaves it unset."), "{doc}");
     }
 
     /// A rewrite that no longer matches core's docs fails generation, so it
@@ -3229,8 +2461,8 @@ mod tests {
         );
     }
 
-    /// The Go error paths of options whose keep-alive is a struct return its
-    /// zero value, also for a copied string next to borrowed pairs.
+    /// The Go error paths return the keep-alive struct's zero value, even
+    /// when some string arguments only need to live through a setter call.
     #[test]
     fn test_go_keep_alive_struct_error_paths() {
         let parsed = core_options();
@@ -3238,8 +2470,8 @@ mod tests {
         let spec = OptionsSpec {
             core: "WriteOptions",
             fields: &[
-                ("content_language", Repr::OwnedString, "contentLanguage"),
-                ("user_metadata", Repr::BorrowedPairs, "userMetadata"),
+                ("content_language", Repr::String, "contentLanguage"),
+                ("user_metadata", Repr::MetadataPairs, "userMetadata"),
             ],
             binding_note: None,
             docs: &[],
@@ -3312,19 +2544,12 @@ mod tests {
     #[test]
     fn test_c_docs_fit_the_header_line() {
         let (c, _) = render(&core_options());
-        let mut in_conversion = false;
         for line in c.lines() {
-            let line = line.trim_start();
-            if line.starts_with("/// Copy these options into core") {
-                in_conversion = true;
-            } else if line.starts_with("pub(crate) unsafe fn to_core") {
-                in_conversion = false;
-            }
-            let Some(doc) = line.strip_prefix("///") else {
+            let Some(doc) = line.trim_start().strip_prefix("///") else {
                 continue;
             };
             let doc = doc.strip_prefix(' ').unwrap_or(doc);
-            assert!(in_conversion || doc.len() + 3 <= 100, "{doc}");
+            assert!(doc.len() + 3 <= 100, "{doc}");
         }
     }
 
@@ -3337,121 +2562,18 @@ mod tests {
         assert!(err.contains("would break a C comment"), "{err}");
     }
 
-    /// The fields of the rendered conversion of `core` that keep a default.
-    fn defaulted_fields(rendered: &str, core: &str) -> Vec<String> {
-        let conversion = [
-            format!("\n        options::{core} {{\n"),
-            format!("\n        Ok(options::{core} {{\n"),
-        ]
-        .iter()
-        .find_map(|start| rendered.split_once(start.as_str()))
-        .and_then(|(_, rest)| rest.split("\n        }").next())
-        .unwrap_or_else(|| panic!("the {core} conversion must be rendered"));
-        conversion
-            .lines()
-            .filter_map(|line| line.trim().strip_suffix(','))
-            .filter_map(|field| field.split_once(": "))
-            .filter(|(_, value)| ["None", "false", "0", "Default::default()"].contains(value))
-            .map(|(name, _)| name.to_owned())
-            .collect()
-    }
-
     #[test]
-    fn test_conversion_defaults_unreleased_fields() {
-        let (rendered, _) = render(&core_options());
-        // The conversions read strings through raw pointers, so safe code must
-        // not reach them through a `From` or `TryFrom` impl.
-        assert!(!rendered.contains("impl From<"), "{rendered}");
-        assert!(!rendered.contains("impl TryFrom<"), "{rendered}");
-        assert!(rendered.contains(
-            "pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::StatOptions> {"
-        ));
-        assert!(
-            rendered.contains("pub(crate) unsafe fn to_core(&self) -> options::DeleteOptions {")
-        );
-        assert!(rendered.contains(
-            "pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::ReadOptions> {"
-        ));
-        assert!(rendered.contains(
-            "pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::ReaderOptions> {"
-        ));
-        assert!(
-            rendered.contains("pub(crate) unsafe fn to_core(&self) -> options::WriteOptions {")
-        );
-        assert!(rendered.contains("pub(crate) unsafe fn to_core(&self) -> options::CopyOptions {"));
-        // rustfmt output of main's hand-written conversion, which keeps
-        // `chunk`, `gap`, and `content_length_hint` unset unless their
-        // `has_*` member is true.
-        for expected in [
-            "            range: BytesRange::new(self.offset, self.has_length.then_some(self.length)),\n",
-            "            content_length_hint: self\n                .has_content_length_hint\n                .then_some(self.content_length_hint),\n",
-            "            concurrent: self.concurrent,\n",
-            "            chunk: self.has_chunk.then_some(self.chunk),\n",
-            "            gap: self.has_gap.then_some(self.gap),\n",
-            "            prefetch: self.prefetch,\n",
-            "            user_metadata: unsafe { self.user_metadata_map() },\n",
-            "            source_content_length_hint: self\n                .has_source_content_length_hint\n                .then_some(self.source_content_length_hint),\n",
-        ] {
-            assert!(rendered.contains(expected), "{expected}");
-        }
-        // `glob`, the conditions, and `checksum` are the core options that C
-        // and Go do not expose (#9323).
-        assert_eq!(defaulted_fields(&rendered, "ListOptions"), ["glob"]);
-        assert_eq!(
-            defaulted_fields(&rendered, "StatOptions"),
-            ["if_version_match", "if_version_not_match", "checksum"]
-        );
-        assert_eq!(
-            defaulted_fields(&rendered, "DeleteOptions"),
-            [
-                "if_match",
-                "if_none_match",
-                "if_version_match",
-                "if_version_not_match",
-                "if_not_changed"
-            ]
-        );
-        assert_eq!(
-            defaulted_fields(&rendered, "ReadOptions"),
-            [
-                "limit",
-                "if_version_match",
-                "if_version_not_match",
-                "checksum"
-            ]
-        );
-        assert_eq!(
-            defaulted_fields(&rendered, "ReaderOptions"),
-            ["if_version_match", "if_version_not_match", "checksum"]
-        );
-        assert_eq!(
-            defaulted_fields(&rendered, "WriteOptions"),
-            [
-                "content_language",
-                "expires",
-                "if_version_match",
-                "if_version_not_match",
-                "if_not_changed"
-            ]
-        );
-        assert_eq!(
-            defaulted_fields(&rendered, "CopyOptions"),
-            [
-                "if_none_match",
-                "if_version_match",
-                "if_version_not_match",
-                "if_not_changed",
-                "user_metadata",
-                "content_type",
-                "content_language"
-            ]
-        );
-        // The core options parser skips write `checksum`, which keeps its
-        // default through the struct update, and only there.
-        assert_eq!(rendered.matches("..Default::default()").count(), 1);
-        assert!(rendered.contains(
-            "            chunk: self.has_chunk.then_some(self.chunk),\n            ..Default::default()\n        }\n"
-        ));
+    fn test_unreleased_core_fields_do_not_change_generated_options() {
+        let mut parsed = core_options();
+        let before = render(&parsed);
+        let write = parsed
+            .iter_mut()
+            .find(|o| o.name == "WriteOptions")
+            .unwrap();
+        let mut field = write.fields[0].clone();
+        field.name = "new_core_field".to_owned();
+        write.fields.push(field);
+        assert_eq!(render(&parsed), before);
     }
 
     #[test]
@@ -3480,7 +2602,7 @@ mod tests {
         }
 
         // Any kind change fails, including one to another kind that C can
-        // encode, so `start_after` never silently becomes a `bool` member.
+        // encode, so the `start_after` setter never silently takes a `bool`.
         for (core, name, kind, message) in [
             (
                 "ListOptions",

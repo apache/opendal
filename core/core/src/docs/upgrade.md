@@ -363,24 +363,29 @@ from the OpenSSH client" in the
 
 ### Custom credential providers
 
-The `credential_provider` builder method accepts a single Reqsign provider or
-an entire `ProvideCredentialChain`. Use `opendal::reqsign_core` and the
-service's `reqsign_*` re-export under `opendal::services` for matching types.
+`credential_provider` replaces `credential_provider_chain` across service
+builders and accepts either a single Reqsign provider or a
+`ProvideCredentialChain`. Use `opendal::reqsign_core` and the service's
+`reqsign_*` re-export under `opendal::services` for matching types.
 
-- On `S3`, `Oss`, `Azblob`, `Azdls`, `Azfile`, and `Swift`, change
-  `credential_provider_chain(chain)` to `credential_provider(chain)`. Each call
-  replaces the previous provider and the service uses the supplied provider or
-  chain in place of its built-in credential sources.
-- On `Gcs` and `GcsGrpc`, each `credential_provider` call prepends its
-  argument. The service tries the custom providers before the configured token,
+- On `S3`, `Oss`, `Azblob`, `Azdls`, `Azfile`, and `Swift`, replace
+  `credential_provider_chain(chain)` with `credential_provider(chain)` or
+  pass a single provider directly. Each call replaces any earlier custom
+  provider, and the service uses the last supplied provider or chain in place
+  of its built-in credential sources.
+- On `Gcs` and `GcsGrpc`, replace `credential_provider_chain(chain)` with
+  `credential_provider(chain)`. The old `credential_provider_chain` cleared
+  earlier custom providers. `credential_provider` has always prepended its
+  argument. The service tries custom providers before the configured token,
   inline credentials, credentials file, and default discovery. A supplied chain
-  keeps its own order. If you used the old chain setter to clear earlier custom
-  providers, omit the cleared providers from your builder calls. For example,
-  migrate `credential_provider(a).credential_provider_chain(c).credential_provider(b)`
+  keeps its own order. Omit any calls that the old chain setter discarded.
+  For example, migrate
+  `credential_provider(a).credential_provider_chain(c).credential_provider(b)`
   to `credential_provider(c).credential_provider(b)`. The service tries `b`
-  first, then `c`, then the configured and default sources.
-- `Gdrive` and `Seafile` already use `credential_provider`. The last call
-  supplies the credential source in place of built-in authentication.
+  first, then the providers in `c`, then the configured and default sources.
+- On `Gdrive` and `Seafile`, the last `credential_provider` call supplies
+  the credential source in place of built-in authentication. Direct provider
+  failures surface as signing errors.
 
 ### Redb requires `redb` 5
 

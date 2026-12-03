@@ -671,8 +671,10 @@ impl BufferStream {
         self.revalidated_range.take()
     }
 
-    pub(crate) fn suffix_object_length(&self) -> Option<u64> {
-        self.suffix_object_length
+    pub(crate) fn suffix_length(&self) -> Option<u64> {
+        self.suffix_size
+            .zip(self.suffix_object_length)
+            .map(|(size, length)| size.min(length))
     }
 
     /// Get metadata for this stream.

@@ -2931,6 +2931,7 @@ mod tests {
             *srv.opened_ranges.lock().unwrap(),
             [
                 BytesRange::suffix(12),
+                BytesRange::suffix(12),
                 BytesRange::suffix(2),
                 BytesRange::suffix(4)
             ]

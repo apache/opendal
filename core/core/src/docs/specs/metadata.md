@@ -24,6 +24,12 @@ encoded size, including indexes, must not exceed `u16::MAX` bytes. Construction
 panics when a block exceeds this bound. Services and callers should enforce
 their own smaller protocol limits before reaching this representation boundary.
 
+## User metadata on write
+
+A write that supplies a user-metadata map requires `write_with_user_metadata`.
+This includes an explicitly empty map. The operation returns `Unsupported`
+before sending the write when the destination lacks this capability.
+
 ## Presentation headers
 
 Write and compose accept HTTP presentation headers as best-effort metadata.

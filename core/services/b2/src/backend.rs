@@ -907,11 +907,13 @@ mod tests {
         use opendal_core::layers::SimulateLayer;
         use std::time::Duration;
 
-        let op = stat_operator(StatusCode::FORBIDDEN, "")?;
-        let configured = op
-            .clone()
-            .layer(SimulateLayer::default().with_create_dir(false));
-        for stack in [&op, &configured] {
+        let op = stat_operator(StatusCode::FORBIDDEN, "")?.layer(SimulateLayer::default());
+        let without_stat_simulation =
+            Operator::from_parts(op.base_context().clone(), op.base_service().clone())
+                .layer(SimulateLayer::default().with_stat_dir(false));
+        assert!(op.info().hints().dir_stat());
+        assert!(!without_stat_simulation.info().hints().dir_stat());
+        for stack in [&op, &without_stat_simulation] {
             for path in ["/", "dir/"] {
                 assert_eq!(stack.stat(path).await?.mode(), EntryMode::DIR);
                 let error = stack.stat_with(path).version("old").await.unwrap_err();

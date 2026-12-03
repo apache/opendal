@@ -64,7 +64,6 @@ pub struct SimulateLayer {
     list_recursive: bool,
     list_glob: bool,
     stat_dir: bool,
-    create_dir: bool,
     delete_recursive: bool,
 }
 
@@ -75,7 +74,6 @@ impl Default for SimulateLayer {
             list_recursive: true,
             list_glob: true,
             stat_dir: true,
-            create_dir: true,
             delete_recursive: true,
         }
     }
@@ -109,15 +107,13 @@ impl SimulateLayer {
         self
     }
 
-    /// Enable or disable stat dir simulation. Default: true.
+    /// Enable or disable directory stat via listing. Defaults to enabled.
+    ///
+    /// This layer uses a one-entry listing for an unconditional, unversioned
+    /// directory stat when the inner service supports stat and list and its
+    /// [`Hints::dir_stat`] is false.
     pub fn with_stat_dir(mut self, enabled: bool) -> Self {
         self.stat_dir = enabled;
-        self
-    }
-
-    /// Enable or disable create_dir simulation. Default: true.
-    pub fn with_create_dir(mut self, enabled: bool) -> Self {
-        self.create_dir = enabled;
         self
     }
 
@@ -160,34 +156,14 @@ impl SimulateService {
         if self.config.list_glob && cap.list() {
             cap = cap.with_list_with_glob(true);
         }
-        if self.config.create_dir && cap.list() && cap.write_can_empty() {
-            cap = cap.with_create_dir(true);
-        }
         if self.config.delete_recursive && cap.list() && cap.delete() && cap.list_with_recursive() {
             cap = cap.with_delete_with_recursive(true);
         }
         cap
     }
 
-    async fn simulate_create_dir(
-        &self,
-        ctx: &OperationContext,
-        path: &str,
-        args: OpCreateDir,
-    ) -> Result<RpCreateDir> {
-        let capability = self.srv.capability();
-
-        if capability.create_dir() || !self.config.create_dir {
-            return self.srv.create_dir(ctx, path, args).await;
-        }
-
-        if capability.write_can_empty() && capability.list() {
-            let mut w = self.srv.write(ctx, path, OpWrite::default())?;
-            oio::Write::close(&mut w).await?;
-            return Ok(RpCreateDir::default());
-        }
-
-        self.srv.create_dir(ctx, path, args).await
+    fn simulates_dir_stat(&self, capability: Capability, hints: Hints) -> bool {
+        self.config.stat_dir && !hints.dir_stat() && capability.stat() && capability.list()
     }
 
     async fn simulate_stat(
@@ -196,8 +172,6 @@ impl SimulateService {
         path: &str,
         args: OpStat,
     ) -> Result<RpStat> {
-        let capability = self.srv.capability();
-
         if path == "/" && args.version().is_none() {
             if args.is_conditional() {
                 return Err(Error::new(
@@ -209,52 +183,44 @@ impl SimulateService {
             return Ok(RpStat::new(MetadataBuilder::dir().build()));
         }
 
-        if path.ends_with('/') {
-            if capability.create_dir() {
-                let meta = self
-                    .srv
-                    .stat(ctx, path, args.clone())
-                    .await?
-                    .into_metadata();
-
-                if meta.is_file() {
-                    return Err(Error::new(
-                        ErrorKind::NotFound,
-                        "stat expected a directory, but found a file",
-                    ));
-                }
-
-                return Ok(RpStat::new(meta));
-            }
-
-            if self.config.stat_dir
-                && capability.list()
-                && args.version().is_none()
-                && !args.is_conditional()
-            {
-                let mut l = self.srv.list(
-                    ctx,
-                    path,
-                    options::ListOptions {
-                        recursive: capability.list_with_recursive(),
-                        limit: Some(1),
-                        ..Default::default()
-                    }
-                    .into(),
-                )?;
-
-                return if l.next().await?.is_some() {
-                    Ok(RpStat::new(MetadataBuilder::dir().build()))
-                } else {
-                    Err(Error::new(
-                        ErrorKind::NotFound,
-                        "the directory is not found",
-                    ))
-                };
-            }
+        if !path.ends_with('/') {
+            return self.srv.stat(ctx, path, args).await;
         }
 
-        self.srv.stat(ctx, path, args).await
+        let capability = self.srv.capability();
+        if args.version().is_none()
+            && !args.is_conditional()
+            && self.simulates_dir_stat(capability, self.srv.hints())
+        {
+            let mut lister = self.srv.list(
+                ctx,
+                path,
+                options::ListOptions {
+                    recursive: capability.list_with_recursive(),
+                    limit: Some(1),
+                    ..Default::default()
+                }
+                .into(),
+            )?;
+
+            return if lister.next().await?.is_some() {
+                Ok(RpStat::new(MetadataBuilder::dir().build()))
+            } else {
+                Err(Error::new(
+                    ErrorKind::NotFound,
+                    "the directory is not found",
+                ))
+            };
+        }
+
+        let metadata = self.srv.stat(ctx, path, args).await?.into_metadata();
+        if metadata.is_file() {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "stat expected a directory, but found a file",
+            ));
+        }
+        Ok(RpStat::new(metadata))
     }
 
     fn simulate_list(
@@ -382,7 +348,12 @@ impl Service for SimulateService {
     }
 
     fn hints(&self) -> Hints {
-        self.srv.hints()
+        let hints = self.srv.hints();
+        if self.simulates_dir_stat(self.srv.capability(), hints) {
+            hints.with_dir_stat(true)
+        } else {
+            hints
+        }
     }
 
     async fn create_dir(
@@ -391,7 +362,7 @@ impl Service for SimulateService {
         path: &str,
         args: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        self.simulate_create_dir(ctx, path, args).await
+        self.srv.create_dir(ctx, path, args).await
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {

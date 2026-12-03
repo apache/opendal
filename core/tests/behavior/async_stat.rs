@@ -76,7 +76,7 @@ pub async fn test_stat_file(op: Operator) -> Result<()> {
     assert_eq!(meta.content_length(), size as u64);
 
     // Stat a file with trailing slash should return `NotFound`.
-    if op.info().capability().create_dir() {
+    if op.info().hints().dir_stat() {
         let result = op.stat(&format!("{path}/")).await;
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().kind(), ErrorKind::NotFound);
@@ -110,7 +110,7 @@ pub async fn test_stat_dir(op: Operator) -> Result<()> {
 
 /// Stat the parent dir of existing dir should return metadata
 pub async fn test_stat_nested_parent_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir() {
+    if !op.info().hints().dir_stat() {
         return Ok(());
     }
 
@@ -166,7 +166,7 @@ pub async fn test_stat_not_exist(op: Operator) -> Result<()> {
     assert_eq!(meta.unwrap_err().kind(), ErrorKind::NotFound);
 
     // Stat not exist dir should also return NotFound.
-    if op.info().capability().create_dir() {
+    if op.info().hints().dir_stat() {
         let meta = op.stat(&format!("{path}/")).await;
         assert!(meta.is_err());
         assert_eq!(meta.unwrap_err().kind(), ErrorKind::NotFound);

@@ -119,6 +119,21 @@ ensure that no dependency enables `auto-simulate`. To apply simulation to
 individual operators, see the runnable
 [`SimulateLayer` example][crate::layers::SimulateLayer#examples].
 
+## Directory operations
+
+Remove calls to `SimulateLayer::with_create_dir`. Check
+[`Capability::create_dir`][crate::Capability::create_dir] before creating
+directories. Services without this capability return `Unsupported` for
+`create_dir`, including for `/`. Marker-based implementations such as Memory
+treat `create_dir("/")` as a successful no-op.
+
+Check [`Hints::dir_stat`][crate::Hints::dir_stat] for directory stat support.
+Services can resolve directory paths directly. With directory stat simulation
+enabled, `SimulateLayer` uses a one-entry listing for an unconditional,
+unversioned directory stat when the inner stack supports stat and list and
+its directory stat hint is false. Conditional and versioned requests go to
+the inner stack.
+
 ## WebDAV recursive listing
 
 WebDAV now sends `Depth: infinity` for recursive listings by default. The

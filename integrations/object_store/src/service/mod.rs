@@ -59,7 +59,10 @@ impl Debug for ObjectStoreBuilder {
 }
 
 impl ObjectStoreBuilder {
-    /// Set the object store instance
+    /// Wrap an object store as an OpenDAL service.
+    ///
+    /// The resulting operator supports empty files. It resolves directory
+    /// prefixes through listing and returns `Unsupported` from `create_dir`.
     pub fn new(store: Arc<dyn ObjectStore + 'static>) -> Self {
         Self { store: Some(store) }
     }
@@ -84,6 +87,7 @@ impl Builder for ObjectStoreBuilder {
                 .with_read(true)
                 .with_read_with_suffix(true)
                 .with_write(true)
+                .with_write_can_empty(true)
                 .with_delete(true)
                 .with_list(true)
                 .with_list_with_start_after(true)
@@ -243,6 +247,7 @@ mod tests {
         assert!(cap.stat());
         assert!(cap.read());
         assert!(cap.write());
+        assert!(cap.write_can_empty());
         assert!(cap.delete());
         assert!(cap.list());
         assert!(cap.list_with_recursive());
@@ -262,6 +267,16 @@ mod tests {
             Arc::new(local),
         ] {
             let op = Operator::new(ObjectStoreBuilder::new(store)).unwrap();
+            assert!(!op.info().capability().create_dir());
+            assert!(op.info().hints().dir_stat());
+            assert!(!op.info().hints().file_and_dir_coexist());
+
+            op.write("empty", Buffer::new()).await.unwrap();
+            assert_eq!(op.stat("empty").await.unwrap().content_length(), 0);
+            assert!(op.read("empty").await.unwrap().is_empty());
+            op.write("prefix/child", "child data").await.unwrap();
+            assert!(op.stat("prefix/").await.unwrap().is_dir());
+
             let report = b"quarterly report".as_slice();
             op.write("report", report).await.unwrap();
             for path in ["/", "report/"] {
@@ -271,6 +286,10 @@ mod tests {
                 );
                 assert_eq!(op.read("report").await.unwrap().to_bytes(), report);
             }
+            assert_eq!(
+                op.stat("report/").await.unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
         }
     }
 

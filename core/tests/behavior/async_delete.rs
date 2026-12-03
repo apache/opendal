@@ -61,7 +61,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         }
         if cap.list_with_recursive() {
             tests.extend(async_trials!(op, test_remove_all_basic));
-            if !cap.create_dir() {
+            if op.info().hints().file_and_dir_coexist() {
                 tests.extend(async_trials!(op, test_remove_all_with_prefix_exists));
             }
         }
@@ -272,13 +272,6 @@ pub async fn test_remove_all_with_prefix_exists(op: Operator) -> Result<()> {
             // for repository trees under concurrent commits.
             return Ok(());
         }
-    }
-
-    // remoteStorage answers 409 when a document and a folder share a name
-    // (draft-dejong-remotestorage section 5), so `parent` and `parent/a`
-    // cannot coexist.
-    if op.info().scheme() == "remotestorage" {
-        return Ok(());
     }
 
     let parent = uuid::Uuid::new_v4().to_string();

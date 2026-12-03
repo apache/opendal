@@ -3305,7 +3305,8 @@
         "read_with_suffix": true,
         "shared": true,
         "stat": true,
-        "write": true
+        "write": true,
+        "write_can_empty": true
       }
     },
     {

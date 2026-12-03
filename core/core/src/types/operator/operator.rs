@@ -419,6 +419,10 @@ impl Operator {
 
     /// Retrieve the metadata for the specified path.
     ///
+    /// Check [`Hints::dir_stat`] on [`OperatorInfo::hints`] for directory stat support.
+    /// An operator with this hint resolves existing directories and returns
+    /// [`ErrorKind::NotFound`] for missing directories.
+    ///
     /// When checking for a directory, pass a path with a trailing slash, such as `"dir/"`.
     /// Without the trailing slash, the backend may return metadata with mode
     /// [`EntryMode::DIR`] or an error with kind [`ErrorKind::NotFound`] for an existing directory.
@@ -588,6 +592,10 @@ impl Operator {
     }
 
     /// Create a directory at the specified path.
+    ///
+    /// Requires [`Capability::create_dir`]. If the service cannot create
+    /// directories, the operation returns [`ErrorKind::Unsupported`], including
+    /// for the root path `/`.
     ///
     /// # Notes
     ///

@@ -26,11 +26,11 @@ request when `recursive(true)` is set. Deleting a non-empty directory without
 this option returns an error. Deleting `/` targets the configured root. If the
 configured root is the HDFS filesystem root, HDFS keeps it intact.
 
-Recursive listing traverses matching directories directly through HDFS
-directory listings without issuing a separate metadata request per directory.
-Discovered subdirectories that disappear or deny read permission during
-traversal are skipped, while permission errors on the starting directory are
-returned.
+Recursive listing emits each directory after its children. Discovered
+subdirectories that disappear, cease to be directories, or deny read permission
+during traversal are skipped along with their entries and descendants, while
+errors on the starting directory (other than a missing or non-directory path)
+are returned.
 
 ## Configuration
 

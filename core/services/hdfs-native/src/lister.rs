@@ -68,8 +68,11 @@ struct ActiveDir {
     iter: ListStatusIterator,
     discovered: bool,
     /// First child fetched while probing whether the directory exists and is
-    /// readable, held until the directory's own entry has been yielded.
+    /// readable.
     buffered: Option<FileStatus>,
+    /// Directory entry held until all children have been yielded in recursive
+    /// mode, keeping bottom-up order for callers such as streaming deletes.
+    after_children: Option<oio::Entry>,
 }
 
 pub struct HdfsNativeLister {
@@ -82,9 +85,7 @@ pub struct HdfsNativeLister {
 
 impl HdfsNativeLister {
     pub(super) fn new(core: Arc<HdfsNativeCore>, path: &str, args: OpList) -> Self {
-        let directory = if path.is_empty() {
-            "/"
-        } else if path.ends_with('/') {
+        let directory = if path.ends_with('/') {
             path
         } else {
             get_parent(path)
@@ -157,14 +158,23 @@ impl oio::List for HdfsNativeLister {
                         if let Some(Ok(first)) = first {
                             let path = dir.path().to_string();
                             let discovered = dir.is_discovered();
+                            let dir_entry = include_dir.then(|| dir.into_entry());
+                            let (emit_now, after_children) = if self.recursive {
+                                (None, dir_entry)
+                            } else {
+                                (dir_entry, None)
+                            };
                             self.active.push(ActiveDir {
                                 path,
                                 iter,
                                 discovered,
                                 buffered: Some(first),
+                                after_children,
                             });
-                        }
-                        if include_dir {
+                            if let Some(entry) = emit_now {
+                                return Ok(Some(entry));
+                            }
+                        } else if include_dir {
                             return Ok(Some(dir.into_entry()));
                         }
                     }
@@ -182,11 +192,16 @@ impl oio::List for HdfsNativeLister {
                     Some(Ok(status)) => status,
                     Some(Err(err)) => {
                         let err = parse_hdfs_error(err);
-                        if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
-                            || (active.discovered && err.kind() == ErrorKind::PermissionDenied)
+                        if active.discovered
+                            && matches!(
+                                err.kind(),
+                                ErrorKind::NotFound
+                                    | ErrorKind::NotADirectory
+                                    | ErrorKind::PermissionDenied
+                            )
                         {
                             warn!(
-                                "HDFS listing skipped directory {} after error: {err}",
+                                "HDFS recursive listing skipped directory {} after error: {err}",
                                 active.path
                             );
                             self.active.pop();
@@ -195,7 +210,10 @@ impl oio::List for HdfsNativeLister {
                         return Err(err);
                     }
                     None => {
-                        self.active.pop();
+                        let finished = self.active.pop().expect("active directory exists");
+                        if let Some(dir_entry) = finished.after_children {
+                            return Ok(Some(dir_entry));
+                        }
                         continue;
                     }
                 }

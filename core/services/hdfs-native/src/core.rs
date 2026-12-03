@@ -257,7 +257,6 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
                 (ErrorKind::NotFound, false, msg1.clone())
             } else if msg0.contains("org.apache.hadoop.fs.ParentNotDirectoryException")
                 || (msg0.contains("org.apache.hadoop.security.AccessControlException")
-                    && !msg1.starts_with("Permission denied:")
                     && msg1
                         .lines()
                         .next()

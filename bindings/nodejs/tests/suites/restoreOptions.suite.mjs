@@ -22,45 +22,46 @@ import { test, describe, expect, assert } from 'vitest'
 
 import { generateBytes } from '../utils.mjs'
 
-/**
- * @param {import("../../index").Operator} op
- */
-export function run(op) {
-  const capability = op.capability()
+export function run(capability, { mode, bind, expectError }) {
+  const del = bind('delete')
+  const read = bind('read')
+  const restore = bind('restore')
+  const stat = bind('stat')
+  const write = bind('write')
   const fresh = () => `random_file_${randomUUID()}`
 
   describe.runIf(capability.read && capability.write && capability.stat && capability.restore)(
-    'sync restore options',
+    `${mode} restore options`,
     () => {
-      test.runIf(capability.restoreWithVersion)('restore with version', () => {
+      test.runIf(capability.restoreWithVersion)('restore with version', async () => {
         const path = fresh()
         const content = generateBytes()
-        op.writeSync(path, content)
-        const version = op.statSync(path).version
+        await write(path, content)
+        const version = (await stat(path)).version
         expect(version).toBeTypeOf('string')
-        op.writeSync(path, generateBytes())
+        await write(path, generateBytes())
 
-        op.restoreSync(path, { version })
-        assert.equal(Buffer.compare(op.readSync(path), content), 0)
+        await restore(path, { version })
+        assert.equal(Buffer.compare(await read(path), content), 0)
       })
 
       test.runIf(capability.restoreWithVersion && capability.restoreWithIfNotExists && capability.delete)(
         'restore with if not exists',
-        () => {
+        async () => {
           const path = fresh()
           const content = generateBytes()
-          op.writeSync(path, content)
-          const version = op.statSync(path).version
+          await write(path, content)
+          const version = (await stat(path)).version
           expect(version).toBeTypeOf('string')
           const current = generateBytes()
-          op.writeSync(path, current)
+          await write(path, current)
 
-          expect(() => op.restoreSync(path, { version, ifNotExists: true })).toThrowError('ConditionNotMatch')
-          assert.equal(Buffer.compare(op.readSync(path), current), 0)
+          await expectError(() => restore(path, { version, ifNotExists: true })).toThrowError('ConditionNotMatch')
+          assert.equal(Buffer.compare(await read(path), current), 0)
 
-          op.deleteSync(path)
-          op.restoreSync(path, { version, ifNotExists: true })
-          assert.equal(Buffer.compare(op.readSync(path), content), 0)
+          await del(path)
+          await restore(path, { version, ifNotExists: true })
+          assert.equal(Buffer.compare(await read(path), content), 0)
         },
       )
     },

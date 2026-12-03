@@ -190,10 +190,8 @@ def calculate_hint(changed_files: list[str]) -> Hint:
             and not p.startswith("core/benches/")
             and not p.startswith("core/edge/")
             and not p.startswith("core/fuzz/")
-            and not p.startswith("core/src/services/")
             and not p.startswith("core/core/src/services/")
             and not p.startswith("core/services/")
-            and not p.startswith("core/src/docs/")
             and not p.startswith("core/core/src/docs/")
         ):
             hint.core_smoke = True
@@ -214,7 +212,6 @@ def calculate_hint(changed_files: list[str]) -> Hint:
 
         # Service-specific paths (core only; no cross-binding fan-out on PR).
         for pattern in (
-            r"core/src/services/([^/]+)/",
             r"core/services/([^/]+)/",
             r"core/core/src/services/([^/]+)/",
             r"\.github/services/([^/]+)/",

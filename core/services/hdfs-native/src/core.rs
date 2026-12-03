@@ -156,32 +156,6 @@ impl HdfsNativeCore {
         Ok(())
     }
 
-    pub async fn hdfs_list(&self, path: &str) -> Result<Option<(String, Option<String>)>> {
-        let p: String = build_rooted_absolute_path(&self.root, path);
-
-        let isdir = match self.client.get_file_info(&p).await {
-            Ok(status) => status.isdir,
-            Err(err) => {
-                return match &err {
-                    HdfsError::FileNotFound(_) => Ok(None),
-                    _ => Err(parse_hdfs_error(err)),
-                };
-            }
-        };
-
-        let current_path = if isdir {
-            if !path.ends_with("/") {
-                Some(path.to_string() + "/")
-            } else {
-                Some(path.to_string())
-            }
-        } else {
-            None
-        };
-
-        Ok(Some((p, current_path)))
-    }
-
     pub async fn hdfs_rename(&self, from: &str, to: &str, args: &OpRename) -> Result<()> {
         let from_path = build_rooted_absolute_path(&self.root, from);
         let to_path = build_rooted_absolute_path(&self.root, to);
@@ -281,6 +255,15 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
         HdfsError::RPCError(msg0, msg1) => {
             if msg0.contains("java.io.FileNotFoundException") {
                 (ErrorKind::NotFound, false, msg1.clone())
+            } else if msg0.contains("org.apache.hadoop.fs.ParentNotDirectoryException")
+                || (msg0.contains("org.apache.hadoop.security.AccessControlException")
+                    && !msg1.starts_with("Permission denied:")
+                    && msg1
+                        .lines()
+                        .next()
+                        .is_some_and(|line| line.ends_with(" (is not a directory)")))
+            {
+                (ErrorKind::NotADirectory, false, msg1.clone())
             } else if msg0.contains("org.apache.hadoop.security.AccessControlException") {
                 (ErrorKind::PermissionDenied, false, msg1.clone())
             } else {
@@ -323,6 +306,18 @@ mod tests {
             err.message(),
             "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------"
         );
+        assert!(!err.is_temporary());
+    }
+
+    #[test]
+    fn parse_hdfs_error_maps_not_a_directory_access_control_exception() {
+        // Real Hadoop NameNode FSDirectory.resolvePath exception when a parent component is a file.
+        let err = parse_hdfs_error(HdfsError::RPCError(
+            "org.apache.hadoop.security.AccessControlException".to_string(),
+            "/tmp/opendal/xf (is not a directory)\n\tat org.apache.hadoop.hdfs.server.namenode.FSDirectory.resolvePath(FSDirectory.java:687)".to_string(),
+        ));
+
+        assert_eq!(err.kind(), ErrorKind::NotADirectory);
         assert!(!err.is_temporary());
     }
 }

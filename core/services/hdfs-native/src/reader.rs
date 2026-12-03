@@ -30,7 +30,6 @@ use opendal_core::*;
 
 use super::core::HdfsNativeCore;
 use super::core::parse_hdfs_error;
-use super::lister::HdfsNativeLister;
 use super::writer::HdfsNativeWriter;
 
 // Preserve coarse buffers for reads to EOF so collecting a large stream does
@@ -178,43 +177,6 @@ impl oio::Write for HdfsNativeLazyWriter {
                 ErrorKind::Unsupported,
                 "HdfsNativeWriter doesn't support abort",
             )),
-        }
-    }
-}
-
-pub struct HdfsNativeLazyLister {
-    core: Arc<HdfsNativeCore>,
-    path: String,
-    inner: Option<Option<HdfsNativeLister>>,
-}
-
-impl HdfsNativeLazyLister {
-    pub(super) fn new(core: Arc<HdfsNativeCore>, path: &str) -> Self {
-        Self {
-            core,
-            path: path.to_string(),
-            inner: None,
-        }
-    }
-}
-
-impl oio::List for HdfsNativeLazyLister {
-    async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        if self.inner.is_none() {
-            self.inner = Some(match self.core.hdfs_list(&self.path).await? {
-                Some((p, current_path)) => Some(HdfsNativeLister::new(
-                    &self.core.root,
-                    &self.core.client,
-                    &p,
-                    current_path,
-                )),
-                None => None,
-            });
-        }
-
-        match self.inner.as_mut().expect("lister must be initialized") {
-            Some(lister) => lister.next().await,
-            None => Ok(None),
         }
     }
 }

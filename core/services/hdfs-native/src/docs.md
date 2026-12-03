@@ -12,6 +12,7 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] write (if_not_exists)
 - [x] delete
 - [x] list
+- [x] list (recursive)
 - [ ] copy
 - [x] rename
 - [x] rename (if_not_exists)
@@ -24,6 +25,12 @@ HDFS Native deletes a directory and its descendants in a single NameNode
 request when `recursive(true)` is set. Deleting a non-empty directory without
 this option returns an error. Deleting `/` targets the configured root. If the
 configured root is the HDFS filesystem root, HDFS keeps it intact.
+
+Recursive listing traverses matching directories directly through HDFS
+directory listings without issuing a separate metadata request per directory.
+Discovered subdirectories that disappear or deny read permission during
+traversal are skipped, while permission errors on the starting directory are
+returned.
 
 ## Configuration
 

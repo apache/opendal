@@ -15,68 +15,222 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use hdfs_native::client::ListStatusIterator;
+use std::sync::Arc;
 
+use hdfs_native::client::FileStatus;
+use hdfs_native::client::ListStatusIterator;
+use log::warn;
+use opendal_core::ErrorKind;
 use opendal_core::MetadataBuilder;
 use opendal_core::Result;
 use opendal_core::raw::*;
 
-use crate::core::parse_hdfs_error;
+use super::core::HdfsNativeCore;
+use super::core::parse_hdfs_error;
 
-pub struct HdfsNativeLister {
-    root: String,
-    iter: ListStatusIterator,
-    current_path: Option<String>,
-    iter_to_end: bool,
+/// A directory waiting to have its listing opened.
+enum PendingDir {
+    Initial { path: String, abs_path: String },
+    Discovered { entry: oio::Entry, abs_path: String },
 }
 
-impl HdfsNativeLister {
-    pub fn new(
-        root: &str,
-        client: &hdfs_native::Client,
-        abs_path: &str,
-        current_path: Option<String>,
-    ) -> Self {
-        HdfsNativeLister {
-            root: root.to_string(),
-            iter: client.list_status_iter(abs_path, false),
-            current_path,
-            iter_to_end: false,
+impl PendingDir {
+    fn path(&self) -> &str {
+        match self {
+            PendingDir::Initial { path, .. } => path,
+            PendingDir::Discovered { entry, .. } => entry.path(),
+        }
+    }
+
+    fn abs_path(&self) -> &str {
+        match self {
+            PendingDir::Initial { abs_path, .. } => abs_path,
+            PendingDir::Discovered { abs_path, .. } => abs_path,
+        }
+    }
+
+    fn is_discovered(&self) -> bool {
+        matches!(self, PendingDir::Discovered { .. })
+    }
+
+    fn into_entry(self) -> oio::Entry {
+        match self {
+            PendingDir::Initial { path, .. } => {
+                oio::Entry::new(&path, MetadataBuilder::dir().build())
+            }
+            PendingDir::Discovered { entry, .. } => entry,
         }
     }
 }
 
+struct ActiveDir {
+    path: String,
+    iter: ListStatusIterator,
+    discovered: bool,
+    /// First child fetched while probing whether the directory exists and is
+    /// readable, held until the directory's own entry has been yielded.
+    buffered: Option<FileStatus>,
+}
+
+pub struct HdfsNativeLister {
+    core: Arc<HdfsNativeCore>,
+    prefix: String,
+    recursive: bool,
+    next_dir: Option<PendingDir>,
+    active: Vec<ActiveDir>,
+}
+
+impl HdfsNativeLister {
+    pub(super) fn new(core: Arc<HdfsNativeCore>, path: &str, args: OpList) -> Self {
+        let directory = if path.is_empty() {
+            "/"
+        } else if path.ends_with('/') {
+            path
+        } else {
+            get_parent(path)
+        };
+        let prefix = if path == "/" { "" } else { path };
+        let abs_path = build_rooted_absolute_path(&core.root, directory);
+
+        Self {
+            core,
+            prefix: prefix.to_string(),
+            recursive: args.recursive(),
+            next_dir: Some(PendingDir::Initial {
+                path: directory.to_string(),
+                abs_path,
+            }),
+            active: Vec::new(),
+        }
+    }
+}
+
+fn trim_trailing_slash(path: &str) -> &str {
+    if path == "/" {
+        "/"
+    } else {
+        path.trim_end_matches('/')
+    }
+}
+
+/// HDFS `getListing` on a regular file returns a single status whose path equals
+/// the requested path itself. Detect that so a file is never treated as a directory.
+fn is_file_self_entry(abs_dir: &str, status: &FileStatus) -> bool {
+    !status.isdir && status.path == trim_trailing_slash(abs_dir)
+}
+
 impl oio::List for HdfsNativeLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        if self.iter_to_end {
-            return Ok(None);
-        }
-
-        if let Some(path) = self.current_path.take() {
-            return Ok(Some(oio::Entry::new(&path, MetadataBuilder::dir().build())));
-        }
-
-        match self.iter.next().await {
-            Some(Ok(status)) => {
-                let path = build_relative_path(&self.root, &status.path);
-
-                let entry = if status.isdir {
-                    oio::Entry::new(&format!("{path}/"), MetadataBuilder::dir().build())
-                } else {
-                    let mut meta = MetadataBuilder::file(status.length as u64);
-                    meta.last_modified(Timestamp::from_millisecond(
-                        status.modification_time as i64,
-                    )?);
-                    oio::Entry::new(&path, meta.build())
-                };
-
-                Ok(Some(entry))
+        loop {
+            if let Some(dir) = &self.next_dir {
+                let iter = self.core.client.list_status_iter(dir.abs_path(), false);
+                match iter.next().await {
+                    Some(Err(err)) => {
+                        let err = parse_hdfs_error(err);
+                        if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+                            if dir.is_discovered() {
+                                warn!(
+                                    "HDFS recursive listing skipped missing directory: {}",
+                                    dir.path()
+                                );
+                            }
+                            self.next_dir = None;
+                            continue;
+                        }
+                        if dir.is_discovered() && err.kind() == ErrorKind::PermissionDenied {
+                            warn!(
+                                "HDFS recursive listing skipped unreadable directory {}: {err}",
+                                dir.path()
+                            );
+                            self.next_dir = None;
+                            continue;
+                        }
+                        return Err(err);
+                    }
+                    Some(Ok(first)) if is_file_self_entry(dir.abs_path(), &first) => {
+                        self.next_dir = None;
+                        continue;
+                    }
+                    first => {
+                        let dir = self.next_dir.take().expect("pending directory exists");
+                        let include_dir = dir.path().starts_with(&self.prefix);
+                        if let Some(Ok(first)) = first {
+                            let path = dir.path().to_string();
+                            let discovered = dir.is_discovered();
+                            self.active.push(ActiveDir {
+                                path,
+                                iter,
+                                discovered,
+                                buffered: Some(first),
+                            });
+                        }
+                        if include_dir {
+                            return Ok(Some(dir.into_entry()));
+                        }
+                    }
+                }
             }
-            Some(Err(e)) => Err(parse_hdfs_error(e)),
-            None => {
-                self.iter_to_end = true;
-                Ok(None)
+
+            let Some(active) = self.active.last_mut() else {
+                return Ok(None);
+            };
+
+            let status = if let Some(status) = active.buffered.take() {
+                status
+            } else {
+                match active.iter.next().await {
+                    Some(Ok(status)) => status,
+                    Some(Err(err)) => {
+                        let err = parse_hdfs_error(err);
+                        if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+                            || (active.discovered && err.kind() == ErrorKind::PermissionDenied)
+                        {
+                            warn!(
+                                "HDFS listing skipped directory {} after error: {err}",
+                                active.path
+                            );
+                            self.active.pop();
+                            continue;
+                        }
+                        return Err(err);
+                    }
+                    None => {
+                        self.active.pop();
+                        continue;
+                    }
+                }
+            };
+
+            let rel_path = build_relative_path(&self.core.root, &status.path);
+            let entry_path = if status.isdir {
+                format!("{rel_path}/")
+            } else {
+                rel_path
+            };
+
+            if !entry_path.starts_with(&self.prefix) {
+                continue;
             }
+
+            let mut meta = if status.isdir {
+                MetadataBuilder::dir()
+            } else {
+                MetadataBuilder::file(status.length as u64)
+            };
+            meta.last_modified(Timestamp::from_millisecond(
+                status.modification_time as i64,
+            )?);
+            let entry = oio::Entry::new(&entry_path, meta.build());
+
+            if self.recursive && status.isdir {
+                self.next_dir = Some(PendingDir::Discovered {
+                    entry,
+                    abs_path: status.path,
+                });
+                continue;
+            }
+
+            return Ok(Some(entry));
         }
     }
 }

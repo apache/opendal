@@ -27,6 +27,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from release_inventory import parse_package_versions
+
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = "https://downloads.apache.org/opendal/KEYS"
 RC = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.([1-9][0-9]*)")
@@ -68,13 +70,9 @@ def validate(bundle, candidate, rc):
     if len(report["runs"]) != 2 or report["runs"][0] != report["runs"][1]:
         raise ValueError("source reproduction failed")
     files = report["runs"][0]
-    # The workflow checkout owns the package allowlist, not the build artifact.
-    packages = set(
-        re.findall(
-            r'make_package\(\s*"([^"\n]+)"',
-            (ROOT / "dev/src/release/package.rs").read_text(),
-        )
-    )
+    # Use the package allowlist from the workflow checkout.
+    inventory = (ROOT / "dev/src/release/package.rs").read_text()
+    packages = parse_package_versions(inventory)
     remaining = {path.replace("/", "-") for path in packages}
     for name, expected in files.items():
         match = re.fullmatch(

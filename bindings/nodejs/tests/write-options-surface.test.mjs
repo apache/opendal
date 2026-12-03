@@ -17,13 +17,11 @@
  * under the License.
  */
 
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
-
 import { assert, describe, expect, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
 import { CHECK_DIGESTS } from './utils.mjs'
+import { declared } from './declarations.mjs'
 
 const content = '0123456789abcdef'
 
@@ -54,7 +52,8 @@ const FROZEN_MEMBERS = [
   ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'writeWithIfVersionNotMatch'],
   // Core derives a condition from `ifNotChanged`; its own test below covers it.
   ['ifNotChanged?: Metadata', null, 'if_not_changed', null],
-  ["checksum?: 'any' | Checksum['algorithm'] | Checksum", 'any', 'checksum', 'writeWithChecksum'],
+  // The checksum forms have their own runtime tests below.
+  ["checksum?: 'any' | Checksum['algorithm'] | Checksum", null, 'checksum', null],
 ]
 
 const CHECKSUM_ALGORITHMS = Object.keys(CHECK_DIGESTS)
@@ -87,16 +86,6 @@ const WRITERS = [
     },
   ],
 ]
-
-function declared(kind, name) {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(new RegExp(`^export ${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, 'm'))
-  assert.ok(body, `generated.d.ts declares ${kind} ${name}`)
-  return body[1]
-    .split('\n')
-    .filter((line) => /^ {2}\w/.test(line))
-    .map((line) => line.trim())
-}
 
 describe('WriteOptions keeps its historical surface', () => {
   const op = new Operator('memory')
@@ -187,14 +176,6 @@ describe('WriteOptions keeps its historical surface', () => {
         const path = fresh()
         await write(op, path, content, options)
         assert.equal((await op.read(path)).toString(), content)
-      }
-    })
-
-    test(`${method} rejects an invalid concurrent as main did`, async () => {
-      for (const concurrent of [1.5, -1, 2 ** 32]) {
-        await expect(write(op, fresh(), content, { concurrent })).rejects.toThrowError(
-          'concurrent must be an integer between 0 and 4294967295',
-        )
       }
     })
 

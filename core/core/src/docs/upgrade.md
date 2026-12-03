@@ -36,6 +36,17 @@ let op = source.layer(CacheLayer::new(cache)?);
 
 OpenDAL now requires Rust 1.95 or later (up from 1.91).
 
+## `MetricsLayer` recorder compatibility
+
+`MetricsLayer` now uses `metrics` 0.25. Cargo resolves `metrics` 0.24 and
+0.25 as separate crates with separate global recorders.
+
+If your application enables `layers-metrics` or uses `opendal-layer-metrics`
+directly, update any direct `metrics` dependency to `0.25` and use a recorder
+or exporter built with `metrics` 0.25. For Prometheus, upgrade to
+`metrics-exporter-prometheus` 0.19. Use `PrometheusBuilder::new().install_recorder()`
+when your application renders the metrics itself.
+
 ## Path normalization
 
 Operation paths preserve leading and trailing whitespace, including paths made

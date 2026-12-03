@@ -663,8 +663,13 @@ impl AzblobCore {
             )
             .finish();
 
+        let mut source_header =
+            HeaderValue::from_str(source).map_err(|err| new_request_build_error(err.into()))?;
+        // The source URL can carry a SAS token in its query.
+        source_header.set_sensitive(source.contains('?'));
+
         let mut req = Request::put(&url)
-            .header(constants::X_MS_COPY_SOURCE, source)
+            .header(constants::X_MS_COPY_SOURCE, source_header)
             .header(CONTENT_LENGTH, 0);
 
         if !range.is_full() {
@@ -1185,6 +1190,34 @@ mod tests {
             copy_source(sas(), versioned).await,
             (format!("{url}?versionid=v1&sv=x&sig=y"), true)
         );
+    }
+
+    #[test]
+    fn test_put_block_from_url_source_is_sensitive_with_query() {
+        let core = test_core();
+        let source_url = "https://example.invalid/c/source%3Fblob";
+        for (query, sensitive) in [
+            ("?sv=placeholder&sig=placeholder%2Bsignature", true),
+            ("?versionid=placeholder", true),
+            ("", false),
+        ] {
+            let source = format!("{source_url}{query}");
+            let req = core
+                .azblob_put_block_from_url_request(
+                    &source,
+                    "target",
+                    Uuid::nil(),
+                    BytesRange::default(),
+                )
+                .unwrap();
+            let header = req.headers().get(constants::X_MS_COPY_SOURCE).unwrap();
+            assert_eq!(header.is_sensitive(), sensitive, "query {query:?}");
+            assert_eq!(header.as_bytes(), source.as_bytes());
+
+            let debug = format!("{req:?}");
+            assert_eq!(debug.contains(source_url), !sensitive, "{debug}");
+            assert!(!debug.contains("placeholder"), "{debug}");
+        }
     }
 
     #[test]

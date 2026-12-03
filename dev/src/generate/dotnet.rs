@@ -188,6 +188,8 @@ struct OptionProperty {
     initializer: String,
     /// Property summary, already rendered as C# XML doc text.
     summary: String,
+    /// Binding-specific remarks, already rendered as C# XML doc text.
+    remarks: Option<&'static str>,
     /// `cref` targets of the capabilities the core doc refers to.
     see_also: Vec<String>,
 }
@@ -447,7 +449,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
             format!(
                 "if let Some(value) = crate::utils::borrowed_string(self.{name}, \"{name}\")? {{\n            builder.{name}(value);\n        }}"
             ),
-            format!("native.{pascal} = writer.Utf8(metadata.{pascal});"),
+            format!("native.{pascal} = writer.String(metadata.{pascal});"),
         ),
         MetadataKind::OptionTimestamp => (
             format!(
@@ -566,6 +568,7 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
             } else {
                 ctx.summary(&f.doc)
             },
+            remarks: None,
             see_also: capability_refs(&f.doc),
         };
         let part = |name: &str, rs_type: &str, cs_type: &str| OptionPart {
@@ -631,7 +634,13 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
                 ));
             }
             OptionKind::OptionString => {
-                properties.push(property("string?", ""));
+                properties.push(OptionProperty {
+                    remarks: Some(
+                        "Use <see langword=\"null\"/> to leave this option unset. An empty \
+                         string is passed to OpenDAL as an explicit value.",
+                    ),
+                    ..property("string?", "")
+                });
                 parts.push(part(key, "*const c_char", "IntPtr"));
                 cs_writes.push(format!("native.{pascal} = writer.String({pascal});"));
                 rs_convert.push(format!(
@@ -702,6 +711,7 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
                         cs_type: cs_type.to_string(),
                         initializer: String::new(),
                         summary: summary.to_string(),
+                        remarks: None,
                         see_also: see_also.iter().map(|s| s.to_string()).collect(),
                     }
                 };

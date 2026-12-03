@@ -32,6 +32,9 @@ public sealed class RestoreOptions : IOptions<OpenDALRestoreOptions>
     /// <summary>
     /// Restore this historical version as the current version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.RestoreWithVersion"/>
     public string? Version { get; init; }
 

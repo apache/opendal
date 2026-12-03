@@ -577,7 +577,7 @@ mod tests {
                 },
             ),
             (
-                "default_ttl: Option<SignedDuration>",
+                r#"#[serde(default, with = "serde_option_duration")] pub default_ttl: Option<Duration>"#,
                 Config {
                     name: "default_ttl".to_string(),
                     value: ConfigType::Duration,

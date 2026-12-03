@@ -16,14 +16,20 @@ matched another option after lowercasing, such as `Region`, could replace that o
   entries. It finds one entry per map field, under `assume_role_session_tags` or `options`,
   and must decode that JSON object string to read the map.
 
-# Upgrade to v0.50
-
 ## Moka and MiniMoka configuration durations
 
 `ServiceConfig.Moka` and `ServiceConfig.MiniMoka` now use `java.time.Duration`
-for `timeToLive` and `timeToIdle`, instead of `String`. Replace values such as
-`"5s"` with `Duration.ofSeconds(5)`. Configuration passed as a string map
-continues to accept duration strings.
+for `timeToLive` and `timeToIdle`. Replace values such as `"5s"` with
+`Duration.ofSeconds(5)`. Configuration passed as a string map continues to
+accept duration strings.
+
+## Native Alluxio service removal
+
+The Java binding removes `ServiceConfig.Alluxio` and the `alluxio` scheme.
+If you use this service, see the
+[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+
+# Upgrade to v0.50
 
 ## Breaking change
 

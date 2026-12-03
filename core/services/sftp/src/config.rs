@@ -17,11 +17,12 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::time::Duration;
 
 use opendal_core::Error;
 use opendal_core::ErrorKind;
 use opendal_core::raw::ConfigDeserializer;
-use opendal_core::raw::SignedDuration;
+use opendal_core::raw::serde_option_duration;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -45,9 +46,11 @@ pub struct SftpConfig {
     /// known_hosts_strategy of this backend
     pub known_hosts_strategy: Option<String>,
     /// Time limit for waiting for an SFTP connection pool slot. Defaults to 10 seconds. Zero disables the limit.
-    pub acquire_timeout: Option<SignedDuration>,
+    #[serde(default, with = "serde_option_duration")]
+    pub acquire_timeout: Option<Duration>,
     /// Time limit for each SFTP connection setup stage and each pooled connection health check. Defaults to 10 seconds. Zero disables the limit.
-    pub connect_timeout: Option<SignedDuration>,
+    #[serde(default, with = "serde_option_duration")]
+    pub connect_timeout: Option<Duration>,
     /// Deprecated: the SSH client no longer uses a control socket.
     #[deprecated(
         since = "0.60.0",
@@ -107,10 +110,7 @@ impl opendal_core::Configurator for SftpConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        SftpBuilder {
-            config: self,
-            ..Default::default()
-        }
+        SftpBuilder { config: self }
     }
 }
 
@@ -172,8 +172,8 @@ mod tests {
         .unwrap();
 
         let cfg = SftpConfig::from_uri(&uri).unwrap();
-        assert_eq!(cfg.acquire_timeout, Some(SignedDuration::ZERO));
-        assert_eq!(cfg.connect_timeout, Some(SignedDuration::from_millis(500)));
+        assert_eq!(cfg.acquire_timeout, Some(Duration::ZERO));
+        assert_eq!(cfg.connect_timeout, Some(Duration::from_millis(500)));
     }
 
     #[test]
@@ -188,17 +188,20 @@ mod tests {
     }
 
     #[test]
-    fn builder_rejects_negative_configured_timeouts() {
-        use opendal_core::{Builder, ErrorKind};
+    fn config_rejects_negative_timeouts() {
+        use std::error::Error as _;
 
         for field in ["acquire_timeout", "connect_timeout"] {
-            let pairs = [("endpoint", "host"), (field, "-1s")];
-            let config =
-                SftpConfig::from_iter(pairs.map(|(key, value)| (key.into(), value.into())))
-                    .unwrap();
-            let error = config.into_builder().build().expect_err("negative timeout");
+            let error = SftpConfig::from_iter([(field.to_string(), "-1s".to_string())])
+                .expect_err("negative timeout");
             assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
-            assert!(error.to_string().contains(field));
+            assert!(
+                error
+                    .source()
+                    .unwrap()
+                    .to_string()
+                    .contains("negative duration")
+            );
         }
     }
 

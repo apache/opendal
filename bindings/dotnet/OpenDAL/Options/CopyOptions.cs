@@ -38,24 +38,36 @@ public sealed class CopyOptions : IOptions<OpenDALCopyOptions>
     /// <summary>
     /// Copy only when the destination file has this exact ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.CopyWithIfMatch"/>
     public string? IfMatch { get; init; }
 
     /// <summary>
     /// Copy only when the destination file does not have this ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.CopyWithIfNoneMatch"/>
     public string? IfNoneMatch { get; init; }
 
     /// <summary>
     /// Copy only when the destination file has this exact version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.CopyWithIfVersionMatch"/>
     public string? IfVersionMatch { get; init; }
 
     /// <summary>
     /// Copy only when the destination file does not have this version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.CopyWithIfVersionNotMatch"/>
     public string? IfVersionNotMatch { get; init; }
 
@@ -67,6 +79,9 @@ public sealed class CopyOptions : IOptions<OpenDALCopyOptions>
     /// <summary>
     /// Copy from a specific source file version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.CopyWithSourceVersion"/>
     public string? SourceVersion { get; init; }
 
@@ -79,12 +94,18 @@ public sealed class CopyOptions : IOptions<OpenDALCopyOptions>
     /// <summary>
     /// Replaces the destination's whole metadata set and stores this Content-Type; omitted user metadata and other fields take the service default.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.CopyWithContentType"/>
     public string? ContentType { get; init; }
 
     /// <summary>
     /// Replaces the destination's whole metadata set and stores this Content-Language; omitted user metadata and other fields take the service default.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.CopyWithContentLanguage"/>
     public string? ContentLanguage { get; init; }
 

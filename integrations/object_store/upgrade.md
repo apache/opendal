@@ -1,3 +1,21 @@
+# Unreleased
+
+## Upgrade OpenDAL to v0.60
+
+When upgrading to an `object_store_opendal` release built on OpenDAL 0.60,
+update your direct `opendal` dependency to `0.60` so both crates use the same
+`Operator` type. The integration continues to implement the `object_store`
+0.14 API and requires `object_store` 0.14.2 or later in that series.
+
+## Crypto provider for request signing
+
+`object_store_opendal` now enables `reqsign-rustcrypto` by default. If you
+build with `default-features = false` and your service needs cryptography for
+signing or credential loading, enable `reqsign-rustcrypto` explicitly or
+install a process-wide crypto provider before building the operator. See the
+[OpenDAL crypto provider migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#reqsign-021-and-crypto-providers)
+for setup instructions.
+
 # Upgrade to v0.60
 
 ## Upgrade OpenDAL to v0.59

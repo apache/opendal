@@ -90,20 +90,20 @@ internal struct OpenDALMetadata
             native.IsCurrent = isCurrent ? (byte)1 : (byte)0;
         }
         native.IsDeleted = metadata.IsDeleted ? (byte)1 : (byte)0;
-        native.CacheControl = writer.Utf8(metadata.CacheControl);
+        native.CacheControl = writer.String(metadata.CacheControl);
         native.ContentLength = metadata.ContentLength;
-        native.ContentMd5 = writer.Utf8(metadata.ContentMd5);
-        native.ContentType = writer.Utf8(metadata.ContentType);
-        native.ContentEncoding = writer.Utf8(metadata.ContentEncoding);
-        native.ContentLanguage = writer.Utf8(metadata.ContentLanguage);
+        native.ContentMd5 = writer.String(metadata.ContentMd5);
+        native.ContentType = writer.String(metadata.ContentType);
+        native.ContentEncoding = writer.String(metadata.ContentEncoding);
+        native.ContentLanguage = writer.String(metadata.ContentLanguage);
         if (metadata.LastModified is { } lastModified)
         {
             native.LastModifiedHasValue = 1;
             (native.LastModifiedSecond, native.LastModifiedNanosecond) = Utilities.ToUnixSecondAndNanosecond(lastModified);
         }
-        native.ETag = writer.Utf8(metadata.ETag);
-        native.ContentDisposition = writer.Utf8(metadata.ContentDisposition);
-        native.Version = writer.Utf8(metadata.Version);
+        native.ETag = writer.String(metadata.ETag);
+        native.ContentDisposition = writer.String(metadata.ContentDisposition);
+        native.Version = writer.String(metadata.Version);
         (native.UserMetadataHasValue, native.UserMetadataKeys, native.UserMetadataValues, native.UserMetadataLen) = writer.Pairs(metadata.UserMetadata);
         return native;
     }

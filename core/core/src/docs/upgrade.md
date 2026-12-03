@@ -124,13 +124,25 @@ provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
 
 `ConcurrentLimitLayer` now uses asyncband 0.8. If you pass an `Arc<asyncband::semaphore::Semaphore>` to `with_semaphore` or `with_http_semaphore`, update your direct asyncband dependency to `0.8` and enable its `semaphore` feature. Semaphores from asyncband 0.7 no longer implement this version's `ConcurrentLimitSemaphore` trait.
 
-## Moka and MiniMoka configuration durations
+## Service configuration durations
 
-`MokaConfig` and `MiniMokaConfig` now use `Option<jiff::SignedDuration>` for
-`time_to_live` and `time_to_idle`, instead of `Option<String>`. Set these fields
-with `SignedDuration::from_secs(5)` or parse a duration string. The builder
-setters still accept `std::time::Duration`, and string/map configuration still
-accepts duration strings such as `"5s"`.
+These Rust configuration fields now take `Option<std::time::Duration>`.
+
+- `MokaConfig` and `MiniMokaConfig` previously took `Option<String>` for
+  `time_to_live` and `time_to_idle`.
+- `CloudflareKvConfig`, `MemcachedConfig`, and `RedisConfig` previously took
+  `Option<opendal::raw::SignedDuration>` for `default_ttl`.
+- The new `SftpConfig` fields `acquire_timeout` and `connect_timeout` default
+  to 10 seconds when omitted. An explicit zero disables the corresponding timeout.
+
+Set Rust fields with values such as `Some(Duration::from_secs(5))` from
+`std::time`. The builder setters continue to accept `std::time::Duration`.
+Configuration values still accept duration strings such as `"500ms"` and
+`"PT0.5S"`. An omitted field or JSON `null` leaves the value unset.
+
+Configuration decoding now rejects negative durations before a builder setter
+can override them. Remove the negative value or supply a nonnegative duration.
+Use `"0s"` or `"PT0S"` in place of `"-0s"`, `"-PT0S"`, or `"0s ago"`.
 
 ## `jiff` upgraded to 1.0
 

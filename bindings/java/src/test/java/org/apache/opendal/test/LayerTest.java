@@ -26,6 +26,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -330,7 +332,24 @@ public class LayerTest {
     }
 
     @Test
-    void testHedgeLayerCompletesStatWhileFirstRequestIsStalled() throws Exception {
+    void testConfiguredLayersFromMap() {
+        final Map<String, String> options = new HashMap<>();
+        options.put("layers", "sanity_check,tail_cut");
+        options.put("layer.tail_cut.min_samples", "1");
+        try (final AsyncOperator op = AsyncOperator.of("memory", options)) {
+            op.write("file", "body").join();
+            assertThat(op.list("/").join()).extracting(Entry::getPath).containsExactly("file");
+        }
+
+        options.put("layer.tail_cut.min_deadline", "31s");
+        assertThatThrownBy(() -> AsyncOperator.of("memory", options))
+                .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConfigInvalid))
+                .hasMessageContaining("min_deadline");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testHedgeLayerCompletesStatWhileFirstRequestIsStalled(boolean configured) throws Exception {
         final CountDownLatch releaseFirstResponse = new CountDownLatch(1);
         final AtomicInteger requests = new AtomicInteger();
         final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -353,19 +372,31 @@ public class LayerTest {
             });
             server.start();
 
-            final ServiceConfig.Http config = ServiceConfig.Http.builder()
-                    .endpoint("http://127.0.0.1:" + server.getAddress().getPort())
-                    .build();
-            final HedgeLayer hedge = HedgeLayer.builder()
-                    .delay(Duration.ofNanos(Long.MAX_VALUE))
-                    .statDelay(Duration.ofMillis(25))
-                    .build();
-            @Cleanup final AsyncOperator op = AsyncOperator.of(config);
-            @Cleanup final AsyncOperator layeredOp = op.layer(hedge);
+            final String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
+            final AsyncOperator layeredOp;
+            if (configured) {
+                final Map<String, String> options = new HashMap<>();
+                options.put("endpoint", endpoint);
+                options.put("layers", "hedge");
+                options.put("layer.hedge.delay", "PT1H");
+                options.put("layer.hedge.stat_delay", "25ms");
+                layeredOp = AsyncOperator.of("http", options);
+            } else {
+                final HedgeLayer hedge = HedgeLayer.builder()
+                        .delay(Duration.ofNanos(Long.MAX_VALUE))
+                        .statDelay(Duration.ofMillis(25))
+                        .build();
+                try (final AsyncOperator op = AsyncOperator.of(
+                        ServiceConfig.Http.builder().endpoint(endpoint).build())) {
+                    layeredOp = op.layer(hedge);
+                }
+            }
 
-            assertThat(layeredOp.stat("file").get(5, TimeUnit.SECONDS).contentLength)
-                    .isEqualTo(7);
-            assertThat(requests.get()).isEqualTo(2);
+            try (final AsyncOperator op = layeredOp) {
+                assertThat(op.stat("file").get(5, TimeUnit.SECONDS).contentLength)
+                        .isEqualTo(7);
+                assertThat(requests.get()).isEqualTo(2);
+            }
         } finally {
             releaseFirstResponse.countDown();
             server.stop(0);

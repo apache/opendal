@@ -69,7 +69,11 @@ jobs:
           working-directory: bindings/ruby
 
       - name: Build source gem (Ruby-only)
-        run: bundle exec rake build
+        run: |
+          mkdir -p ../../core/target
+          touch ../../core/target/ruby-packaging-probe
+          bundle exec rake build
+          test ! -e core/target
 
       - name: Show built gems
         run: ls -la pkg/
@@ -228,8 +232,13 @@ jobs:
             end
             seen << ruby_req
 
-            missing_legal = %w[LICENSE NOTICE] - package.contents
+            missing_legal = %w[DEPENDENCIES.md DEPENDENCIES.rust.tsv LICENSE LICENSE-MPL-2.0.txt NOTICE] - package.contents
             abort "Missing legal files #{missing_legal.join(", ")} in #{path}" unless missing_legal.empty?
+
+            source_files = package.contents.grep(%r{\A(?:Cargo\.(?:toml|lock)\z|build\.rs\z|core/|src/|test/)})
+            unless source_files.empty?
+              abort "Unexpected source files in #{path}: #{source_files.first(10).join(", ")}"
+            end
 
             expected_exts = abis.map { |abi| "lib/opendal_ruby/#{abi}/opendal_ruby.#{dlext}" }.sort
             actual_exts = package.contents.grep(/\.(?:so|bundle)\z/).sort

@@ -455,6 +455,10 @@ impl Reader {
     /// the end without resolving the length, and subsequent reads return EOF. Explicit bounded
     /// ranges continue to reject seeks beyond their logical end.
     ///
+    /// When a native suffix read has no complete object length, this adapter
+    /// streams the suffix directly. A seek relative to the end can consume and
+    /// buffer the remaining suffix to discover its logical length.
+    ///
     /// # Notes
     ///
     /// FuturesAsyncReader is not a zero-cost abstraction. The underlying reader

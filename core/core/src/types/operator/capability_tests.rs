@@ -17,6 +17,7 @@
 
 use crate::raw::*;
 use crate::*;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -93,6 +94,7 @@ impl Service for MockService {
     }
 
     fn write(&self, _ctx: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(MockWriter)
     }
 
@@ -546,6 +548,36 @@ async fn test_write_with() {
     );
     let res = op.writer_with("path").append(true).await;
     assert!(res.is_ok());
+}
+
+#[tokio::test]
+async fn test_write_requires_user_metadata_support_before_dispatch() -> Result<()> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let op = Operator::new(MockService {
+        capability: Capability::new().with_write(true),
+        calls: calls.clone(),
+        ..Default::default()
+    })?;
+    for user_metadata in [
+        HashMap::new(),
+        HashMap::from([("owner".into(), "team".into())]),
+    ] {
+        let error = op
+            .writer_with("object")
+            .user_metadata(user_metadata)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(error.to_string().contains("user_metadata"));
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    op.writer_with("object")
+        .content_type("text/plain")
+        .await?
+        .abort()
+        .await?;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    Ok(())
 }
 
 #[tokio::test]
@@ -1045,8 +1077,48 @@ async fn test_if_not_changed_lowers_before_capability_check() -> Result<()> {
 }
 
 #[tokio::test]
+async fn presign_capabilities_are_independent_of_direct_operations() -> Result<()> {
+    use std::time::Duration;
+
+    let expire = Duration::from_secs(60);
+    let op = new_test_operator(
+        Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_stat(true)
+            .with_delete(true),
+    );
+    for result in [
+        op.presign_stat("file", expire).await,
+        op.presign_read("file", expire).await,
+        op.presign_write("file", expire).await,
+        op.presign_delete("file", expire).await,
+    ] {
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(error.message().contains("operation presign"));
+    }
+
+    let op = new_test_operator(Capability::new().with_presign_read(true));
+    let error = op
+        .presign_read_with("file", expire)
+        .override_content_type("text/plain")
+        .await
+        .unwrap_err();
+    assert_eq!(error.message(), "operation is not supported");
+    let error = op.presign_stat("file", expire).await.unwrap_err();
+    assert!(error.message().contains("operation presign"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_presign_conditions_validate_against_capabilities() {
-    let op = new_test_operator(Capability::default());
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_delete(true),
+    );
 
     let err = op
         .presign_stat_options(
@@ -1093,6 +1165,8 @@ async fn test_presign_conditions_validate_against_capabilities() {
 
     let op = new_test_operator(
         Capability::new()
+            .with_presign_stat(true)
+            .with_presign_read(true)
             .with_stat_with_if_version_match(true)
             .with_read_with_if_match(true),
     );
@@ -1122,7 +1196,11 @@ async fn test_presign_conditions_validate_against_capabilities() {
         .expect_err("mock service rejects presign");
     assert!(err.to_string().contains("operation is not supported"));
 
-    let op = new_test_operator(Capability::new().with_write_with_if_match(true));
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_write(true)
+            .with_write_with_if_match(true),
+    );
     let err = op
         .presign_write_options(
             "path",
@@ -1158,7 +1236,11 @@ async fn test_presign_conditions_validate_against_capabilities() {
         .expect_err("mock service rejects presign");
     assert!(err.to_string().contains("operation is not supported"));
 
-    let op = new_test_operator(Capability::new().with_delete_with_if_match(true));
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_delete(true)
+            .with_delete_with_if_match(true),
+    );
     let err = op
         .presign_delete_options(
             "path",

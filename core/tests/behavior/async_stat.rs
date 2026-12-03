@@ -388,7 +388,8 @@ pub async fn test_stat_with_if_unmodified_since(op: Operator) -> Result<()> {
 
 /// Stat file with override-cache-control should succeed.
 pub async fn test_stat_with_override_cache_control(op: Operator) -> Result<()> {
-    if !op.info().capability().presign_stat() || !matches!(op.info().scheme(), "s3" | "b2" | "oss")
+    if !op.info().capability().presign_stat()
+        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss"))
     {
         return Ok(());
     }
@@ -432,7 +433,8 @@ pub async fn test_stat_with_override_cache_control(op: Operator) -> Result<()> {
 
 /// Stat file with override_content_disposition should succeed.
 pub async fn test_stat_with_override_content_disposition(op: Operator) -> Result<()> {
-    if !op.info().capability().presign_stat() || !matches!(op.info().scheme(), "s3" | "b2" | "oss")
+    if !op.info().capability().presign_stat()
+        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss"))
     {
         return Ok(());
     }
@@ -477,7 +479,9 @@ pub async fn test_stat_with_override_content_disposition(op: Operator) -> Result
 
 /// Stat file with override_content_type should succeed.
 pub async fn test_stat_with_override_content_type(op: Operator) -> Result<()> {
-    if !op.info().capability().presign_stat() || !matches!(op.info().scheme(), "s3" | "b2") {
+    if !op.info().capability().presign_stat()
+        || !(uses_s3_presign(&op) || op.info().scheme() == "b2")
+    {
         return Ok(());
     }
 

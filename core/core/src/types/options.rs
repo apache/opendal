@@ -344,13 +344,12 @@ pub struct ReadOptions {
     /// based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
     ///
-    /// A read with a positive `chunk` and an open-ended or nonempty suffix range first
-    /// stats the file to learn its length, unless `content_length_hint` is set.
-    /// That stat carries the read's version and conditions, so each of them
-    /// also needs its stat capability, such as
-    /// [`crate::Capability::stat_with_if_modified_since`] for
-    /// `if_modified_since`; otherwise the read returns
-    /// [`crate::ErrorKind::Unsupported`].
+    /// A chunked open-ended or nonempty suffix read can stat the file to learn
+    /// its length. The stat carries the requested version and conditions and
+    /// requires their corresponding capabilities. A configured
+    /// `content_length_hint` supplies the length directly. If a native suffix
+    /// read cannot obtain a length, OpenDAL streams the requested suffix in a
+    /// single request.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
@@ -515,15 +514,9 @@ pub struct ReaderOptions {
     /// chunk based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
     ///
-    /// A read with a positive `chunk` and an open-ended or suffix range first
-    /// stats the file to learn its length, unless `content_length_hint` is set
-    /// or an earlier read from this reader observed the length. Unlike with
-    /// [`ReadOptions::chunk`], an empty suffix range also stats the file.
-    /// That stat carries the reader's version and conditions, so each of them
-    /// also needs its stat capability, such as
-    /// [`crate::Capability::stat_with_if_modified_since`] for
-    /// `if_modified_since`; otherwise the read returns
-    /// [`crate::ErrorKind::Unsupported`].
+    /// Open-ended and suffix ranges have the same length lookup rules as
+    /// [`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the
+    /// complete length observed by an earlier read from this reader.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.

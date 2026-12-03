@@ -742,7 +742,10 @@ impl Operator {
             ));
         }
 
-        let (mut range, args, opts) = OpRead::from_options(&srv.capability(), opts)
+        let capability = srv.capability();
+        let (mut range, args, opts) = OpRead::from_options(&capability, opts)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
+        args.check_range(&capability, range)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         let reader = srv.read(&ctx, &path, args.clone())?;
         if limit == Some(0) || range.size() == Some(0) {
@@ -2589,9 +2592,8 @@ impl Operator {
         path: String,
         (opts, expire): (options::StatOptions, Duration),
     ) -> Result<PresignedRequest> {
-        let op_stat = OpStat::from_options(&srv.capability(), opts)
+        let op = OpPresign::from_stat(&srv.capability(), opts, expire)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        let op = OpPresign::new(op_stat, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }
@@ -2723,16 +2725,8 @@ impl Operator {
         path: String,
         (opts, expire): (options::ReadOptions, Duration),
     ) -> Result<PresignedRequest> {
-        if opts.limit.is_some() {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "read limit cannot be used with presigned reads",
-            ));
-        }
-
-        let (range, op_read, _) = OpRead::from_options(&srv.capability(), opts)
+        let op = OpPresign::from_read(&srv.capability(), opts, expire)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        let op = OpPresign::new(PresignOperation::Read(range, op_read), expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }
@@ -2869,9 +2863,8 @@ impl Operator {
         path: String,
         (opts, expire): (options::WriteOptions, Duration),
     ) -> Result<PresignedRequest> {
-        let (op_write, _) = OpWrite::from_options(&srv.capability(), opts)
+        let op = OpPresign::from_write(&srv.capability(), opts, expire)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        let op = OpPresign::new(op_write, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }
@@ -2980,9 +2973,8 @@ impl Operator {
         path: String,
         (opts, expire): (options::DeleteOptions, Duration),
     ) -> Result<PresignedRequest> {
-        let op_delete = OpDelete::from_options(&srv.capability(), opts)
+        let op = OpPresign::from_delete(&srv.capability(), opts, expire)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        let op = OpPresign::new(op_delete, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }

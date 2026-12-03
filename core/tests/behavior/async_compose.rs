@@ -173,7 +173,10 @@ pub async fn test_compose_with_content_type(op: Operator) -> Result<()> {
         .content_type("text/plain")
         .await?;
 
-    if let Some(value) = op.stat(&target).await?.content_type() {
+    let metadata = op.stat(&target).await?;
+    if op.info().scheme() == "gcs" {
+        assert_eq!(metadata.content_type(), Some("text/plain"));
+    } else if let Some(value) = metadata.content_type() {
         assert_eq!(value, "text/plain");
     }
     assert_eq!(op.read(&target).await?.to_bytes(), "content");

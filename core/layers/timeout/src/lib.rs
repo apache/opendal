@@ -624,6 +624,10 @@ impl<R: oio::ReadStream> oio::ReadStream for TimeoutWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TimeoutWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = Self::io_timeout(
             &self.executor,

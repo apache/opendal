@@ -32,6 +32,43 @@ pub fn aws_s3_checksum_fixture(op: &Operator) -> bool {
         && std::env::var("OPENDAL_TEST_AWS_S3_CHECKSUMS").as_deref() == Ok("true")
 }
 
+// These services use the S3 connector and share its response-override contract.
+pub fn uses_s3_presign(op: &Operator) -> bool {
+    matches!(
+        op.info().scheme(),
+        "s3" | "akamai"
+            | "b2-s3"
+            | "ceph-rgw"
+            | "cos-s3"
+            | "exoscale"
+            | "garage"
+            | "gcs-s3"
+            | "hetzner"
+            | "ibm-cos"
+            | "idrive-e2"
+            | "ionos"
+            | "lakefs-s3"
+            | "minio"
+            | "neon"
+            | "obs-s3"
+            | "oci"
+            | "oss-s3"
+            | "ovhcloud"
+            | "qingstor"
+            | "r2"
+            | "rustfs"
+            | "scaleway"
+            | "seaweedfs"
+            | "spaces"
+            | "storj"
+            | "supabase"
+            | "swift-s3api"
+            | "tigris"
+            | "tos-s3"
+            | "wasabi"
+    )
+}
+
 pub fn sha256_digest(data: impl AsRef<[u8]>) -> String {
     use std::fmt::Write;
 

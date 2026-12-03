@@ -790,7 +790,7 @@ pub async fn test_read_with_special_chars(op: Operator) -> anyhow::Result<()> {
 /// Read file with override-cache-control should succeed.
 pub async fn test_read_with_override_cache_control(op: Operator) -> anyhow::Result<()> {
     if !op.info().capability().presign_read()
-        || !matches!(op.info().scheme(), "s3" | "b2" | "oss" | "cos")
+        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos"))
     {
         return Ok(());
     }
@@ -835,7 +835,7 @@ pub async fn test_read_with_override_cache_control(op: Operator) -> anyhow::Resu
 /// Read file with override_content_disposition should succeed.
 pub async fn test_read_with_override_content_disposition(op: Operator) -> anyhow::Result<()> {
     if !op.info().capability().presign_read()
-        || !matches!(op.info().scheme(), "s3" | "b2" | "oss" | "cos" | "gcs")
+        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos" | "gcs"))
     {
         return Ok(());
     }
@@ -882,7 +882,7 @@ pub async fn test_read_with_override_content_disposition(op: Operator) -> anyhow
 /// Read file with override_content_type should succeed.
 pub async fn test_read_with_override_content_type(op: Operator) -> anyhow::Result<()> {
     if !op.info().capability().presign_read()
-        || !matches!(op.info().scheme(), "s3" | "b2" | "cos" | "gcs")
+        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "cos" | "gcs"))
     {
         return Ok(());
     }

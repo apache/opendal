@@ -750,6 +750,33 @@ fn opt_in_checksum_probe() -> (Probe, Arc<ChecksumProbe>) {
 }
 
 #[tokio::test]
+async fn automatic_checksum_hint_preserves_a_fresh_cache_hit() -> Result<()> {
+    let root = tempfile::tempdir().unwrap();
+    let origin =
+        Operator::new(opendal_service_fs::Fs::default().root(root.path().to_str().unwrap()))?;
+    origin.write("object", "cached bytes").await?;
+    assert_eq!(origin.stat("object").await?.checksum(), None);
+
+    let reader = origin
+        .clone()
+        .layer(CacheLayer::new(memory()?)?.with_ttl(Duration::MAX))
+        .layer(ChecksumLayer::new());
+    assert_eq!(reader.read("object").await?.to_bytes(), "cached bytes");
+    origin.delete("object").await?;
+    assert_eq!(reader.read("object").await?.to_bytes(), "cached bytes");
+    assert_eq!(
+        reader
+            .read_with("object")
+            .checksum(true)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound,
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn checksum_hint_reaches_stat_for_stale_and_fresh_pointers() -> Result<()> {
     for ttl in [Duration::ZERO, Duration::MAX] {
         let (probe, checksums) = opt_in_checksum_probe();

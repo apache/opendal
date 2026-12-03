@@ -175,10 +175,12 @@ impl Service for ChecksumService {
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let args = if self.layer.verify_read {
-            args.with_checksum_for_zero_offset()
-        } else {
+        let args = if !self.layer.verify_read {
             args
+        } else if self.layer.require_read {
+            args.with_required_checksum_for_zero_offset()
+        } else {
+            args.with_checksum_for_zero_offset()
         };
         let inner = self.inner.read(ctx, path, args)?;
         Ok(ChecksumReader::new(

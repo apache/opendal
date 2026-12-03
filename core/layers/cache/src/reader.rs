@@ -176,9 +176,10 @@ impl CachedReader {
     fn needs_checksum(&self, pointer: &Pointer, range: BytesRange) -> bool {
         self.args.checksum_for_range(range)
             && (self.args.checksum()
-                || range
-                    .size()
-                    .is_none_or(|size| size >= pointer.metadata.content_length()))
+                || (self.args.requires_checksum_for_zero_offset()
+                    && range
+                        .size()
+                        .is_none_or(|size| size >= pointer.metadata.content_length())))
             && pointer.metadata.checksum().is_none()
     }
 
@@ -620,8 +621,12 @@ impl CachedReader {
             };
             let (_, args, _) = OpRead::from_options(&cap, options)?;
             if checksum && !explicit {
-                // Retain the range-scoped hint for lower layers that can resume.
-                args.with_checksum_for_zero_offset()
+                // Retain the range scope and verification requirement for lower layers.
+                if self.args.requires_checksum_for_zero_offset() {
+                    args.with_required_checksum_for_zero_offset()
+                } else {
+                    args.with_checksum_for_zero_offset()
+                }
             } else {
                 args
             }
@@ -919,6 +924,10 @@ impl ReadStream for CachedStream {
 }
 
 impl Read for CachedReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.origin()?.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
         let mut prepared = self.prepare(range).await;
         if matches!(prepared, Err(FillError::Changed)) {

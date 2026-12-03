@@ -72,8 +72,6 @@ struct TestBackend {
     store: OpendalStore,
     /// Whether the backend persists HTTP content and user-metadata attributes.
     persists_attributes: bool,
-    /// Whether the backend rejects non-empty write attributes.
-    rejects_attributes: bool,
     /// Whether the backend populates `ObjectMeta::e_tag`.
     provides_etag: bool,
     /// Whether `MultipartUpload::abort` is supported after writing a part.
@@ -116,7 +114,6 @@ fn build_backends() -> Vec<TestBackend> {
             name: "memory",
             store: OpendalStore::new(mem_op),
             persists_attributes: true,
-            rejects_attributes: false,
             provides_etag: false,
             supports_multipart_abort: true,
             _tempdir: None,
@@ -125,7 +122,6 @@ fn build_backends() -> Vec<TestBackend> {
             name: "fs",
             store: OpendalStore::new(fs_op),
             persists_attributes: false,
-            rejects_attributes: false,
             provides_etag: false,
             supports_multipart_abort: false,
             _tempdir: Some(fs_dir),
@@ -134,7 +130,6 @@ fn build_backends() -> Vec<TestBackend> {
             name: "fs_atomic",
             store: OpendalStore::new(fs_atomic_op),
             persists_attributes: false,
-            rejects_attributes: false,
             provides_etag: false,
             supports_multipart_abort: true,
             _tempdir: Some(fs_atomic_dir),
@@ -143,7 +138,6 @@ fn build_backends() -> Vec<TestBackend> {
             name: "object_store_in_memory",
             store: OpendalStore::new(os_mem_op),
             persists_attributes: false,
-            rejects_attributes: false,
             provides_etag: true,
             supports_multipart_abort: true,
             _tempdir: None,
@@ -152,7 +146,6 @@ fn build_backends() -> Vec<TestBackend> {
             name: "object_store_local_fs",
             store: OpendalStore::new(os_fs_op),
             persists_attributes: false,
-            rejects_attributes: true,
             provides_etag: true,
             supports_multipart_abort: true,
             _tempdir: Some(os_fs_dir),
@@ -161,7 +154,6 @@ fn build_backends() -> Vec<TestBackend> {
             name: "versioned_copy_memory",
             store: OpendalStore::new(versioned_op),
             persists_attributes: true,
-            rejects_attributes: false,
             provides_etag: true,
             supports_multipart_abort: true,
             _tempdir: None,
@@ -487,56 +479,46 @@ async fn test_put_multipart_opts_across_backends() {
                 attributes: attrs.clone(),
                 ..Default::default()
             };
-            let mut upload = store
-                .put_multipart_opts(&attr_path, opts)
-                .await
-                .unwrap_or_else(|e| panic!("[{name}] put_multipart_opts(attrs) failed: {e}"));
-            let write_and_complete = async {
-                upload
-                    .put_part(Bytes::from_static(b"part-a").into())
-                    .await?;
-                upload
-                    .put_part(Bytes::from_static(b"part-b").into())
-                    .await?;
-                upload.complete().await
-            }
-            .await;
-            if backend.rejects_attributes {
-                let err = write_and_complete.unwrap_err();
-                let object_store::Error::Generic {
-                    store: "Unexpected",
-                    source,
-                } = &err
-                else {
-                    panic!("[{name}] expected Generic for multipart attributes, got {err:?}");
-                };
-                let backend_error = source
-                    .source()
-                    .and_then(|source| source.downcast_ref::<object_store::Error>());
-                assert!(
-                    matches!(backend_error, Some(object_store::Error::NotImplemented { .. })),
-                    "[{name}] expected a NotImplemented source for multipart attributes, got {err:?}"
-                );
-                let head_err = store.head(&attr_path).await.unwrap_err();
-                assert!(
-                    matches!(head_err, object_store::Error::NotFound { .. }),
-                    "[{name}] expected no object after rejected multipart upload, got {head_err:?}"
-                );
-            } else {
-                write_and_complete
-                    .unwrap_or_else(|e| panic!("[{name}] multipart with attrs failed: {e}"));
-                let got = store.get(&attr_path).await.unwrap();
-                if backend.persists_attributes {
-                    assert_eq!(
-                        got.attributes, attrs,
-                        "[{name}] multipart attributes mismatch"
-                    );
+            let result = store.put_multipart_opts(&attr_path, opts).await;
+            let mut upload = match result {
+                Err(object_store::Error::NotSupported { .. })
+                    if !store.info().capability().write_with_user_metadata() =>
+                {
+                    assert!(matches!(
+                        store.head(&attr_path).await,
+                        Err(object_store::Error::NotFound { .. })
+                    ));
+                    continue;
                 }
+                Err(error) => panic!("[{name}] put_multipart_opts(attrs) failed: {error}"),
+                Ok(_) if !store.info().capability().write_with_user_metadata() => {
+                    panic!("[{name}] multipart accepted unsupported user metadata")
+                }
+                Ok(upload) => upload,
+            };
+            upload
+                .put_part(Bytes::from_static(b"part-a").into())
+                .await
+                .unwrap();
+            upload
+                .put_part(Bytes::from_static(b"part-b").into())
+                .await
+                .unwrap();
+            upload
+                .complete()
+                .await
+                .unwrap_or_else(|e| panic!("[{name}] multipart with attrs failed: {e}"));
+            let got = store.get(&attr_path).await.unwrap();
+            if backend.persists_attributes {
                 assert_eq!(
-                    got.bytes().await.unwrap(),
-                    Bytes::from_static(b"part-apart-b")
+                    got.attributes, attrs,
+                    "[{name}] multipart attributes mismatch"
                 );
             }
+            assert_eq!(
+                got.bytes().await.unwrap(),
+                Bytes::from_static(b"part-apart-b")
+            );
         }
     })
     .await;
@@ -803,36 +785,17 @@ async fn test_get_opts_ranges_conditionals_versions_and_attributes_across_backen
                     },
                 )
                 .await;
-            if backend.rejects_attributes {
+            if !store.info().capability().write_with_user_metadata() {
                 let err = put_attr_res.unwrap_err();
-                let object_store::Error::Generic {
-                    store: "Unexpected",
-                    source,
-                } = &err
-                else {
-                    panic!("[{name}] expected Generic for put with attributes, got {err:?}");
-                };
-                let backend_error = source
-                    .source()
-                    .and_then(|source| source.downcast_ref::<object_store::Error>());
-                assert!(
-                    matches!(backend_error, Some(object_store::Error::NotImplemented { .. })),
-                    "[{name}] expected a NotImplemented source for put with attributes, got {err:?}"
-                );
-                let head_err = store.head(&attr_path).await.unwrap_err();
-                assert!(
-                    matches!(head_err, object_store::Error::NotFound { .. }),
-                    "[{name}] expected no object after rejected put, got {head_err:?}"
-                );
+                assert!(matches!(err, object_store::Error::NotSupported { .. }),
+                    "[{name}] expected NotSupported for user metadata, got {err:?}");
+                assert!(matches!(store.head(&attr_path).await, Err(object_store::Error::NotFound { .. })));
             } else {
                 put_attr_res.unwrap_or_else(|e| panic!("[{name}] put with attributes failed: {e}"));
                 if backend.persists_attributes {
                     let got = store.get(&attr_path).await.unwrap();
                     assert_eq!(got.attributes, attrs, "[{name}] GET attributes mismatch");
-                    let head = store
-                        .get_opts(&attr_path, GetOptions::new().with_head(true))
-                        .await
-                        .unwrap();
+                    let head = store.get_opts(&attr_path, GetOptions::new().with_head(true)).await.unwrap();
                     assert_eq!(head.attributes, attrs, "[{name}] HEAD attributes mismatch");
                 }
             }

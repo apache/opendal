@@ -229,7 +229,10 @@ pub async fn test_write_with_cache_control(op: Operator) -> Result<()> {
 
     let meta = op.stat(&path).await.expect("stat must succeed");
     assert_eq!(meta.mode(), EntryMode::FILE);
-    if let Some(value) = meta.cache_control() {
+    let actual = meta.cache_control();
+    if op.info().scheme() == "memory" {
+        assert_eq!(actual, Some(target_cache_control));
+    } else if let Some(value) = actual {
         assert_eq!(value, target_cache_control);
     }
 
@@ -249,7 +252,10 @@ pub async fn test_write_with_content_type(op: Operator) -> Result<()> {
 
     let meta = op.stat(&path).await.expect("stat must succeed");
     assert_eq!(meta.mode(), EntryMode::FILE);
-    if let Some(value) = meta.content_type() {
+    let actual = meta.content_type();
+    if op.info().scheme() == "memory" {
+        assert_eq!(actual, Some(target_content_type));
+    } else if let Some(value) = actual {
         assert_eq!(value, target_content_type);
     }
     assert_eq!(meta.content_length(), size as u64);
@@ -268,7 +274,10 @@ pub async fn test_write_with_content_disposition(op: Operator) -> Result<()> {
 
     let meta = op.stat(&path).await.expect("stat must succeed");
     assert_eq!(meta.mode(), EntryMode::FILE);
-    if let Some(value) = meta.content_disposition() {
+    let actual = meta.content_disposition();
+    if op.info().scheme() == "memory" {
+        assert_eq!(actual, Some(target_content_disposition));
+    } else if let Some(value) = actual {
         assert_eq!(value, target_content_disposition);
     }
     assert_eq!(meta.content_length(), size as u64);
@@ -286,7 +295,10 @@ pub async fn test_write_with_content_encoding(op: Operator) -> Result<()> {
         .await?;
 
     let meta = op.stat(&path).await.expect("stat must succeed");
-    if let Some(value) = meta.content_encoding() {
+    let actual = meta.content_encoding();
+    if op.info().scheme() == "memory" {
+        assert_eq!(actual, Some(target_content_encoding));
+    } else if let Some(value) = actual {
         assert_eq!(value, target_content_encoding);
     }
     Ok(())
@@ -301,7 +313,10 @@ pub async fn test_write_with_content_language(op: Operator) -> Result<()> {
         .await?;
 
     let metadata = op.stat(&path).await?;
-    if let Some(value) = metadata.content_language() {
+    let actual = metadata.content_language();
+    if op.info().scheme() == "memory" || uses_s3_presign(&op) {
+        assert_eq!(actual, Some(language));
+    } else if let Some(value) = actual {
         assert_eq!(value, language);
     }
     Ok(())
@@ -328,7 +343,10 @@ pub async fn test_write_with_content_language_multipart(op: Operator) -> Result<
     writer.close().await?;
 
     let metadata = op.stat(&path).await?;
-    if let Some(value) = metadata.content_language() {
+    let actual = metadata.content_language();
+    if op.info().scheme() == "memory" || uses_s3_presign(&op) {
+        assert_eq!(actual, Some(language));
+    } else if let Some(value) = actual {
         assert_eq!(value, language);
     }
     Ok(())

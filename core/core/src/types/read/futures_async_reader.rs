@@ -68,6 +68,15 @@ pub struct FuturesAsyncReader {
     stream_is_unbounded: bool,
     pos: u64,
     eof: bool,
+    suffix: Option<StreamingSuffix>,
+}
+
+struct StreamingSuffix {
+    size: u64,
+    /// The logical suffix length, learned from its own response or at EOF.
+    length: Option<u64>,
+    offset: u64,
+    received: u64,
 }
 
 /// Safety: FuturesAsyncReader only exposes `&mut self` to the outside world,
@@ -92,19 +101,24 @@ impl FuturesAsyncReader {
     #[inline]
     pub(super) async fn new(ctx: Arc<ReadContext>, range: impl Into<BytesRange>) -> Result<Self> {
         let range = range.into();
-        let (start, range_end, suffix_revalidation) = match range {
-            BytesRange::Range { offset, size: None } => (offset, None, None),
-            BytesRange::Suffix { size } if ctx.args().content_length_hint().is_none() => {
-                let expected_len = ctx.content_length().await?;
-                let reval = SuffixRevalidation::new(size, expected_len);
-                let resolved = reval.resolved_range();
-                (resolved.start, Some(resolved.end), Some(reval))
-            }
-            range => {
-                let range = ctx.parse_into_range(range).await?;
-                (range.start, Some(range.end), None)
-            }
-        };
+        ctx.check_range(range)?;
+        let (start, range_end, suffix_revalidation) =
+            match ctx.args().resolve_range_with_hint(range) {
+                BytesRange::Range { offset, size: None } => (offset, None, None),
+                BytesRange::Suffix { size: 0 } => (0, Some(0), None),
+                range @ BytesRange::Suffix { size } => {
+                    let Some(expected_len) = ctx.suffix_content_length(range).await? else {
+                        return Ok(Self::stream_suffix(ctx, size));
+                    };
+                    let reval = SuffixRevalidation::new(size, expected_len);
+                    let resolved = reval.resolved_range();
+                    (resolved.start, Some(resolved.end), Some(reval))
+                }
+                range => {
+                    let range = ctx.parse_into_range(range).await?;
+                    (range.start, Some(range.end), None)
+                }
+            };
 
         let chunked_open_end = range_end.is_none() && ctx.options().chunk().is_some();
         let observe_open_end = chunked_open_end
@@ -124,20 +138,43 @@ impl FuturesAsyncReader {
             None => BufferStream::new(ctx.clone(), start, size, observe_open_end),
         };
 
-        Ok(FuturesAsyncReader {
+        let mut reader = Self::with_stream(ctx, stream);
+        reader.start = start;
+        reader.range_end = range_end;
+        reader.content_length = content_length;
+        reader.observe_open_end = observe_open_end;
+        reader.stream_is_unbounded = stream_is_unbounded;
+        Ok(reader)
+    }
+
+    fn stream_suffix(ctx: Arc<ReadContext>, size: u64) -> Self {
+        let stream = BufferStream::stream_suffix(ctx.clone(), size, None);
+        let mut reader = Self::with_stream(ctx, stream);
+        reader.suffix = Some(StreamingSuffix {
+            size,
+            length: None,
+            offset: 0,
+            received: 0,
+        });
+        reader
+    }
+
+    fn with_stream(ctx: Arc<ReadContext>, stream: BufferStream) -> Self {
+        Self {
             ctx,
             stream,
             buf: Buffer::new(),
             read_to_end_parts: Vec::new(),
-            start,
-            range_end,
-            content_length,
-            observe_open_end,
+            start: 0,
+            range_end: None,
+            content_length: None,
+            observe_open_end: false,
             end_fut: None,
-            stream_is_unbounded,
+            stream_is_unbounded: false,
             pos: 0,
             eof: false,
-        })
+            suffix: None,
+        }
     }
 
     fn is_unbounded_eof_error(&self, err: &Error) -> bool {
@@ -150,6 +187,18 @@ impl FuturesAsyncReader {
         }
 
         let next = ready!(self.stream.poll_next_unpin(cx));
+        if let Some(suffix) = &mut self.suffix {
+            match &next {
+                Some(Ok(buf)) => suffix.received += buf.len() as u64,
+                None => {
+                    suffix.length.get_or_insert(suffix.offset + suffix.received);
+                }
+                Some(Err(_)) => {}
+            }
+            if let Some(length) = self.stream.suffix_object_length() {
+                suffix.length = Some(suffix.offset + length.min(suffix.size - suffix.offset));
+            }
+        }
         if let Some(range) = self.stream.take_revalidated_range() {
             if self.range_end.is_some() {
                 self.start = range.start;
@@ -214,6 +263,10 @@ impl FuturesAsyncReader {
     }
 
     fn resolve_length(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<u64>> {
+        if self.suffix.is_some() {
+            self.park_buffer_for_suffix_seek();
+            return self.poll_suffix_length(cx, u64::MAX);
+        }
         if let Some(end) = self.range_end {
             return Poll::Ready(self.range_length(end));
         }
@@ -242,6 +295,27 @@ impl FuturesAsyncReader {
                 Poll::Ready(Ok(end.saturating_sub(self.start)))
             }
             Err(err) => Poll::Ready(Err(format_std_io_error(err))),
+        }
+    }
+
+    fn park_buffer_for_suffix_seek(&mut self) {
+        if !self.buf.is_empty() {
+            self.read_to_end_parts.extend(std::mem::take(&mut self.buf));
+        }
+    }
+
+    fn poll_suffix_length(&mut self, cx: &mut Context<'_>, through: u64) -> Poll<io::Result<u64>> {
+        loop {
+            let suffix = self.suffix.as_ref().expect("reader streams a suffix");
+            if let Some(length) = suffix.length {
+                return Poll::Ready(Ok(length));
+            }
+            if suffix.received >= through {
+                return Poll::Ready(Ok(suffix.received));
+            }
+            if let Some(buf) = ready!(self.poll_next_buffer(cx))? {
+                self.read_to_end_parts.extend(buf);
+            }
         }
     }
 
@@ -349,7 +423,9 @@ impl AsyncSeek for FuturesAsyncReader {
         cx: &mut Context<'_>,
         pos: SeekFrom,
     ) -> Poll<io::Result<u64>> {
-        self.merge_read_to_end_parts();
+        if self.suffix.is_none() {
+            self.merge_read_to_end_parts();
+        }
         let new_pos = match pos {
             SeekFrom::Start(pos) => Some(pos),
             SeekFrom::End(pos) => {
@@ -365,11 +441,36 @@ impl AsyncSeek for FuturesAsyncReader {
             )
         })?;
 
+        if self.suffix.is_some() {
+            self.park_buffer_for_suffix_seek();
+            ready!(self.poll_suffix_length(cx, new_pos))?;
+            self.merge_read_to_end_parts();
+        }
         let buffered_end = self.pos.saturating_add(self.buf.remaining() as u64);
         if (self.pos..=buffered_end).contains(&new_pos) {
             let cnt = new_pos - self.pos;
             self.buf.advance(cnt as _);
             self.pos = new_pos;
+            return Poll::Ready(Ok(self.pos));
+        }
+
+        if let Some(suffix) = &mut self.suffix {
+            if suffix.length.is_some_and(|length| new_pos > length) {
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid seek to a position beyond the end of the range",
+                )));
+            }
+            let length = suffix
+                .length
+                .expect("an out-of-buffer suffix seek needs the logical length");
+            suffix.offset = new_pos;
+            suffix.received = 0;
+            let size = length - new_pos;
+            self.buf = Buffer::new();
+            self.stream = BufferStream::stream_suffix(self.ctx.clone(), size, None);
+            self.pos = new_pos;
+            self.eof = false;
             return Poll::Ready(Ok(self.pos));
         }
 

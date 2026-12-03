@@ -511,6 +511,7 @@ pub struct BufferStream {
     size: Option<u64>,
     exact: bool,
     suffix_size: Option<u64>,
+    suffix_object_length: Option<u64>,
     read: u64,
     revalidated_range: Option<Range<u64>>,
 }
@@ -547,6 +548,16 @@ impl BufferStream {
         Self::from_range(ctx, BytesRange::new(offset, size), None, revalidation)
     }
 
+    /// Stream a suffix whose complete object length is unavailable.
+    pub(crate) fn stream_suffix(ctx: Arc<ReadContext>, size: u64, limit: Option<u64>) -> Self {
+        let range = if size == 0 {
+            BytesRange::new(0, Some(0))
+        } else {
+            BytesRange::suffix(size)
+        };
+        Self::from_range(ctx, range, limit, None)
+    }
+
     /// Create a new buffer stream for a suffix range resolved via `stat`,
     /// revalidating the object size on the first read open.
     pub(crate) fn new_suffix(ctx: Arc<ReadContext>, reval: SuffixRevalidation) -> Self {
@@ -562,7 +573,12 @@ impl BufferStream {
         range: impl Into<BytesRange>,
         limit: Option<u64>,
     ) -> Result<Self> {
-        let mut range = range.into();
+        let range = range.into();
+        ctx.check_range(range)?;
+        let mut range = ctx.args().resolve_range_with_hint(range);
+        if range == BytesRange::suffix(0) {
+            range = BytesRange::new(0, Some(0));
+        }
         if let BytesRange::Range {
             offset,
             size: Some(size),
@@ -576,10 +592,10 @@ impl BufferStream {
         }
         let mut revalidation = None;
         if ctx.options().chunk().is_some() {
-            if let BytesRange::Suffix { size } = range
-                && ctx.args().content_length_hint().is_none()
-            {
-                let expected_len = ctx.content_length().await?;
+            if let BytesRange::Suffix { size } = range {
+                let Some(expected_len) = ctx.suffix_content_length(range).await? else {
+                    return Ok(Self::stream_suffix(ctx, size, limit));
+                };
                 let reval = SuffixRevalidation::new(size, expected_len);
                 let resolved = reval.resolved_range();
                 if resolved.end > resolved.start {
@@ -612,7 +628,7 @@ impl BufferStream {
             BytesRange::Suffix { size } if limit.is_none() => Some(size),
             _ => None,
         };
-        let reader = if ctx.options().chunk().is_some() {
+        let reader = if ctx.options().chunk().is_some() && !range.is_suffix() {
             TwoWays::Two(ChunkedReader::new(ctx.clone(), range, revalidation))
         } else if let Some(RangeRevalidation::Suffix(reval)) = revalidation {
             TwoWays::One(StreamingReader::with_suffix_revalidation(
@@ -629,6 +645,7 @@ impl BufferStream {
             size,
             exact,
             suffix_size,
+            suffix_object_length: None,
             read: 0,
             revalidated_range: None,
         }
@@ -636,7 +653,10 @@ impl BufferStream {
 
     fn sync_revalidated_range(&mut self, reader: &mut TwoWays<StreamingReader, ChunkedReader>) {
         let revalidated = match reader {
-            TwoWays::One(v) => v.take_revalidated_range(),
+            TwoWays::One(v) => {
+                self.suffix_object_length = v.suffix_object_length;
+                v.take_revalidated_range()
+            }
             TwoWays::Two(v) => v.take_revalidated_range(),
         };
         if let Some(range) = revalidated {
@@ -649,6 +669,10 @@ impl BufferStream {
 
     pub(crate) fn take_revalidated_range(&mut self) -> Option<Range<u64>> {
         self.revalidated_range.take()
+    }
+
+    pub(crate) fn suffix_object_length(&self) -> Option<u64> {
+        self.suffix_object_length
     }
 
     /// Get metadata for this stream.
@@ -732,12 +756,9 @@ impl Stream for BufferStream {
                         Ok(mut buf) => {
                             let expected = if this.exact {
                                 this.size
-                            } else if let Some(suffix_size) = this.suffix_size
-                                && let TwoWays::One(reader) = &reader
-                            {
+                            } else if let Some(suffix_size) = this.suffix_size {
                                 // Shared reader metadata may describe an earlier response.
-                                reader
-                                    .suffix_object_length
+                                this.suffix_object_length
                                     .map(|length| suffix_size.min(length))
                             } else {
                                 None

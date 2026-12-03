@@ -255,6 +255,10 @@ impl<R: oio::ReadStream> oio::ReadStream for ChaosReader<R> {
 }
 
 impl<R: oio::Read> oio::Read for ChaosReader<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         if self.i_feel_lucky() {
             let (rp, stream) = self.inner.open(range).await?;

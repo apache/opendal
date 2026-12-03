@@ -151,7 +151,7 @@ impl Debug for SimulateService {
 
 impl SimulateService {
     fn simulate_capability(&self, mut cap: Capability) -> Capability {
-        if self.config.read_with_suffix && cap.read() {
+        if self.config.read_with_suffix && cap.read() && cap.stat() {
             cap = cap.with_read_with_suffix(true);
         }
         if self.config.list_recursive && cap.list() {
@@ -396,6 +396,7 @@ impl Service for SimulateService {
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
         let capability = self.srv.capability();
+        // A length hint can resolve a suffix even when the service has no stat.
         let simulate_read_with_suffix =
             self.config.read_with_suffix && capability.read() && !capability.read_with_suffix();
         let reader = self.srv.read(ctx, path, args.clone())?;
@@ -471,6 +472,16 @@ impl Service for SimulateService {
         path: &str,
         args: OpPresign,
     ) -> Result<RpPresign> {
+        if let PresignOperation::Read(range, _) = args.operation()
+            && range.is_suffix()
+            && !self.srv.capability().read_with_suffix()
+        {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "presigned suffix reads require native suffix support",
+            )
+            .with_operation(Operation::Presign));
+        }
         self.srv.presign(ctx, path, args).await
     }
 }
@@ -533,7 +544,8 @@ impl SimulateReader {
     }
 
     async fn stat_content_length(&self) -> Result<u64> {
-        let op = options::StatOptions {
+        self.check_stat_for_suffix()?;
+        let args = options::StatOptions {
             version: self.args.version().map(str::to_owned),
             ..Default::default()
         }
@@ -541,10 +553,33 @@ impl SimulateReader {
 
         Ok(self
             .srv
-            .stat(&self.ctx, &self.path, op)
+            .stat(&self.ctx, &self.path, args)
             .await?
             .into_metadata()
             .content_length())
+    }
+
+    fn check_stat_for_suffix(&self) -> Result<()> {
+        let capability = self.srv.capability();
+        if !capability.stat() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "suffix read simulation requires stat or a content length hint",
+            )
+            .with_operation(Operation::Read)
+            .with_context("service", self.srv.info().scheme())
+            .with_context("path", &self.path));
+        }
+        if self.args.version().is_some() && !capability.stat_with_version() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "suffix read simulation needs stat for the requested version",
+            )
+            .with_operation(Operation::Read)
+            .with_context("service", self.srv.info().scheme())
+            .with_context("path", &self.path));
+        }
+        Ok(())
     }
 
     fn suffix_to_range(content_length: u64, size: u64) -> BytesRange {
@@ -567,6 +602,18 @@ impl SimulateReader {
 }
 
 impl oio::Read for SimulateReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        if self.simulate_read_with_suffix
+            && matches!(range, BytesRange::Suffix { size } if size > 0)
+        {
+            if self.args.content_length_hint().is_none() {
+                self.check_stat_for_suffix()?;
+            }
+            return Ok(());
+        }
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         if !self.simulate_read_with_suffix || !range.is_suffix() {
             return self.inner.open(range).await;
@@ -961,7 +1008,9 @@ mod tests {
     use std::collections::HashMap;
     use std::future::{Future, poll_fn};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::Poll;
+    use std::time::Duration;
 
     use super::*;
 
@@ -1257,35 +1306,25 @@ mod tests {
     }
 
     #[test]
-    fn simulate_layer_exposes_read_with_suffix() {
-        let capability = Capability::new()
-            .with_read(true)
-            .with_read_with_suffix(false);
-        let srv = Arc::new(MockService {
-            capability,
-            ..Default::default()
-        }) as Servicer;
-
-        let srv = SimulateLayer::default().apply_service(srv);
-
-        assert!(srv.capability().read_with_suffix());
-    }
-
-    #[test]
-    fn simulate_layer_can_disable_read_with_suffix() {
-        let capability = Capability::new()
-            .with_read(true)
-            .with_read_with_suffix(false);
-        let srv = Arc::new(MockService {
-            capability,
-            ..Default::default()
-        }) as Servicer;
-
-        let srv = SimulateLayer::default()
-            .with_read_with_suffix(false)
-            .apply_service(srv);
-
-        assert!(!srv.capability().read_with_suffix());
+    fn suffix_read_capability() {
+        let read = Capability::new().with_read(true);
+        let read_and_stat = read.with_stat(true);
+        for (capability, simulate, expected) in [
+            (read, true, false),
+            (read_and_stat, false, false),
+            (read_and_stat, true, true),
+            (read.with_read_with_suffix(true), false, true),
+            (Capability::new().with_stat(true), true, false),
+        ] {
+            let srv = Arc::new(MockService {
+                capability,
+                ..Default::default()
+            }) as Servicer;
+            let srv = SimulateLayer::default()
+                .with_read_with_suffix(simulate)
+                .apply_service(srv);
+            assert_eq!(srv.capability().read_with_suffix(), expected);
+        }
     }
 
     #[tokio::test]
@@ -2632,156 +2671,382 @@ mod tests {
         Ok(())
     }
 
+    #[derive(Debug)]
+    struct SuffixReadService {
+        capability: Capability,
+        stat_versions: Mutex<Vec<Option<String>>>,
+        read_factories: AtomicUsize,
+        opened_ranges: Arc<Mutex<Vec<BytesRange>>>,
+    }
+
+    struct VersionedReader {
+        data: bytes::Bytes,
+        native_suffix: bool,
+        opened_ranges: Arc<Mutex<Vec<BytesRange>>>,
+    }
+
+    impl oio::StreamRead for VersionedReader {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            self.opened_ranges.lock().unwrap().push(range);
+            if range.is_suffix() && !self.native_suffix {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "native suffix unavailable",
+                ));
+            }
+            let content_range = range.to_content_range(self.data.len())?;
+            Ok((
+                RpRead::default(),
+                Box::new(Buffer::from(self.data.slice(content_range))),
+            ))
+        }
+    }
+
+    impl Service for SuffixReadService {
+        type Reader = oio::StreamReader<VersionedReader>;
+        type Writer = ();
+        type Lister = ();
+        type Deleter = ();
+        type Copier = ();
+        type Composer = ();
+
+        fn info(&self) -> ServiceInfo {
+            ServiceInfo::with_scheme("suffix-test")
+        }
+
+        fn capability(&self) -> Capability {
+            self.capability
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
+        }
+
+        async fn stat(&self, _: &OperationContext, _: &str, args: OpStat) -> Result<RpStat> {
+            self.stat_versions
+                .lock()
+                .unwrap()
+                .push(args.version().map(str::to_owned));
+            assert!(
+                self.capability.stat(),
+                "a no-stat service must never be queried for length"
+            );
+            let version = args
+                .version()
+                .filter(|_| self.capability.stat_with_version());
+            Ok(RpStat::new(
+                MetadataBuilder::file(versioned_contents(version).len() as u64).build(),
+            ))
+        }
+
+        fn read(&self, _: &OperationContext, _: &str, args: OpRead) -> Result<Self::Reader> {
+            self.read_factories.fetch_add(1, Ordering::Relaxed);
+            Ok(oio::StreamReader::new(VersionedReader {
+                data: bytes::Bytes::from_static(versioned_contents(args.version())),
+                native_suffix: self.capability.read_with_suffix(),
+                opened_ranges: self.opened_ranges.clone(),
+            }))
+        }
+
+        async fn create_dir(
+            &self,
+            ctx: &OperationContext,
+            path: &str,
+            args: OpCreateDir,
+        ) -> Result<RpCreateDir> {
+            ().create_dir(ctx, path, args).await
+        }
+
+        fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<()> {
+            ().write(ctx, path, args)
+        }
+
+        fn delete(&self, ctx: &OperationContext) -> Result<()> {
+            ().delete(ctx)
+        }
+
+        fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<()> {
+            ().list(ctx, path, args)
+        }
+
+        fn copy(&self, ctx: &OperationContext, from: &str, to: &str, args: OpCopy) -> Result<()> {
+            ().copy(ctx, from, to, args)
+        }
+
+        async fn rename(
+            &self,
+            ctx: &OperationContext,
+            from: &str,
+            to: &str,
+            args: OpRename,
+        ) -> Result<RpRename> {
+            ().rename(ctx, from, to, args).await
+        }
+
+        async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
+            Ok(RpPresign::new(PresignedRequest::new(
+                http::Method::GET,
+                "https://example.com/object".parse().unwrap(),
+                http::HeaderMap::new(),
+            )))
+        }
+    }
+
+    fn versioned_contents(version: Option<&str>) -> &'static [u8] {
+        match version {
+            Some("v1") => b"0123456789",
+            _ => b"ABCD",
+        }
+    }
+
+    fn suffix_operator(
+        capability: Capability,
+        simulate: SimulateLayer,
+    ) -> (Operator, Arc<SuffixReadService>) {
+        let srv = Arc::new(SuffixReadService {
+            capability,
+            stat_versions: Mutex::default(),
+            read_factories: AtomicUsize::default(),
+            opened_ranges: Arc::default(),
+        });
+        let op = Operator::from_parts(OperationContext::new(), srv.clone())
+            .layer(simulate)
+            .layer(crate::layers::CompleteLayer);
+        (op, srv)
+    }
+
+    async fn assert_suffix_read(
+        op: &Operator,
+        opts: options::ReadOptions,
+        expected: std::result::Result<&[u8], ErrorKind>,
+    ) -> Result<()> {
+        let range = opts.range;
+        let read = op.read_options("f", opts.clone()).await;
+        let reader = op
+            .reader_options(
+                "f",
+                options::ReaderOptions {
+                    version: opts.version,
+                    content_length_hint: opts.content_length_hint,
+                    chunk: opts.chunk,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let stream = reader.read(range).await;
+        let future = match reader.into_futures_async_read(range).await {
+            Ok(mut reader) => reader.read_to_end_buffer().await.map_err(|err| {
+                Error::new(
+                    ErrorKind::Unexpected,
+                    "failed to read suffix asynchronously",
+                )
+                .set_source(err)
+            }),
+            Err(error) => Err(error),
+        };
+        for (entry, result) in [
+            ("Operator", read),
+            ("BufferStream", stream),
+            ("FuturesAsyncReader", future),
+        ] {
+            match expected {
+                Ok(bytes) => assert_eq!(result?.to_bytes(), bytes, "{entry}"),
+                Err(kind) => assert_eq!(result.expect_err(entry).kind(), kind, "{entry}"),
+            }
+        }
+        Ok(())
+    }
+
     #[tokio::test]
-    async fn simulate_reader_forwards_version_when_resolving_suffix() -> Result<()> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        #[derive(Debug)]
-        struct VersionedSuffixService {
-            capability: Capability,
-            stat_calls: Arc<AtomicUsize>,
-            observed_stat_versions: Arc<Mutex<Vec<Option<String>>>>,
-        }
-
-        struct VersionedReader {
-            data: bytes::Bytes,
-        }
-
-        impl oio::StreamRead for VersionedReader {
-            async fn open(
-                &self,
-                range: BytesRange,
-            ) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-                let content_range = range.to_content_range(self.data.len())?;
-                Ok((
-                    RpRead::new(MetadataBuilder::file(self.data.len() as u64).build()),
-                    Box::new(Buffer::from(self.data.slice(content_range)))
-                        as Box<dyn oio::ReadStreamDyn>,
-                ))
-            }
-        }
-
-        impl Service for VersionedSuffixService {
-            type Reader = oio::StreamReader<VersionedReader>;
-            type Writer = ();
-            type Lister = ();
-            type Deleter = ();
-            type Copier = ();
-            type Composer = ();
-
-            fn info(&self) -> ServiceInfo {
-                ServiceInfo::with_scheme("mock")
-            }
-
-            fn capability(&self) -> Capability {
-                self.capability
-            }
-
-            fn hints(&self) -> Hints {
-                Hints::new()
-            }
-
-            async fn stat(&self, _: &OperationContext, _: &str, args: OpStat) -> Result<RpStat> {
-                self.stat_calls.fetch_add(1, Ordering::SeqCst);
-                self.observed_stat_versions
-                    .lock()
-                    .expect("mutex must not poison")
-                    .push(args.version().map(str::to_owned));
-                let len = match args.version() {
-                    Some("v1") => 10,
-                    _ => 4,
-                };
-                Ok(RpStat::new(MetadataBuilder::file(len).build()))
-            }
-
-            fn read(&self, _: &OperationContext, _: &str, args: OpRead) -> Result<Self::Reader> {
-                let data = match args.version() {
-                    Some("v1") => bytes::Bytes::from_static(b"0123456789"),
-                    _ => bytes::Bytes::from_static(b"ABCD"),
-                };
-                Ok(oio::StreamReader::new(VersionedReader { data }))
-            }
-
-            async fn create_dir(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpCreateDir,
-            ) -> Result<RpCreateDir> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            fn copy(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpCopy,
-            ) -> Result<Self::Copier> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            async fn rename(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: &str,
-                _: OpRename,
-            ) -> Result<RpRename> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-
-            async fn presign(
-                &self,
-                _: &OperationContext,
-                _: &str,
-                _: OpPresign,
-            ) -> Result<RpPresign> {
-                Err(Error::new(ErrorKind::Unsupported, "unsupported"))
-            }
-        }
-
-        let ctx = OperationContext::new();
-
-        let stat_calls = Arc::new(AtomicUsize::new(0));
-        let observed_versions = Arc::new(Mutex::new(Vec::new()));
-        let srv = Arc::new(VersionedSuffixService {
-            capability: Capability::new()
+    async fn native_suffix_and_known_length_do_not_need_stat() -> Result<()> {
+        for (native, hint) in [(true, None), (false, Some(10))] {
+            let capability = Capability::new()
                 .with_read(true)
                 .with_read_with_version(true)
-                .with_read_with_suffix(false)
-                .with_stat(true)
-                .with_stat_with_version(true),
-            stat_calls: stat_calls.clone(),
-            observed_stat_versions: observed_versions.clone(),
-        }) as Servicer;
-        let sim = SimulateLayer::default().apply_service(srv);
-        let (_, args, _) = options::ReadOptions {
-            version: Some("v1".to_string()),
-            ..Default::default()
+                .with_read_with_suffix(native);
+            let (op, srv) = suffix_operator(
+                capability,
+                SimulateLayer::default().with_read_with_suffix(false),
+            );
+            for chunk in [None, Some(2)] {
+                assert_suffix_read(
+                    &op,
+                    options::ReadOptions {
+                        range: BytesRange::suffix(3),
+                        version: Some("v1".into()),
+                        content_length_hint: hint,
+                        chunk,
+                        ..Default::default()
+                    },
+                    Ok(b"789"),
+                )
+                .await?;
+            }
+            assert!(srv.stat_versions.lock().unwrap().is_empty());
+            if native {
+                assert!(
+                    srv.opened_ranges
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .all(|range| *range == BytesRange::suffix(3))
+                );
+            }
         }
-        .into();
-        let reader = sim.read_dyn(&ctx, "f", args)?;
-        let (_, buf) = reader.read_dyn(BytesRange::suffix(4)).await?;
-        assert_eq!(buf.to_bytes(), &b"6789"[..]);
-        assert_eq!(stat_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            *observed_versions.lock().expect("mutex must not poison"),
-            vec![Some("v1".to_string())]
-        );
+        Ok(())
+    }
 
+    #[tokio::test]
+    async fn native_suffix_reader_without_metadata_supports_relative_seeks() -> Result<()> {
+        use futures::{AsyncReadExt, AsyncSeekExt};
+        use std::io::SeekFrom;
+
+        let (op, srv) = suffix_operator(
+            Capability::new()
+                .with_read(true)
+                .with_read_with_suffix(true),
+            SimulateLayer::default(),
+        );
+        let mut reader = op
+            .reader_with("f")
+            .chunk(2)
+            .await?
+            .into_futures_async_read(BytesRange::suffix(12))
+            .await?;
+        let mut byte = [0; 1];
+        reader.read_exact(&mut byte).await.unwrap();
+        assert_eq!(&byte, b"A");
+        assert_eq!(reader.seek(SeekFrom::Current(1)).await.unwrap(), 2);
+        reader.read_exact(&mut byte).await.unwrap();
+        assert_eq!(&byte, b"C");
+        assert_eq!(reader.seek(SeekFrom::End(-2)).await.unwrap(), 2);
+        assert_eq!(reader.read_to_end_buffer().await.unwrap().to_bytes(), "CD");
+        assert_eq!(reader.seek(SeekFrom::Start(0)).await.unwrap(), 0);
+        assert_eq!(
+            reader.read_to_end_buffer().await.unwrap().to_bytes(),
+            "ABCD"
+        );
+        assert!(srv.stat_versions.lock().unwrap().is_empty());
+        assert_eq!(
+            *srv.opened_ranges.lock().unwrap(),
+            [
+                BytesRange::suffix(12),
+                BytesRange::suffix(2),
+                BytesRange::suffix(4)
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disabled_suffix_read_fails_before_open_or_stat() -> Result<()> {
+        let read = Capability::new().with_read(true);
+        for (capability, simulate, override_suffix) in [
+            (read, true, false),
+            (read.with_stat(true), false, false),
+            (read.with_stat(true), true, true),
+        ] {
+            let (mut op, srv) = suffix_operator(
+                capability,
+                SimulateLayer::default().with_read_with_suffix(simulate),
+            );
+            if override_suffix {
+                op = op.layer(crate::layers::CapabilityOverrideLayer::from_overrides(
+                    "read_with_suffix=false",
+                )?);
+            }
+            assert_suffix_read(
+                &op,
+                options::ReadOptions {
+                    range: BytesRange::suffix(3),
+                    chunk: Some(2),
+                    ..Default::default()
+                },
+                Err(ErrorKind::Unsupported),
+            )
+            .await?;
+            assert_eq!(
+                srv.read_factories.load(Ordering::Relaxed),
+                1,
+                "only the range-independent reader factory should run"
+            );
+            assert!(srv.stat_versions.lock().unwrap().is_empty());
+            assert!(srv.opened_ranges.lock().unwrap().is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn simulated_suffix_requires_a_length_for_the_requested_version() -> Result<()> {
+        for versioned_stat in [false, true] {
+            let capability = Capability::new()
+                .with_read(true)
+                .with_read_with_version(true)
+                .with_stat(true)
+                .with_stat_with_version(versioned_stat);
+            let (op, srv) = suffix_operator(capability, SimulateLayer::default());
+            let options = options::ReadOptions {
+                range: BytesRange::suffix(3),
+                version: Some("v1".into()),
+                chunk: Some(2),
+                ..Default::default()
+            };
+            let expected = if versioned_stat {
+                Ok(b"789".as_slice())
+            } else {
+                Err(ErrorKind::Unsupported)
+            };
+            assert_suffix_read(&op, options.clone(), expected).await?;
+            let (ctx, service) = op.into_parts();
+            let (range, args, _) = OpRead::from_options(&service.capability(), options)?;
+            let reader = service.read(&ctx, "f", args)?;
+            let result = reader.read_dyn(range).await;
+            let stat_versions = srv.stat_versions.lock().unwrap();
+            if versioned_stat {
+                assert_eq!(result?.1.to_bytes(), "789");
+                assert_eq!(
+                    *stat_versions,
+                    [
+                        Some("v1".into()),
+                        Some("v1".into()),
+                        Some("v1".into()),
+                        Some("v1".into())
+                    ]
+                );
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert!(stat_versions.is_empty());
+                assert!(srv.opened_ranges.lock().unwrap().is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn presigned_suffix_requires_native_suffix_support() -> Result<()> {
+        let read = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_presign_read(true);
+        let options = options::ReadOptions {
+            range: BytesRange::suffix(3),
+            ..Default::default()
+        };
+        for native in [false, true] {
+            let (op, srv) =
+                suffix_operator(read.with_read_with_suffix(native), SimulateLayer::default());
+            assert!(op.info().capability().read_with_suffix());
+            let result = op
+                .presign_read_options("f", Duration::from_secs(60), options.clone())
+                .await;
+            if native {
+                assert_eq!(result?.method(), http::Method::GET);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            }
+            assert!(srv.stat_versions.lock().unwrap().is_empty());
+            assert!(srv.opened_ranges.lock().unwrap().is_empty());
+        }
         Ok(())
     }
 

@@ -112,8 +112,16 @@ impl ReadContext {
         }
     }
 
-    pub(crate) async fn stat_content_length(&self) -> Result<u64> {
-        let op_stat = OpStat::from_read(self.args());
+    pub(crate) fn check_range(&self, range: BytesRange) -> Result<()> {
+        if range.is_suffix() {
+            self.args
+                .check_range(&self.srv.capability(), range)
+                .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
+        }
+        Ok(())
+    }
+
+    async fn stat_content_length(&self, op_stat: OpStat) -> Result<u64> {
         op_stat
             .check(&self.srv.capability())
             .map_err(|err| err.with_context("service", self.srv.info().scheme()))?;
@@ -135,7 +143,25 @@ impl ReadContext {
             return Ok(v);
         }
 
-        self.stat_content_length().await
+        self.stat_content_length(OpStat::from_read(self.args()))
+            .await
+    }
+
+    pub(crate) async fn suffix_content_length(&self, range: BytesRange) -> Result<Option<u64>> {
+        self.reader.check_range(range)?;
+        if let Some(metadata) = self.metadata().filter(|metadata| metadata.is_file()) {
+            return Ok(Some(metadata.content_length()));
+        }
+
+        // A reader can stream a suffix directly when a stat cannot supply its length.
+        let Some(args) = OpStat::for_suffix_length(self.args()) else {
+            return Ok(None);
+        };
+        match self.stat_content_length(args).await {
+            Ok(length) => Ok(Some(length)),
+            Err(err) if err.kind() == ErrorKind::Unsupported => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 
     /// Open the first range of a suffix read resolved ahead of time, revalidating
@@ -186,7 +212,16 @@ impl ReadContext {
                     }));
                 }
                 Err(err) if err.kind() == ErrorKind::RangeNotSatisfied && !retried => {
-                    let new_len = self.stat_content_length().await?;
+                    let Some(args) = OpStat::for_suffix_length(self.args()) else {
+                        return Err(err);
+                    };
+                    let new_len = match self.stat_content_length(args).await {
+                        Ok(length) => length,
+                        Err(stat_error) if stat_error.kind() == ErrorKind::Unsupported => {
+                            return Err(err);
+                        }
+                        Err(stat_error) => return Err(stat_error),
+                    };
                     if new_len == reval.expected_len {
                         return Err(err);
                     }

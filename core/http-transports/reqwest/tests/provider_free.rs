@@ -45,6 +45,7 @@ async fn default_transports_recover_after_installing_a_crypto_provider() {
     for transport in [&default, &explicit] {
         let err = transport.send(request()).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.message().contains("Rustls crypto provider"));
         assert!(!err.is_temporary());
     }
     assert_eq!(

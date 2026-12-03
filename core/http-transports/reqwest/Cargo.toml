@@ -46,7 +46,7 @@ rustls = ["reqwest/rustls"]
 # Also read more about `rustls-native-certs` crate.
 #
 # To use WebPKI roots, read more about `webpki_roots` crate as well. 
-rustls-no-provider = ["dep:rustls", "reqwest/rustls-no-provider"]
+rustls-no-provider = ["reqwest/rustls-no-provider"]
 
 [dependencies]
 futures = { workspace = true, features = ["std"] }
@@ -56,9 +56,6 @@ reqwest = { version = "0.13.4", features = [
   "stream",
 ], default-features = false }
 serde = { workspace = true, features = ["derive"] }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rustls = { version = "0.23", default-features = false, optional = true }
 
 [dev-dependencies]
 bytes = { workspace = true }

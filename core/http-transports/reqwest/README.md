@@ -14,12 +14,14 @@ Cargo feature set you need, build a `reqwest::Client` with reqwest's
 The default feature is `rustls`. Both `ReqwestTransport::default()` and the
 `context.http.*` factory use reqwest's automatic TLS backend selection.
 
-On native targets, if the only TLS feature enabled on this crate is
-`rustls-no-provider`, install a process-wide Rustls crypto provider before the
-first request or before loading an operator with `context.http.*` options that
-build a client. Until then, both paths return `ErrorKind::ConfigInvalid`.
-An existing default transport can initialize its client after installation.
-You can also pass a preconfigured `reqwest::Client` to `ReqwestTransport::new`.
+If reqwest selects Rustls without a built-in crypto provider, install a
+process-wide Rustls provider before the first request or before loading an
+operator with `context.http.*` options that build a client. If reqwest panics
+because the provider is missing, the configured panic hook runs. With panic
+unwinding enabled, OpenDAL returns `ErrorKind::ConfigInvalid` and an existing
+default transport can initialize its client after installation. In a
+`panic = "abort"` build, install the provider before either path builds a client
+to avoid an abort.
 
 ### Reqwest TLS resolution
 

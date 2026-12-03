@@ -54,8 +54,10 @@ use crate::ReqwestTransport;
 ///
 /// Errors surface when loading an operator. Empty strings for recognized
 /// options and invalid values for supported options return
-/// [`ErrorKind::ConfigInvalid`]. A missing Rustls crypto provider also
-/// returns [`ErrorKind::ConfigInvalid`] when the transport requires one.
+/// [`ErrorKind::ConfigInvalid`]. If reqwest panics because a required Rustls
+/// provider is missing, the configured panic hook runs first. OpenDAL returns
+/// [`ErrorKind::ConfigInvalid`] if the panic unwinds. With `panic = "abort"`, the
+/// process aborts.
 /// A SOCKS proxy URL returns [`ErrorKind::Unsupported`]. On Wasm, nonempty
 /// proxy, bypass, and timeout options return [`ErrorKind::Unsupported`].
 /// Other reqwest client build failures return [`ErrorKind::Unexpected`].
@@ -163,14 +165,8 @@ impl ReqwestConfig {
             builder = builder.user_agent(header);
         }
 
-        crate::check_rustls_provider()?;
-        // A client builder error can include the configuration that caused it.
-        let client = builder.build().map_err(|_| {
-            Error::new(
-                ErrorKind::Unexpected,
-                "failed to build reqwest client for HTTP context",
-            )
-        })?;
+        let client =
+            crate::build_client(builder, "failed to build reqwest client for HTTP context")?;
         Ok(ctx.with_http_transport(HttpTransporter::new(ReqwestTransport::new(client))))
     }
 }

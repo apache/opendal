@@ -339,11 +339,13 @@ linker omits the process constructor, call `opendal::install_default()` to
 install the enabled defaults and register the `http` context factory when
 Reqwest is enabled.
 
-With only `http-transport-reqwest-rustls-no-provider` on native targets, the default
-transport returns `ErrorKind::ConfigInvalid` if a request arrives before you
-install a process-wide Rustls crypto provider. The same transport can make
-requests after installation. Configure the provider before loading operators
-that build a client from `context.http.*` options.
+If reqwest selects Rustls without a built-in crypto provider, install a
+process-wide provider before making a request with the default transport or
+loading an operator whose `context.http.*` options build a client. Reqwest's
+missing-provider panic invokes the configured panic hook. With panic unwinding
+enabled, OpenDAL returns `ErrorKind::ConfigInvalid` and the same default
+transport can make requests after installation. A `panic = "abort"` build aborts
+if reqwest panics because the provider is missing.
 
 ## `PrometheusClientLayer` uses `prometheus-client` 0.26
 

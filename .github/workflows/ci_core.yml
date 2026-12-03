@@ -367,12 +367,15 @@ jobs:
             -p opendal --features http-transport-reqwest-rustls,layers-retry \
             --test http_context_init
 
-      - name: Test reqwest transport without a crypto provider
+      - name: Test reqwest provider selection
         working-directory: core
         run: |
           cargo nextest run --locked --no-default-features \
             -p opendal-http-transport-reqwest --features rustls-no-provider \
             --test provider_free
+          cargo nextest run --locked --no-default-features \
+            -p opendal --features http-transport-reqwest-rustls-no-provider \
+            --test reqwest_feature_unification
 
       - name: Test signing without a crypto provider
         working-directory: core

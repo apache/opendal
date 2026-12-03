@@ -202,7 +202,9 @@ impl Service for GridfsBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

@@ -298,6 +298,25 @@ pub trait Service: Send + Sync + Debug + Unpin + 'static {
     ) -> impl Future<Output = Result<RpPresign>> + MaybeSend;
 }
 
+/// Create an empty marker on a service that supports trailing-slash object keys.
+///
+/// Pass a normalized directory path. The root `/` and an empty key succeed
+/// without opening a writer.
+pub async fn write_empty_dir_marker<S: Service>(
+    service: &S,
+    ctx: &OperationContext,
+    path: &str,
+) -> Result<RpCreateDir> {
+    if path == "/" || path.is_empty() {
+        return Ok(RpCreateDir::default());
+    }
+
+    debug_assert!(path.ends_with('/'), "a directory path must end with '/'");
+    let mut writer = service.write(ctx, path, OpWrite::default())?;
+    oio::Write::close(&mut writer).await?;
+    Ok(RpCreateDir::default())
+}
+
 /// `ServiceDyn` is the dyn version of [`Service`].
 pub trait ServiceDyn: Send + Sync + Debug + Unpin + 'static {
     /// Dyn version of [`Service::info`].

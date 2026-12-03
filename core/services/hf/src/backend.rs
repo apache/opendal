@@ -349,7 +349,11 @@ impl Service for HfBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        let is_bucket = self.core.repo.is_bucket();
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(is_bucket)
+            .with_dir_stat(!is_bucket)
     }
 
     async fn create_dir(
@@ -370,12 +374,10 @@ impl Service for HfBackend {
             return Ok(RpStat::new(MetadataBuilder::dir().build()));
         }
 
-        // Buckets have no git directory entries; treat any trailing-slash path as a virtual dir.
-        if self.core.repo.is_bucket() && path.ends_with('/') {
-            return Ok(RpStat::new(MetadataBuilder::dir().build()));
-        }
-
         let info = self.core.path_info(ctx, path).await?;
+        if path.ends_with('/') && info.entry_mode() != EntryMode::DIR {
+            return Err(Error::new(ErrorKind::NotFound, "directory not found"));
+        }
         Ok(RpStat::new(info.metadata()?))
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {

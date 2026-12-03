@@ -175,6 +175,7 @@ impl MysqlBackend {
             .with_list_with_recursive(true)
             .with_stat(true)
             .with_write(true)
+            .with_create_dir(true)
             .with_write_can_empty(true)
             .with_delete(true);
 
@@ -210,19 +211,18 @@ impl Service for MysqlBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
@@ -232,10 +232,14 @@ impl Service for MysqlBackend {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             match self.core.get_length(&p).await? {
-                Some(length) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(length as u64);
-                    metadata.build()
-                })),
+                Some(length) => {
+                    let metadata = if p.ends_with('/') {
+                        MetadataBuilder::dir()
+                    } else {
+                        MetadataBuilder::file(length as u64)
+                    };
+                    Ok(RpStat::new(metadata.build()))
+                }
                 None => Err(Error::new(ErrorKind::NotFound, "kv not found in mysql")),
             }
         }

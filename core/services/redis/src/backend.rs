@@ -246,6 +246,7 @@ impl Builder for RedisBuilder {
             // A cluster SCAN cursor only covers the node that issued it.
             .with_list(self.config.cluster_endpoints.is_none())
             .with_list_with_recursive(self.config.cluster_endpoints.is_none())
+            .with_create_dir(self.config.cluster_endpoints.is_none())
             .with_write_can_empty(true)
             .with_write_with_expires(true);
 
@@ -398,19 +399,24 @@ impl Service for RedisBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        if !self.capability.create_dir() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "directory creation is unavailable with Redis Cluster endpoints",
+            ));
+        }
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
@@ -420,10 +426,14 @@ impl Service for RedisBackend {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             match self.core.len(&p).await? {
-                Some(len) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(len as u64);
-                    metadata.build()
-                })),
+                Some(len) => {
+                    let metadata = if p.ends_with('/') {
+                        MetadataBuilder::dir()
+                    } else {
+                        MetadataBuilder::file(len as u64)
+                    };
+                    Ok(RpStat::new(metadata.build()))
+                }
                 None => Err(Error::new(ErrorKind::NotFound, "key not found in redis")),
             }
         }

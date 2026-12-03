@@ -185,7 +185,7 @@ impl Service for Hf3fsBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     fn read(&self, _: &OperationContext, path: &str, _: OpRead) -> Result<Self::Reader> {

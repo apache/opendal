@@ -36,9 +36,8 @@ use crate::*;
 ///
 /// # Examples
 ///
-/// The memory service has no native directory creation. The layer uses listing
-/// and empty writes to provide `create_dir`. This example uses Tokio with the
-/// `macros` and `rt` features.
+/// The memory service has no native glob listing. This example uses Tokio with
+/// the `macros` and `rt` features.
 ///
 /// ```
 /// use opendal_core::layers::SimulateLayer;
@@ -49,12 +48,13 @@ use crate::*;
 /// async fn main() -> Result<()> {
 ///     let op = Operator::new(Memory::default())?;
 ///     # #[cfg(not(feature = "auto-simulate"))]
-///     # assert!(!op.info().capability().create_dir());
+///     # assert!(!op.info().capability().list_with_glob());
 ///     let op = op.layer(SimulateLayer::default());
 ///
-///     assert!(op.info().capability().create_dir());
-///     op.create_dir("reports/").await?;
-///     assert!(op.stat("reports/").await?.is_dir());
+///     assert!(op.info().capability().list_with_glob());
+///     op.write("reports/summary.txt", "summary").await?;
+///     let entries = op.list_with("reports/").glob("*.txt").await?;
+///     assert_eq!(entries[0].path(), "reports/summary.txt");
 ///     Ok(())
 /// }
 /// ```

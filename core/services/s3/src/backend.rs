@@ -1273,6 +1273,7 @@ impl S3Builder {
             .with_read_with_version(!is_s3_express)
             .with_read_with_suffix(true)
             .with_write(true)
+            .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_can_multi(s3_write_can_multi)
             .with_write_can_append(true)
@@ -1386,19 +1387,23 @@ impl Service for S3Backend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        let s3_file_and_dir_coexist = !self.core.signer_spec.is_express
+            && !matches!(
+                self.core.info.scheme(),
+                crate::MINIO_SCHEME | crate::SEAWEEDFS_SCHEME
+            );
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(s3_file_and_dir_coexist)
     }
 
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {

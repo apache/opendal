@@ -232,6 +232,8 @@ impl Service for SqliteBackend {
 
     fn hints(&self) -> Hints {
         Hints::new()
+            .with_file_and_dir_coexist(true)
+            .with_dir_stat(true)
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {

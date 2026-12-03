@@ -325,17 +325,29 @@ fn parse_declaration(
         match kind {
             ManifestKind::Bit { index } => {
                 debug_assert!(*index < 128);
-                let doc = if field == "write_with_checksum"
-                    && rel_path == "core/services/s3/src/backend.rs"
-                    && service != "s3"
-                {
-                    matches!(
-                        service,
-                        "ceph-rgw" | "garage" | "minio" | "rustfs" | "seaweedfs" | "swift-s3api"
-                    )
-                    .then_some(NativeBoolDoc::Supported(true))
-                } else {
-                    eval_bool_field(value, rel_path)?
+                let doc = match (rel_path, field, service) {
+                    ("core/services/s3/src/backend.rs", "write_with_checksum", preset)
+                        if preset != "s3" =>
+                    {
+                        matches!(
+                            preset,
+                            "ceph-rgw"
+                                | "garage"
+                                | "minio"
+                                | "rustfs"
+                                | "seaweedfs"
+                                | "swift-s3api"
+                        )
+                        .then_some(NativeBoolDoc::Supported(true))
+                    }
+                    ("core/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => Some(
+                        NativeBoolDoc::Conditional("General-purpose S3 buckets".to_string()),
+                    ),
+                    ("core/services/s3/src/backend.rs", "file_and_dir_coexist", preset) => {
+                        (!matches!(preset, "minio" | "seaweedfs"))
+                            .then_some(NativeBoolDoc::Supported(true))
+                    }
+                    _ => eval_bool_field(value, rel_path)?,
                 };
                 if let Some(doc) = doc {
                     native.insert(field.to_string(), doc);
@@ -599,14 +611,17 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                     loc(rel_path, inner.span())
                 );
             };
-            if ident == "is_s3_express" {
-                Ok("Standard S3 buckets (not S3 Express One Zone)".to_string())
-            } else {
-                Ok(format!("When `{ident}` is disabled"))
+            match ident.as_str() {
+                "is_s3_express" => Ok("Standard S3 buckets (not S3 Express One Zone)".to_string()),
+                "is_bucket" => Ok("Git-backed Hugging Face repositories".to_string()),
+                _ => Ok(format!("When `{ident}` is disabled")),
             }
         }
         Expr::Path(ExprPath { path, .. }) => {
             if let Some(ident) = path.get_ident().map(ToString::to_string) {
+                if ident == "is_bucket" {
+                    return Ok("Hugging Face buckets".to_string());
+                }
                 if ident == "oss_can_checksum" {
                     return Ok(
                         "Standard OSS regional HTTPS endpoints for signed, non-append Any and Fast writes"

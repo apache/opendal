@@ -106,6 +106,7 @@ impl Builder for VercelBlobBuilder {
                     .with_read(true)
                     .with_read_with_suffix(true)
                     .with_write(true)
+                    .with_create_dir(true)
                     .with_write_can_empty(true)
                     .with_write_can_multi(true)
                     .with_write_multi_min_size(Some(5 * 1024 * 1024))
@@ -146,19 +147,18 @@ impl Service for VercelBlobBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, _args: OpStat) -> Result<RpStat> {

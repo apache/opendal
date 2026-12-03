@@ -606,6 +606,7 @@ impl AzblobBuilder {
             .with_read_with_if_unmodified_since(true)
             .with_write(true)
             .with_write_can_append(true)
+            .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_can_multi(true)
             .with_write_with_checksum(azblob_can_checksum)
@@ -676,19 +677,18 @@ impl Service for AzblobBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {

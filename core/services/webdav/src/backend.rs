@@ -278,7 +278,7 @@ impl Service for WebdavBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

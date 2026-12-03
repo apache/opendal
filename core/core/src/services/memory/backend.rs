@@ -69,6 +69,7 @@ impl MemoryBackend {
             .with_read(true)
             .with_read_with_suffix(true)
             .with_write(true)
+            .with_create_dir(true)
             .with_write_can_empty(true)
             .with_write_with_if_not_exists(true)
             .with_write_with_user_metadata(true)
@@ -111,19 +112,16 @@ impl Service for MemoryBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new()
+        Hints::new().with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(
         &self,
-        _: &OperationContext,
-        _: &str,
+        ctx: &OperationContext,
+        path: &str,
         _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, _: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
@@ -255,6 +253,8 @@ impl oio::StreamRead for MemoryReader {
 
 #[cfg(test)]
 mod tests {
+    use crate::raw::oio::Write as _;
+    use crate::raw::{OpWrite, Service as _};
     use crate::*;
 
     #[tokio::test]
@@ -343,9 +343,7 @@ mod tests {
                 services::Memory::default().root(root)
             };
             let op = Operator::new(builder)?;
-            #[cfg(not(feature = "auto-simulate"))]
-            let op = op.layer(crate::layers::SimulateLayer::default());
-
+            assert!(op.info().capability().create_dir());
             assert_eq!(op.stat("/").await?.mode(), EntryMode::DIR);
             assert!(op.list("/").await?.is_empty());
 
@@ -358,11 +356,7 @@ mod tests {
                 op.list_with("/").recursive(true).await?,
                 op.list_with("").recursive(true).await?,
             ] {
-                let actual: Vec<_> = entries
-                    .iter()
-                    .map(|e| (e.path(), e.metadata().mode()))
-                    .collect();
-                assert_eq!(actual, vec![("/", EntryMode::DIR)], "root {root}");
+                assert!(entries.is_empty(), "root {root}");
             }
 
             op.create_dir("a/").await?;
@@ -376,10 +370,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 flat,
-                vec![
-                    ("/".to_string(), EntryMode::DIR),
-                    ("a/".to_string(), EntryMode::DIR),
-                ],
+                vec![("a/".to_string(), EntryMode::DIR)],
                 "root {root}"
             );
 
@@ -393,7 +384,6 @@ mod tests {
             assert_eq!(
                 recursive,
                 vec![
-                    ("/".to_string(), EntryMode::DIR),
                     ("a/".to_string(), EntryMode::DIR),
                     ("a/b.txt".to_string(), EntryMode::FILE),
                 ],
@@ -529,10 +519,11 @@ mod tests {
 
             for root in ["/", "/root/"] {
                 let op = Operator::new(services::Memory::default().root(root))?;
-                #[cfg(not(feature = "auto-simulate"))]
-                let op = op.layer(crate::layers::SimulateLayer::default());
-
-                op.create_dir("/").await?;
+                // Cover root markers written before create_dir("/") became a no-op.
+                let mut writer = op
+                    .base_service()
+                    .write(op.base_context(), "/", OpWrite::new())?;
+                writer.close().await?;
                 for path in [
                     "-dir/x",
                     "-dir/y",
@@ -573,8 +564,7 @@ mod tests {
     #[tokio::test]
     async fn test_dir_marker_stored_as_dir_metadata() -> Result<()> {
         let srv: crate::raw::Servicer = std::sync::Arc::new(services::Memory::default().build()?);
-        let op = Operator::from_parts(OperationContext::default(), srv)
-            .layer(crate::layers::SimulateLayer::default().with_stat_dir(false));
+        let op = Operator::from_parts(OperationContext::default(), srv);
         op.create_dir("a/").await?;
         assert_eq!(op.stat("a/").await?.mode(), EntryMode::DIR);
         Ok(())

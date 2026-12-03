@@ -82,7 +82,7 @@ impl Service for OpfsBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _args: OpStat) -> Result<RpStat> {

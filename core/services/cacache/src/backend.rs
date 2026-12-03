@@ -96,7 +96,7 @@ impl Service for CacacheBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new()
+        Hints::new().with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

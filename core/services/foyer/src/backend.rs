@@ -193,6 +193,9 @@ impl Builder for FoyerBuilder {
                 .as_str(),
         );
 
+        let hints = Hints::new()
+            .with_shared(self.cache.is_some())
+            .with_file_and_dir_coexist(true);
         let core = match self.cache {
             Some(cache) => FoyerCore::with_cache(self.config.clone(), cache),
             None => FoyerCore::try_new(self.config.clone())?,
@@ -200,7 +203,7 @@ impl Builder for FoyerBuilder {
 
         debug!("backend build finished: {:?}", self.config);
 
-        Ok(FoyerBackend::new(core).with_normalized_root(root))
+        Ok(FoyerBackend::new(core, hints).with_normalized_root(root))
     }
 }
 
@@ -210,10 +213,11 @@ pub struct FoyerBackend {
     pub(crate) root: String,
     pub(crate) info: ServiceInfo,
     pub(crate) capability: Capability,
+    hints: Hints,
 }
 
 impl FoyerBackend {
-    fn new(core: FoyerCore) -> Self {
+    fn new(core: FoyerCore, hints: Hints) -> Self {
         let info = ServiceInfo::new(FOYER_SCHEME, "/", core.name().unwrap_or("foyer"));
         let capability = Capability::new()
             .with_read(true)
@@ -227,6 +231,7 @@ impl FoyerBackend {
             root: "/".to_string(),
             info,
             capability,
+            hints,
         }
     }
 
@@ -254,7 +259,7 @@ impl Service for FoyerBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        self.hints
     }
 
     async fn create_dir(

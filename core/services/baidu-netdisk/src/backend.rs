@@ -120,7 +120,7 @@ impl Service for BaiduNetdiskBackend {
     }
 
     fn hints(&self) -> Hints {
-        Hints::new().with_shared(true)
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
     async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
         Err(Error::new(

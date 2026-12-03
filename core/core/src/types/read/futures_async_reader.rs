@@ -448,12 +448,14 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                read: true,
-                read_with_suffix: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_read_with_suffix(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -1294,12 +1296,14 @@ mod tests {
             }
 
             fn capability(&self) -> Capability {
-                Capability {
-                    stat: true,
-                    read: true,
-                    read_with_suffix: false,
-                    ..Default::default()
-                }
+                Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_suffix(false)
+            }
+
+            fn hints(&self) -> Hints {
+                Hints::new()
             }
 
             async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {

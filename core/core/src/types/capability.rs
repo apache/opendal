@@ -92,8 +92,13 @@ const fn checked_mask(indices: &[u32], start: u32, end: u32) -> u128 {
     mask
 }
 
-// The generator reads this invocation for names, documentation, ABI indices and slots.
-// Keep existing indices and slots fixed. Allocate new indices within their domain.
+pub(crate) enum OverrideField {
+    Flag(fn(Capability, bool) -> Capability),
+    Limit(fn(Capability, Option<u64>) -> Capability),
+    ClearPresign,
+    Hint(fn(Hints, bool) -> Hints),
+}
+
 macro_rules! capability_manifest {
     (
         domains {
@@ -173,6 +178,19 @@ macro_rules! capability_manifest {
             $(capability_manifest!(@flag $(#[$hint_doc])* $hint_bit: $hint, $hint_setter);)*
         }
 
+        #[deny(unreachable_patterns)]
+        pub(crate) fn override_field(name: &str) -> Option<OverrideField> {
+            let field = match name {
+                $($(stringify!($name) => OverrideField::Flag(Capability::$setter),)*
+                    $($(stringify!($limit) => OverrideField::Limit(Capability::$limit_setter),)*)?)*
+                stringify!($dir) => OverrideField::Flag(Capability::$dir_setter),
+                stringify!($derived) => OverrideField::ClearPresign,
+                $(stringify!($hint) => OverrideField::Hint(Hints::$hint_setter),)*
+                _ => return None,
+            };
+            Some(field)
+        }
+
         capability_manifest!(@debug Capability, $($($name,)*)* $dir, $derived; $($($($limit,)*)?)*);
         capability_manifest!(@debug Hints, $($hint),*;);
 
@@ -236,6 +254,8 @@ macro_rules! capability_manifest {
     };
 }
 
+// The generator reads this invocation for names, documentation, ABI indices and slots.
+// Keep existing indices and slots fixed. Allocate new indices within their domain.
 capability_manifest! {
     domains {
         /// Clear all stat capabilities.
@@ -483,7 +503,125 @@ capability_manifest! {
         0: shared, with_shared;
         /// A file `a` and a directory prefix `a/b` can coexist.
         1: file_and_dir_coexist, with_file_and_dir_coexist;
-        /// Stat resolves existing directories and returns `ErrorKind::NotFound` for absent ones.
+        /// Stat resolves existing directories and returns `NotFound` for absent ones.
         2: dir_stat, with_dir_stat;
+    }
+}
+
+const _: () = {
+    const FIVE_GIB: u64 = 5 * 1024 * 1024 * 1024;
+    const LIMIT: Capability = Capability::new().with_write_multi_max_size(Some(FIVE_GIB));
+    assert!(matches!(LIMIT.write_multi_max_size(), Some(FIVE_GIB)));
+    assert!(LIMIT.to_raw_limits()[1] == FIVE_GIB);
+};
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn raw_snapshot_uses_stable_bit_words_and_limit_slots() {
+        let cap = Capability::new()
+            .with_stat(true)
+            .with_copy_with_user_metadata(true)
+            .with_copy_with_content_type(true)
+            .with_presign_delete(true)
+            .with_create_dir(true)
+            .with_write_multi_min_size(Some(1))
+            .with_write_multi_max_size(Some(5 << 30))
+            .with_write_total_max_size(Some(3))
+            .with_copy_multi_min_size(Some(4))
+            .with_copy_multi_max_size(Some(5))
+            .with_delete_max_size(Some(6));
+
+        assert_eq!(
+            cap.to_raw_bits(),
+            [1 | (1 << 63), 1 | (1 << 49) | (1 << 50) | (1 << 56)]
+        );
+        assert_eq!(cap.to_raw_limits(), [1, 5 << 30, 3, 4, 5, 6]);
+        assert_eq!(
+            Hints::new()
+                .with_shared(true)
+                .with_dir_stat(true)
+                .to_raw_bits(),
+            0b101
+        );
+    }
+
+    #[test]
+    fn domain_masks_clear_associated_limits_and_preserve_other_domains() {
+        let cap = Capability::new()
+            .with_write(true)
+            .with_write_with_checksum(true)
+            .with_write_multi_min_size(Some(1024))
+            .with_write_multi_max_size(Some(5 << 30))
+            .with_write_total_max_size(Some(1 << 40))
+            .with_copy(true)
+            .with_copy_with_content_type(true)
+            .with_copy_multi_min_size(Some(1024))
+            .with_copy_multi_max_size(Some(5 << 30))
+            .with_delete_with_recursive(true)
+            .with_delete_max_size(Some(1000))
+            .with_presign_read(true)
+            .with_presign_stat(true)
+            .with_list(true);
+
+        assert_eq!(cap.with_write(false).write_multi_max_size(), Some(5 << 30));
+        assert_eq!(
+            cap.without_write().to_raw_limits(),
+            [0, 0, 0, 1024, 5 << 30, 1000]
+        );
+        assert!(!cap.without_write().write_with_checksum());
+        assert_eq!(
+            cap.without_copy().to_raw_limits(),
+            [1024, 5 << 30, 1 << 40, 0, 0, 1000]
+        );
+        assert!(!cap.without_copy().copy_with_content_type());
+        assert_eq!(cap.without_delete().delete_max_size(), None);
+        assert!(!cap.without_delete().delete_with_recursive());
+        assert!(!cap.without_presign().presign());
+        assert!(cap.without_presign().list());
+    }
+
+    #[test]
+    fn sparse_named_snapshots_preserve_limits_and_ignore_obsolete_keys() -> serde_json::Result<()> {
+        let cap: Capability = serde_json::from_value(json!({
+            "read": true,
+            "presign": true,
+            "write_with_content_type": true,
+            "future_contract": {},
+            "write_multi_max_size": 5_u64 << 30,
+            "delete_max_size": 0,
+        }))?;
+        assert_eq!(
+            cap,
+            Capability::new()
+                .with_read(true)
+                .with_write_multi_max_size(Some(5 << 30))
+        );
+        let cap = cap.with_presign_write(true);
+        let snapshot = serde_json::to_value(cap)?;
+        assert_eq!(snapshot["presign"], true);
+        assert_eq!(snapshot["write_multi_max_size"], 5_u64 << 30);
+        assert_eq!(snapshot["delete_max_size"], serde_json::Value::Null);
+        assert!(snapshot.get("write_with_content_type").is_none());
+        assert_eq!(serde_json::from_value::<Capability>(snapshot)?, cap);
+
+        let hints: Hints = serde_json::from_value(json!({
+            "file_and_dir_coexist": true,
+            "future_hint": true,
+        }))?;
+        assert_eq!(hints, Hints::new().with_file_and_dir_coexist(true));
+        assert_eq!(
+            serde_json::to_value(hints)?,
+            json!({
+                "shared": false,
+                "file_and_dir_coexist": true,
+                "dir_stat": false,
+            })
+        );
+        Ok(())
     }
 }

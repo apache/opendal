@@ -49,10 +49,10 @@ use crate::*;
 /// async fn main() -> Result<()> {
 ///     let op = Operator::new(Memory::default())?;
 ///     # #[cfg(not(feature = "auto-simulate"))]
-///     # assert!(!op.info().capability().create_dir);
+///     # assert!(!op.info().capability().create_dir());
 ///     let op = op.layer(SimulateLayer::default());
 ///
-///     assert!(op.info().capability().create_dir);
+///     assert!(op.info().capability().create_dir());
 ///     op.create_dir("reports/").await?;
 ///     assert!(op.stat("reports/").await?.is_dir());
 ///     Ok(())
@@ -151,20 +151,20 @@ impl Debug for SimulateService {
 
 impl SimulateService {
     fn simulate_capability(&self, mut cap: Capability) -> Capability {
-        if self.config.read_with_suffix && cap.read {
-            cap.read_with_suffix = true;
+        if self.config.read_with_suffix && cap.read() {
+            cap = cap.with_read_with_suffix(true);
         }
-        if self.config.list_recursive && cap.list {
-            cap.list_with_recursive = true;
+        if self.config.list_recursive && cap.list() {
+            cap = cap.with_list_with_recursive(true);
         }
-        if self.config.list_glob && cap.list {
-            cap.list_with_glob = true;
+        if self.config.list_glob && cap.list() {
+            cap = cap.with_list_with_glob(true);
         }
-        if self.config.create_dir && cap.list && cap.write_can_empty {
-            cap.create_dir = true;
+        if self.config.create_dir && cap.list() && cap.write_can_empty() {
+            cap = cap.with_create_dir(true);
         }
-        if self.config.delete_recursive && cap.list && cap.delete && cap.list_with_recursive {
-            cap.delete_with_recursive = true;
+        if self.config.delete_recursive && cap.list() && cap.delete() && cap.list_with_recursive() {
+            cap = cap.with_delete_with_recursive(true);
         }
         cap
     }
@@ -177,11 +177,11 @@ impl SimulateService {
     ) -> Result<RpCreateDir> {
         let capability = self.srv.capability();
 
-        if capability.create_dir || !self.config.create_dir {
+        if capability.create_dir() || !self.config.create_dir {
             return self.srv.create_dir(ctx, path, args).await;
         }
 
-        if capability.write_can_empty && capability.list {
+        if capability.write_can_empty() && capability.list() {
             let mut w = self.srv.write(ctx, path, OpWrite::default())?;
             oio::Write::close(&mut w).await?;
             return Ok(RpCreateDir::default());
@@ -210,7 +210,7 @@ impl SimulateService {
         }
 
         if path.ends_with('/') {
-            if capability.create_dir {
+            if capability.create_dir() {
                 let meta = self
                     .srv
                     .stat(ctx, path, args.clone())
@@ -228,7 +228,7 @@ impl SimulateService {
             }
 
             if self.config.stat_dir
-                && capability.list
+                && capability.list()
                 && args.version().is_none()
                 && !args.is_conditional()
             {
@@ -236,7 +236,7 @@ impl SimulateService {
                     ctx,
                     path,
                     options::ListOptions {
-                        recursive: capability.list_with_recursive,
+                        recursive: capability.list_with_recursive(),
                         limit: Some(1),
                         ..Default::default()
                     }
@@ -265,7 +265,7 @@ impl SimulateService {
     ) -> Result<SimulateLister> {
         let cap = self.srv.capability();
         if args.glob().is_some() {
-            if !cap.list || cap.list_with_glob || !self.config.list_glob {
+            if !cap.list() || cap.list_with_glob() || !self.config.list_glob {
                 return self.srv.list(ctx, path, args).map(SimulateLister::Direct);
             }
             return glob::simulate_list(self, ctx, path, args).map(SimulateLister::Glob);
@@ -283,7 +283,7 @@ impl SimulateService {
         let cap = self.srv.capability();
         let lister = match (
             args.recursive(),
-            cap.list_with_recursive,
+            cap.list_with_recursive(),
             self.config.list_recursive,
         ) {
             // Backend supports recursive list, forward directly.
@@ -335,7 +335,7 @@ impl SimulateService {
         args: OpDelete,
         deleter: &mut oio::Deleter,
     ) -> Result<()> {
-        if !self.capability().delete_with_recursive {
+        if !self.capability().delete_with_recursive() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "recursive delete is not supported",
@@ -381,6 +381,10 @@ impl Service for SimulateService {
         self.simulate_capability(self.srv.capability())
     }
 
+    fn hints(&self) -> Hints {
+        self.srv.hints()
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
@@ -393,7 +397,7 @@ impl Service for SimulateService {
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
         let capability = self.srv.capability();
         let simulate_read_with_suffix =
-            self.config.read_with_suffix && capability.read && !capability.read_with_suffix;
+            self.config.read_with_suffix && capability.read() && !capability.read_with_suffix();
         let reader = self.srv.read(ctx, path, args.clone())?;
         let reader = SimulateReader::new(
             ctx.clone(),
@@ -929,7 +933,7 @@ impl oio::Delete for SimulateDeleter {
         if args.recursive() {
             let cap = self.srv.capability();
 
-            if cap.delete_with_recursive {
+            if cap.delete_with_recursive() {
                 return self.inner.delete(path, args).await;
             }
 
@@ -1125,6 +1129,10 @@ mod tests {
             self.capability
         }
 
+        fn hints(&self) -> Hints {
+            Hints::new()
+        }
+
         async fn create_dir(
             &self,
             _: &OperationContext,
@@ -1186,7 +1194,7 @@ mod tests {
 
                 return Ok(TwoWays::Two(TreeLister::new(state, path)));
             }
-            if self.capability.list {
+            if self.capability.list() {
                 return Ok(TwoWays::One(MockLister(false)));
             }
             Err(Error::new(ErrorKind::Unsupported, "list is not supported"))
@@ -1250,11 +1258,9 @@ mod tests {
 
     #[test]
     fn simulate_layer_exposes_read_with_suffix() {
-        let capability = Capability {
-            read: true,
-            read_with_suffix: false,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_read_with_suffix(false);
         let srv = Arc::new(MockService {
             capability,
             ..Default::default()
@@ -1262,16 +1268,14 @@ mod tests {
 
         let srv = SimulateLayer::default().apply_service(srv);
 
-        assert!(srv.capability().read_with_suffix);
+        assert!(srv.capability().read_with_suffix());
     }
 
     #[test]
     fn simulate_layer_can_disable_read_with_suffix() {
-        let capability = Capability {
-            read: true,
-            read_with_suffix: false,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_read_with_suffix(false);
         let srv = Arc::new(MockService {
             capability,
             ..Default::default()
@@ -1281,17 +1285,15 @@ mod tests {
             .with_read_with_suffix(false)
             .apply_service(srv);
 
-        assert!(!srv.capability().read_with_suffix);
+        assert!(!srv.capability().read_with_suffix());
     }
 
     #[tokio::test]
     async fn simulate_stat_dir_without_recursive_list() -> Result<()> {
-        let capability = Capability {
-            stat: true,
-            list: true,
-            list_with_recursive: false,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_list(true)
+            .with_list_with_recursive(false);
         let srv = Arc::new(MockService {
             capability,
             ..Default::default()
@@ -1310,12 +1312,10 @@ mod tests {
     #[tokio::test]
     async fn versioned_stat_bypasses_simulated_directories() -> Result<()> {
         let srv = Arc::new(MockService {
-            capability: Capability {
-                stat: true,
-                stat_with_version: true,
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_stat(true)
+                .with_stat_with_version(true)
+                .with_list(true),
             ..Default::default()
         }) as Servicer;
         let op = Operator::from_parts(OperationContext::new(), srv).layer(SimulateLayer::default());
@@ -1331,11 +1331,9 @@ mod tests {
     #[tokio::test]
     async fn simulate_recursive_list_with_start_after() -> Result<()> {
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                list_with_start_after: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_list(true)
+                .with_list_with_start_after(true),
             tree: Some(Arc::new(TreeState {
                 tree: HashMap::from([
                     ("/".into(), vec![("a/".into(), true), ("b".into(), false)]),
@@ -1402,10 +1400,7 @@ mod tests {
     /// that reached `list`.
     async fn list_tree_with_one_fault(state: Arc<TreeState>) -> (Vec<String>, u32, Vec<String>) {
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             tree: Some(state.clone()),
         }) as Servicer;
 
@@ -1457,10 +1452,7 @@ mod tests {
             ..Default::default()
         });
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             tree: Some(state),
         }) as Servicer;
         let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
@@ -1504,10 +1496,7 @@ mod tests {
             ..Default::default()
         });
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             tree: Some(state),
         }) as Servicer;
         let mut lister = ServicerFlatLister::new(OperationContext::new(), srv, "/", OpList::new());
@@ -1649,10 +1638,7 @@ mod tests {
             ..Default::default()
         });
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             tree: Some(state.clone()),
         }) as Servicer;
 
@@ -1679,10 +1665,7 @@ mod tests {
     #[tokio::test]
     async fn servicer_flat_lister_yields_an_empty_subdirectory() -> Result<()> {
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             tree: Some(Arc::new(TreeState {
                 tree: HashMap::from([(
                     "/".to_string(),
@@ -1711,10 +1694,7 @@ mod tests {
     #[tokio::test]
     async fn servicer_flat_lister_does_not_duplicate_empty_subdirectory_self_entry() -> Result<()> {
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             tree: Some(Arc::new(TreeState {
                 tree: HashMap::from([
                     (
@@ -1746,10 +1726,7 @@ mod tests {
     async fn servicer_flat_lister_keeps_an_empty_top_level_prefix_empty() -> Result<()> {
         for prefix in ["missing/", "empty/"] {
             let srv = Arc::new(MockService {
-                capability: Capability {
-                    list: true,
-                    ..Default::default()
-                },
+                capability: Capability::new().with_list(true),
                 tree: Some(Arc::new(TreeState {
                     tree: HashMap::from([("empty/".to_string(), vec![])]),
                     ..Default::default()
@@ -1779,10 +1756,7 @@ mod tests {
         for path in [&oversized_dir, &oversized_prefix] {
             let state = Arc::new(TreeState::default());
             let srv = Arc::new(MockService {
-                capability: Capability {
-                    list: true,
-                    ..Default::default()
-                },
+                capability: Capability::new().with_list(true),
                 tree: Some(state.clone()),
             }) as Servicer;
             let op =
@@ -1806,10 +1780,7 @@ mod tests {
             ..Default::default()
         });
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             tree: Some(state),
         }) as Servicer;
         let mut lister =
@@ -1830,10 +1801,7 @@ mod tests {
             ..Default::default()
         });
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             tree: Some(state),
         }) as Servicer;
         let mut lister =
@@ -1869,12 +1837,10 @@ mod tests {
             ..Default::default()
         });
         let srv = Arc::new(MockService {
-            capability: Capability {
-                list: true,
-                delete: true,
-                list_with_recursive: false,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_list(true)
+                .with_delete(true)
+                .with_list_with_recursive(false),
             tree: Some(state.clone()),
         }) as Servicer;
         let op =
@@ -1972,12 +1938,14 @@ mod tests {
             }
 
             fn capability(&self) -> Capability {
-                Capability {
-                    stat: true,
-                    read: true,
-                    read_with_suffix: false,
-                    ..Default::default()
-                }
+                Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_suffix(false)
+            }
+
+            fn hints(&self) -> Hints {
+                Hints::new()
             }
 
             async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {
@@ -2282,11 +2250,13 @@ mod tests {
             }
 
             fn capability(&self) -> Capability {
-                Capability {
-                    list: true,
-                    list_with_recursive: false,
-                    ..Default::default()
-                }
+                Capability::new()
+                    .with_list(true)
+                    .with_list_with_recursive(false)
+            }
+
+            fn hints(&self) -> Hints {
+                Hints::new()
             }
 
             fn list(&self, _: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
@@ -2485,11 +2455,13 @@ mod tests {
             }
 
             fn capability(&self) -> Capability {
-                Capability {
-                    list: true,
-                    list_with_recursive: false,
-                    ..Default::default()
-                }
+                Capability::new()
+                    .with_list(true)
+                    .with_list_with_recursive(false)
+            }
+
+            fn hints(&self) -> Hints {
+                Hints::new()
             }
 
             fn list(&self, _: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
@@ -2705,6 +2677,10 @@ mod tests {
                 self.capability
             }
 
+            fn hints(&self) -> Hints {
+                Hints::new()
+            }
+
             async fn stat(&self, _: &OperationContext, _: &str, args: OpStat) -> Result<RpStat> {
                 self.stat_calls.fetch_add(1, Ordering::SeqCst);
                 self.observed_stat_versions
@@ -2782,14 +2758,12 @@ mod tests {
         let stat_calls = Arc::new(AtomicUsize::new(0));
         let observed_versions = Arc::new(Mutex::new(Vec::new()));
         let srv = Arc::new(VersionedSuffixService {
-            capability: Capability {
-                read: true,
-                read_with_version: true,
-                read_with_suffix: false,
-                stat: true,
-                stat_with_version: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_read(true)
+                .with_read_with_version(true)
+                .with_read_with_suffix(false)
+                .with_stat(true)
+                .with_stat_with_version(true),
             stat_calls: stat_calls.clone(),
             observed_stat_versions: observed_versions.clone(),
         }) as Servicer;
@@ -2869,6 +2843,10 @@ mod tests {
                 self.capability
             }
 
+            fn hints(&self) -> Hints {
+                Hints::new()
+            }
+
             fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
                 Ok(VecLister(self.entries.clone().into()))
             }
@@ -2937,19 +2915,17 @@ mod tests {
         // 1. Disabling list_recursive on a non-recursive service must not advertise delete_with_recursive.
         let deleted = Arc::new(Mutex::new(Vec::new()));
         let srv = Arc::new(VersionedListAndDelete {
-            capability: Capability {
-                list: true,
-                list_with_recursive: false,
-                delete: true,
-                delete_with_recursive: false,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_list(true)
+                .with_list_with_recursive(false)
+                .with_delete(true)
+                .with_delete_with_recursive(false),
             entries: vec![versioned_entry.clone()],
             deleted: deleted.clone(),
         }) as Servicer;
         let op = Operator::from_parts(OperationContext::new(), srv)
             .layer(SimulateLayer::default().with_list_recursive(false));
-        assert!(!op.info().capability().delete_with_recursive);
+        assert!(!op.info().capability().delete_with_recursive());
         let err = op
             .delete_with("dir/")
             .recursive(true)
@@ -2960,31 +2936,27 @@ mod tests {
 
         // 2. Native list_with_recursive still allows simulated delete_with_recursive when list_recursive simulation is off.
         let srv = Arc::new(VersionedListAndDelete {
-            capability: Capability {
-                list: true,
-                list_with_recursive: true,
-                delete: true,
-                delete_with_recursive: false,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_list(true)
+                .with_list_with_recursive(true)
+                .with_delete(true)
+                .with_delete_with_recursive(false),
             entries: vec![versioned_entry.clone()],
             deleted: Arc::default(),
         }) as Servicer;
         let op = Operator::from_parts(OperationContext::new(), srv)
             .layer(SimulateLayer::default().with_list_recursive(false));
-        assert!(op.info().capability().delete_with_recursive);
+        assert!(op.info().capability().delete_with_recursive());
 
         let deleted = Arc::new(Mutex::new(Vec::new()));
         let srv = Arc::new(VersionedListAndDelete {
-            capability: Capability {
-                list: true,
-                list_with_recursive: true,
-                delete: true,
-                delete_with_recursive: false,
-                delete_with_version: true,
-                delete_with_if_match: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_list(true)
+                .with_list_with_recursive(true)
+                .with_delete(true)
+                .with_delete_with_recursive(false)
+                .with_delete_with_version(true)
+                .with_delete_with_if_match(true),
             entries: vec![versioned_entry],
             deleted: deleted.clone(),
         }) as Servicer;
@@ -3005,12 +2977,10 @@ mod tests {
         deleter.close().await?;
 
         let native = Arc::new(VersionedListAndDelete {
-            capability: Capability {
-                delete: true,
-                delete_with_recursive: true,
-                delete_with_version: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_delete(true)
+                .with_delete_with_recursive(true)
+                .with_delete_with_version(true),
             entries: Vec::new(),
             deleted: deleted.clone(),
         }) as Servicer;
@@ -3078,11 +3048,13 @@ mod tests {
             }
 
             fn capability(&self) -> Capability {
-                Capability {
-                    list: true,
-                    list_with_recursive: false,
-                    ..Default::default()
-                }
+                Capability::new()
+                    .with_list(true)
+                    .with_list_with_recursive(false)
+            }
+
+            fn hints(&self) -> Hints {
+                Hints::new()
             }
 
             async fn create_dir(
@@ -3176,7 +3148,7 @@ mod tests {
         // Without SimulateLayer, list_with_recursive is false and recursive listing fails
         // with Unsupported instead of silently returning only the first level.
         let unsimulated = Operator::from_parts(OperationContext::new(), srv.clone());
-        assert!(!unsimulated.info().capability().list_with_recursive);
+        assert!(!unsimulated.info().capability().list_with_recursive());
         let err = unsimulated
             .list_with("dir/")
             .recursive(true)
@@ -3187,7 +3159,7 @@ mod tests {
         // With SimulateLayer::with_list_recursive(false), recursive listing also fails.
         let disabled = Operator::from_parts(OperationContext::new(), srv.clone())
             .layer(SimulateLayer::default().with_list_recursive(false));
-        assert!(!disabled.info().capability().list_with_recursive);
+        assert!(!disabled.info().capability().list_with_recursive());
         let err = disabled
             .list_with("dir/")
             .recursive(true)
@@ -3198,7 +3170,7 @@ mod tests {
         // With SimulateLayer enabled, list_with_recursive is advertised and both levels return.
         let simulated =
             Operator::from_parts(OperationContext::new(), srv).layer(SimulateLayer::default());
-        assert!(simulated.info().capability().list_with_recursive);
+        assert!(simulated.info().capability().list_with_recursive());
         let mut paths: Vec<_> = simulated
             .list_with("dir/")
             .recursive(true)

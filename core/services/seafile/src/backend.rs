@@ -185,23 +185,14 @@ impl Builder for SeafileBuilder {
         Ok(SeafileBackend {
             core: Arc::new(SeafileCore {
                 info: ServiceInfo::new(SEAFILE_SCHEME, &root, ""),
-                capability: Capability {
-                    create_dir: true,
-                    stat: true,
-
-                    read: true,
-
-                    write: true,
-                    write_can_empty: true,
-
-                    delete: true,
-
-                    list: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_create_dir(true)
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_delete(true)
+                    .with_list(true),
                 root,
                 endpoint,
                 repo_name: self.config.repo_name,
@@ -232,6 +223,10 @@ impl Service for SeafileBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(

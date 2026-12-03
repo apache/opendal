@@ -357,27 +357,18 @@ impl AzfileBuilder {
         let request_signer = Arc::new(RequestSigner::new());
 
         let info = ServiceInfo::new(AZFILE_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-
-            write: true,
-            write_with_user_metadata: true,
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_write_with_user_metadata(true)
             // Azure Files limits each Put Range update to 4 MiB.
             // ref: <https://learn.microsoft.com/en-us/rest/api/storageservices/put-range>
-            write_total_max_size: Some(4 * 1024 * 1024),
-
-            create_dir: true,
-            delete: true,
-            rename: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_write_total_max_size(Some(4 * 1024 * 1024))
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_rename(true)
+            .with_list(true);
 
         Ok(AzfileBackend {
             core: Arc::new(AzfileCore {
@@ -416,6 +407,10 @@ impl Service for AzfileBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(

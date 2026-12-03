@@ -367,6 +367,10 @@ where
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
@@ -933,6 +937,10 @@ mod tests {
                 self.capability
             }
 
+            fn hints(&self) -> Hints {
+                Hints::new()
+            }
+
             async fn create_dir(
                 &self,
                 _: &OperationContext,
@@ -1015,11 +1023,7 @@ mod tests {
 
         let semaphore = Arc::new(Semaphore::new(1));
         let layer = ConcurrentLimitLayer::with_semaphore(semaphore.clone());
-        let capability = Capability {
-            copy: true,
-            rename: true,
-            ..Default::default()
-        };
+        let capability = Capability::new().with_copy(true).with_rename(true);
         let op = Operator::from_parts(
             OperationContext::default(),
             Arc::new(CopyRenameBackend {
@@ -1091,6 +1095,10 @@ mod tests {
 
             fn capability(&self) -> Capability {
                 self.capability
+            }
+
+            fn hints(&self) -> Hints {
+                Hints::new()
             }
 
             async fn create_dir(
@@ -1175,11 +1183,7 @@ mod tests {
 
         let semaphore = Arc::new(Semaphore::new(1));
         let layer = ConcurrentLimitLayer::with_semaphore(semaphore.clone());
-        let capability = Capability {
-            copy: true,
-            stat: true,
-            ..Default::default()
-        };
+        let capability = Capability::new().with_copy(true).with_stat(true);
         let op = Operator::from_parts(
             OperationContext::default(),
             Arc::new(CopierBackend {
@@ -1290,6 +1294,10 @@ mod tests {
                 self.capability
             }
 
+            fn hints(&self) -> Hints {
+                Hints::new()
+            }
+
             async fn create_dir(
                 &self,
                 _: &OperationContext,
@@ -1388,11 +1396,7 @@ mod tests {
             OperationContext::default(),
             Arc::new(HttpBackend {
                 info: ServiceInfo::with_scheme("mock"),
-                capability: Capability {
-                    read: true,
-                    stat: true,
-                    ..Default::default()
-                },
+                capability: Capability::new().with_read(true).with_stat(true),
                 content: content.clone(),
             }),
         )

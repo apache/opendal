@@ -90,16 +90,14 @@ pub struct RocksdbBackend {
 impl RocksdbBackend {
     pub fn new(core: RocksdbCore) -> Self {
         let info = ServiceInfo::new(ROCKSDB_SCHEME, "/", core.db.path().to_string_lossy());
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            list: true,
-            list_with_recursive: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_list_with_recursive(true);
 
         Self {
             core: Arc::new(core),
@@ -130,6 +128,10 @@ impl Service for RocksdbBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

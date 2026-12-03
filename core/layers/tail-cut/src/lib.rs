@@ -399,6 +399,10 @@ impl Service for TailCutService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         self.inner.compose(ctx, to, args).map(|c| {
             TailCutWrapper::new(
@@ -1367,12 +1371,14 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                restore: true,
-                create_dir: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_restore(true)
+                .with_create_dir(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn stat(&self, _: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {

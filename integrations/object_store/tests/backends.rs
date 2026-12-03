@@ -223,7 +223,7 @@ async fn test_put_opts_modes_across_backends() {
                 mode: PutMode::Create,
                 ..Default::default()
             };
-            if cap.write_with_if_not_exists {
+            if cap.write_with_if_not_exists() {
                 store
                     .put_opts(
                         &create_path,
@@ -290,7 +290,7 @@ async fn test_put_opts_modes_across_backends() {
                 }),
                 ..Default::default()
             };
-            if cap.write_with_if_match {
+            if cap.write_with_if_match() {
                 let updated = store
                     .put_opts(&path, Bytes::from_static(b"v3").into(), etag_update)
                     .await
@@ -344,7 +344,7 @@ async fn test_put_opts_modes_across_backends() {
                 }),
                 ..Default::default()
             };
-            if cap.write_with_if_version_match {
+            if cap.write_with_if_version_match() {
                 let updated = store
                     .put_opts(&path, Bytes::from_static(b"v4").into(), version_update)
                     .await
@@ -715,7 +715,7 @@ async fn test_get_opts_ranges_conditionals_versions_and_attributes_across_backen
 
             // GetOptions::version obeys read_with_version for body reads and
             // stat_with_version for head requests.
-            let v1 = if cap.read_with_version || cap.stat_with_version {
+            let v1 = if cap.read_with_version() || cap.stat_with_version() {
                 let v1 = first_put
                     .version
                     .clone()
@@ -730,7 +730,7 @@ async fn test_get_opts_ranges_conditionals_versions_and_attributes_across_backen
             };
             let requested_version = v1.clone().unwrap_or_else(|| "v1".to_string());
 
-            if cap.read_with_version {
+            if cap.read_with_version() {
                 let old = store
                     .get_opts(
                         &path,
@@ -753,7 +753,7 @@ async fn test_get_opts_ranges_conditionals_versions_and_attributes_across_backen
                 );
             }
 
-            if cap.stat_with_version {
+            if cap.stat_with_version() {
                 let old_head = store
                     .get_opts(
                         &path,
@@ -937,7 +937,7 @@ async fn test_copy_and_rename_across_backends() {
                 .put(&dst, Bytes::from_static(b"old-target").into())
                 .await
                 .unwrap();
-            if cap.copy {
+            if cap.copy() {
                 store
                     .copy(&src, &dst)
                     .await
@@ -967,7 +967,7 @@ async fn test_copy_and_rename_across_backends() {
 
             // copy_if_not_exists (Create)
             let fresh = Path::from("move/copy_fresh.txt");
-            if cap.copy_with_if_not_exists {
+            if cap.copy_with_if_not_exists() {
                 store
                     .copy_if_not_exists(&src, &fresh)
                     .await
@@ -1010,7 +1010,7 @@ async fn test_copy_and_rename_across_backends() {
                 .put(&ren_dst, Bytes::from_static(b"existing").into())
                 .await
                 .unwrap();
-            if cap.rename || cap.copy {
+            if cap.rename() || cap.copy() {
                 store
                     .rename(&ren_src, &ren_dst)
                     .await
@@ -1052,7 +1052,7 @@ async fn test_copy_and_rename_across_backends() {
                 .put(&rne_taken, Bytes::from_static(b"rne-taken").into())
                 .await
                 .unwrap();
-            if cap.rename_with_if_not_exists || cap.copy_with_if_not_exists {
+            if cap.rename_with_if_not_exists() || cap.copy_with_if_not_exists() {
                 let exists_err = store
                     .rename_if_not_exists(&rne_src, &rne_taken)
                     .await
@@ -1384,15 +1384,19 @@ mod versioned_copy_layer {
 
         fn capability(&self) -> Capability {
             let mut cap = self.inner.capability();
-            cap.read_with_version = true;
-            cap.stat_with_version = true;
-            cap.write_with_if_match = true;
-            cap.write_with_if_version_match = true;
-            cap.copy = true;
-            cap.copy_with_if_not_exists = true;
-            cap.rename = false;
-            cap.rename_with_if_not_exists = false;
+            cap = cap.with_read_with_version(true);
+            cap = cap.with_stat_with_version(true);
+            cap = cap.with_write_with_if_match(true);
+            cap = cap.with_write_with_if_version_match(true);
+            cap = cap.with_copy(true);
+            cap = cap.with_copy_with_if_not_exists(true);
+            cap = cap.with_rename(false);
+            cap = cap.with_rename_with_if_not_exists(false);
             cap
+        }
+
+        fn hints(&self) -> opendal::Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(

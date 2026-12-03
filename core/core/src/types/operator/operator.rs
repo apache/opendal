@@ -351,7 +351,7 @@ impl Operator {
     /// # }
     /// ```
     pub fn info(&self) -> OperatorInfo {
-        OperatorInfo::new(self.srv.info(), self.srv.capability())
+        OperatorInfo::new(self.srv.info(), self.srv.capability(), self.srv.hints())
     }
 
     /// Replace the base operation context and rebuild composed state.
@@ -3036,7 +3036,7 @@ mod tests {
     #[tokio::test]
     async fn test_empty_limited_read_validates_conditions() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
-        assert!(!op.info().capability().read_with_if_match);
+        assert!(!op.info().capability().read_with_if_match());
 
         let err = op
             .read_with("missing")
@@ -3207,12 +3207,14 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                write: true,
-                write_can_multi: true,
-                write_can_empty: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_write(true)
+                .with_write_can_multi(true)
+                .with_write_can_empty(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

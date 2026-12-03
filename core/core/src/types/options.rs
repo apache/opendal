@@ -718,10 +718,6 @@ pub struct WriteOptions {
 
     /// Sets Cache-Control header for this write operation.
     ///
-    /// ### Capability
-    ///
-    /// Check [`crate::Capability::write_with_cache_control`] before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Cache-Control as system metadata on the target file
@@ -744,10 +740,6 @@ pub struct WriteOptions {
     pub cache_control: Option<String>,
     /// Sets `Content-Type` header for this write operation.
     ///
-    /// ## Capability
-    ///
-    /// Check [`crate::Capability::write_with_content_type`] before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Content-Type as system metadata on the target file
@@ -757,10 +749,6 @@ pub struct WriteOptions {
     /// This operation allows specifying the media type of the content being written.
     pub content_type: Option<String>,
     /// Sets Content-Disposition header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check [`crate::Capability::write_with_content_disposition`] before using this feature.
     ///
     /// ### Behavior
     ///
@@ -775,10 +763,6 @@ pub struct WriteOptions {
     /// This operation allows controlling how the content should be displayed or downloaded.
     pub content_disposition: Option<String>,
     /// Sets Content-Encoding header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check [`crate::Capability::write_with_content_encoding`] before using this feature.
     ///
     /// ### Behavior
     ///
@@ -796,9 +780,8 @@ pub struct WriteOptions {
     /// Sets Content-Language system metadata on the object being written.
     ///
     /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    /// Check [`crate::Capability::write_with_content_language`] for support. A
-    /// subsequent stat can retrieve the stored value with [`Metadata::content_language`].
-    /// Services without support may ignore this option.
+    /// A subsequent stat can retrieve the stored value with [`Metadata::content_language`].
+    /// Services can ignore this best-effort option.
     pub content_language: Option<String>,
     /// Sets user metadata for this write request.
     ///

@@ -196,28 +196,14 @@ impl Service for RouteService {
     }
 
     fn capability(&self) -> Capability {
-        let mut capability = self.inner.capability();
-        capability.read_with_checksum = capability.read_with_checksum
-            && self
-                .router
-                .targets
-                .iter()
-                .all(|target| target.srv.capability().read_with_checksum);
-        capability.write_can_copy_from = false;
-        capability.compose = false;
-        capability.compose_with_content_type = false;
-        capability.compose_with_content_disposition = false;
-        capability.compose_with_content_encoding = false;
-        capability.compose_with_cache_control = false;
-        capability.compose_with_user_metadata = false;
-        capability.compose_with_if_match = false;
-        capability.compose_with_if_none_match = false;
-        capability.compose_with_if_version_match = false;
-        capability.compose_with_if_version_not_match = false;
-        capability.compose_with_if_not_exists = false;
-        capability.compose_with_source_version = false;
-        capability.compose_with_source_if_match = false;
-        capability
+        self.inner
+            .capability()
+            .with_write_can_copy_from(false)
+            .without_compose()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -537,13 +523,15 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                write: true,
-                copy: true,
-                rename: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_write(true)
+                .with_copy(true)
+                .with_rename(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -768,6 +756,10 @@ mod tests {
             self.capability
         }
 
+        fn hints(&self) -> Hints {
+            Hints::new()
+        }
+
         async fn create_dir(
             &self,
             _: &OperationContext,
@@ -880,45 +872,41 @@ mod tests {
 
     #[tokio::test]
     async fn test_route_revalidates_target_capabilities() -> Result<()> {
-        let full_cap = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            read: true,
-            read_with_version: true,
-            write: true,
-            write_with_if_not_exists: true,
-            delete: true,
-            delete_with_version: true,
-            delete_with_if_match: true,
-            list: true,
-            list_with_start_after: true,
-            copy: true,
-            copy_with_if_not_exists: true,
-            copy_with_content_type: true,
-            rename: true,
-            rename_with_if_not_exists: true,
-            restore: true,
-            restore_with_version: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-            presign_delete: true,
-            ..Default::default()
-        };
-        let minimal_cap = Capability {
-            stat: true,
-            read: true,
-            write: true,
-            delete: true,
-            list: true,
-            copy: true,
-            rename: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-            presign_delete: true,
-            ..Default::default()
-        };
+        let full_cap = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_write(true)
+            .with_write_with_if_not_exists(true)
+            .with_delete(true)
+            .with_delete_with_version(true)
+            .with_delete_with_if_match(true)
+            .with_list(true)
+            .with_list_with_start_after(true)
+            .with_copy(true)
+            .with_copy_with_if_not_exists(true)
+            .with_copy_with_content_type(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true)
+            .with_restore(true)
+            .with_restore_with_version(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true)
+            .with_presign_delete(true);
+        let minimal_cap = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_copy(true)
+            .with_rename(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true)
+            .with_presign_delete(true);
 
         let (default_op, default_calls) = build_cap_operator("default", full_cap);
         let (limited_op, limited_calls) = build_cap_operator("limited", minimal_cap);

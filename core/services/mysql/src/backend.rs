@@ -169,17 +169,14 @@ pub struct MysqlBackend {
 impl MysqlBackend {
     pub fn new(core: MysqlCore, table: &str) -> Self {
         let info = ServiceInfo::new(MYSQL_SCHEME, "/", table);
-        let capability = Capability {
-            read: true,
-            list: true,
-            list_with_recursive: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -210,6 +207,10 @@ impl Service for MysqlBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(

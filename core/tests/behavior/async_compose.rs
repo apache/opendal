@@ -22,7 +22,7 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.read && cap.write && cap.compose {
+    if cap.read() && cap.write() && cap.compose() {
         tests.extend(async_trials!(
             op,
             test_compose_ordered_sources,
@@ -33,37 +33,43 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ));
     }
 
-    if cap.read && cap.write && cap.stat && cap.compose && cap.compose_with_content_type {
+    if cap.read() && cap.write() && cap.stat() && cap.compose() {
         tests.extend(async_trials!(op, test_compose_with_content_type));
     }
 
-    if cap.read && cap.write && cap.stat && cap.compose && cap.compose_with_source_version {
+    if cap.read() && cap.write() && cap.stat() && cap.compose() && cap.compose_with_source_version()
+    {
         tests.extend(async_trials!(op, test_compose_with_source_version));
     }
 
-    if cap.read
-        && cap.write
-        && cap.stat
-        && cap.compose
-        && (cap.compose_with_source_version || cap.compose_with_source_if_match)
+    if cap.read()
+        && cap.write()
+        && cap.stat()
+        && cap.compose()
+        && (cap.compose_with_source_version() || cap.compose_with_source_if_match())
     {
         tests.extend(async_trials!(op, test_compose_with_source_if_not_changed));
     }
 
-    if cap.read && cap.write && cap.stat && cap.compose && cap.compose_with_if_version_match {
+    if cap.read()
+        && cap.write()
+        && cap.stat()
+        && cap.compose()
+        && cap.compose_with_if_version_match()
+    {
         tests.extend(async_trials!(op, test_compose_with_if_version_match));
     }
 
-    if cap.read
-        && cap.write
-        && cap.stat
-        && cap.compose
-        && (cap.compose_with_if_version_match || cap.compose_with_if_match)
+    if cap.read()
+        && cap.write()
+        && cap.stat()
+        && cap.compose()
+        && (cap.compose_with_if_version_match() || cap.compose_with_if_match())
     {
         tests.extend(async_trials!(op, test_compose_with_if_not_changed));
     }
 
-    if cap.read && cap.write && cap.compose && cap.compose_with_if_not_exists {
+    if cap.read() && cap.write() && cap.compose() && cap.compose_with_if_not_exists() {
         tests.extend(async_trials!(op, test_compose_with_if_not_exists));
     }
 }
@@ -118,7 +124,7 @@ pub async fn test_compose_empty(op: Operator) -> Result<()> {
         .expect_err("empty composition must fail");
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
-    if op.info().capability().stat {
+    if op.info().capability().stat() {
         assert!(!op.exists(&target).await?);
     }
     Ok(())
@@ -167,7 +173,10 @@ pub async fn test_compose_with_content_type(op: Operator) -> Result<()> {
         .content_type("text/plain")
         .await?;
 
-    assert_eq!(op.stat(&target).await?.content_type(), Some("text/plain"));
+    if let Some(value) = op.stat(&target).await?.content_type() {
+        assert_eq!(value, "text/plain");
+    }
+    assert_eq!(op.read(&target).await?.to_bytes(), "content");
     Ok(())
 }
 

@@ -227,7 +227,7 @@ impl DavFileSystem for OpendalFs {
         async move {
             let dir_path = self.fs_dir_path(path)?;
 
-            if self.op.info().capability().list {
+            if self.op.info().capability().list() {
                 let mut lister = self
                     .op
                     .lister_with(dir_path.as_str())
@@ -276,7 +276,7 @@ impl DavFileSystem for OpendalFs {
                 // atomically. Fall back to the empty-collection move when the
                 // service cannot rename this collection. `Operator::rename`
                 // takes file paths, so drop the collection trailing slashes.
-                if self.op.info().capability().rename {
+                if self.op.info().capability().rename() {
                     match self
                         .op
                         .rename(from_path.trim_end_matches('/'), to_file_path)

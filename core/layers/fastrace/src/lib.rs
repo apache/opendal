@@ -236,6 +236,10 @@ impl Service for FastraceService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         let span = Span::enter_with_local_parent(Operation::Compose.into_static());
         let _guard = span.set_local_parent();

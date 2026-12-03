@@ -172,7 +172,7 @@ impl Fixture {
     pub async fn cleanup(&self, op: impl Into<Operator>) {
         let op = op.into();
         // Don't cleanup data if delete is not supported
-        if !op.info().capability().delete {
+        if !op.info().capability().delete() {
             return;
         }
 
@@ -188,8 +188,8 @@ impl Fixture {
 }
 
 fn content_max_size(cap: Capability) -> usize {
-    cap.write_total_max_size
+    cap.write_total_max_size()
         .map_or(DEFAULT_CONTENT_MAX_SIZE, |size| {
-            size.min(DEFAULT_CONTENT_MAX_SIZE)
+            size.min(DEFAULT_CONTENT_MAX_SIZE as u64) as usize
         })
 }

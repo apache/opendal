@@ -44,6 +44,10 @@ impl Service for AimdService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,

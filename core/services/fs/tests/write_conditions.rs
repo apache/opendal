@@ -38,7 +38,7 @@ async fn staged_conditional_writers_do_not_overwrite_each_other() {
         let root = tempfile::tempdir().unwrap();
         let staging = tempfile::tempdir().unwrap();
         let op = atomic_fs_operator(&root, &staging);
-        assert!(op.info().capability().write_with_if_not_exists);
+        assert!(op.info().capability().write_with_if_not_exists());
         let mut first = op
             .writer_with("data")
             .if_not_exists(true)
@@ -74,7 +74,7 @@ async fn staged_conditional_write_preserves_existing_file() {
         let staging = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("data"), b"original").unwrap();
         let op = atomic_fs_operator(&root, &staging);
-        assert!(op.info().capability().write_with_if_not_exists);
+        assert!(op.info().capability().write_with_if_not_exists());
 
         let err = op
             .write_with("data", "replacement")

@@ -919,8 +919,6 @@ pub mod layers {
     pub use opendal_layer_await_tree::*;
     #[cfg(feature = "layers-cache")]
     pub use opendal_layer_cache::{CacheDecision, CacheLayer, CachePolicy, CacheReadRequest};
-    #[cfg(feature = "layers-capability-check")]
-    pub use opendal_layer_capability_check::*;
     #[cfg(feature = "layers-chaos")]
     pub use opendal_layer_chaos::*;
     #[cfg(feature = "layers-checksum")]

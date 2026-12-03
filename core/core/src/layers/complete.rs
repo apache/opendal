@@ -65,6 +65,10 @@ impl Service for CompleteService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
@@ -1003,6 +1007,10 @@ mod tests {
                 self.capability
             }
 
+            fn hints(&self) -> Hints {
+                Hints::new()
+            }
+
             fn list(&self, _: &OperationContext, _: &str, _: OpList) -> Result<Self::Lister> {
                 Ok(VecLister(self.entries.clone().into()))
             }
@@ -1080,13 +1088,11 @@ mod tests {
         let stat_calls = Arc::new(AtomicUsize::new(0));
         let observed_versions = Arc::new(Mutex::new(Vec::new()));
         let srv = Arc::new(UnknownEntryService {
-            capability: Capability {
-                list: true,
-                list_with_versions: true,
-                stat: true,
-                stat_with_version: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_list(true)
+                .with_list_with_versions(true)
+                .with_stat(true)
+                .with_stat_with_version(true),
             entries: vec![versioned_entry],
             stat_result: Some(Ok(MetadataBuilder::file(42).build())),
             stat_calls: stat_calls.clone(),

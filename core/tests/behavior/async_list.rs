@@ -30,7 +30,7 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.read && cap.write && cap.list {
+    if cap.read() && cap.write() && cap.list() {
         tests.extend(async_trials!(
             op,
             test_check,
@@ -57,15 +57,15 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if cap.write && cap.list && cap.delete {
+    if cap.write() && cap.list() && cap.delete() {
         tests.extend(async_trials!(op, test_list_non_ascii_prefix));
     }
 
-    if cap.write && cap.list_with_glob && matches!(op.info().scheme(), "memory" | "fs") {
+    if cap.write() && cap.list_with_glob() && matches!(op.info().scheme(), "memory" | "fs") {
         tests.extend(async_trials!(op, test_list_with_glob));
     }
 
-    if cap.write && cap.list && op.info().scheme() == "redis" {
+    if cap.write() && cap.list() && op.info().scheme() == "redis" {
         tests.extend(async_trials!(op, test_redis_list_literal_prefix));
     }
 
@@ -76,7 +76,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ));
     }
 
-    if cap.read && !cap.write && cap.list {
+    if cap.read() && !cap.write() && cap.list() {
         tests.extend(async_trials!(op, test_list_only))
     }
 }
@@ -279,13 +279,13 @@ pub async fn test_etcd_recursive_list_without_simulation(op: Operator) -> Result
         [empty_dir.as_str(), nested_file.as_str()]
     );
     assert_eq!(entries[0].metadata().mode(), EntryMode::DIR);
-    assert!(native.info().capability().list_with_recursive);
+    assert!(native.info().capability().list_with_recursive());
     Ok(())
 }
 
 /// listing a directory, which contains more objects than a single page can take.
 pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -326,7 +326,7 @@ pub async fn test_list_rich_dir(op: Operator) -> Result<()> {
 /// directory itself. Some servers hide dot entries from their parent's
 /// listing, so the directory must be confirmed without it.
 pub async fn test_list_empty_hidden_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -350,7 +350,7 @@ pub async fn test_list_empty_hidden_dir(op: Operator) -> Result<()> {
 
 /// List empty dir should return itself.
 pub async fn test_list_empty_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -448,7 +448,7 @@ pub async fn test_list_non_exist_dir(op: Operator) -> Result<()> {
 
 /// List dir should return correct sub dir.
 pub async fn test_list_sub_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -482,7 +482,7 @@ pub async fn test_list_sub_dir(op: Operator) -> Result<()> {
 
 /// List dir should also to list nested dir.
 pub async fn test_list_nested_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -585,7 +585,7 @@ pub async fn test_list_dir_with_file_path(op: Operator) -> Result<()> {
 
 /// List with start after should start listing after the specified key
 pub async fn test_list_with_start_after(op: Operator) -> Result<()> {
-    if !op.info().capability().list_with_start_after {
+    if !op.info().capability().list_with_start_after() {
         return Ok(());
     }
 
@@ -641,7 +641,7 @@ pub async fn test_list_non_exist_dir_with_recursive(op: Operator) -> Result<()> 
 }
 
 pub async fn test_list_root_with_recursive(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -665,7 +665,7 @@ pub async fn test_list_root_with_recursive(op: Operator) -> Result<()> {
 
 // Walk top down should output as expected
 pub async fn test_list_dir_with_recursive(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -709,7 +709,7 @@ pub async fn test_list_dir_with_recursive(op: Operator) -> Result<()> {
 
 // same as test_list_dir_with_recursive except listing 'x' instead of 'x/'
 pub async fn test_list_dir_with_recursive_no_trailing_slash(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -784,7 +784,7 @@ pub async fn test_list_file_with_recursive(op: Operator) -> Result<()> {
 
 // Remove all should remove all in this path.
 pub async fn test_remove_all(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -841,7 +841,7 @@ pub async fn test_list_only(op: Operator) -> Result<()> {
 }
 
 pub async fn test_list_files_with_versions(op: Operator) -> Result<()> {
-    if !op.info().capability().list_with_versions {
+    if !op.info().capability().list_with_versions() {
         return Ok(());
     }
 
@@ -866,7 +866,7 @@ pub async fn test_list_files_with_versions(op: Operator) -> Result<()> {
 }
 
 pub async fn test_list_files_with_deleted(op: Operator) -> Result<()> {
-    if !op.info().capability().list_with_deleted {
+    if !op.info().capability().list_with_deleted() {
         return Ok(());
     }
 
@@ -937,7 +937,7 @@ pub async fn test_list_with_versions_and_limit(op: Operator) -> Result<()> {
     if op.info().scheme() == services::GDRIVE_SCHEME {
         return Ok(());
     }
-    if !op.info().capability().list_with_versions {
+    if !op.info().capability().list_with_versions() {
         return Ok(());
     }
     if skip_cos_create_dir_list_check(&op) {
@@ -976,7 +976,7 @@ pub async fn test_list_with_versions_and_limit(op: Operator) -> Result<()> {
 
 pub async fn test_list_with_versions_and_start_after(op: Operator) -> Result<()> {
     let capability = op.info().capability();
-    if !capability.list_with_versions || !capability.list_with_start_after {
+    if !capability.list_with_versions() || !capability.list_with_start_after() {
         return Ok(());
     }
 

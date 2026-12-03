@@ -206,20 +206,14 @@ pub struct MokaBackend {
 impl MokaBackend {
     fn new(core: MokaCore) -> Self {
         let info = ServiceInfo::new(MOKA_SCHEME, "/", core.cache.name().unwrap_or("moka"));
-        let capability = Capability {
-            read: true,
-            write: true,
-            write_can_empty: true,
-            write_with_cache_control: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: true,
-            delete: true,
-            stat: true,
-            list: true,
-            list_with_recursive: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_stat(true)
+            .with_list(true)
+            .with_list_with_recursive(true);
 
         Self {
             core: Arc::new(core),
@@ -250,6 +244,10 @@ impl Service for MokaBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

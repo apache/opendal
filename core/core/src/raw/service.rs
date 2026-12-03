@@ -144,6 +144,11 @@ pub trait Service: Send + Sync + Debug + Unpin + 'static {
     /// capability.
     fn capability(&self) -> Capability;
 
+    /// Return the storage properties of this service stack.
+    ///
+    /// Layers forward the inner hints and update any properties they change.
+    fn hints(&self) -> Hints;
+
     /// Invoke the `create` operation on the specified path.
     ///
     /// Requires [`Capability::create_dir`].
@@ -301,6 +306,9 @@ pub trait ServiceDyn: Send + Sync + Debug + Unpin + 'static {
     /// Dyn version of [`Service::capability`].
     fn capability_dyn(&self) -> Capability;
 
+    /// Dyn version of [`Service::hints`].
+    fn hints_dyn(&self) -> Hints;
+
     /// Dyn version of [`Service::create_dir`].
     fn create_dir_dyn<'a>(
         &'a self,
@@ -397,6 +405,10 @@ impl<S: Service + ?Sized> ServiceDyn for S {
 
     fn capability_dyn(&self) -> Capability {
         self.capability()
+    }
+
+    fn hints_dyn(&self) -> Hints {
+        self.hints()
     }
 
     fn create_dir_dyn<'a>(
@@ -513,6 +525,10 @@ impl<T: ServiceDyn + ?Sized> Service for Arc<T> {
         self.as_ref().capability_dyn()
     }
 
+    fn hints(&self) -> Hints {
+        self.as_ref().hints_dyn()
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
@@ -600,6 +616,10 @@ impl Service for () {
 
     fn capability(&self) -> Capability {
         Capability::default()
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

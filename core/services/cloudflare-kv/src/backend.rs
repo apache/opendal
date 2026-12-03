@@ -148,34 +148,25 @@ impl Builder for CloudflareKvBuilder {
                 namespace_id,
                 expiration_ttl: self.config.default_ttl,
                 info: ServiceInfo::new(CLOUDFLARE_KV_SCHEME, &root, ""),
-                capability: Capability {
-                    create_dir: true,
-
-                    stat: true,
-                    stat_with_if_match: true,
-                    stat_with_if_none_match: true,
-                    stat_with_if_modified_since: true,
-                    stat_with_if_unmodified_since: true,
-
-                    read: true,
-                    read_with_if_match: true,
-                    read_with_if_none_match: true,
-                    read_with_if_modified_since: true,
-                    read_with_if_unmodified_since: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_total_max_size: Some(25 * 1024 * 1024),
-
-                    list: true,
-                    list_with_limit: true,
-                    list_with_recursive: true,
-
-                    delete: true,
-                    delete_max_size: Some(10000),
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_create_dir(true)
+                    .with_stat(true)
+                    .with_stat_with_if_match(true)
+                    .with_stat_with_if_none_match(true)
+                    .with_stat_with_if_modified_since(true)
+                    .with_stat_with_if_unmodified_since(true)
+                    .with_read(true)
+                    .with_read_with_if_match(true)
+                    .with_read_with_if_none_match(true)
+                    .with_read_with_if_modified_since(true)
+                    .with_read_with_if_unmodified_since(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_total_max_size(Some(25 * 1024 * 1024))
+                    .with_list(true)
+                    .with_list_with_recursive(true)
+                    .with_delete(true)
+                    .with_delete_max_size(Some(10000)),
             }),
         })
     }
@@ -200,6 +191,10 @@ impl Service for CloudflareKvBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(
@@ -420,7 +415,7 @@ impl Service for CloudflareKvBackend {
         let output: oio::BatchDeleter<CloudflareKvDeleter> = {
             Ok(oio::BatchDeleter::new(
                 CloudflareKvDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 

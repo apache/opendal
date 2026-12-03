@@ -215,15 +215,12 @@ pub struct FoyerBackend {
 impl FoyerBackend {
     fn new(core: FoyerCore) -> Self {
         let info = ServiceInfo::new(FOYER_SCHEME, "/", core.name().unwrap_or("foyer"));
-        let capability = Capability {
-            read: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            stat: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_stat(true);
 
         Self {
             core: Arc::new(core),
@@ -254,6 +251,10 @@ impl Service for FoyerBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(

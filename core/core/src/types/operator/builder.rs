@@ -202,15 +202,15 @@ mod tests {
         let op = Operator::new(DirectoryMarkerService)?;
 
         assert_eq!(
-            op.info().capability().create_dir,
+            op.info().capability().create_dir(),
             cfg!(feature = "auto-simulate")
         );
         assert_eq!(
-            op.info().capability().list_with_recursive,
+            op.info().capability().list_with_recursive(),
             cfg!(feature = "auto-simulate")
         );
         assert_eq!(
-            op.info().capability().list_with_glob,
+            op.info().capability().list_with_glob(),
             cfg!(feature = "auto-simulate")
         );
         let result = op.create_dir("dir/").await;
@@ -227,7 +227,7 @@ mod tests {
     async fn explicit_simulate_layer_enables_create_dir() -> Result<()> {
         let op = Operator::new(DirectoryMarkerService)?.layer(SimulateLayer::default());
 
-        assert!(op.info().capability().create_dir);
+        assert!(op.info().capability().create_dir());
         op.create_dir("dir/").await
     }
 
@@ -288,14 +288,16 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                stat_with_if_match: true,
-                list: true,
-                write: true,
-                write_can_empty: true,
-                ..Capability::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_stat_with_if_match(true)
+                .with_list(true)
+                .with_write(true)
+                .with_write_can_empty(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

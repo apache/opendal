@@ -21,7 +21,6 @@ use std::time::Duration;
 use opendal_core::raw::oio::{self, ReadStreamDyn};
 use opendal_core::raw::*;
 use opendal_core::*;
-use opendal_layer_capability_check::CapabilityCheckLayer;
 use opendal_layer_checksum::ChecksumLayer;
 use opendal_layer_retry::RetryLayer;
 
@@ -98,21 +97,20 @@ impl Service for Fixture {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            read: true,
-            read_with_checksum: true,
-            stat: true,
-            presign: true,
-            presign_write: true,
-            write: true,
-            write_can_append: true,
-            write_can_copy_from: true,
-            write_can_multi: true,
-            write_with_cache_control: true,
-            write_with_checksum: self.native_checksums,
-            write_with_if_match: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_presign_write(true)
+            .with_write(true)
+            .with_write_can_append(true)
+            .with_write_can_copy_from(true)
+            .with_write_can_multi(true)
+            .with_write_with_checksum(self.native_checksums)
+            .with_write_with_if_match(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     fn read(&self, _: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
@@ -396,28 +394,6 @@ async fn only_best_effort_unsupported_factory_errors_reopen_with_original_option
 }
 
 #[tokio::test]
-async fn preserves_unrelated_capability_check_rejection() -> Result<()> {
-    let fixture = Fixture::new(true, None);
-    let op = fixture.operator()?.layer(CapabilityCheckLayer::new());
-    let bare = op
-        .writer_with("target")
-        .content_type("application/octet-stream")
-        .await
-        .unwrap_err();
-    let layered = op
-        .layer(ChecksumLayer::new())
-        .writer_with("target")
-        .content_type("application/octet-stream")
-        .await
-        .unwrap_err();
-    assert_eq!(layered.kind(), ErrorKind::Unsupported);
-    assert!(layered.message().contains("content_type"));
-    assert_eq!(layered.to_string(), bare.to_string());
-    assert!(fixture.take_calls().factories.is_empty());
-    Ok(())
-}
-
-#[tokio::test]
 async fn retry_layer_replays_only_replayable_body_work_on_the_same_writer() -> Result<()> {
     for (fault, expected_error, writes, committed) in [
         (
@@ -487,7 +463,7 @@ async fn public_copy_from_preserves_native_dispatch_when_injection_is_inactive()
             ChecksumLayer::new()
         };
         let op = fixture.operator()?.layer(layer);
-        assert_eq!(op.info().capability().write_can_copy_from, expect_native);
+        assert_eq!(op.info().capability().write_can_copy_from(), expect_native);
         let mut writer = op.writer_with("target").chunk(3).await?;
         writer.copy_from("source", 1..7).await?;
         writer.close().await?;

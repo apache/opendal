@@ -304,7 +304,7 @@ impl CachedReader {
         if let Some(pointer) = cached {
             let refresh_checksum = pointer.metadata.content_length() > 0
                 && self.needs_checksum(&pointer, range)
-                && self.source.capability().stat;
+                && self.source.capability().stat();
             if pointer.is_fresh(self.ttl, self.args.version()) && !refresh_checksum {
                 if !from_local {
                     self.remember_pointer(epoch, &pointer);
@@ -338,7 +338,7 @@ impl CachedReader {
             BytesRange::Suffix { .. } => {
                 // Resolve total length via `stat` when available to avoid an extra
                 // GET whose body would be discarded before aligned chunk fetching.
-                if self.source.capability().stat {
+                if self.source.capability().stat() {
                     return match self.revalidate_stat(epoch, None, checksum).await {
                         RevalidationResult::Verified { pointer, published } => {
                             if published {
@@ -349,7 +349,7 @@ impl CachedReader {
                         RevalidationResult::NotFound | RevalidationResult::Fallback => Ok(None),
                     };
                 }
-                if !self.source.capability().read_with_suffix {
+                if !self.source.capability().read_with_suffix() {
                     return Ok(None);
                 }
                 let observed_at = Timestamp::now();
@@ -449,7 +449,7 @@ impl CachedReader {
             .and_then(|meta| Pointer::from_metadata(meta.clone(), observed_at))
         {
             (pointer, true)
-        } else if self.source.capability().stat {
+        } else if self.source.capability().stat() {
             match self.stat(self.args.version(), checksum).await {
                 Ok(metadata) if metadata.is_file() => {
                     if response.as_ref().is_some_and(|response| {
@@ -595,7 +595,7 @@ impl CachedReader {
             .min(length);
         let cap = self.source.capability();
         let version = self.args.version().or_else(|| {
-            cap.read_with_version
+            cap.read_with_version()
                 .then(|| {
                     pointer
                         .metadata
@@ -605,7 +605,7 @@ impl CachedReader {
                 .flatten()
         });
         let etag = cap
-            .read_with_if_match
+            .read_with_if_match()
             .then(|| strong_etag(&pointer.metadata))
             .flatten();
         let range = BytesRange::new(start, Some(end - start));
@@ -637,7 +637,7 @@ impl CachedReader {
             .await
             .map_err(fill_open_error)?;
         if !verified {
-            let stat_version = if cap.stat_with_version {
+            let stat_version = if cap.stat_with_version() {
                 version
             } else {
                 self.args.version()

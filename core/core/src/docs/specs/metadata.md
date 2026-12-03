@@ -24,6 +24,13 @@ encoded size, including indexes, must not exceed `u16::MAX` bytes. Construction
 panics when a block exceeds this bound. Services and callers should enforce
 their own smaller protocol limits before reaching this representation boundary.
 
+## Presentation headers
+
+Write and compose accept HTTP presentation headers as best-effort metadata.
+Services can ignore these headers. Stat and read also accept response-header
+substitutions as best-effort options. A service can reject a presigned request
+when adding an override would invalidate its protocol signature.
+
 ## Content language
 
 Content-Language is standard system metadata describing the intended audience's

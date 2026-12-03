@@ -162,6 +162,10 @@ impl Service for OtelTraceService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         let tracer = global::tracer("opendal");
         let mut span = tracer.start("compose");

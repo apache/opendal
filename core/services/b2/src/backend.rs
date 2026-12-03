@@ -157,60 +157,37 @@ impl Builder for B2Builder {
         Ok(B2Backend {
             core: Arc::new(B2Core {
                 info: ServiceInfo::new(B2_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-                    stat_with_version: true,
-                    stat_with_override_cache_control: true,
-                    stat_with_override_content_disposition: true,
-                    stat_with_override_content_type: true,
-
-                    read: true,
-                    read_with_version: true,
-                    read_with_override_cache_control: true,
-                    read_with_override_content_disposition: true,
-                    read_with_override_content_type: true,
-                    read_with_suffix: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_can_multi: true,
-                    write_with_content_type: true,
-                    write_with_user_metadata: true,
-                    write_with_checksum: true,
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_stat_with_version(true)
+                    .with_read(true)
+                    .with_read_with_version(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_multi(true)
+                    .with_write_with_user_metadata(true)
+                    .with_write_with_checksum(true)
                     // The min multipart size of b2 is 5 MiB.
                     //
                     // ref: <https://www.backblaze.com/docs/cloud-storage-large-files>
-                    write_multi_min_size: Some(5 * 1024 * 1024),
+                    .with_write_multi_min_size(Some(5 * 1024 * 1024))
                     // The max multipart size of b2 is 5 Gb.
                     //
                     // ref: <https://www.backblaze.com/docs/cloud-storage-large-files>
-                    write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                        Some(5 * 1024 * 1024 * 1024)
-                    } else {
-                        Some(usize::MAX)
-                    },
-
-                    delete: true,
-                    copy: true,
-                    restore: true,
-                    restore_with_version: true,
-
-                    list: true,
-                    list_with_limit: true,
-                    list_with_start_after: true,
-                    list_with_recursive: true,
-                    list_with_versions: true,
-                    list_with_deleted: true,
-
-                    presign: true,
-                    presign_read: true,
-                    presign_write: true,
-                    presign_stat: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                    .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+                    .with_delete(true)
+                    .with_copy(true)
+                    .with_restore(true)
+                    .with_restore_with_version(true)
+                    .with_list(true)
+                    .with_list_with_start_after(true)
+                    .with_list_with_recursive(true)
+                    .with_list_with_versions(true)
+                    .with_list_with_deleted(true)
+                    .with_presign_read(true)
+                    .with_presign_write(true)
+                    .with_presign_stat(true),
                 authorization: AccountAuthorization::new(application_key_id, application_key),
                 root,
 
@@ -241,6 +218,10 @@ impl Service for B2Backend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(
@@ -811,7 +792,7 @@ mod tests {
                 }
             }"#,
         )?;
-        assert!(op.info().capability().stat_with_version);
+        assert!(op.info().capability().stat_with_version());
         let old = op.stat_with("file").version("old").await?;
         assert_eq!(old.mode(), EntryMode::FILE);
         assert_eq!(old.version(), Some("old"));

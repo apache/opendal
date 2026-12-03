@@ -355,6 +355,10 @@ impl<I: LoggingInterceptor> Service for LoggingService<I> {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         self.log_start(Operation::Compose, &[("to", to)]);
         self.inner

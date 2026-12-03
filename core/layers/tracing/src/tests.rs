@@ -78,11 +78,11 @@ impl Service for MockService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            copy: true,
-            compose: true,
-            ..Default::default()
-        }
+        Capability::new().with_copy(true).with_compose(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

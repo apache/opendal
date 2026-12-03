@@ -393,17 +393,14 @@ pub(crate) struct MiniMokaBackend {
 
 impl MiniMokaBackend {
     fn new(core: Arc<MiniMokaCore>, root: String) -> Self {
-        let capability = Capability {
-            stat: true,
-            read: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            list: true,
-            list_with_recursive: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_list_with_recursive(true);
 
         Self {
             core,
@@ -427,6 +424,10 @@ impl Service for MiniMokaBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

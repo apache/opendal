@@ -24,7 +24,9 @@ mod reader;
 use std::sync::Arc;
 
 use opendal_core::raw::*;
-use opendal_core::{Capability, Error, ErrorKind, OperationContext, Result, WriteChecksumPolicy};
+use opendal_core::{
+    Capability, Error, ErrorKind, Hints, OperationContext, Result, WriteChecksumPolicy,
+};
 
 use crate::reader::ChecksumReader;
 
@@ -43,8 +45,8 @@ use crate::reader::ChecksumReader;
 /// before delivering the final buffer. If the length is unknown, it checks at
 /// EOF. Earlier buffers may already have reached the caller.
 ///
-/// On services that advertise read checksum support, verification requests the
-/// checksum on unbounded and nonempty bounded forward reads starting at offset zero.
+/// Read verification requests a checksum on unbounded and nonempty bounded
+/// forward reads starting at offset zero.
 /// A prefix read or the first chunk of a chunked read can therefore request a
 /// checksum. The layer keeps the original range and uses the object length from
 /// the response to verify whole-object coverage for bounded forward and suffix
@@ -52,9 +54,7 @@ use crate::reader::ChecksumReader;
 /// checksum is required.
 ///
 /// Place this layer outside the retry layer to verify the entire stream across
-/// a resumed read. With mixed routing capabilities, install this layer on the
-/// individual operators so each route can opt in according to its own support.
-/// Outside a cache layer, verification uses the checksum on the response the
+/// a resumed read. Outside a cache layer, verification uses the checksum on the response the
 /// cache returns. Inside a cache layer, verification applies to origin reads.
 #[derive(Clone, Debug)]
 pub struct ChecksumLayer {
@@ -150,11 +150,15 @@ impl Service for ChecksumService {
 
     fn capability(&self) -> Capability {
         let mut capability = self.inner.capability();
-        if self.layer.write.is_some() && capability.write_with_checksum {
+        if self.layer.write.is_some() && capability.write_with_checksum() {
             // The public writer selects copy dispatch before this layer injects its policy.
-            capability.write_can_copy_from = false;
+            capability = capability.with_write_can_copy_from(false);
         }
         capability
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -171,7 +175,7 @@ impl Service for ChecksumService {
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let args = if self.layer.verify_read && self.inner.capability().read_with_checksum {
+        let args = if self.layer.verify_read {
             args.with_checksum_for_zero_offset()
         } else {
             args
@@ -190,7 +194,7 @@ impl Service for ChecksumService {
         };
 
         let capability = self.inner.capability();
-        if !capability.write_with_checksum {
+        if !capability.write_with_checksum() {
             if self.layer.require_write {
                 return Err(Error::new(
                     ErrorKind::Unsupported,

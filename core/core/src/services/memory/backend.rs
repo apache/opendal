@@ -65,26 +65,19 @@ pub struct MemoryBackend {
 
 impl MemoryBackend {
     fn new(core: MemoryCore) -> Self {
-        let capability = Capability {
-            read: true,
-            read_with_suffix: true,
-            write: true,
-            write_can_empty: true,
-            write_with_cache_control: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: true,
-            write_with_content_language: true,
-            write_with_if_not_exists: true,
-            write_with_user_metadata: true,
-            delete: true,
-            delete_with_recursive: true,
-            stat: true,
-            list: true,
-            list_with_recursive: true,
-            list_with_start_after: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_user_metadata(true)
+            .with_delete(true)
+            .with_delete_with_recursive(true)
+            .with_stat(true)
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_list_with_start_after(true);
 
         Self {
             info: ServiceInfo::new(MEMORY_SCHEME, "/", format!("{:p}", Arc::as_ptr(&core.data))),
@@ -115,6 +108,10 @@ impl Service for MemoryBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

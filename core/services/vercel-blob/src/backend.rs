@@ -101,28 +101,17 @@ impl Builder for VercelBlobBuilder {
         Ok(VercelBlobBackend {
             core: Arc::new(VercelBlobCore {
                 info: ServiceInfo::new(VERCEL_BLOB_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    read: true,
-                    read_with_suffix: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_can_multi: true,
-                    write_multi_min_size: Some(5 * 1024 * 1024),
-
-                    copy: true,
-
-                    list: true,
-                    list_with_limit: true,
-
-                    delete: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_multi(true)
+                    .with_write_multi_min_size(Some(5 * 1024 * 1024))
+                    .with_copy(true)
+                    .with_list(true)
+                    .with_delete(true),
                 root,
                 signer: Signer::new(
                     Context::new(),
@@ -154,6 +143,10 @@ impl Service for VercelBlobBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(

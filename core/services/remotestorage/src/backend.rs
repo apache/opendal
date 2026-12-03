@@ -163,31 +163,21 @@ impl Builder for RemoteStorageBuilder {
             }
         };
 
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-            read_with_suffix: true,
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
             // The specification defines conditional GET for If-None-Match
             // only; servers ignore If-Match on GET.
-            read_with_if_none_match: true,
-
-            write: true,
+            .with_read_with_if_none_match(true)
+            .with_write(true)
             // Servers accept empty documents, but `write_can_empty` would make
             // the simulate layer fake `create_dir` by writing an empty object
             // at a folder path, which remoteStorage servers reject: folders
             // exist only while they contain documents.
-            write_can_empty: false,
-            write_with_content_type: true,
-
-            delete: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_write_can_empty(false)
+            .with_delete(true)
+            .with_list(true);
 
         Ok(RemoteStorageBackend {
             core: Arc::new(RemoteStorageCore {
@@ -221,6 +211,10 @@ impl Service for RemoteStorageBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(

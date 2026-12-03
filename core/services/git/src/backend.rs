@@ -128,13 +128,10 @@ impl Builder for GitBuilder {
         ));
 
         let info = ServiceInfo::new(GIT_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-            read: true,
-            list: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_list(true);
 
         debug!("git backend build finished");
         Ok(GitBackend {
@@ -167,6 +164,10 @@ impl Service for GitBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(

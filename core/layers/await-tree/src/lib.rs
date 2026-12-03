@@ -172,6 +172,10 @@ impl Service for AwaitTreeService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         self.inner.compose(ctx, to, args).map(AwaitTreeWrapper::new)
     }

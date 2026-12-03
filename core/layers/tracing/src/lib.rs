@@ -253,6 +253,10 @@ impl Service for TracingService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         let span = span!(Level::DEBUG, "compose", to, ?args);
         span.in_scope(|| self.inner.compose(ctx, to, args))

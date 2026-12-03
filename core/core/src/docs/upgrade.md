@@ -1,5 +1,29 @@
 # Unreleased
 
+## Capability accessors and storage hints
+
+Read capabilities through methods, such as `op.info().capability().read()`.
+Use `op.info().hints().shared()` to detect shared storage. `presign()` reports
+whether any of the four operation-specific presign capabilities is set.
+Capability limits return `Option<u64>`. Passing zero to a limit setter clears
+that limit.
+
+Service authors construct capabilities with `Capability::new().with_read(true)`
+and declare storage properties in `Service::hints()`. Layer wrappers implement
+`hints()` and forward their inner hints for properties they preserve. Use the
+`without_*` methods to clear an operation's capabilities and associated limits.
+
+OpenDAL continues to accept presentation headers on writes and compositions,
+response overrides on stat and read, checksum metadata hints, and listing page
+size hints. Remove capability checks for these options. The three copy options
+for replacing metadata keep their individual capability checks.
+
+Remove `CapabilityCheckLayer` and the `layers-capability-check` feature from
+applications that used them. Core validates strict options at the operation
+entry points. `CapabilityOverrideLayer::from_overrides` accepts both capability
+and hint names. Use `presign=false` to clear the presign capabilities or set the
+individual `presign_*` entries to enable them.
+
 ## Native Alluxio service removal
 
 OpenDAL removes the native Alluxio REST service, including the
@@ -62,10 +86,9 @@ returns a verified full-file `Checksum` when available.
 
 ## Per-write expiration
 
-`WriteOptions` and `Capability` now have `expires` and `write_with_expires`
-fields, respectively. For exhaustive struct literals, add `expires: None` or
-`write_with_expires: false` to preserve the previous behavior, or use
-`..Default::default()` to pick up the new defaults.
+`WriteOptions` now has an `expires` field. Use `expires: None` or
+`..Default::default()` to preserve the previous behavior. Check support through
+`Capability::write_with_expires()`.
 
 ## `ReadOptions` gains `limit`
 
@@ -111,9 +134,9 @@ deletion still uses one native `DELETE` request.
 
 ## Glob listing
 
-`ListOptions` and `Capability` now have `glob` and `list_with_glob` fields,
-respectively. For exhaustive struct literals, add `glob: None` or
-`list_with_glob: false`, or use `..Default::default()`.
+`ListOptions` now has a `glob` field. In exhaustive struct literals, add
+`glob: None` or use `..Default::default()`. Check support through
+`Capability::list_with_glob()`.
 
 For services without native `list_with_glob`, client-side glob simulation is
 provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by

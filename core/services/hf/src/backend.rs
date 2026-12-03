@@ -305,18 +305,15 @@ impl Builder for HfBuilder {
         debug!("backend use download_mode: {:?}", download_mode);
 
         let info = ServiceInfo::new(HF_SCHEME, "", "");
-        let capability = Capability {
-            stat: true,
-            read: true,
-            write: token.is_some(),
-            write_can_multi: token.is_some(),
-            delete: token.is_some(),
-            delete_max_size: Some(100),
-            list: true,
-            list_with_recursive: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(token.is_some())
+            .with_write_can_multi(token.is_some())
+            .with_delete(token.is_some())
+            .with_delete_max_size(Some(100))
+            .with_list(true)
+            .with_list_with_recursive(true);
 
         let repo = HfRepo::new(repo_type, repo_id, Some(revision.clone()));
         debug!("backend repo uri: {:?}", repo.uri(&root, ""));
@@ -349,6 +346,10 @@ impl Service for HfBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(
@@ -415,7 +416,7 @@ impl Service for HfBackend {
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
         let output: oio::BatchDeleter<HfDeleter> = {
             let deleter = HfDeleter::new(self.core.clone(), ctx.clone());
-            let max_batch_size = self.core.capability.delete_max_size;
+            let max_batch_size = self.core.capability.delete_max_size();
             Ok(oio::BatchDeleter::new(deleter, max_batch_size))
         }?;
 
@@ -508,12 +509,10 @@ pub(super) mod test_utils {
         let token = std::env::var("HF_OPENDAL_TOKEN").expect("HF_OPENDAL_TOKEN must be set");
 
         let info = ServiceInfo::new("hf", "", "");
-        let capability = Capability {
-            read: true,
-            write: true,
-            delete: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_delete(true);
 
         let repo = HfRepo::new(HfRepoType::Dataset, repo_id, Some("main".to_string()));
 

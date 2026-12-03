@@ -344,11 +344,13 @@ impl Service for MockWriteService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            write: true,
-            write_can_copy_from: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_write(true)
+            .with_write_can_copy_from(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

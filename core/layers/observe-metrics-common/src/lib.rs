@@ -769,6 +769,10 @@ impl<I: MetricsIntercept> Service for MetricsService<I> {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         let labels = MetricLabels::new(self.info.clone(), Operation::Compose.into_static());
 
@@ -2105,6 +2109,10 @@ mod tests {
             Capability::default()
         }
 
+        fn hints(&self) -> Hints {
+            Hints::new()
+        }
+
         async fn create_dir(
             &self,
             _: &OperationContext,
@@ -2585,6 +2593,10 @@ mod tests {
 
         fn capability(&self) -> Capability {
             Capability::default()
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

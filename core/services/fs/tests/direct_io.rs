@@ -44,7 +44,7 @@ mod linux {
     use opendal_core::options::WriteOptions;
     use opendal_core::raw::oio::{Read, ReadStreamDyn};
     use opendal_core::raw::{OpRead, OpWrite, Service};
-    use opendal_core::{Buffer, Builder, BytesRange, Capability, Executor, OperationContext};
+    use opendal_core::{Buffer, Builder, BytesRange, Executor, OperationContext};
     use opendal_executor_tokio::TokioExecutor;
     use rustix::fs::fstatfs;
 
@@ -130,7 +130,7 @@ mod linux {
         fs::write(&path, "original").unwrap();
         let builder = || Fs::default().root(root.path().to_str().unwrap());
         let op = Operator::new(builder().direct_io(true)).unwrap();
-        assert!(!op.info().capability().write_can_append);
+        assert!(!op.info().capability().write_can_append());
         let err = op
             .write_with("data", "append")
             .append(true)
@@ -146,17 +146,14 @@ mod linux {
         let err = OpWrite::from_options(&service.capability(), options.clone()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
 
-        let capability = Capability {
-            write_can_append: true,
-            ..service.capability()
-        };
+        let capability = service.capability().with_write_can_append(true);
         let (args, _) = OpWrite::from_options(&capability, options).unwrap();
         let result = service.write(&OperationContext::new(), "data", args);
         assert_eq!(result.err().unwrap().kind(), ErrorKind::Unsupported);
         assert_eq!(fs::read(&path).unwrap(), b"original");
 
         let op = Operator::new(builder()).unwrap();
-        assert!(op.info().capability().write_can_append);
+        assert!(op.info().capability().write_can_append());
         op.write_with("data", " append").append(true).await.unwrap();
         assert_eq!(fs::read(path).unwrap(), b"original append");
     }

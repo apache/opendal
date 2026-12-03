@@ -132,8 +132,12 @@ impl Service for ChaosService {
 
     fn capability(&self) -> Capability {
         let mut capability = self.inner.capability();
-        capability.write_can_copy_from = false;
+        capability = capability.with_write_can_copy_from(false);
         capability
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {

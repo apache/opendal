@@ -22,12 +22,13 @@
 
 use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
-use std::time::Duration;
 
 use http::StatusCode;
 use opendal_core::raw::parse_retry_after;
-use opendal_core::raw::{BoxedStaticFuture, Instant, Layer, Operation, Servicer, Timestamp};
-use opendal_core::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext, Result};
+use opendal_core::raw::{Instant, Layer, Operation, Servicer, Timestamp};
+use opendal_core::{
+    Buffer, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext, Result,
+};
 
 mod bucket;
 mod config;
@@ -78,8 +79,10 @@ pub use config::AimdLayerBuilder;
 /// for separate accounts, credentials, or operation-specific quotas, and
 /// install them in the HTTP transports used by the corresponding requests.
 ///
-/// Admission waits use the context executor, or Tokio if it does not provide
-/// a timer. Use [`AimdLayerBuilder::with_sleep`] to override this choice.
+/// Admission waits use the executor from the operator's [`OperationContext`].
+/// If a request needs to wait and the executor supplies no timer, the request
+/// returns a non-temporary [`opendal_core::ErrorKind::ConfigInvalid`] before
+/// consuming a token or reaching the next transport.
 /// Pacing happens after the service builds and signs a request. Bound operation
 /// duration when queued requests could outlive a backend's signature validity period. This layer
 /// limits dispatches to the next transport, not redirects or retries hidden
@@ -88,10 +91,7 @@ pub use config::AimdLayerBuilder;
 #[derive(Clone)]
 pub struct AimdLayer {
     buckets: Arc<Buckets>,
-    sleep: Option<SleepFn>,
 }
-
-type SleepFn = Arc<dyn Fn(Duration) -> BoxedStaticFuture<()> + Send + Sync>;
 
 fn monotonic_now() -> Instant {
     // Let native tests drive both the clock and admission timers with Tokio.
@@ -114,7 +114,7 @@ impl Debug for AimdLayer {
 }
 
 impl AimdLayer {
-    /// Configure the rates, burst capacity, feedback window, and admission timer.
+    /// Configure the rates, burst capacity, and feedback window.
     pub fn builder() -> AimdLayerBuilder {
         AimdLayerBuilder::default()
     }
@@ -137,18 +137,9 @@ impl Layer for AimdLayer {
     }
 
     fn apply_context(&self, _: Servicer, inner: OperationContext) -> OperationContext {
-        let sleep = self.sleep.clone().unwrap_or_else(|| {
-            let executor = inner.executor().clone();
-            Arc::new(move |duration| {
-                executor
-                    .inner()
-                    .sleep(duration)
-                    .unwrap_or_else(|| Box::pin(tokio::time::sleep(duration)))
-            })
-        });
         inner.with_http_transport(HttpTransporter::new(AimdTransport {
             inner: inner.http_transport().clone(),
-            sleep,
+            executor: inner.executor().clone(),
             buckets: self.buckets.clone(),
         }))
     }
@@ -181,7 +172,7 @@ impl Buckets {
 
 struct AimdTransport {
     inner: HttpTransporter,
-    sleep: SleepFn,
+    executor: Executor,
     buckets: Arc<Buckets>,
 }
 
@@ -194,7 +185,7 @@ impl HttpTransport for AimdTransport {
         let Some(bucket) = bucket else {
             return self.inner.fetch(req).await;
         };
-        bucket.acquire(&*self.sleep).await;
+        bucket.acquire(self.executor.inner()).await?;
         let result = self.inner.fetch(req).await;
         if let Ok(response) = &result {
             let retry_after = match response.status() {

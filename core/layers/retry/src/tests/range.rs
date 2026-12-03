@@ -97,11 +97,11 @@ impl oio::ReadStream for MockRangeStream {
 
 #[derive(Default, Clone)]
 struct RetryRecorder {
-    events: Arc<Mutex<Vec<(Operation, u32)>>>,
+    events: Arc<Mutex<Vec<(RetryOperation, u32)>>>,
 }
 
 impl RetryRecorder {
-    fn events(&self) -> Vec<(Operation, u32)> {
+    fn events(&self) -> Vec<(RetryOperation, u32)> {
         self.events.lock().unwrap().clone()
     }
 }
@@ -129,16 +129,16 @@ impl RecordingBudget {
 }
 
 impl RetryBudget for RecordingBudget {
-    fn deposit(&self, _: Operation) {
+    fn deposit(&self, _: RetryOperation) {
         self.deposits.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn try_reserve(&self, _: Operation) -> bool {
+    fn try_reserve(&self, _: RetryOperation) -> bool {
         self.reservations.fetch_add(1, Ordering::Relaxed);
         true
     }
 
-    fn release(&self, _: Operation) {}
+    fn release(&self, _: RetryOperation) {}
 }
 
 fn retry_reader_with_notify<I: RetryInterceptor>(
@@ -267,7 +267,7 @@ async fn midstream_error_resumes_without_duplication() -> Result<()> {
         inner.ranges(),
         vec![BytesRange::from(0..10), BytesRange::new(2, Some(3))]
     );
-    assert_eq!(recorder.events(), vec![(Operation::Read, 1)]);
+    assert_eq!(recorder.events(), vec![(RetryOperation::Read, 1)]);
     Ok(())
 }
 

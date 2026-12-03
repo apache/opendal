@@ -53,7 +53,7 @@ use opendal::layers::SanityCheckLayer;
 use opendal::layers::TailCutLayer;
 use opendal::layers::ThrottleLayer;
 use opendal::layers::TimeoutLayer;
-use opendal::raw::Operation;
+use opendal::layers::TimeoutOperation;
 use opendal::{Error, ErrorKind};
 
 #[unsafe(no_mangle)]
@@ -569,17 +569,17 @@ pub extern "system" fn Java_org_apache_opendal_layer_TimeoutLayer_doLayerWithTim
             let name = operations.get_element(env, index)?.auto();
             let name = jstring_to_string(env, &name)?;
             let operation = match name.as_str() {
-                "create_dir" => Operation::CreateDir,
-                "read" => Operation::Read,
-                "write" => Operation::Write,
-                "copy" => Operation::Copy,
-                "compose" => Operation::Compose,
-                "rename" => Operation::Rename,
-                "restore" => Operation::Restore,
-                "stat" => Operation::Stat,
-                "delete" => Operation::Delete,
-                "list" => Operation::List,
-                "presign" => Operation::Presign,
+                "create_dir" => TimeoutOperation::CreateDir,
+                "read" => TimeoutOperation::Read,
+                "write" => TimeoutOperation::Write,
+                "copy" => TimeoutOperation::Copy,
+                "compose" => TimeoutOperation::Compose,
+                "rename" => TimeoutOperation::Rename,
+                "restore" => TimeoutOperation::Restore,
+                "stat" => TimeoutOperation::Stat,
+                "delete" => TimeoutOperation::Delete,
+                "list" => TimeoutOperation::List,
+                "presign" => TimeoutOperation::Presign,
                 _ => {
                     return Err(
                         Error::new(ErrorKind::ConfigInvalid, "unknown timeout operation")
@@ -593,7 +593,7 @@ pub extern "system" fn Java_org_apache_opendal_layer_TimeoutLayer_doLayerWithTim
                     ErrorKind::ConfigInvalid,
                     "operation timeout must be non-negative",
                 )
-                .with_context("operation", operation.into_static())
+                .with_context("operation", name)
             })?;
             layer = layer.with_operation_timeout(operation, Duration::from_nanos(timeout));
         }

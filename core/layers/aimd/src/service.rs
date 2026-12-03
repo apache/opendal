@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::RateLimited);
         assert!(error.is_temporary());
         tokio::time::sleep(Duration::from_millis(10)).await;
-        bucket.acquire(tokio::time::sleep).await;
+        bucket.acquire(&()).await.unwrap();
         assert_eq!(bucket.rate(), 1000.0);
     }
 }

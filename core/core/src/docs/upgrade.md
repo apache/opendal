@@ -120,6 +120,41 @@ provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
 `SimulateLayer::with_list_glob` and installed automatically when the default
 `auto-simulate` feature is enabled).
 
+## Timeout, retry, and AIMD layers
+
+`TimeoutLayer::with_operation_timeout` takes `opendal::layers::TimeoutOperation`.
+Replace `raw::Operation` variants with their `TimeoutOperation` equivalents,
+for example `TimeoutOperation::Write` or `TimeoutOperation::Compose`. Remove
+any overrides for `raw::Operation::Info` since retrieving operator info is
+synchronous and has no deadline.
+
+Use `opendal::layers::RetryOperation` in `RetryBudget::deposit`,
+`try_reserve`, and `release` and when matching `RetryEvent::op`. The variant
+names are the same for operations that `RetryLayer` handles. Include a
+wildcard arm when matching either non-exhaustive enum. If you use split
+crates, import these types from `opendal_layer_timeout` and
+`opendal_layer_retry`, respectively.
+
+Remove calls to `AimdLayerBuilder::with_sleep` and configure a timer-capable
+executor in the operator's base `OperationContext`. For a Tokio application,
+add `opendal-executor-tokio` and use `TokioExecutor` inside a Tokio runtime with
+time enabled. Pass your existing base context to retain its transport.
+
+```rust,ignore
+use opendal::{Executor, OperationContext, Operator};
+use opendal_executor_tokio::TokioExecutor;
+
+fn configure_aimd_executor(op: Operator, context: OperationContext) -> Operator {
+    op.with_context(context.with_executor(Executor::with(TokioExecutor::default())))
+}
+```
+
+A custom executor provides timers through `Execute::sleep`. If a paced request
+needs to wait and the executor provides no timer, AIMD returns a non-temporary
+`ErrorKind::ConfigInvalid` before spending a token or dispatching the request.
+Requests that can be admitted immediately and requests that bypass pacing work
+without timers.
+
 ## Shared semaphores for `ConcurrentLimitLayer`
 
 `ConcurrentLimitLayer` now uses asyncband 0.8. If you pass an `Arc<asyncband::semaphore::Semaphore>` to `with_semaphore` or `with_http_semaphore`, update your direct asyncband dependency to `0.8` and enable its `semaphore` feature. Semaphores from asyncband 0.7 no longer implement this version's `ConcurrentLimitSemaphore` trait.

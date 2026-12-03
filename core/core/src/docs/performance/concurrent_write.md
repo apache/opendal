@@ -102,7 +102,7 @@ leaving about 2 seconds in the layer's default 10-second I/O timeout.
 
 If the service's part limits require a larger chunk than the deadline allows,
 set a longer deadline with
-`with_operation_timeout(opendal::raw::Operation::Write, duration)` on
+`with_operation_timeout(opendal::layers::TimeoutOperation::Write, duration)` on
 `opendal::layers::TimeoutLayer` (feature `layers-timeout`). The override applies
 separately to each part upload and each write, close, or abort call on the
 write body.

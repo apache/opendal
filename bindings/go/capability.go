@@ -22,7 +22,7 @@ package opendal
 // opendalCapability mirrors the C opendal_capability snapshot.
 type opendalCapability struct {
 	structSize        uint32
-	reserved          uint32
+	_                 uint32 // Reserved by the C ABI.
 	flags             [2]uint64
 	writeMultiMinSize uint64
 	writeMultiMaxSize uint64

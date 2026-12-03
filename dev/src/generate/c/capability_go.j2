@@ -22,7 +22,7 @@ package opendal
 // opendalCapability mirrors the C opendal_capability snapshot.
 type opendalCapability struct {
 	structSize{{ " " * (go_width - "structSize"|length + 1) }}uint32
-	reserved{{ " " * (go_width - "reserved"|length + 1) }}uint32
+	_{{ " " * go_width }}uint32 // Reserved by the C ABI.
 	flags{{ " " * (go_width - "flags"|length + 1) }}[2]uint64
 {%- for limit in limits %}
 	{{ limit.property }}{{ " " * (go_width - limit.property|length + 1) }}uint64

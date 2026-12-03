@@ -92,6 +92,9 @@ func checkLayout() error {
 }
 
 func goFieldName(cName string) string {
+	if cName == "reserved" {
+		return "_"
+	}
 	parts := strings.Split(cName, "_")
 	for i := 1; i < len(parts); i++ {
 		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]

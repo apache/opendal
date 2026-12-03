@@ -326,6 +326,20 @@ linker omits the process constructor, call `opendal::install_default()` to
 install the enabled defaults and register the `http` context factory when
 Reqwest is enabled.
 
+## Reqwest Rustls feature alias removal
+
+Update the Cargo features on your `opendal` dependency to replace the removed
+aliases.
+
+- Replace `reqwest-rustls-no-provider-tls` with
+  `http-transport-reqwest-rustls-no-provider` and supply a Rustls crypto
+  provider in your application. Set `default-features = false` on `opendal`
+  and ensure no dependency enables Reqwest's `rustls` feature.
+- Replace `reqwest-rustls-tls` with `http-transport-reqwest`. The old alias
+  enabled both `http-transport-reqwest` and `http-transport-reqwest-rustls`.
+  The former already enables the latter and selects the bundled `aws-lc-rs`
+  provider.
+
 ## `PrometheusClientLayer` uses `prometheus-client` 0.26
 
 `opendal-layer-prometheus-client` upgraded its `prometheus-client` dependency

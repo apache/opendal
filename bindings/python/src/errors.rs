@@ -92,11 +92,10 @@ create_exception!(
     PyException,
     "Operation conflicts with the current resource state"
 );
-// Preserve handlers for checksum failures previously mapped to Unexpected.
 create_exception!(
     opendal.exceptions,
     ChecksumMismatch,
-    Unexpected,
+    PyException,
     "Checksum verification failed"
 );
 

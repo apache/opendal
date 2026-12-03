@@ -330,24 +330,24 @@ async def test_operator_write_and_file_close_preserve_checksum_mismatch(
     if asynchronous:
         async_operator = operator.to_async_operator()
         with pytest.raises(
-            opendal.exceptions.Unexpected, match="BadDigest"
+            opendal.exceptions.ChecksumMismatch, match="BadDigest"
         ) as write_error:
             await async_operator.write("checksum-mismatch", CONTENT, **options)
         file = await async_operator.open("checksum-mismatch", "wb", **options)
         assert await file.write(CONTENT) == len(CONTENT)
         with pytest.raises(
-            opendal.exceptions.Unexpected, match="BadDigest"
+            opendal.exceptions.ChecksumMismatch, match="BadDigest"
         ) as close_error:
             await file.close()
     else:
         with pytest.raises(
-            opendal.exceptions.Unexpected, match="BadDigest"
+            opendal.exceptions.ChecksumMismatch, match="BadDigest"
         ) as write_error:
             operator.write("checksum-mismatch", CONTENT, **options)
         file = operator.open("checksum-mismatch", "wb", **options)
         assert file.write(CONTENT) == len(CONTENT)
         with pytest.raises(
-            opendal.exceptions.Unexpected, match="BadDigest"
+            opendal.exceptions.ChecksumMismatch, match="BadDigest"
         ) as close_error:
             file.close()
 
@@ -510,6 +510,7 @@ async def test_file_write_and_flush_preserve_checksum_mismatch(
                 file.write(part)
 
     assert isinstance(error.value, opendal.exceptions.ChecksumMismatch)
+    assert not isinstance(error.value, opendal.exceptions.Unexpected)
     assert state._uploads()[0] == part
 
 

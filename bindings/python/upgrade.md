@@ -21,11 +21,13 @@ entries, follow the [Alluxio service migration guidance](https://github.com/apac
 
 ## Checksum mismatch exception
 
+`ChecksumMismatch` now inherits directly from Python's `Exception`. In earlier
+development builds, `except Unexpected` also handled checksum failures. To keep
+one handler for both errors, use `except (ChecksumMismatch, Unexpected)`.
+
 `Operator.write`, `AsyncOperator.write`, and file `close` raise
 `opendal.exceptions.ChecksumMismatch` when OpenDAL reports a checksum mismatch.
-`ChecksumMismatch` inherits from `Unexpected`, so existing `except Unexpected`
-handlers also catch it. If you compare exception types directly, use
-`isinstance(error, Unexpected)` to include the new subtype.
+Catch `ChecksumMismatch` directly to handle verification failures.
 
 `File.write`, `AsyncFile.write`, and `File.flush` raise an exception that
 inherits from both `ChecksumMismatch` and `OSError`. Existing `except OSError`

@@ -74,6 +74,22 @@ rebuild it with ABI 2 from the matching source. See the
 [Go upgrade guide](https://github.com/apache/opendal/blob/main/bindings/go/upgrade.md#opendal_capability-layout)
 for the loader and API changes.
 
+## Storage hints in other bindings
+
+Use your binding's hints API to check shared storage, directory stat, and
+file and directory coexistence. The binding guides describe the capability
+accessors and limit types.
+
+| Binding | Hints access | Upgrade guide |
+| --- | --- | --- |
+| C++ | `op.GetHints()` | [C++](https://github.com/apache/opendal/blob/main/bindings/cpp/upgrade.md#capabilities-and-storage-hints) |
+| Java | `operator.info.hints` | [Java](https://github.com/apache/opendal/blob/main/bindings/java/upgrade.md#capabilities-storage-hints-and-best-effort-options) |
+| Node.js | `op.hints()` | [Node.js](https://github.com/apache/opendal/blob/main/bindings/nodejs/upgrade.md#capabilities-and-storage-hints) |
+| Python | `op.hints()` | [Python](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#capabilities-and-storage-hints) |
+| Ruby | `op.hints` | [Ruby](https://github.com/apache/opendal/blob/main/bindings/ruby/upgrade.md#capabilities-and-storage-hints) |
+| .NET | `op.Info.Hints` | [.NET](https://github.com/apache/opendal/blob/main/bindings/dotnet/upgrade.md#capabilities-and-storage-hints) |
+| OCaml | `Operator.OperatorInfo.hints (Operator.info op)` | [OCaml](https://github.com/apache/opendal/blob/main/bindings/ocaml/upgrade.md#capabilities-and-storage-hints) |
+
 ## Rust storage integrations
 
 Upgrade the OpenDAL dependency alongside an integration that accepts its

@@ -19,92 +19,88 @@ use std::future;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use opendal_service_http::Http;
+
 use super::*;
 
-#[derive(Default)]
-struct TransportPolls {
-    fetch: AtomicUsize,
-    body: AtomicUsize,
-}
-
-struct SuspendingTransport(Arc<TransportPolls>);
+struct SuspendingTransport;
 
 impl HttpTransport for SuspendingTransport {
     async fn fetch(&self, request: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
         assert_eq!(request.uri().path(), "/object");
-        future::poll_fn(|cx| {
-            if self.0.fetch.fetch_add(1, Ordering::Relaxed) == 0 {
-                cx.waker().wake_by_ref();
-                Poll::Pending
-            } else {
-                Poll::Ready(())
-            }
-        })
-        .await;
+        yield_once().await;
 
-        let polls = self.0.clone();
-        let stream =
-            futures::stream::poll_fn(move |cx| match polls.body.fetch_add(1, Ordering::Relaxed) {
-                0 => {
-                    cx.waker().wake_by_ref();
-                    Poll::Pending
-                }
-                1 => Poll::Ready(Some(Ok(Buffer::from("body")))),
-                _ => Poll::Ready(None),
-            });
-        Ok(http::Response::new(HttpBody::new(stream, Some(4))))
+        let mut data = match *request.method() {
+            http::Method::HEAD => None,
+            http::Method::GET => Some(Buffer::from("body")),
+            _ => panic!("unexpected request method"),
+        };
+        let size = data.as_ref().map_or(0, Buffer::len) as u64;
+        let mut yielded = false;
+        let stream = futures::stream::poll_fn(move |cx| {
+            if !yielded {
+                yielded = true;
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            Poll::Ready(data.take().map(Ok))
+        });
+        Ok(http::Response::builder()
+            .header(http::header::CONTENT_LENGTH, "4")
+            .body(HttpBody::new(stream, Some(size)))
+            .unwrap())
     }
 }
 
 #[test]
-fn frames_suspended_http_fetch_and_body_read() {
-    let polls = Arc::new(TransportPolls::default());
-    let context = OperationContext::default()
-        .with_http_transport(HttpTransporter::new(SuspendingTransport(polls.clone())));
-    let op = Operator::new(services::Memory::default())
+fn frames_http_dispatch_and_response_consumers() {
+    let context =
+        OperationContext::default().with_http_transport(HttpTransporter::new(SuspendingTransport));
+    let op = Operator::new(Http::default().endpoint("https://example.com"))
         .unwrap()
         .layer(AsyncBacktraceLayer::new())
         .with_context(context);
-    let transport = op.context().http_transport();
-    let request = http::Request::get("https://example.com/object")
-        .body(Buffer::new())
-        .unwrap();
     let mut cx = Context::from_waker(Waker::noop());
 
-    let mut fetch = pin!(transport.fetch(request));
-    assert!(fetch.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(polls.fetch.load(Ordering::Relaxed), 1);
+    let mut stat = pin!(op.stat("object"));
+    assert!(stat.as_mut().poll(&mut cx).is_pending());
     let dump = async_backtrace::taskdump_tree(true);
     assert!(dump.contains("HttpTransport>::fetch"), "{dump}");
-    let Poll::Ready(Ok(response)) = fetch.poll(&mut cx) else {
-        panic!("fetch did not return the response");
+
+    assert!(stat.as_mut().poll(&mut cx).is_pending());
+    let dump = async_backtrace::taskdump_tree(true);
+    assert!(dump.contains("Service>::stat"), "{dump}");
+    let Poll::Ready(Ok(metadata)) = stat.poll(&mut cx) else {
+        panic!("stat did not complete after consuming the response");
     };
-    assert_eq!(polls.body.load(Ordering::Relaxed), 0);
-    let mut body = response.into_body();
+    assert_eq!(metadata.content_length(), 4);
+
+    let reader = op
+        .service()
+        .read(op.context(), "object", OpRead::default())
+        .unwrap();
+    let mut open = pin!(oio::Read::open(&reader, BytesRange::default()));
+    assert!(open.as_mut().poll(&mut cx).is_pending());
+    let dump = async_backtrace::taskdump_tree(true);
+    assert!(dump.contains("Read>::open"), "{dump}");
+    let Poll::Ready(Ok((_, mut stream))) = open.poll(&mut cx) else {
+        panic!("reader did not open the response stream");
+    };
 
     {
-        let mut read = pin!(async_backtrace::frame!(body.to_buffer()));
+        let mut read = pin!(oio::ReadStream::read(&mut stream));
         assert!(read.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(polls.body.load(Ordering::Relaxed), 1);
         let dump = async_backtrace::taskdump_tree(true);
-        assert!(
-            dump.contains("AsyncBacktraceHttpTransport::read_body"),
-            "{dump}"
-        );
+        assert!(dump.contains("ReadStream>::read"), "{dump}");
     }
     let dump = async_backtrace::taskdump_tree(true);
-    assert!(
-        !dump.contains("AsyncBacktraceHttpTransport::read_body"),
-        "{dump}"
-    );
+    assert!(!dump.contains("ReadStream>::read"), "{dump}");
 
-    let Poll::Ready(Ok(data)) = pin!(body.to_buffer()).poll(&mut cx) else {
+    let Poll::Ready(Ok(data)) = pin!(oio::ReadStream::read_all(&mut stream)).poll(&mut cx) else {
         panic!("body could not be read after cancellation");
     };
     assert_eq!(data.to_vec(), b"body");

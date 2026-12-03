@@ -277,6 +277,19 @@ when you pass a `Meter` to `OtelMetricsLayerBuilder::register` or install the
 global OpenTelemetry tracer and meter providers used by these layers. A `Meter`
 from `opentelemetry` 0.32 no longer satisfies the signature.
 
+## Async backtraces for HTTP response bodies
+
+OpenDAL removes `HttpBody::wrap_stream_next` and the
+`AsyncBacktraceHttpTransport::read_body` frame. Both appeared only in
+development revisions containing [#8614](https://github.com/apache/opendal/pull/8614).
+OpenDAL 0.59.5 and the three 0.59.6 release candidates predate both.
+
+Remove calls to `HttpBody::wrap_stream_next`. `AsyncBacktraceLayer` still frames
+HTTP request dispatch (`HttpTransport::fetch`). While an operation consumes the
+response body, inspect the enclosing service operation or reader frame. If you
+consume `HttpBody` directly and need a dedicated frame, annotate the consuming
+async function with `#[async_backtrace::framed]`.
+
 ## Raw API
 
 ### Path helper names

@@ -15,7 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::future::Future;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -23,7 +22,7 @@ use asyncband::event::ManualResetEvent;
 use asyncband::mutex::Mutex as AsyncMutex;
 use futures::future::select;
 use opendal_core::raw::Instant;
-use opendal_core::{ErrorKind, Result};
+use opendal_core::{Error, ErrorKind, Execute, Result};
 
 use crate::{AimdConfig, monotonic_now};
 
@@ -99,11 +98,7 @@ impl Bucket {
         }
     }
 
-    pub(crate) async fn acquire<F, Fut>(&self, sleep: F)
-    where
-        F: Fn(Duration) -> Fut,
-        Fut: Future<Output = ()>,
-    {
+    pub(crate) async fn acquire(&self, executor: &dyn Execute) -> Result<()> {
         let _turn = self.admission.lock().await;
         loop {
             // Only the queue head waits on this event. Reset before reading
@@ -122,7 +117,7 @@ impl Bucket {
                 } else {
                     if state.tokens >= 1.0 {
                         state.tokens -= 1.0;
-                        return;
+                        return Ok(());
                     }
                     drop(cooldown);
                     let mut wait = Duration::from_secs_f64((1.0 - state.tokens) / state.rate)
@@ -135,8 +130,13 @@ impl Bucket {
                     wait
                 }
             };
+            let Some(timer) = executor.sleep(wait) else {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "AIMD admission requires an executor with timer support",
+                ));
+            };
             let changed = std::pin::pin!(self.changed.wait());
-            let timer = std::pin::pin!(sleep(wait));
             select(timer, changed).await;
         }
     }
@@ -178,9 +178,12 @@ impl Bucket {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::task::Poll;
+
     use futures::{executor::block_on, poll};
-    use opendal_core::Error;
+
+    use super::*;
+    use crate::tests::PendingExecutor;
 
     fn config() -> AimdConfig {
         AimdConfig {
@@ -275,10 +278,10 @@ mod tests {
                 0.001,
                 Default::default(),
             );
-            bucket.acquire(|_| std::future::pending::<()>()).await;
-            let mut head = Box::pin(bucket.acquire(|_| std::future::pending::<()>()));
-            let mut cancelled = Box::pin(bucket.acquire(|_| std::future::pending::<()>()));
-            let mut tail = Box::pin(bucket.acquire(|_| std::future::pending::<()>()));
+            bucket.acquire(&PendingExecutor).await.unwrap();
+            let mut head = Box::pin(bucket.acquire(&PendingExecutor));
+            let mut cancelled = Box::pin(bucket.acquire(&PendingExecutor));
+            let mut tail = Box::pin(bucket.acquire(&PendingExecutor));
             assert!(poll!(&mut head).is_pending());
             assert!(poll!(&mut cancelled).is_pending());
             assert!(poll!(&mut tail).is_pending());
@@ -286,21 +289,21 @@ mod tests {
             bucket.state.lock().unwrap().tokens = 1.0;
             bucket.changed.set();
             assert!(poll!(&mut tail).is_pending(), "the queue head goes first");
-            assert!(poll!(&mut head).is_ready());
+            assert!(matches!(poll!(&mut head), Poll::Ready(Ok(()))));
             assert!(
                 poll!(&mut tail).is_pending(),
                 "only one token was available"
             );
             drop(tail);
 
-            let mut cancelled_head = Box::pin(bucket.acquire(|_| std::future::pending::<()>()));
-            let mut next = Box::pin(bucket.acquire(|_| std::future::pending::<()>()));
+            let mut cancelled_head = Box::pin(bucket.acquire(&PendingExecutor));
+            let mut next = Box::pin(bucket.acquire(&PendingExecutor));
             assert!(poll!(&mut cancelled_head).is_pending());
             assert!(poll!(&mut next).is_pending());
             drop(cancelled_head);
             bucket.state.lock().unwrap().tokens = 1.0;
             bucket.changed.set();
-            assert!(poll!(&mut next).is_ready());
+            assert!(matches!(poll!(&mut next), Poll::Ready(Ok(()))));
         });
     }
 }

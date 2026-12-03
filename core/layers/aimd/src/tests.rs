@@ -23,7 +23,7 @@ use std::time::Duration;
 use futures::{channel::oneshot, executor::block_on, poll, stream};
 use http::header::{DATE, RETRY_AFTER};
 use http::{Request, Response, StatusCode};
-use opendal_core::raw::oio::ReadStream;
+use opendal_core::raw::{BoxedStaticFuture, oio::ReadStream};
 use opendal_core::*;
 
 use super::*;
@@ -74,7 +74,18 @@ fn builder() -> AimdLayerBuilder {
         .additive_increment(10.0)
         .burst(1)
         .window(Duration::from_secs(3600))
-        .with_sleep(|_| std::future::pending::<()>())
+}
+
+pub(super) struct PendingExecutor;
+
+impl Execute for PendingExecutor {
+    fn execute(&self, _: BoxedStaticFuture<()>) {
+        panic!("admission should not spawn background tasks");
+    }
+
+    fn sleep(&self, _: Duration) -> Option<BoxedStaticFuture<()>> {
+        Some(Box::pin(std::future::pending()))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -91,30 +102,55 @@ impl HttpTransport for CountingTransport {
 }
 
 #[test]
-fn unmarked_and_presign_requests_bypass_admission() {
+fn missing_timer_only_rejects_requests_that_need_to_wait() {
     block_on(async {
-        let layer = builder().build().unwrap();
-        let counting = CountingTransport::default();
-        let transport = AimdTransport {
-            inner: HttpTransporter::new(counting.clone()),
-            buckets: layer.buckets.clone(),
-            sleep: layer.sleep.clone().unwrap(),
+        let wire = ControlledTransport::default();
+        let op = Operator::new(opendal_core::services::Memory::default())
+            .unwrap()
+            .with_context(wire.context(Executor::with(())))
+            .layer(builder().build().unwrap());
+        let transport = op.context().http_transport();
+        for (path, operation) in [
+            ("/read", Operation::Read),
+            ("/write", Operation::Write),
+            ("/delete", Operation::Delete),
+            ("/list", Operation::List),
+        ] {
+            transport.fetch(request(path, operation)).await.unwrap();
+        }
+
+        let mut waiting = Box::pin(transport.fetch(request("/stat", Operation::Stat)));
+        let Poll::Ready(Err(err)) = poll!(&mut waiting) else {
+            panic!("admission must fail immediately without a timer");
         };
-        layer.buckets.read.acquire(transport.sleep.as_ref()).await;
-        layer.buckets.write.acquire(transport.sleep.as_ref()).await;
-        layer.buckets.delete.acquire(transport.sleep.as_ref()).await;
-        layer.buckets.list.acquire(transport.sleep.as_ref()).await;
-        transport.fetch(Request::new(Buffer::new())).await.unwrap();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(!err.is_temporary());
+        assert!(err.message().contains("executor with timer support"));
+
         transport
             .fetch(
                 Request::builder()
-                    .extension(Operation::Presign)
+                    .uri("/unmarked")
                     .body(Buffer::new())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(counting.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+        transport
+            .fetch(request("/presign", Operation::Presign))
+            .await
+            .unwrap();
+        assert_eq!(
+            *wire.calls.lock().unwrap(),
+            [
+                "/read",
+                "/write",
+                "/delete",
+                "/list",
+                "/unmarked",
+                "/presign"
+            ]
+        );
     });
 }
 
@@ -125,7 +161,7 @@ fn every_operation_uses_its_expected_budget() {
         let transport = AimdTransport {
             inner: HttpTransporter::new(CountingTransport::default()),
             buckets: layer.buckets.clone(),
-            sleep: layer.sleep.clone().unwrap(),
+            executor: Executor::with(PendingExecutor),
         };
         for (bucket, operations) in [
             (&layer.buckets.read, vec![Operation::Read, Operation::Stat]),
@@ -143,7 +179,7 @@ fn every_operation_uses_its_expected_budget() {
             (&layer.buckets.delete, vec![Operation::Delete]),
             (&layer.buckets.list, vec![Operation::List]),
         ] {
-            bucket.acquire(transport.sleep.as_ref()).await;
+            bucket.acquire(&()).await.unwrap();
             for operation in operations {
                 let req = Request::builder()
                     .extension(operation)
@@ -163,9 +199,8 @@ fn every_operation_uses_its_expected_budget() {
 fn memory_operations_are_not_paced() {
     block_on(async {
         let layer = builder().build().unwrap();
-        let sleep = layer.sleep.as_deref().unwrap();
-        layer.buckets.read.acquire(sleep).await;
-        layer.buckets.write.acquire(sleep).await;
+        layer.buckets.read.acquire(&()).await.unwrap();
+        layer.buckets.write.acquire(&()).await.unwrap();
         let op = Operator::new(opendal_core::services::Memory::default())
             .unwrap()
             .layer(layer);
@@ -191,21 +226,11 @@ impl Execute for RecordingExecutor {
 #[test]
 fn cloned_layers_and_context_replay_share_request_admission() {
     block_on(async {
-        let sleeps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let calls = sleeps.clone();
-        let layer = builder()
-            .with_sleep(move |duration| {
-                assert!(duration > Duration::ZERO);
-                calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                std::future::pending::<()>()
-            })
-            .build()
-            .unwrap();
+        let layer = builder().build().unwrap();
         let counting = CountingTransport::default();
-        let executor = RecordingExecutor::default();
         let context = OperationContext::from_parts(
             HttpTransporter::new(counting.clone()),
-            Executor::with(executor.clone()),
+            Executor::with(PendingExecutor),
         );
         let first = Operator::new(opendal_core::services::Memory::default())
             .unwrap()
@@ -262,47 +287,47 @@ fn cloned_layers_and_context_replay_share_request_admission() {
             "replay must not reset the bucket"
         );
         assert_eq!(counting.0.load(std::sync::atomic::Ordering::Relaxed), 1);
-        assert_eq!(sleeps.load(std::sync::atomic::Ordering::Relaxed), 2);
-        assert!(executor.0.lock().unwrap().is_empty());
     });
 }
 
 #[tokio::test(start_paused = true)]
-async fn default_timer_uses_executor_after_context_replacement() {
-    let start = tokio::time::Instant::now();
-    let layer = AimdLayer::builder()
-        .initial_rate(100.0)
-        .max_rate(100.0)
-        .burst(1)
-        .build()
-        .unwrap();
-    let counting = CountingTransport::default();
-    let context =
-        OperationContext::new().with_http_transport(HttpTransporter::new(counting.clone()));
+async fn replacing_the_executor_preserves_cooldown_and_unspent_tokens() {
+    let wire = ControlledTransport::default();
+    let context = wire.context(Executor::with(()));
     let op = Operator::new(opendal_core::services::Memory::default())
         .unwrap()
         .with_context(context.clone())
-        .layer(layer);
-    op.context()
-        .http_transport()
-        .fetch(request("/first", Operation::Read))
+        .layer(fixed_rate_layer());
+    wire.respond(
+        "/read",
+        retry_response(StatusCode::TOO_MANY_REQUESTS, "2", "read throttled"),
+    );
+    let transport = op.context().http_transport();
+    let response = transport
+        .fetch(request("/read", Operation::Read))
         .await
         .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    let mut rejected = Box::pin(transport.fetch(request("/rejected", Operation::Write)));
+    let Poll::Ready(Err(err)) = poll!(&mut rejected) else {
+        panic!("the ambient Tokio runtime must not supply the missing timer");
+    };
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(!err.is_temporary());
+    drop(rejected);
 
     let executor = RecordingExecutor::default();
     let op = op.with_context(context.with_executor(Executor::with(executor.clone())));
-    op.context()
-        .http_transport()
-        .fetch(request("/second", Operation::Read))
-        .await
-        .unwrap();
+    let transport = op.context().http_transport();
+    let mut waiting = Box::pin(transport.fetch(request("/write", Operation::Write)));
+    assert!(poll!(&mut waiting).is_pending());
+    assert_eq!(*executor.0.lock().unwrap(), [Duration::from_secs(2)]);
+    assert_eq!(*wire.calls.lock().unwrap(), ["/read"]);
 
-    assert!(
-        !executor.0.lock().unwrap().is_empty(),
-        "admission must use the replacement executor"
-    );
-    assert!(start.elapsed() >= Duration::from_millis(10));
-    assert_eq!(counting.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+    tokio::time::advance(Duration::from_millis(2001)).await;
+    assert!(matches!(poll!(&mut waiting), Poll::Ready(Ok(_))));
+    assert_eq!(*wire.calls.lock().unwrap(), ["/read", "/write"]);
 }
 
 type TestResponse = Response<&'static str>;
@@ -324,12 +349,14 @@ impl ControlledTransport {
         self.hold_response(path).send(response).unwrap();
     }
 
+    fn context(&self, executor: Executor) -> OperationContext {
+        OperationContext::from_parts(HttpTransporter::new(self.clone()), executor)
+    }
+
     fn with_layer(&self, layer: AimdLayer) -> HttpTransporter {
-        let context =
-            OperationContext::new().with_http_transport(HttpTransporter::new(self.clone()));
         Operator::new(opendal_core::services::Memory::default())
             .unwrap()
-            .with_context(context)
+            .with_context(self.context(Executor::with(RecordingExecutor::default())))
             .layer(layer)
             .context()
             .http_transport()

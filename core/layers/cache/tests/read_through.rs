@@ -785,7 +785,7 @@ async fn checksum_hint_reaches_stat_for_stale_and_fresh_pointers() -> Result<()>
         let cached = origin.layer(CacheLayer::new(memory()?)?.with_ttl(ttl));
         assert_eq!(cached.read("object").await?.to_bytes(), "123456789");
 
-        let verified = cached.layer(ChecksumLayer::new().require_read(true));
+        let verified = cached.layer(ChecksumLayer::new().with_require_read(true));
         assert_eq!(verified.read("object").await?.to_bytes(), "123456789");
         assert_eq!(*checksums.stat_hints.lock().unwrap(), [true]);
         assert_eq!(checksums.read_hints.lock().unwrap().len(), 1);
@@ -800,7 +800,7 @@ async fn revalidation_keeps_checksum_only_for_the_same_object() -> Result<()> {
     origin.write("object", "123456789").await?;
     let cache = memory()?;
     let layer = CacheLayer::new(cache.clone())?;
-    let strict = ChecksumLayer::new().require_read(true);
+    let strict = ChecksumLayer::new().with_require_read(true);
     let verified = origin
         .clone()
         .layer(layer.clone().with_ttl(Duration::ZERO))
@@ -853,7 +853,7 @@ async fn fresh_pointer_without_checksum_cannot_reuse_chunks_for_a_new_identity()
         if !stat_returns_checksum {
             *checksums.stat.lock().unwrap() = None;
         }
-        let verified = cached.layer(ChecksumLayer::new().require_read(true));
+        let verified = cached.layer(ChecksumLayer::new().with_require_read(true));
         assert_eq!(verified.read("object").await?.to_bytes(), "123456789");
         assert_eq!(*checksums.stat_hints.lock().unwrap(), [true]);
         let expected_range = if stat_returns_checksum {
@@ -887,7 +887,7 @@ async fn checksum_hints_keep_their_scope_when_cache_ranges_are_aligned() -> Resu
                     .with_chunk_size(4)
                     .with_ttl(Duration::ZERO),
             )
-            .layer(ChecksumLayer::new().require_read(true));
+            .layer(ChecksumLayer::new().with_require_read(true));
 
         // Discover a pointer with a digest and cache only the last chunk.
         assert_eq!(
@@ -924,7 +924,7 @@ async fn checksum_hints_keep_their_scope_when_cache_ranges_are_aligned() -> Resu
     origin.write("object", "123456789").await?;
     let verified = origin
         .layer(CacheLayer::new(memory()?)?.with_chunk_size(4))
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     assert_eq!(
         verified.read_with("object").range(1..3).await?.to_bytes(),
         "23"

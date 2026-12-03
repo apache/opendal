@@ -262,7 +262,7 @@ async fn exact_limit_checks_corruption_and_prefix_keeps_its_range() -> Result<()
     let prefix = Fixture::opt_in("12345678Xabcd");
     let op = prefix
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     assert_eq!(op.read_with("object").limit(9).await?.to_bytes(), CORRUPT);
     assert_eq!(
         prefix.requests(),
@@ -304,7 +304,7 @@ async fn suffix_with_whole_object_coverage_requires_a_checksum_in_strict_mode() 
     };
     let op = fixture
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     let range = BytesRange::suffix(12);
     let result = op.read_with("object").range(range).await;
     assert_eq!(fixture.requests(), [(ReadMethod::Open, range, false)]);
@@ -321,7 +321,7 @@ async fn suffix_with_partial_or_unknown_coverage_is_exempt_in_strict_mode() -> R
         };
         let op = fixture
             .operator()?
-            .layer(ChecksumLayer::new().require_read(true));
+            .layer(ChecksumLayer::new().with_require_read(true));
         let range = BytesRange::suffix(size);
         for hint in [false, true] {
             let buffer = op.read_with("object").range(range).checksum(hint).await?;
@@ -344,7 +344,7 @@ async fn suffix_zero_size_skips_the_read_but_a_nonempty_suffix_verifies_an_empty
     let fixture = Fixture::opt_in("");
     let op = fixture
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     let buffer = op
         .read_with("object")
         .range(BytesRange::suffix(0))
@@ -379,7 +379,7 @@ async fn buffered_reads_verify_single_whole_range_but_not_partial_chunks() -> Re
     let fixture = Fixture::opt_in(CORRUPT);
     let op = fixture
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     let whole = op.reader_with("object").chunk(9).await?;
     assert_mismatch(whole.read(0..9).await.unwrap_err());
     let chunked = op.reader_with("object").chunk(3).await?;
@@ -435,9 +435,11 @@ async fn verification_requests_checksums_for_zero_offset_reads() -> Result<()> {
         "345"
     );
 
-    let op = supported
-        .operator()?
-        .layer(ChecksumLayer::new().require_read(true).verify_read(false));
+    let op = supported.operator()?.layer(
+        ChecksumLayer::new()
+            .with_require_read(true)
+            .with_verify_read(false),
+    );
     assert_eq!(op.read("object").await?.to_bytes(), CORRUPT);
     assert_eq!(
         op.read_with("object").checksum(true).await?.to_bytes(),
@@ -458,7 +460,7 @@ async fn verification_requests_checksums_for_zero_offset_reads() -> Result<()> {
 #[tokio::test]
 async fn strict_requires_checksum_only_with_whole_object_coverage() -> Result<()> {
     let mut fixture = Fixture::new(GOOD);
-    let strict = ChecksumLayer::new().require_read(true);
+    let strict = ChecksumLayer::new().with_require_read(true);
     let op = fixture.operator()?.layer(strict.clone());
     for result in [
         op.read("object").await,
@@ -504,7 +506,7 @@ async fn verifies_returned_digests_for_each_supported_algorithm() -> Result<()> 
             checksum,
             ..Fixture::new(CORRUPT)
         };
-        let layer = ChecksumLayer::new().require_read(true);
+        let layer = ChecksumLayer::new().with_require_read(true);
         assert_eq!(
             good.operator()?
                 .layer(layer.clone())
@@ -541,7 +543,7 @@ async fn rejects_ecma_182_digest_for_vendor_crc64_ecma() -> Result<()> {
     };
     let op = fixture
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     assert_mismatch(op.read("object").await.unwrap_err());
     Ok(())
 }
@@ -581,7 +583,7 @@ async fn retries_resume_without_automatic_hint_and_verify_one_logical_stream() -
                     .with_min_delay(Duration::ZERO)
                     .with_max_times(1),
             )
-            .layer(ChecksumLayer::new().require_read(true));
+            .layer(ChecksumLayer::new().with_require_read(true));
         let result = op.read("object").await;
         if payload == GOOD {
             assert_eq!(result?.to_bytes(), GOOD);

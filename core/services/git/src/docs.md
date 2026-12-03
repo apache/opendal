@@ -35,7 +35,10 @@ This service can be used to:
 
 - A configured reference is resolved once. Later remote updates are not
   observed by the same operator; construct a new operator to resolve again.
-- `resolve_lfs=false` returns the pointer file itself.
+- `resolve_lfs=false` returns the pointer file itself. With LFS resolution
+  enabled, a read returns a permanent `NotFound` when an HTTP 200 batch response
+  reports object error 404 for the requested payload in place of a download
+  action.
 - `stat` and `list` set a file's ETag to its Git blob object ID. When LFS
   resolution is enabled, an LFS file's ETag is its LFS sha256 object ID
   instead. Directories have no ETag.

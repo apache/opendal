@@ -6440,6 +6440,12 @@
           "language": "javascript",
           "minimal": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"remotestorage\", {\n  endpoint: \"https://storage.example.com/alice\",\n});",
           "full": "import { Operator } from \"opendal\";\n\nconst operator = new Operator(\"remotestorage\", {\n  // Storage root URL of the user's account, as published in the\n  // `href` of the user's WebFinger `remotestorage` link.\n  //\n  // For example: `https://storage.example.com/alice`\n  //\n  // This field is required.\n  endpoint: \"https://storage.example.com/alice\",\n\n  // OAuth bearer token granted by the user's storage server.\n  // token: \"...\",\n\n  // Root path inside the storage, for example `/documents/`.\n  // root: \"...\",\n\n  // Origin of the application the token was granted to, sent as the\n  // `Origin` header on every request.\n  //\n  // Set this when the server binds tokens to the origin of the\n  // application's `redirect_uri`, as armadietto does. For example:\n  // `https://app.example.com`\n  // origin: \"...\",\n});"
+        },
+        {
+          "binding": "go",
+          "language": "go",
+          "minimal": "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"remotestorage\", opendal.OperatorOptions{\n\t\"endpoint\": \"https://storage.example.com/alice\",\n})",
+          "full": "import opendal \"github.com/apache/opendal/bindings/go\"\n\noperator, err := opendal.NewOperator(\"remotestorage\", opendal.OperatorOptions{\n\t// Storage root URL of the user's account, as published in the\n\t// `href` of the user's WebFinger `remotestorage` link.\n\t//\n\t// For example: `https://storage.example.com/alice`\n\t//\n\t// This field is required.\n\t\"endpoint\": \"https://storage.example.com/alice\",\n\n\t// OAuth bearer token granted by the user's storage server.\n\t// \"token\": \"...\",\n\n\t// Root path inside the storage, for example `/documents/`.\n\t// \"root\": \"...\",\n\n\t// Origin of the application the token was granted to, sent as the\n\t// `Origin` header on every request.\n\t//\n\t// Set this when the server binds tokens to the origin of the\n\t// application's `redirect_uri`, as armadietto does. For example:\n\t// `https://app.example.com`\n\t// \"origin\": \"...\",\n})"
         }
       ]
     },

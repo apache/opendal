@@ -79,10 +79,14 @@ pub use config::AimdLayerBuilder;
 /// for separate accounts, credentials, or operation-specific quotas, and
 /// install them in the HTTP transports used by the corresponding requests.
 ///
-/// Admission waits use the executor from the operator's [`OperationContext`].
-/// If a request needs to wait and the executor supplies no timer, the request
-/// returns a non-temporary [`opendal_core::ErrorKind::ConfigInvalid`] before
-/// consuming a token or reaching the next transport.
+/// A request needs a timer only if it reaches the head of its budget's FIFO
+/// queue and still has to wait for a token or for the cooldown to end. AIMD
+/// uses the executor from the operator's [`OperationContext`] for that wait.
+/// If the executor supplies no timer for that wait, AIMD returns a
+/// non-temporary [`opendal_core::ErrorKind::ConfigInvalid`] before consuming
+/// a token or reaching the next transport. A queued request that can proceed
+/// as soon as it reaches the head needs no timer.
+///
 /// Pacing happens after the service builds and signs a request. Bound operation
 /// duration when queued requests could outlive a backend's signature validity period. This layer
 /// limits dispatches to the next transport, not redirects or retries hidden

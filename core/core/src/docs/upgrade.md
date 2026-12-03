@@ -137,7 +137,7 @@ crates, import these types from `opendal_layer_timeout` and
 
 Previously, when no `AimdLayerBuilder::with_sleep` hook was configured and
 the context executor supplied no timer, AIMD fell back to Tokio's timer. AIMD
-now uses the context executor for admission waits. Remove any calls to
+now uses the context executor for timed admission waits. Remove any calls to
 `with_sleep`. If you used the hook or relied on the Tokio fallback, configure
 a timer-capable executor in the operator's base `OperationContext`. If your
 operator uses the process-wide default, you can instead install a timer-capable
@@ -156,11 +156,12 @@ fn configure_aimd_executor(op: Operator, context: OperationContext) -> Operator 
 }
 ```
 
-A custom executor provides timers through `Execute::sleep`. If a paced request
-needs to wait and the executor provides no timer, AIMD returns a non-temporary
-`ErrorKind::ConfigInvalid` before spending a token or dispatching the request.
-Requests that can be admitted immediately and requests that bypass pacing work
-without timers.
+A custom executor provides timers through `Execute::sleep`. A paced request
+needs a timer only if it reaches the head of its FIFO queue and still has to
+wait for a token or for the cooldown to end. If the executor supplies no timer
+in that case, AIMD returns a non-temporary `ErrorKind::ConfigInvalid` before
+consuming a token or dispatching the request. Requests that can proceed as
+soon as they reach the head, and requests that bypass pacing, need no timer.
 
 ## Shared semaphores for `ConcurrentLimitLayer`
 

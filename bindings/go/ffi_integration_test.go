@@ -96,7 +96,11 @@ func TestLiveCWriterAbortRemovesStagedWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Abort(ctx)
+	defer func() {
+		if err := w.Abort(ctx); err != nil && !errors.Is(err, ErrWriterClosed) {
+			t.Errorf("cleanup Abort: %v", err)
+		}
+	}()
 	if _, err := w.Write([]byte("unfinished")); err != nil {
 		t.Fatal(err)
 	}

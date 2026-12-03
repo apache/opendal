@@ -18,6 +18,8 @@
 use std::mem::MaybeUninit;
 use std::sync::Arc;
 
+use crate::{Error, ErrorKind, Result};
+
 const BITMAP_SIZE: usize = size_of::<u16>();
 const OFFSET_SIZE: usize = size_of::<u16>();
 
@@ -28,8 +30,13 @@ pub(crate) struct CompactValues(Option<Arc<[u8]>>);
 impl CompactValues {
     #[inline]
     pub(crate) fn encode<const N: usize>(fields: &[Option<&[u8]>; N]) -> Self {
+        Self::try_encode(fields).expect("fields fit in compact storage")
+    }
+
+    #[inline]
+    pub(crate) fn try_encode<const N: usize>(fields: &[Option<&[u8]>; N]) -> Result<Self> {
         let lengths = fields.map(|value| value.map(<[u8]>::len));
-        Self::encode_with(&lengths, |index, output| {
+        Self::try_encode_with(&lengths, |index, output| {
             output.write(fields[index].expect("present field has a value"));
         })
     }
@@ -38,19 +45,31 @@ impl CompactValues {
         lengths: &[Option<usize>; N],
         write_field: impl FnMut(usize, &mut CompactFieldWriter<'_>),
     ) -> Self {
-        let layout = encoded_layout(lengths);
+        Self::try_encode_with(lengths, write_field).expect("fields fit in compact storage")
+    }
+
+    pub(crate) fn try_encode_with<const N: usize>(
+        lengths: &[Option<usize>; N],
+        write_field: impl FnMut(usize, &mut CompactFieldWriter<'_>),
+    ) -> Result<Self> {
+        let layout = encoded_layout(lengths).ok_or_else(|| {
+            Error::new(
+                ErrorKind::ConfigInvalid,
+                "compact value block exceeds 64 KiB",
+            )
+        })?;
         let total_len = layout.2;
         if total_len == 0 {
-            return Self(None);
+            return Ok(Self(None));
         }
 
         let mut encoded = Arc::<[u8]>::new_uninit_slice(total_len);
         let output = Arc::get_mut(&mut encoded).expect("new Arc has one owner");
         write_encoded_with_layout(lengths, output, layout, write_field);
 
-        // `write_encoded` initializes every byte in the bitmap, offsets, and payload.
+        // `write_encoded_with_layout` initializes every byte in the bitmap, offsets, and payload.
         let encoded = unsafe { encoded.assume_init() };
-        Self(Some(encoded))
+        Ok(Self(Some(encoded)))
     }
 
     #[inline]
@@ -131,7 +150,7 @@ impl CompactValues {
     }
 }
 
-fn encoded_layout(lengths: &[Option<usize>]) -> (u16, usize, usize) {
+fn encoded_layout(lengths: &[Option<usize>]) -> Option<(u16, usize, usize)> {
     assert!(lengths.len() <= u16::BITS as usize);
 
     let mut present = 0_u16;
@@ -139,27 +158,18 @@ fn encoded_layout(lengths: &[Option<usize>]) -> (u16, usize, usize) {
     for (index, value) in lengths.iter().enumerate() {
         if let Some(value) = value {
             present |= 1 << index;
-            payload_len = payload_len
-                .checked_add(*value)
-                .expect("compact value block length overflowed");
+            payload_len = payload_len.checked_add(*value)?;
         }
     }
 
     if present == 0 {
-        return (0, 0, 0);
+        return Some((0, 0, 0));
     }
 
     let value_count = present.count_ones() as usize;
     let header_len = BITMAP_SIZE + value_count * OFFSET_SIZE;
-    let total_len = header_len
-        .checked_add(payload_len)
-        .expect("compact value block length overflowed");
-    assert!(
-        total_len <= u16::MAX as usize,
-        "compact value block exceeds 64 KiB"
-    );
-
-    (present, header_len, total_len)
+    let total_len = header_len.checked_add(payload_len)?;
+    (total_len <= u16::MAX as usize).then_some((present, header_len, total_len))
 }
 
 fn write_encoded_with_layout(
@@ -326,6 +336,21 @@ mod tests {
     fn compact_values_reject_oversized_block() {
         let value = vec![0; u16::MAX as usize - BITMAP_SIZE - OFFSET_SIZE + 1];
         CompactValues::encode(&[Some(&value)]);
+    }
+
+    #[test]
+    fn compact_values_size_errors_skip_writing() {
+        for lengths in [
+            [Some(u16::MAX as usize), None],
+            [Some(usize::MAX), None],
+            [Some(usize::MAX), Some(1)],
+        ] {
+            let err = CompactValues::try_encode_with(&lengths, |_, _| {
+                panic!("invalid layout must fail before writing fields");
+            })
+            .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
     }
 
     #[test]

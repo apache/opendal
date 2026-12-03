@@ -1457,8 +1457,10 @@ impl<F: Future<Output = Result<Writer>>> FutureWriter<F> {
     ///
     /// The duration overrides the service's default TTL and requires
     /// [`crate::Capability::write_with_expires`]. Opening the writer returns
-    /// [`crate::ErrorKind::Unsupported`] without that capability. A zero or
-    /// unrepresentable duration fails the write with [`crate::ErrorKind::ConfigInvalid`].
+    /// [`crate::ErrorKind::Unsupported`] without that capability or
+    /// [`crate::ErrorKind::ConfigInvalid`] for a zero duration. Durations outside
+    /// the service's supported range return [`crate::ErrorKind::ConfigInvalid`]
+    /// during the write.
     pub fn expires(mut self, expires: Duration) -> Self {
         self.args.expires = Some(expires);
         self

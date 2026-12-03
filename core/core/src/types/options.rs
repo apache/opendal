@@ -830,8 +830,10 @@ pub struct WriteOptions {
     /// durations up to their supported precision.
     ///
     /// Returns [`crate::ErrorKind::Unsupported`] when the service does not
-    /// advertise [`crate::Capability::write_with_expires`]. A zero or
-    /// unrepresentable duration returns [`crate::ErrorKind::ConfigInvalid`].
+    /// advertise [`crate::Capability::write_with_expires`]. With that capability,
+    /// a zero duration returns [`crate::ErrorKind::ConfigInvalid`] before the
+    /// writer opens. Durations outside the service's supported range return
+    /// the same error during the write.
     pub expires: Option<Duration>,
     /// Request native checksum verification for this write.
     ///

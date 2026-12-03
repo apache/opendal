@@ -1,0 +1,38 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Setup 1Password Connect
+description: Expose the 1Password Connect settings to a behavior fixture job
+inputs:
+  host:
+    description: The 1Password Connect server URL
+    required: true
+  token:
+    description: The 1Password Connect access token
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Mask and export Connect settings
+      shell: bash
+      env:
+        OP_CONNECT_HOST: ${{ inputs.host }}
+        OP_CONNECT_TOKEN: ${{ inputs.token }}
+      run: |
+        printf '::add-mask::%s\n' "$OP_CONNECT_HOST" "$OP_CONNECT_TOKEN"
+        printf 'OP_CONNECT_HOST=%s\nOP_CONNECT_TOKEN=%s\n' "$OP_CONNECT_HOST" "$OP_CONNECT_TOKEN" >> "$GITHUB_ENV"

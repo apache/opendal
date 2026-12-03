@@ -260,29 +260,25 @@ impl AzdlsCore {
         );
 
         let source_path = format!("/{}/{}", self.filesystem, percent_encode_path(&source));
-        let mut rename_source = build_header_value(&source_path)?;
-        // Only a SAS credential changes the URI; shared key and bearer token
-        // authorize the source through the rename request.
-        let (mut parts, ()) = Request::get(format!("{}{source_path}", self.endpoint))
-            .body(())
-            .map_err(new_request_build_error)?
-            .into_parts();
-        self.signer(ctx)
-            .sign(&mut parts, None)
-            .await
-            .map_err(|e| new_request_sign_error(e.into()))?;
-        if let Some(sas) = parts.uri.query() {
-            rename_source = build_header_value(&format!("{source_path}?{sas}"))?;
-            rename_source.set_sensitive(true);
-        }
-
-        Request::put(&url)
-            .header(X_MS_RENAME_SOURCE, rename_source)
+        let req = Request::put(&url)
+            .header(X_MS_RENAME_SOURCE, build_header_value(&source_path)?)
             .header(CONTENT_LENGTH, 0)
             .extension(Operation::Rename)
             .extension(ServiceOperation("RenamePath"))
             .body(Buffer::new())
-            .map_err(new_request_build_error)
+            .map_err(new_request_build_error)?;
+
+        let had_query = req.uri().query().is_some();
+        let mut req = self.sign(ctx, req).await?;
+        // Header-mode signing adds a query only for SAS. Use the same token
+        // for the source to avoid resolving credentials twice for one rename.
+        if !had_query && let Some(sas) = req.uri().query() {
+            let mut rename_source = build_header_value(&format!("{source_path}?{sas}"))?;
+            rename_source.set_sensitive(true);
+            req.headers_mut()
+                .insert(HeaderName::from_static(X_MS_RENAME_SOURCE), rename_source);
+        }
+        Ok(req)
     }
 
     pub async fn azdls_rename(
@@ -292,7 +288,6 @@ impl AzdlsCore {
         to: &str,
     ) -> Result<Response<Buffer>> {
         let req = self.azdls_rename_request(ctx, from, to).await?;
-        let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
     }
 
@@ -712,6 +707,68 @@ mod tests {
             rename_source(StaticCredentialProvider::new_sas_token("sv=x&sig=y")).await,
             ("/fs/a?sv=x&sig=y".to_string(), true)
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn test_rename_reuses_the_resolved_sas() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        use reqsign_core::time::Timestamp;
+        use reqsign_core::{ProvideCredential, ProvideCredentialChain};
+
+        use crate::Azdls;
+        use crate::backend::test_util::{ScriptedTransport, test_operator_with_builder};
+
+        const SAS: &str = "sv=2022-11-02&sig=dummy%2B%3D";
+
+        #[derive(Debug)]
+        struct RotatingCredential(Arc<AtomicUsize>);
+
+        impl ProvideCredential for RotatingCredential {
+            type Credential = Credential;
+
+            async fn provide_credential(
+                &self,
+                _: &Context,
+            ) -> reqsign_core::Result<Option<Credential>> {
+                let credential = if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // Usable for this request, but already due for proactive refresh.
+                    Credential::with_sas_token_expires_at(
+                        SAS,
+                        Timestamp::now() + Duration::from_secs(12),
+                    )
+                } else {
+                    Credential::with_shared_key("dummy", "a2V5")
+                };
+                Ok(Some(credential))
+            }
+        }
+
+        let loads = Arc::new(AtomicUsize::new(0));
+        let transport = ScriptedTransport::new(vec![
+            Response::builder()
+                .status(StatusCode::CREATED)
+                .body(bytes::Bytes::new())
+                .unwrap(),
+        ]);
+        let builder = Azdls::default().credential_provider_chain(
+            ProvideCredentialChain::new().push(RotatingCredential(loads.clone())),
+        );
+        let op = test_operator_with_builder(builder, transport.clone());
+        op.rename("source file", "target file").await.unwrap();
+
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        let uri: http::Uri = request.uri.parse().unwrap();
+        let source = &request.headers[X_MS_RENAME_SOURCE];
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert!(uri.query() == Some(SAS), "destination must use the SAS");
+        assert!(source == &format!("/test/source%20file?{SAS}"));
+        assert!(source.is_sensitive());
+        assert!(!request.headers.contains_key(http::header::AUTHORIZATION));
     }
 
     #[test]

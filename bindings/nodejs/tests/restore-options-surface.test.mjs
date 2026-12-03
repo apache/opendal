@@ -70,7 +70,13 @@ describe('RestoreOptions keeps its surface', () => {
       await expect(restore(op, 'file', { ifNotExists: true })).rejects.toThrowError(
         /^ConfigInvalid \(permanent\) at restore\b.* if_not_exists requires a restore version/,
       )
-      for (const options of [undefined, { version: 'v1' }, { version: 'v1', ifNotExists: true }]) {
+      for (const options of [
+        undefined,
+        {},
+        { ifNotExists: false },
+        { version: 'v1' },
+        { version: 'v1', ifNotExists: true },
+      ]) {
         await expect(restore(op, 'file', options)).rejects.toThrowError(/^Unsupported \(permanent\) at restore\b/)
       }
     })

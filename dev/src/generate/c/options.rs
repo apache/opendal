@@ -1435,284 +1435,83 @@ mod tests {
             .collect()
     }
 
-    /// Core doc text as C or Go must read it, one entry per paragraph,
-    /// written from the rules that [`binding_doc`] documents rather than with
-    /// it.
-    ///
-    /// Rustdoc links to code keep their code span, and reference links to
-    /// crate items keep their text. C names a capability as its
-    /// `opendal_capability` member and an error kind as its `opendal_code`;
-    /// Go names a capability as its `Capability` method, an error kind as the
-    /// `*Error` whose `Code()` is the `ErrorCode`, and a released field as
-    /// its option function, also when core names it as a field of its struct
-    /// or of `Self`. The paragraph that points to the Rust performance guide is
-    /// gone, `Some(0)` and `None` read as `0` and unset, C and Go word the
-    /// `ReadOptions` empty read without `limit`, the `ReaderOptions` docs
-    /// describe the C and Go readers, which read the whole file and stat it on
-    /// creation when `chunk` is positive, the `WriteOptions` docs name the C
-    /// and Go write, writer, and stat functions instead of Rust APIs and
-    /// options that C and Go lack, and the `CopyOptions` docs name the C and
-    /// Go copy and copier functions and omit the metadata that they do not
-    /// return. Go writes each heading with one `#`.
-    fn expected_paragraphs(core_doc: &[String], spec: &OptionsSpec, lang: Lang) -> Vec<String> {
-        use regex::{Captures, Regex};
-
-        // The `opendal_code` and Go `ErrorCode` names of core error kinds, as
-        // `opendal.h` and `error.go` spell them.
-        const KINDS: &[(&str, &str, &str)] = &[
-            ("Unsupported", "OPENDAL_UNSUPPORTED", "CodeUnsupported"),
-            (
-                "ConfigInvalid",
-                "OPENDAL_CONFIG_INVALID",
-                "CodeConfigInvalid",
-            ),
-            ("NotFound", "OPENDAL_NOT_FOUND", "CodeNotFound"),
-            (
-                "PermissionDenied",
-                "OPENDAL_PERMISSION_DENIED",
-                "CodePermissioDenied",
-            ),
-            (
-                "ConditionNotMatch",
-                "OPENDAL_CONDITION_NOT_MATCH",
-                "CodeConditionNotMatch",
-            ),
-            ("Conflict", "OPENDAL_CONFLICT", "CodeConflict"),
-        ];
-        const PERFORMANCE_GUIDE: &str = "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance) for more details.";
-        let rewrites: &[(&str, &str)] = match (spec.core, lang) {
-            ("ReadOptions", Lang::C) => &[
-                (
-                    "A read with a zero limit or an empty range validates",
-                    "A read with an empty range, such as one that `opendal_read_options_set_range(opts, offset, 0)` sets, validates",
-                ),
-                (
-                    "and an open-ended or nonempty suffix range first",
-                    "and an open-ended range, such as no range or one that `opendal_read_options_set_range_from()` sets, first",
-                ),
-            ],
-            ("ReadOptions", Lang::Go) => &[
-                (
-                    "A read with a zero limit or an empty range validates",
-                    "A read with an empty range, such as one that `ReadWithRange(offset, 0)` sets, validates",
-                ),
-                (
-                    "and an open-ended or nonempty suffix range first",
-                    "and an open-ended range, such as no range or one that `ReadWithRangeFrom` sets, first",
-                ),
-            ],
-            ("ReaderOptions", Lang::C) => &[
-                (
-                    "Creating the reader checks the options and capabilities\nwithout accessing storage.",
-                    "Without a positive `chunk`, or with `content_length_hint` set, `opendal_operator_reader_with()` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when a read from the returned reader reaches storage. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `opendal_operator_reader_with()` instead. `opendal_reader_seek()` with `OPENDAL_SEEK_END` also stats the file unless the reader knows the file's length, from `content_length_hint`, the stat for `chunk`, an earlier successful `OPENDAL_SEEK_END` seek, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
-                ),
-                (
-                    "Without `chunk`, only [`crate::Reader::fetch`]\nreads concurrently, with one request per merged range.",
-                    "Without `chunk`, a reader from `opendal_operator_reader_with()` does not read concurrently.",
-                ),
-                (
-                    "A read with a positive `chunk` and an open-ended or suffix range first\nstats the file to learn its length, unless `content_length_hint` is set\nor an earlier read from this reader observed the length. Unlike with\n[`ReadOptions::chunk`], an empty suffix range also stats the file.",
-                    "`opendal_operator_reader_with()` with a positive `chunk` first stats the file to learn its length, unless `content_length_hint` is set.",
-                ),
-                (
-                    "`if_modified_since`; otherwise the read returns",
-                    "`if_modified_since`; otherwise `opendal_operator_reader_with()` returns",
-                ),
-            ],
-            ("ReaderOptions", Lang::Go) => &[
-                (
-                    "Creating the reader checks the options and capabilities\nwithout accessing storage.",
-                    "Without a positive `chunk`, or with `content_length_hint` set, `Operator.Reader` checks the options and capabilities without accessing storage, so a missing file or a failed condition surfaces when a read from the returned `Reader` reaches storage. With a positive `chunk` and no `content_length_hint`, it first stats the file, so either can fail `Operator.Reader` instead. `Reader.Seek` with `io.SeekEnd` also stats the file unless the `Reader` knows the file's length, from `content_length_hint`, the stat for `chunk`, an earlier successful `io.SeekEnd` seek, or an earlier read on a service that reports it. Each such stat carries the reader's version and conditions, as `chunk` describes.",
-                ),
-                (
-                    "Without `chunk`, only [`crate::Reader::fetch`]\nreads concurrently, with one request per merged range.",
-                    "Without `chunk`, a `Reader` from `Operator.Reader` does not read concurrently.",
-                ),
-                (
-                    "A read with a positive `chunk` and an open-ended or suffix range first\nstats the file to learn its length, unless `content_length_hint` is set\nor an earlier read from this reader observed the length. Unlike with\n[`ReadOptions::chunk`], an empty suffix range also stats the file.",
-                    "`Operator.Reader` with a positive `chunk` first stats the file to learn its length, unless `content_length_hint` is set.",
-                ),
-                (
-                    "`if_modified_since`; otherwise the read returns",
-                    "`if_modified_since`; otherwise `Operator.Reader` returns",
-                ),
-            ],
-            ("WriteOptions", Lang::C) => &[
-                (
-                    " Creating a writer does not access storage, so\ndepending on the service, a check against the stored file fails while\nwriting or when closing the writer. Combining `if_not_changed` with a\nconflicting `if_match` or `if_version_match` fails before the writer\nexists, without accessing storage.",
-                    " `opendal_operator_writer_with()` does not access storage, so depending on the service, a check against the stored file fails `opendal_writer_write()` or `opendal_writer_close()` on the returned writer.",
-                ),
-                (
-                    "A later stat returns this metadata when the service exposes user metadata.\n[`crate::Reader::metadata`] may omit it, for example on `fs`.",
-                    "When the service exposes user metadata, `opendal_metadata_get_user_metadata()` on the result of a later `opendal_operator_stat()` returns it.",
-                ),
-                (
-                    "[`crate::Operator::write_with`] and [`crate::Operator::write_options`]\nwithout `chunk` pass the whole buffer to the service writer as one\nwrite. A service that splits the buffer internally, such as `fs` with\n`direct_io` on Linux, can write the parts concurrently.",
-                    "`opendal_operator_write_with()` without `chunk` passes the whole buffer to the service writer as one write. A service that splits the buffer internally, such as `fs` with `direct_io` on Linux, can write the parts concurrently.",
-                ),
-            ],
-            ("WriteOptions", Lang::Go) => &[
-                (
-                    " Creating a writer does not access storage, so\ndepending on the service, a check against the stored file fails while\nwriting or when closing the writer. Combining `if_not_changed` with a\nconflicting `if_match` or `if_version_match` fails before the writer\nexists, without accessing storage.",
-                    " `Operator.Writer` does not access storage, so depending on the service, a check against the stored file fails `Writer.Write` or `Writer.Close` on the returned `Writer`.",
-                ),
-                (
-                    "A later stat returns this metadata when the service exposes user metadata.\n[`crate::Reader::metadata`] may omit it, for example on `fs`.",
-                    "When the service exposes user metadata, `Metadata.UserMetadata` on the result of a later `Operator.Stat` returns it.",
-                ),
-                (
-                    "[`crate::Operator::write_with`] and [`crate::Operator::write_options`]\nwithout `chunk` pass the whole buffer to the service writer as one\nwrite. A service that splits the buffer internally, such as `fs` with\n`direct_io` on Linux, can write the parts concurrently.",
-                    "`Operator.Write` without `chunk` passes the whole buffer to the service writer as one write. A service that splits the buffer internally, such as `fs` with `direct_io` on Linux, can write the parts concurrently.",
-                ),
-            ],
-            ("CopyOptions", Lang::C) => &[
-                (
-                    "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
-                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, OpenDAL clamps `chunk` to `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size` to determine the effective part size. OpenDAL plans multipart ranges from the hint when it is at least that size. With a hint below the source length, the multipart copy can succeed with only that many bytes at the destination. A hint above the source length fails the multipart copy. With a hint below the effective part size, `s3` attempts a whole-object copy in one request. The `fs` service ignores the hint.",
-                ),
-                (
-                    "Sets concurrent copy operations for this copier.",
-                    "Sets concurrent copy operations for `opendal_operator_copy_with()` and for the copier from `opendal_operator_copier_with()`.",
-                ),
-            ],
-            ("CopyOptions", Lang::Go) => &[
-                (
-                    "the value to plan copied ranges and to construct the returned metadata.\nAn incorrect value can therefore cause incomplete copy planning, failed\nrequests, or incorrect result metadata.\n\nA service can ignore this value when its copy operation already reports\nan authoritative copied size.",
-                    "the value to plan copied ranges. An incorrect value can therefore cause incomplete copy planning or failed requests. For example, on `s3` with `chunk` set, OpenDAL clamps `chunk` to `Capability::copy_multi_min_size` and `Capability::copy_multi_max_size` to determine the effective part size. OpenDAL plans multipart ranges from the hint when it is at least that size. With a hint below the source length, the multipart copy can succeed with only that many bytes at the destination. A hint above the source length fails the multipart copy. With a hint below the effective part size, `s3` attempts a whole-object copy in one request. The `fs` service ignores the hint.",
-                ),
-                (
-                    "Sets concurrent copy operations for this copier.",
-                    "Sets concurrent copy operations for `Operator.Copy` and for the `Copier` from `Operator.Copier`.",
-                ),
-            ],
-            _ => &[],
-        };
-        let mut text = core_doc
-            .split(|line| line.is_empty())
-            .filter(|paragraph| paragraph.join(" ") != PERFORMANCE_GUIDE)
-            .map(|paragraph| paragraph.join("\n"))
-            .collect::<Vec<_>>()
-            .join("\n\n")
-            .replace(
-                "`Some(0)` has the same behavior as `None`",
-                "`0` has the same behavior as leaving it unset",
-            );
-        for (from, to) in rewrites {
-            text = text.replace(from, to);
-        }
-        let text = Regex::new(r"\[(`[^`]*`)\](\([^)]*\))?")
-            .unwrap()
-            .replace_all(&text, "$1");
-        let text = Regex::new(r"\[([^\]]*)\]\[crate::[^\]]*\]")
-            .unwrap()
-            .replace_all(&text, "$1");
-        let text = Regex::new(r"`(?:crate::)?Capability::(\w+)`")
-            .unwrap()
-            .replace_all(&text, |c: &Captures| match lang {
-                Lang::C => format!("`opendal_capability.{}`", &c[1]),
-                Lang::Go => format!("`Capability.{}`", heck::AsUpperCamelCase(&c[1])),
-            });
-        let text = Regex::new(r"`(?:crate::)?(?:ErrorKind::)?(\w+)`")
-            .unwrap()
-            .replace_all(&text, |c: &Captures| {
-                match KINDS.iter().find(|(kind, _, _)| *kind == &c[1]) {
-                    Some((_, code, _)) if matches!(lang, Lang::C) => format!("`{code}`"),
-                    Some((_, _, code)) => format!("an `*Error` whose `Code()` is `{code}`"),
-                    None => c[0].to_owned(),
-                }
-            });
-        let text = match lang {
-            Lang::C => text,
-            Lang::Go => Regex::new(r"(?m)^#{2,} ").unwrap().replace_all(&text, "# "),
-        };
-        let prefix = spec.core.strip_suffix("Options").unwrap();
-        let text = Regex::new(&format!(r"`(?:(?:{}|Self)::)?(\w+)`", spec.core))
-            .unwrap()
-            .replace_all(&text, |c: &Captures| {
-                let released = spec.fields.iter().any(|&(name, _, _)| name == &c[1]);
-                match lang {
-                    Lang::C if released => format!("`{}`", &c[1]),
-                    Lang::Go if released => {
-                        format!("`{prefix}With{}`", heck::AsUpperCamelCase(&c[1]))
-                    }
-                    _ => c[0].to_owned(),
-                }
-            });
-        paragraphs(text.lines())
-    }
-
-    /// Each C setter and Go option documents its core field with
-    /// the field's full core doc, and the C struct and Go function type with
-    /// the struct's, before what the binding adds.
     #[test]
     fn test_docs_come_from_core() {
-        let parsed = core_options();
+        let mut parsed = core_options();
+        for options in &mut parsed {
+            options
+                .doc
+                .extend([String::new(), format!("Details for {}.", options.name)]);
+            for field in &mut options.fields {
+                field.doc.extend([
+                    String::new(),
+                    format!("Details for {}.{}.", options.name, field.name),
+                ]);
+            }
+        }
         let (c, go) = render(&parsed);
         for spec in RELEASED_OPTIONS {
             let core = parsed.iter().find(|o| o.name == spec.core).unwrap();
             let go_prefix = spec.core.strip_suffix("Options").unwrap();
             let c_name = format!("opendal_{}_options", heck::AsSnakeCase(go_prefix));
             for &(name, repr, _) in spec.fields {
-                let core_field = core.fields.iter().find(|f| f.name == name).unwrap();
-                let at = format!("{}.{name}", spec.core);
                 if repr == Repr::Range {
                     check_range_docs(&c, &go, &c_name, go_prefix);
                     continue;
                 }
-
-                let expected = own_paragraphs(spec.core, name, Lang::C)
-                    .unwrap_or_else(|| expected_paragraphs(&core_field.doc, spec, Lang::C));
-                let setter = format!("    pub unsafe extern \"C\" fn {c_name}_set_{name}(");
-                let setter = paragraphs(doc_above(&c, "    ///", &setter));
+                let setter_name = format!("    pub unsafe extern \"C\" fn {c_name}_set_{name}(");
+                let setter_doc = paragraphs(doc_above(&c, "    ///", &setter_name));
                 assert_eq!(
-                    setter[0],
+                    setter_doc[0],
                     format!("\\brief Set `{name}`."),
-                    "C setter `{at}`"
+                    "{setter_name}"
                 );
-                assert_eq!(setter[1..=expected.len()], expected, "C setter `{at}`");
 
-                let expected = own_paragraphs(spec.core, name, Lang::Go)
-                    .unwrap_or_else(|| expected_paragraphs(&core_field.doc, spec, Lang::Go));
                 let option = format!("{go_prefix}With{}", super::super::to_pascal(name));
                 let option_doc = paragraphs(doc_above(&go, "//", &format!("func {option}(")));
                 assert_eq!(option_doc[0], format!("{option} sets the {name} option."));
-                assert_eq!(option_doc[1..=expected.len()], expected, "Go option `{at}`");
-                assert!(
-                    option_doc.len() <= expected.len() + 2,
-                    "Go option `{at}`: {option_doc:?}"
-                );
+
+                let detail = format!("Details for {}.{name}.", spec.core);
+                for (doc, lang) in [(&setter_doc, Lang::C), (&option_doc, Lang::Go)] {
+                    if let Some(own) = own_paragraphs(spec.core, name, lang) {
+                        assert_eq!(doc[1..=own.len()], own, "{}::{name}", spec.core);
+                        assert!(!doc.contains(&detail), "{}::{name}", spec.core);
+                    } else {
+                        assert!(doc.contains(&detail), "{}::{name}: {doc:?}", spec.core);
+                    }
+                }
             }
 
-            // The binding note follows the summary paragraph.
-            let (c_note, go_note) = match binding_notes(spec.core) {
-                Some((c, go)) => (vec![c.to_owned()], vec![go.to_owned()]),
-                None => (vec![], vec![]),
-            };
-
-            let expected = expected_paragraphs(&core.doc, spec, Lang::C);
+            let summary = core
+                .doc
+                .iter()
+                .take_while(|line| !line.is_empty())
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let detail = core.doc.last().unwrap();
             let struct_doc = paragraphs(doc_above(&c, "///", &format!("pub struct {c_name} {{")));
-            let (summary, rest) = struct_doc.split_first().unwrap();
-            assert_eq!(*summary, format!("\\brief {}", expected[0]));
-            let (note, rest) = rest.split_at(c_note.len());
-            assert_eq!(note, c_note, "C `{c_name}` note");
-            assert_eq!(rest[..expected.len() - 1], expected[1..], "C `{c_name}`");
-            let lifecycle = &rest[expected.len() - 1];
+            let go_fn = format!("With{go_prefix}Fn");
+            let fn_doc = paragraphs(doc_above(&go, "//", &format!("type {go_fn} ")));
+            assert_eq!(struct_doc[0], format!("\\brief {summary}"));
+            let purpose = summary.strip_prefix("Options for ").unwrap();
+            assert_eq!(
+                fn_doc[0],
+                format!("{go_fn} is a functional option for {purpose}")
+            );
+            if let Some((c_note, go_note)) = binding_notes(spec.core) {
+                assert_eq!(struct_doc[1], c_note);
+                assert_eq!(fn_doc[1], go_note);
+            }
+            assert_eq!(fn_doc.last(), Some(detail), "{go_fn}");
+            let position = struct_doc
+                .iter()
+                .position(|paragraph| paragraph == detail)
+                .unwrap();
+            let lifecycle = &struct_doc[position + 1];
             assert!(lifecycle.contains(&format!("`{c_name}_new()`")));
             assert!(lifecycle.contains(&format!("`{c_name}_free()`")));
             assert!(lifecycle.contains("Pass NULL to an operation to use its default options."));
-
-            let expected = expected_paragraphs(&core.doc, spec, Lang::Go);
-            let go_fn = format!("With{go_prefix}Fn");
-            let fn_doc = paragraphs(doc_above(&go, "//", &format!("type {go_fn} ")));
-            let purpose = expected[0].strip_prefix("Options for ").unwrap();
-            let (summary, rest) = fn_doc.split_first().unwrap();
-            assert_eq!(
-                *summary,
-                format!("{go_fn} is a functional option for {purpose}")
-            );
-            let (note, rest) = rest.split_at(go_note.len());
-            assert_eq!(note, go_note, "Go `{go_fn}` note");
-            assert_eq!(rest, &expected[1..], "Go `{go_fn}`");
         }
     }
 

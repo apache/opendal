@@ -238,22 +238,39 @@ public class LayerTest {
     }
 
     @Test
-    void testRouteLayerRetainsTargetAfterItsHandleCloses() {
+    void testRouteLayerRetainsTargetsAfterTheirHandlesClose() {
         final ServiceConfig.Memory memory = ServiceConfig.Memory.builder().build();
         try (final AsyncOperator inner = AsyncOperator.of(memory);
                 final RouteLayer.RouteLayerBuilder builder = RouteLayer.builder()) {
-            final byte[] before = {1};
-            try (final AsyncOperator target = AsyncOperator.of(memory)) {
-                target.write("archive/before.txt", before).join();
-                builder.route("archive/**", target);
+            final byte[] archive = {1};
+            final byte[] backup = {2};
+            final byte[] fallback = {3};
+            inner.write("fallback.txt", fallback).join();
+            try (final AsyncOperator archiveTarget = AsyncOperator.of(memory);
+                    final Operator backupTarget = Operator.of(memory)) {
+                archiveTarget.write("archive/before.txt", archive).join();
+                backupTarget.write("backup/before.txt", backup);
+                builder.route("archive/**", archiveTarget).route("backup/**", backupTarget);
             }
 
             try (final RouteLayer layer = builder.build();
-                    final AsyncOperator routed = inner.layer(layer)) {
+                    final AsyncOperator routed = inner.layer(layer);
+                    final Operator blocking = routed.blocking()) {
+                assertThatThrownBy(builder::build)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessage("RouteLayerBuilder is closed");
+                assertThatThrownBy(() -> builder.route("backup/**", blocking))
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessage("RouteLayerBuilder is closed");
                 layer.close();
-                assertThat(routed.read("archive/before.txt").join()).containsExactly(before);
+                assertThatThrownBy(() -> inner.layer(layer))
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessage("RouteLayer is closed");
+                assertThat(routed.read("archive/before.txt").join()).containsExactly(archive);
+                assertThat(blocking.read("backup/before.txt")).containsExactly(backup);
+                assertThat(blocking.read("fallback.txt")).containsExactly(fallback);
 
-                final byte[] after = {2};
+                final byte[] after = {4};
                 routed.write("archive/after.txt", after).join();
                 assertThat(routed.read("archive/after.txt").join()).containsExactly(after);
                 assertThatThrownBy(() -> inner.stat("archive/after.txt").join())
@@ -272,18 +289,38 @@ public class LayerTest {
                     .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConfigInvalid))
                     .hasMessageContaining("invalid route glob pattern")
                     .hasMessageContaining("archive/[");
+            assertThatThrownBy(() -> builder.route("archive/**", target))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("RouteLayerBuilder is closed");
         }
     }
 
     @Test
-    void testRouteLayerRejectsClosedTarget() {
-        try (final AsyncOperator target =
-                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+    void testRouteLayerRejectsClosedTargets() {
+        final ServiceConfig.Memory memory = ServiceConfig.Memory.builder().build();
+        try (final AsyncOperator async = AsyncOperator.of(memory);
+                final Operator blocking = Operator.of(memory);
                 final RouteLayer.RouteLayerBuilder builder = RouteLayer.builder()) {
-            target.close();
-            assertThatThrownBy(() -> builder.route("archive/**", target))
+            async.close();
+            blocking.close();
+            assertThatThrownBy(() -> builder.route("archive/**", async))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("target is closed");
+                    .hasMessage("Route target is closed");
+            assertThatThrownBy(() -> builder.route("archive/**", blocking))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Route target is closed");
+        }
+    }
+
+    @Test
+    void testRouteLayerRejectsTypedNullTargets() {
+        try (final RouteLayer.RouteLayerBuilder builder = RouteLayer.builder()) {
+            assertThatThrownBy(() -> builder.route("archive/**", (AsyncOperator) null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("target");
+            assertThatThrownBy(() -> builder.route("archive/**", (Operator) null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessage("target");
         }
     }
 

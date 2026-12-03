@@ -1840,11 +1840,26 @@ impl Operator {
     ///     Override the cache control in the presigned response.
     /// content_disposition
     ///     Override the content disposition in the presigned response.
+    /// offset
+    ///     The starting byte offset, defaulting to zero.
+    /// size
+    ///     The number of bytes to request. Omit it to read through the end.
+    /// if_version_match
+    ///     Read only when the object matches this version. Use `version` to
+    ///     select the version to read.
     ///
     /// Returns
     /// -------
     /// PresignedRequest
-    ///     The presigned request.
+    ///     The presigned request. Send its returned headers, including Range
+    ///     for a partial read.
+    ///
+    /// Raises
+    /// ------
+    /// RangeNotSatisfied
+    ///     If the size is zero or the end offset exceeds the unsigned 64-bit limit.
+    /// Unsupported
+    ///     If the service does not support the requested condition.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (path, expire_second, *,
         version=None,
@@ -1854,7 +1869,10 @@ impl Operator {
         if_unmodified_since=None,
         content_type=None,
         cache_control=None,
-        content_disposition=None))]
+        content_disposition=None,
+        offset=None,
+        size=None,
+        if_version_match=None))]
     pub fn presign_read(
         &self,
         py: Python<'_>,
@@ -1868,6 +1886,9 @@ impl Operator {
         content_type: Option<String>,
         cache_control: Option<String>,
         content_disposition: Option<String>,
+        offset: Option<u64>,
+        size: Option<u64>,
+        if_version_match: Option<String>,
     ) -> PyResult<PresignedRequest> {
         let op: ocore::Operator = self.core.clone().into();
         let path = path.to_string_lossy().to_string();
@@ -1880,8 +1901,12 @@ impl Operator {
             content_type,
             cache_control,
             content_disposition,
+            offset,
+            size,
+            if_version_match,
             ..Default::default()
         };
+        opts.validate_presign_range()?;
         let runtime = get_runtime()?;
         py.detach(move || {
             runtime
@@ -1920,11 +1945,33 @@ impl Operator {
     ///     Whether to fail if the file already exists.
     /// user_metadata
     ///     The user metadata to set on the file.
+    /// content_language
+    ///     The content language to set on the file when supported by the service.
+    /// if_version_match
+    ///     Write only when the current object matches this version.
+    /// if_not_changed
+    ///     Write only when the current object matches the identity in this
+    ///     metadata. Prefer a supported version match, otherwise use a strong ETag.
+    /// checksum
+    ///     A precomputed `(algorithm, digest)` tuple with the raw digest bytes.
+    ///     The service verifies the checksum when the client sends the upload.
     ///
     /// Returns
     /// -------
     /// PresignedRequest
-    ///     The presigned request.
+    ///     The presigned request. Send its returned headers with the upload.
+    ///
+    /// Raises
+    /// ------
+    /// ConfigInvalid
+    ///     If the checksum digest has the wrong length or the metadata lacks
+    ///     a version and a strong ETag.
+    /// ConditionNotMatch
+    ///     If the metadata identity conflicts with an explicit condition.
+    /// Unsupported
+    ///     If the service cannot enforce the requested condition or checksum
+    ///     on a presigned upload. Providing a checksum name without its digest
+    ///     also raises this error.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (path, expire_second, *,
         content_type=None,
@@ -1934,7 +1981,11 @@ impl Operator {
         if_match=None,
         if_none_match=None,
         if_not_exists=None,
-        user_metadata=None))]
+        user_metadata=None,
+        content_language=None,
+        if_version_match=None,
+        if_not_changed=None,
+        checksum: "tuple[ChecksumAlgorithm, bytes] | None" = None))]
     pub fn presign_write(
         &self,
         py: Python<'_>,
@@ -1948,6 +1999,10 @@ impl Operator {
         if_none_match: Option<String>,
         if_not_exists: Option<bool>,
         user_metadata: Option<HashMap<String, String>>,
+        content_language: Option<String>,
+        if_version_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
+        checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<PresignedRequest> {
         let op: ocore::Operator = self.core.clone().into();
         let path = path.to_string_lossy().to_string();
@@ -1960,6 +2015,10 @@ impl Operator {
             if_none_match,
             if_not_exists,
             user_metadata,
+            content_language,
+            if_version_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+            checksum: checksum.map(parse_write_checksum).transpose()?,
             ..Default::default()
         };
         let runtime = get_runtime()?;
@@ -3523,11 +3582,26 @@ impl AsyncOperator {
     ///     Override the cache control in the presigned response.
     /// content_disposition : str, optional
     ///     Override the content disposition in the presigned response.
+    /// offset : int, optional
+    ///     The starting byte offset, defaulting to zero.
+    /// size : int, optional
+    ///     The number of bytes to request. Omit it to read through the end.
+    /// if_version_match : str, optional
+    ///     Read only when the object matches this version. Use `version` to
+    ///     select the version to read.
     ///
     /// Returns
     /// -------
     /// coroutine
-    ///     An awaitable that returns a presigned request object.
+    ///     An awaitable that returns a presigned request. Send its returned
+    ///     headers, including Range for a partial read.
+    ///
+    /// Raises
+    /// ------
+    /// RangeNotSatisfied
+    ///     If the size is zero or the end offset exceeds the unsigned 64-bit limit.
+    /// Unsupported
+    ///     If the service does not support the requested condition.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (path, expire_second, *,
         version=None,
@@ -3537,7 +3611,10 @@ impl AsyncOperator {
         if_unmodified_since=None,
         content_type=None,
         cache_control=None,
-        content_disposition=None) -> "collections.abc.Awaitable[PresignedRequest]")]
+        content_disposition=None,
+        offset=None,
+        size=None,
+        if_version_match=None) -> "collections.abc.Awaitable[PresignedRequest]")]
     pub fn presign_read<'p>(
         &'p self,
         py: Python<'p>,
@@ -3551,6 +3628,9 @@ impl AsyncOperator {
         content_type: Option<String>,
         cache_control: Option<String>,
         content_disposition: Option<String>,
+        offset: Option<u64>,
+        size: Option<u64>,
+        if_version_match: Option<String>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
@@ -3563,9 +3643,13 @@ impl AsyncOperator {
             content_type,
             cache_control,
             content_disposition,
+            offset,
+            size,
+            if_version_match,
             ..Default::default()
         };
         future_into_py(py, async move {
+            opts.validate_presign_range()?;
             let res = this
                 .presign_read_options(&path, Duration::from_secs(expire_second), opts.into())
                 .await
@@ -3600,11 +3684,34 @@ impl AsyncOperator {
     ///     Whether to fail if the file already exists.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
+    /// content_language : str, optional
+    ///     The content language to set on the file when supported by the service.
+    /// if_version_match : str, optional
+    ///     Write only when the current object matches this version.
+    /// if_not_changed : Metadata, optional
+    ///     Write only when the current object matches the identity in this
+    ///     metadata. Prefer a supported version match, otherwise use a strong ETag.
+    /// checksum : tuple[ChecksumAlgorithm, bytes], optional
+    ///     A precomputed `(algorithm, digest)` tuple with the raw digest bytes.
+    ///     The service verifies the checksum when the client sends the upload.
     ///
     /// Returns
     /// -------
     /// coroutine
-    ///     An awaitable that returns a presigned request object.
+    ///     An awaitable that returns a presigned request. Send its returned
+    ///     headers with the upload.
+    ///
+    /// Raises
+    /// ------
+    /// ConfigInvalid
+    ///     If the checksum digest has the wrong length or the metadata lacks
+    ///     a version and a strong ETag.
+    /// ConditionNotMatch
+    ///     If the metadata identity conflicts with an explicit condition.
+    /// Unsupported
+    ///     If the service cannot enforce the requested condition or checksum
+    ///     on a presigned upload. Providing a checksum name without its digest
+    ///     also raises this error.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (path, expire_second, *,
         content_type=None,
@@ -3614,7 +3721,11 @@ impl AsyncOperator {
         if_match=None,
         if_none_match=None,
         if_not_exists=None,
-        user_metadata=None) -> "collections.abc.Awaitable[PresignedRequest]")]
+        user_metadata=None,
+        content_language=None,
+        if_version_match=None,
+        if_not_changed=None,
+        checksum: "tuple[ChecksumAlgorithm, bytes] | None" = None) -> "collections.abc.Awaitable[PresignedRequest]")]
     pub fn presign_write<'p>(
         &'p self,
         py: Python<'p>,
@@ -3628,6 +3739,10 @@ impl AsyncOperator {
         if_none_match: Option<String>,
         if_not_exists: Option<bool>,
         user_metadata: Option<HashMap<String, String>>,
+        content_language: Option<String>,
+        if_version_match: Option<String>,
+        if_not_changed: Option<PyRef<'_, Metadata>>,
+        checksum: Option<&Bound<PyAny>>,
     ) -> PyResult<Bound<'p, PyAny>> {
         let this = self.core.clone();
         let path = path.to_string_lossy().to_string();
@@ -3640,6 +3755,10 @@ impl AsyncOperator {
             if_none_match,
             if_not_exists,
             user_metadata,
+            content_language,
+            if_version_match,
+            if_not_changed: if_not_changed.map(|meta| meta.to_core()),
+            checksum: checksum.map(parse_write_checksum).transpose()?,
             ..Default::default()
         };
         future_into_py(py, async move {

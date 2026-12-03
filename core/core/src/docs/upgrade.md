@@ -241,10 +241,11 @@ Add the corresponding adapter crate as a direct dependency when constructing
 a transport or executor explicitly.
 
 - Import `opendal_http_transport_cyper::CyperTransport` in place of
-  `opendal::CyperTransport`. Replace the facade's `http-transport-cyper*`
-  features with `rustls` (enabled by default) or `native-tls` on
-  `opendal-http-transport-cyper`. Use `CyperTransport::new()` or
-  `CyperTransport::default()` in place of the unit-struct literal.
+  `opendal::CyperTransport` and remove the facade's `http-transport-cyper*`
+  features. The `opendal-http-transport-cyper` crate enables Rustls by default.
+  For native TLS, disable the adapter's default features and enable `native-tls`.
+  Use `CyperTransport::new()` or `CyperTransport::default()` in place of the
+  unit-struct literal.
 - Import `opendal_executor_compio::CompioExecutor` in place of
   `opendal::executors::CompioExecutor` and remove the `executors-compio` feature
   from `opendal`.

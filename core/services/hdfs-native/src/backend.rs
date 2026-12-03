@@ -29,6 +29,7 @@ use super::config::init_hdfs_config;
 use super::core::HdfsNativeCore;
 use super::core::parse_hdfs_error;
 use super::deleter::HdfsNativeDeleter;
+use super::lister::HdfsNativeLister;
 use super::reader::*;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -298,6 +299,7 @@ impl Builder for HdfsNativeBuilder {
                     delete_with_recursive: true,
 
                     list: true,
+                    list_with_recursive: true,
 
                     rename: true,
                     rename_with_if_not_exists: true,
@@ -330,7 +332,7 @@ pub struct HdfsNativeBackend {
 impl Service for HdfsNativeBackend {
     type Reader = HdfsNativeReader;
     type Writer = HdfsNativeLazyWriter;
-    type Lister = HdfsNativeLazyLister;
+    type Lister = HdfsNativeLister;
     type Deleter = oio::OneShotDeleter<HdfsNativeDeleter>;
     type Copier = ();
     type Composer = ();
@@ -375,8 +377,8 @@ impl Service for HdfsNativeBackend {
         Ok(output)
     }
 
-    fn list(&self, _ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {
-        Ok(HdfsNativeLazyLister::new(self.core.clone(), path))
+    fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+        Ok(HdfsNativeLister::new(self.core.clone(), path, args))
     }
 
     fn copy(

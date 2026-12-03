@@ -2063,6 +2063,7 @@
         "delete": true,
         "delete_with_recursive": true,
         "list": true,
+        "list_with_recursive": true,
         "read": true,
         "rename": true,
         "rename_with_if_not_exists": true,

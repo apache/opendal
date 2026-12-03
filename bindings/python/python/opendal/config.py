@@ -80,6 +80,15 @@ class ContextConfig(TypedDict, total=False):
     """Settings for this operator's HTTP transport."""
 
 
+class CapabilityOverrideLayerConfig(TypedDict):
+    """Configuration for the `capability_override` layer."""
+
+    name: Required[Literal["capability_override"]]
+    """The layer name, fixed to ``capability_override``."""
+    overrides: Required[str]
+    """Comma-separated capability and storage hint assignments."""
+
+
 class ConcurrentLimitLayerConfig(TypedDict):
     """Configuration for the `concurrent_limit` layer."""
 
@@ -140,7 +149,8 @@ class TimeoutLayerConfig(TypedDict):
 
 
 LayerConfig = (
-    ConcurrentLimitLayerConfig
+    CapabilityOverrideLayerConfig
+    | ConcurrentLimitLayerConfig
     | LoggingLayerConfig
     | MimeGuessLayerConfig
     | RetryLayerConfig
@@ -2013,6 +2023,7 @@ __all__ = [
     "ContextConfig",
     "HttpContextConfig",
     "LayerConfig",
+    "CapabilityOverrideLayerConfig",
     "ConcurrentLimitLayerConfig",
     "LoggingLayerConfig",
     "MimeGuessLayerConfig",

@@ -60,6 +60,12 @@ Convert a checksum with `.into()` when assigning it directly to
 caller-supplied digest from `OpWrite::checksum()`. `Metadata::checksum()` still
 returns a verified full-file `Checksum` when available.
 
+If you used `opendal::WriteChecksumPolicy` or `opendal_core::WriteChecksumPolicy`
+in a development snapshot, enable the `layers-checksum` feature and import
+`opendal::layers::WriteChecksumPolicy` alongside `ChecksumLayer`. With a direct
+dependency on `opendal-layer-checksum`, use `opendal_layer_checksum::WriteChecksumPolicy`.
+A policy still converts to `WriteChecksum` through `.into()`.
+
 ## Per-write expiration
 
 `WriteOptions` and `Capability` now have `expires` and `write_with_expires`

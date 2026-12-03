@@ -181,6 +181,10 @@ impl Service for HedgeService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
         match self.stat_delay {
             Some(delay) => {
@@ -274,6 +278,10 @@ struct HedgeReader {
 }
 
 impl oio::Read for HedgeReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         match self.delay {
             Some(delay) => {

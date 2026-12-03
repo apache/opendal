@@ -38,8 +38,9 @@ struct ReaderInner {
 
 impl Drop for ReaderInner {
     fn drop(&mut self) {
-        if let Some(v) = self.reader.take() {
-            self.handle.block_on(async move { drop(v) });
+        if let Some(reader) = self.reader.take() {
+            let _guard = self.handle.enter();
+            drop(reader);
         }
     }
 }
@@ -345,6 +346,10 @@ mod tests {
 
             fn capability(&self) -> core::Capability {
                 self.inner.capability()
+            }
+
+            fn hints(&self) -> core::Hints {
+                self.inner.hints()
             }
 
             async fn create_dir(

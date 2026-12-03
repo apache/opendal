@@ -138,7 +138,7 @@ export function run(capability, { mode, bind }, scheme) {
         await removeAll(dirname)
       })
 
-      test.runIf(capability.listWithLimit)('list with limit', async () => {
+      test('page size hint returns all listed files', async () => {
         const dirname = `random_dir_${randomUUID()}/`
         await createDir(dirname)
 
@@ -147,8 +147,9 @@ export function run(capability, { mode, bind }, scheme) {
           await write(entry, 'data')
         }
 
-        const lists = await list(dirname, { limit: 3 })
-        expect(lists.length).toBe(6)
+        const entries = await list(dirname, { limit: 3 })
+        const files = entries.map((entry) => entry.path()).filter((entry) => entry !== dirname)
+        expect(files.sort()).toEqual(given.sort())
 
         await removeAll(dirname)
       })

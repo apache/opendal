@@ -19,40 +19,52 @@
 
 package opendal
 
-// opendalCapability mirrors the C `opendal_capability` struct field by field.
-// The field order and types must match bindings/c/src/capability.rs exactly.
+// opendalCapability mirrors the C opendal_capability snapshot.
 type opendalCapability struct {
-{%- for f in fields %}
-	{{ f.go_field_padded }}{% if f.is_bool %}uint8{% else %}uint{% endif %}
+	structSize{{ " " * (go_width - "structSize"|length + 1) }}uint32
+	_{{ " " * go_width }}uint32 // Reserved by the C ABI.
+	flags{{ " " * (go_width - "flags"|length + 1) }}[2]uint64
+{%- for limit in limits %}
+	{{ limit.property }}{{ " " * (go_width - limit.property|length + 1) }}uint64
 {%- endfor %}
 }
 
-// Capability represents the set of operations and features supported by an Operator.
-//
-// Each field indicates the support level for a specific capability:
-//   - bool fields: false indicates no support, true indicates support.
-//   - uint fields: Represent size limits or thresholds for certain operations,
-//     zero when the operator does not define a limit.
-//
-// The capability information helps in understanding the functionalities
-// available for a specific storage backend or Operator configuration.
-//
-// These flags describe the underlying OpenDAL operator. A flag can be true even
-// when the Go binding does not expose the matching method (for example,
-// Restore).
+// Capability describes operations supported by the underlying Operator.
+// A flag can be true even when Go exposes no matching method (for example,
+// Restore). Size limits are zero when the operator does not define a limit.
 type Capability struct {
-	inner *opendalCapability
+	inner opendalCapability
 }
-{%- for f in fields %}
 
-// {{ f.go_method }} reports: {{ f.doc }}
-{%- if f.is_bool %}
-func (c *Capability) {{ f.go_method }}() bool {
-	return c.inner.{{ f.go_field }} == 1
+func (c *Capability) has(bit uint16) bool {
+	return (c.inner.flags[bit/64]>>(bit%64))&1 != 0
 }
-{%- else %}
-func (c *Capability) {{ f.go_method }}() uint {
-	return c.inner.{{ f.go_field }}
+{%- for flag in flags %}
+
+// {{ flag.go_method }} reports whether this capability is supported.
+// {{ flag.doc }}
+func (c *Capability) {{ flag.go_method }}() bool {
+	return c.has({{ flag.index }})
 }
-{%- endif %}
+{%- endfor %}
+{%- for limit in limits %}
+
+// {{ limit.go_method }} returns the limit or zero when it is unset.
+// {{ limit.doc }}
+func (c *Capability) {{ limit.go_method }}() uint64 {
+	return c.inner.{{ limit.property }}
+}
+{%- endfor %}
+
+// Hints describes the behavior of the operator's backend and layer stack.
+type Hints struct {
+	bits uint64
+}
+{%- for hint in hints %}
+
+// {{ hint.go_method }} reports whether this hint is set.
+// {{ hint.doc }}
+func (h Hints) {{ hint.go_method }}() bool {
+	return (h.bits>>{{ hint.index }})&1 != 0
+}
 {%- endfor %}

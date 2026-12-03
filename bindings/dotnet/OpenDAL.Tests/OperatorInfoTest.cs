@@ -17,6 +17,7 @@
  * under the License.
  */
 
+using OpenDAL.Layer;
 using OpenDAL.ServiceConfig;
 
 namespace OpenDAL.Tests;
@@ -53,6 +54,26 @@ public class OperatorInfoTest
         Assert.Null(capability.DeleteMaxSize);
         Assert.Null(capability.CopyMultiMaxSize);
         Assert.Null(capability.CopyMultiMinSize);
+    }
+
+    [Fact]
+    public void OperatorInfo_LayeredMemory_ReturnsHintsAndUnsignedSizeLimits()
+    {
+        using var op = new Operator(new MemoryServiceConfig());
+        using var layered = op.WithLayer(new CapabilityOverrideLayer(
+            "write_multi_min_size=5368709120,write_multi_max_size=18446744073709551615," +
+            "shared=true,file_and_dir_coexist=true,dir_stat=false,presign_delete=true"));
+        var info = layered.Info;
+
+        Assert.False(op.Info.Hints.Shared);
+        Assert.True(info.Hints.Shared);
+        Assert.True(info.Hints.FileAndDirCoexist);
+        Assert.False(info.Hints.DirStat);
+        Assert.True(info.Capability.Presign);
+        Assert.True(info.Capability.PresignDelete);
+        Assert.Equal(5UL << 30, info.Capability.WriteMultiMinSize);
+        Assert.Equal(ulong.MaxValue, info.Capability.WriteMultiMaxSize);
+        Assert.Null(info.Capability.DeleteMaxSize);
     }
 
     [Fact]

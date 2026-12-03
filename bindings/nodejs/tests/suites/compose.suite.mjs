@@ -22,7 +22,7 @@ import { test, describe, expect, assert } from 'vitest'
 
 import { generateBytes } from '../utils.mjs'
 
-export function run(capability, { mode, bind, expectError }) {
+export function run(capability, { mode, bind, expectError }, scheme) {
   const compose = bind('compose')
   const read = bind('read')
   const stat = bind('stat')
@@ -44,20 +44,24 @@ export function run(capability, { mode, bind, expectError }) {
         assert.equal(metadata.contentLength, BigInt(expected.length))
       })
 
-      test.runIf(
-        capability.composeWithContentType &&
-          capability.composeWithUserMetadata &&
-          capability.writeWithContentType &&
-          capability.writeWithUserMetadata,
-      )('compose with destination metadata', async () => {
-        const [source, target] = [fresh(), fresh()]
-        await write(source, generateBytes(), { contentType: 'application/json', userMetadata: { source: 'yes' } })
+      test.runIf(capability.composeWithUserMetadata && capability.writeWithUserMetadata)(
+        'compose with destination metadata',
+        async () => {
+          const [source, target] = [fresh(), fresh()]
+          const content = generateBytes()
+          await write(source, content, { contentType: 'application/json', userMetadata: { source: 'yes' } })
 
-        await compose([source], target, { contentType: 'text/plain', userMetadata: { target: 'yes' } })
-        const meta = await stat(target)
-        assert.equal(meta.contentType, 'text/plain')
-        assert.deepEqual(meta.userMetadata, { target: 'yes' })
-      })
+          await compose([source], target, { contentType: 'text/plain', userMetadata: { target: 'yes' } })
+          const meta = await stat(target)
+          assert.isTrue(meta.isFile())
+          assert.equal(meta.contentLength, BigInt(content.length))
+          assert.equal(Buffer.compare(await read(target), content), 0)
+          if (scheme === 'gcs') {
+            assert.equal(meta.contentType, 'text/plain')
+          }
+          assert.deepEqual(meta.userMetadata, { target: 'yes' })
+        },
+      )
 
       test.runIf(capability.composeWithIfNotExists)('compose with if not exists', async () => {
         const [source, target] = [fresh(), fresh()]

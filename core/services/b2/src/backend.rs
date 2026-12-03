@@ -157,60 +157,38 @@ impl Builder for B2Builder {
         Ok(B2Backend {
             core: Arc::new(B2Core {
                 info: ServiceInfo::new(B2_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-                    stat_with_version: true,
-                    stat_with_override_cache_control: true,
-                    stat_with_override_content_disposition: true,
-                    stat_with_override_content_type: true,
-
-                    read: true,
-                    read_with_version: true,
-                    read_with_override_cache_control: true,
-                    read_with_override_content_disposition: true,
-                    read_with_override_content_type: true,
-                    read_with_suffix: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_can_multi: true,
-                    write_with_content_type: true,
-                    write_with_user_metadata: true,
-                    write_with_checksum: true,
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_stat_with_version(true)
+                    .with_read(true)
+                    .with_read_with_version(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_create_dir(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_multi(true)
+                    .with_write_with_user_metadata(true)
+                    .with_write_with_checksum(true)
                     // The min multipart size of b2 is 5 MiB.
                     //
                     // ref: <https://www.backblaze.com/docs/cloud-storage-large-files>
-                    write_multi_min_size: Some(5 * 1024 * 1024),
+                    .with_write_multi_min_size(Some(5 * 1024 * 1024))
                     // The max multipart size of b2 is 5 Gb.
                     //
                     // ref: <https://www.backblaze.com/docs/cloud-storage-large-files>
-                    write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                        Some(5 * 1024 * 1024 * 1024)
-                    } else {
-                        Some(usize::MAX)
-                    },
-
-                    delete: true,
-                    copy: true,
-                    restore: true,
-                    restore_with_version: true,
-
-                    list: true,
-                    list_with_limit: true,
-                    list_with_start_after: true,
-                    list_with_recursive: true,
-                    list_with_versions: true,
-                    list_with_deleted: true,
-
-                    presign: true,
-                    presign_read: true,
-                    presign_write: true,
-                    presign_stat: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                    .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+                    .with_delete(true)
+                    .with_copy(true)
+                    .with_restore(true)
+                    .with_restore_with_version(true)
+                    .with_list(true)
+                    .with_list_with_start_after(true)
+                    .with_list_with_recursive(true)
+                    .with_list_with_versions(true)
+                    .with_list_with_deleted(true)
+                    .with_presign_read(true)
+                    .with_presign_write(true)
+                    .with_presign_stat(true),
                 authorization: AccountAuthorization::new(application_key_id, application_key),
                 root,
 
@@ -243,16 +221,19 @@ impl Service for B2Backend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -811,7 +792,7 @@ mod tests {
                 }
             }"#,
         )?;
-        assert!(op.info().capability().stat_with_version);
+        assert!(op.info().capability().stat_with_version());
         let old = op.stat_with("file").version("old").await?;
         assert_eq!(old.mode(), EntryMode::FILE);
         assert_eq!(old.version(), Some("old"));
@@ -926,11 +907,13 @@ mod tests {
         use opendal_core::layers::SimulateLayer;
         use std::time::Duration;
 
-        let op = stat_operator(StatusCode::FORBIDDEN, "")?;
-        let configured = op
-            .clone()
-            .layer(SimulateLayer::default().with_create_dir(false));
-        for stack in [&op, &configured] {
+        let op = stat_operator(StatusCode::FORBIDDEN, "")?.layer(SimulateLayer::default());
+        let without_stat_simulation =
+            Operator::from_parts(op.base_context().clone(), op.base_service().clone())
+                .layer(SimulateLayer::default().with_stat_dir(false));
+        assert!(op.info().hints().dir_stat());
+        assert!(!without_stat_simulation.info().hints().dir_stat());
+        for stack in [&op, &without_stat_simulation] {
             for path in ["/", "dir/"] {
                 assert_eq!(stack.stat(path).await?.mode(), EntryMode::DIR);
                 let error = stack.stat_with(path).version("old").await.unwrap_err();

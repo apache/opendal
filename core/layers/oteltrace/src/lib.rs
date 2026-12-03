@@ -162,6 +162,10 @@ impl Service for OtelTraceService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         let tracer = global::tracer("opendal");
         let mut span = tracer.start("compose");
@@ -339,6 +343,10 @@ impl<R: oio::ReadStream> oio::ReadStream for OtelTraceWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for OtelTraceWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let cx = self.child_context("reader.open", range);
         let (rp, stream) = self.inner.open(range).with_context(cx.clone()).await?;

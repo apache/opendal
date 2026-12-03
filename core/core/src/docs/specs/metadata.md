@@ -24,6 +24,30 @@ encoded size, including indexes, must not exceed `u16::MAX` bytes. Construction
 panics when a block exceeds this bound. Services and callers should enforce
 their own smaller protocol limits before reaching this representation boundary.
 
+## User metadata on write and compose
+
+Supplying a user-metadata map, including an explicitly empty map, requires
+`write_with_user_metadata` on write or `compose_with_user_metadata` on compose.
+OpenDAL returns `Unsupported` before dispatch if the corresponding effective
+capability is absent.
+
+## Presentation headers
+
+Write and compose accept HTTP presentation headers as best-effort metadata.
+A successful operation produces a file with the intended bytes. The service
+can apply the requested header, use its own default, or leave the field unset.
+Returned metadata describes the resulting file.
+
+To verify a service's default, compare a differing header with the result of
+an equivalent operation that omits the option. For example, RSilo 0.4.0
+returned `Cache-Control: no-cache` for both writes in such a comparison.
+Require an exact round trip when the service promises to persist the field,
+as the Memory fixture does for write presentation headers.
+
+Stat and read accept response-header substitutions as best-effort options.
+A service can reject a presigned request when adding an override would
+invalidate its protocol signature.
+
 ## Content language
 
 Content-Language is standard system metadata describing the intended audience's

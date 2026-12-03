@@ -175,6 +175,10 @@ impl Service for ThrottleService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         self.inner.compose(ctx, to, args)
     }
@@ -276,6 +280,10 @@ impl<R: oio::ReadStream> oio::ReadStream for ThrottleWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for ThrottleWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         if let Some(size) = range.size() {
             wait_for_quota(&self.limiter, size).await?;

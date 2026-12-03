@@ -25,15 +25,23 @@
 /// We keep this dedicated mirror because Rust internal type layout is not an
 /// FFI contract and must not be marshaled directly across the ABI boundary.
 ///
-/// Absent `Option<usize>` limits are encoded as `usize::MAX`, which the C#
-/// side maps back to `null`.
+/// Absent limits use `u64::MAX`. A present `u64::MAX` uses zero on the
+/// wire because core normalizes a zero limit to absent.
 #[repr(C)]
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Capability {
 {%- for f in fields %}
     /// {{ f.doc }}
-    pub {{ f.name }}: {% if f.is_bool %}bool{% else %}usize{% endif %},
+    pub {{ f.name }}: {% if f.is_bool %}bool{% else %}u64{% endif %},
 {%- endfor %}
+}
+
+fn encode_limit(limit: Option<u64>) -> u64 {
+    match limit {
+        None => u64::MAX,
+        Some(u64::MAX) => 0,
+        Some(value) => value,
+    }
 }
 
 impl Capability {
@@ -41,7 +49,30 @@ impl Capability {
     pub fn new(cap: opendal::Capability) -> Self {
         Self {
 {%- for f in fields %}
-            {{ f.name }}: cap.{{ f.name }}{% if not f.is_bool %}.unwrap_or(usize::MAX){% endif %},
+{%- if f.is_bool %}
+            {{ f.name }}: cap.{{ f.name }}(),
+{%- else %}
+            {{ f.name }}: encode_limit(cap.{{ f.name }}()),
+{%- endif %}
+{%- endfor %}
+        }
+    }
+}
+
+/// FFI-safe mirror of the storage hints of a composed operator.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Hints {
+{%- for f in hints %}
+    pub {{ f.name }}: bool,
+{%- endfor %}
+}
+
+impl Hints {
+    pub fn new(hints: opendal::Hints) -> Self {
+        Self {
+{%- for f in hints %}
+            {{ f.name }}: hints.{{ f.name }}(),
 {%- endfor %}
         }
     }

@@ -29,7 +29,7 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.read && cap.write && cap.presign {
+    if cap.read() && cap.write() && cap.presign() {
         tests.extend(async_trials!(
             op,
             test_presign_write,
@@ -39,22 +39,15 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if op.info().scheme() == "s3"
-        && cap.presign_write
-        && cap.stat
-        && cap.write_with_cache_control
-        && cap.write_with_content_disposition
-        && cap.write_with_content_language
-        && cap.write_with_content_type
-    {
+    if op.info().scheme() == "s3" && cap.presign_write() && cap.stat() {
         tests.extend(async_trials!(op, test_presign_write_with_metadata));
     }
 
-    if op.info().scheme() == "b2" && cap.presign_write {
+    if op.info().scheme() == "b2" && cap.presign_write() {
         tests.extend(async_trials!(op, test_presign_write_b2_headers));
     }
 
-    if op.info().scheme() == "swift" && cap.write && cap.presign_read {
+    if op.info().scheme() == "swift" && cap.write() && cap.presign_read() {
         tests.extend(async_trials!(op, test_presign_read_with_range));
     }
 }
@@ -358,7 +351,7 @@ async fn test_presign_read_with_range(op: Operator) -> Result<()> {
 /// Presign delete should succeed.
 pub async fn test_presign_delete(op: Operator) -> Result<()> {
     let cap = op.info().capability();
-    if !cap.presign_delete {
+    if !cap.presign_delete() {
         return Ok(());
     }
 

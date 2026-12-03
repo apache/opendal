@@ -53,11 +53,10 @@ for dependency versions and licenses.
 ## ABI handshake
 
 A dynamic loader can call `opendal_c_abi_version()` before using any C types.
-Check that the library reports the ABI version your binding expects and that
-`opendal_c_capability_size()` matches the size of its capability struct.
-The initial ABI version is 1. Some earlier development builds also report
-version 1 but use a different option layout or borrow setter inputs. Rebuild
-consumers with `opendal.h` and `libopendal_c` from the same source version.
+Check that the library reports ABI version 2 and that
+`opendal_c_capability_size()` is at least `sizeof(opendal_capability)`.
+Pass `sizeof(opendal_capability)` when requesting a snapshot. Rebuild
+ABI 1 consumers with the ABI 2 header and library.
 `opendal_c_version()` returns a borrowed NUL-terminated string with the
 compiled OpenDAL core version.
 

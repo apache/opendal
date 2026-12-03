@@ -76,6 +76,55 @@ func findLocalCLibrary(t *testing.T) string {
 	return ""
 }
 
+func TestLiveCWriterAbortRemovesStagedWrite(t *testing.T) {
+	ctx := context.Background()
+	requireLocalCLibrary(t)
+	root := t.TempDir()
+	staging := t.TempDir()
+	const path = "target.txt"
+	committed := []byte("previous contents")
+	if err := os.WriteFile(filepath.Join(root, path), committed, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	op, err := NewOperator("fs", OperatorOptions{"root": root, "atomic_write_dir": staging})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	w, err := op.Writer(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := w.Abort(ctx); err != nil && !errors.Is(err, ErrWriterClosed) {
+			t.Errorf("cleanup Abort: %v", err)
+		}
+	}()
+	if _, err := w.Write([]byte("unfinished")); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 1 {
+		t.Fatalf("staging entries before Abort = %v, %v, want one file", entries, err)
+	}
+
+	if err := w.Abort(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Close(ctx); !errors.Is(err, ErrWriterClosed) {
+		t.Fatalf("Close after Abort = %v, want ErrWriterClosed", err)
+	}
+	if err := w.Abort(ctx); !errors.Is(err, ErrWriterClosed) {
+		t.Fatalf("second Abort = %v, want ErrWriterClosed", err)
+	}
+	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 0 {
+		t.Fatalf("staging entries after Abort = %v, %v, want empty", entries, err)
+	}
+	if got, err := op.Read(ctx, path); err != nil || !bytes.Equal(got, committed) {
+		t.Fatalf("Read after Abort = %q, %v, want %q", got, err, committed)
+	}
+}
+
 func TestLiveCDeleterStopsAtFirstError(t *testing.T) {
 	ctx := context.Background()
 	requireLocalCLibrary(t)
@@ -103,6 +152,34 @@ func TestLiveCDeleterStopsAtFirstError(t *testing.T) {
 		if exists, err := op.IsExist(ctx, path); err != nil || exists != want {
 			t.Fatalf("IsExist(%q) = %v, %v, want %v, nil", path, exists, err, want)
 		}
+	}
+}
+
+func TestLiveCS3Capability(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("s3", OperatorOptions{"bucket": "opendal-capability-test", "region": "us-east-1"})
+	var native *Error
+	if errors.As(err, &native) && native.Code() == CodeUnsupported {
+		t.Skip("libopendal_c was built without the S3 service")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+
+	info := op.Info()
+	cap := info.GetCapability()
+	if !cap.Presign() || !cap.PresignRead() || !cap.PresignDelete() {
+		t.Fatalf("S3 presign flags: presign=%v read=%v delete=%v", cap.Presign(), cap.PresignRead(), cap.PresignDelete())
+	}
+	if !info.GetHints().Shared() {
+		t.Fatal("S3 should report shared backing storage")
+	}
+	if size := cap.WriteMultiMaxSize(); size != 5<<30 {
+		t.Fatalf("S3 write multipart limit = %d, want 5 GiB", size)
+	}
+	if size := cap.CopyMultiMaxSize(); size != 5<<30 {
+		t.Fatalf("S3 copy multipart limit = %d, want 5 GiB", size)
 	}
 }
 
@@ -143,6 +220,10 @@ func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 	if !cap.Stat() || !cap.Read() || !cap.Write() || !cap.WriteCanEmpty() || !cap.List() {
 		t.Fatalf("unexpected memory capability: stat=%v read=%v write=%v writeCanEmpty=%v list=%v",
 			cap.Stat(), cap.Read(), cap.Write(), cap.WriteCanEmpty(), cap.List())
+	}
+
+	if info.GetHints().Shared() {
+		t.Fatal("memory should report isolated backing storage")
 	}
 
 	// 4. Write, Read (non-empty, empty, range, not-found error), Stat, IsExist.

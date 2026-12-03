@@ -107,6 +107,6 @@ export function runner(testName, scheme) {
     runBothModes(CopyOptionsTestRun)
     runBothModes(RenameOptionsTestRun)
     runBothModes(RestoreOptionsTestRun)
-    runBothModes(ComposeTestRun)
+    runBothModes(ComposeTestRun, scheme)
   })
 }

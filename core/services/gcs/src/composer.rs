@@ -195,7 +195,7 @@ impl GcsComposer {
         }
         let mut deleter = oio::BatchDeleter::new(
             GcsDeleter::new(self.core.clone(), self.ctx.clone()),
-            self.core.capability.delete_max_size,
+            self.core.capability.delete_max_size(),
         );
         for source in &intermediates {
             let Some(version) = source.version.as_deref() else {
@@ -586,16 +586,13 @@ mod tests {
     fn test_core() -> Arc<GcsCore> {
         Arc::new(GcsCore {
             info: ServiceInfo::new("gcs", "/", "test-bucket"),
-            capability: Capability {
-                compose: true,
-                compose_with_if_not_exists: true,
-                compose_with_content_type: true,
-                compose_with_user_metadata: true,
-                delete: true,
-                delete_max_size: Some(1),
-                delete_with_if_version_match: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_compose(true)
+                .with_compose_with_if_not_exists(true)
+                .with_compose_with_user_metadata(true)
+                .with_delete(true)
+                .with_delete_max_size(Some(1))
+                .with_delete_with_if_version_match(true),
             endpoint: "https://storage.googleapis.com".to_string(),
             bucket: "test-bucket".to_string(),
             root: "/".to_string(),

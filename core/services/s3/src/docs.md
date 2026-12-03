@@ -196,7 +196,7 @@ requests with the underlying IAM credentials.
   [See the AWS `PutBucketVersioning` API reference](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketVersioning.html).
 - **Writes.** OpenDAL supports conditional writes with `If-Match` and
   `If-None-Match: *`, as well as appending to objects in the `EXPRESS_ONEZONE`
-  storage class. The service does not advertise `write_with_content_encoding`
+  storage class. S3 Express can ignore Content-Encoding on writes
   for directory buckets.
   [See the AWS `PutObject` API reference](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html).
 

@@ -55,15 +55,13 @@ impl Builder for CacacheBuilder {
         };
 
         let info = ServiceInfo::new(CACACHE_SCHEME, "/", &datadir_path);
-        let capability = Capability {
-            read: true,
-            write: true,
-            delete: true,
-            stat: true,
-            rename: false,
-            list: false,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_delete(true)
+            .with_stat(true)
+            .with_rename(false)
+            .with_list(false);
 
         Ok(CacacheBackend {
             core: Arc::new(core),
@@ -95,6 +93,10 @@ impl Service for CacacheBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

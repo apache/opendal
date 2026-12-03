@@ -3321,6 +3321,7 @@ dependencies = [
  "opendal-service-postgresql",
  "opendal-service-redb",
  "opendal-service-redis",
+ "opendal-service-remotestorage",
  "opendal-service-s3",
  "opendal-service-seafile",
  "opendal-service-sftp",
@@ -3959,6 +3960,18 @@ dependencies = [
  "redis",
  "serde",
  "tokio",
+]
+
+[[package]]
+name = "opendal-service-remotestorage"
+version = "0.59.5"
+dependencies = [
+ "http",
+ "log",
+ "opendal-core",
+ "percent-encoding",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

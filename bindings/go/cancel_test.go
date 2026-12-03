@@ -150,6 +150,16 @@ func TestPreCanceledOperatorAndHandleMethodsShortCircuit(t *testing.T) {
 				t.Fatalf("Writer.Close on pre-cancelled context freed handle %d times, want 1", wFreed)
 			}
 
+			wFreed = 0
+			w = &Writer{inner: newTestWriterHandle(), ffi: wCtx}
+			assertCanceledError(t, "Writer.Abort", w.Abort(ctx), tc.want)
+			if _, err := w.Close(ctx); !errors.Is(err, ErrWriterClosed) {
+				t.Fatalf("Writer.Close after canceled Abort = %v, want ErrWriterClosed", err)
+			}
+			if wFreed != 1 {
+				t.Fatalf("Writer.Abort on pre-cancelled context freed handle %d times, want 1", wFreed)
+			}
+
 			l := &Lister{inner: newTestListerHandle(), ffi: &bindings{}}
 			if l.Next(ctx) {
 				t.Fatal("Lister.Next = true on pre-cancelled context, want false")

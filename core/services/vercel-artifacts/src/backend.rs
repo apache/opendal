@@ -96,18 +96,11 @@ impl Builder for VercelArtifactsBuilder {
 
     fn build(self) -> Result<impl Service> {
         let info = ServiceInfo::new(VERCEL_ARTIFACTS_SCHEME, "", "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-            read_with_suffix: true,
-
-            write: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_write(true);
 
         let access_token = self
             .config
@@ -163,6 +156,12 @@ impl Service for VercelArtifactsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

@@ -237,10 +237,11 @@ impl Service for ComposeTestService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            compose: true,
-            ..Default::default()
-        }
+        Capability::new().with_compose(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

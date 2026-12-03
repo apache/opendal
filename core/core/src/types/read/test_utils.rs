@@ -219,11 +219,11 @@ impl Service for MockReadService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            read: true,
-            stat: true,
-            ..Default::default()
-        }
+        Capability::new().with_read(true).with_stat(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

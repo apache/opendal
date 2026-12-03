@@ -179,11 +179,9 @@ mod tests {
     fn deleter_with_body(root: &str, body: &str) -> SwiftDeleter {
         let core = Arc::new(SwiftCore {
             info: ServiceInfo::new(crate::SWIFT_SCHEME, root, "container"),
-            capability: Capability {
-                delete: true,
-                delete_max_size: Some(10000),
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_delete(true)
+                .with_delete_max_size(Some(10000)),
             root: root.to_string(),
             endpoint: Some("http://127.0.0.1:8080/v1/AUTH_test".to_string()),
             container: "container".to_string(),

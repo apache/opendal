@@ -399,6 +399,10 @@ impl Service for TailCutService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         self.inner.compose(ctx, to, args).map(|c| {
             TailCutWrapper::new(
@@ -743,6 +747,10 @@ impl<R: oio::ReadStream> oio::ReadStream for TailCutWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TailCutWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let deadline = self.calculate_deadline(StatKey::ReadOpen);
         let (rp, stream) = Self::with_io_deadline(
@@ -1367,12 +1375,14 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                restore: true,
-                create_dir: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_restore(true)
+                .with_create_dir(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn stat(&self, _: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {

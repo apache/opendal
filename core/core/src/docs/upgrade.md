@@ -32,6 +32,13 @@ let cache = Operator::new(services::Foyer::new().cache(hybrid_cache))?;
 let op = source.layer(CacheLayer::new(cache)?);
 ```
 
+## Deprecation of `OperatorFactory`
+
+OpenDAL 0.60.0 deprecates the `OperatorFactory` type alias in both `opendal`
+and `opendal-core`. Replace `opendal::OperatorFactory` or
+`opendal_core::OperatorFactory` with `fn(&OperatorUri) -> Result<Operator>`
+and import `OperatorUri`, `Result`, and `Operator` from the same crate.
+
 ## Minimum supported Rust version
 
 OpenDAL now requires Rust 1.95 or later (up from 1.91).

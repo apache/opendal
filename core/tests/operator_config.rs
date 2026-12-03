@@ -24,6 +24,22 @@ use opendal::{ErrorKind, Operator, Result};
 mod http;
 
 #[test]
+#[deny(deprecated)]
+fn operator_factory_aliases_match_the_explicit_signature() -> Result<()> {
+    use opendal::OperatorUri;
+
+    let factory: fn(&OperatorUri) -> Result<Operator> = |uri| Operator::from_uri(uri);
+    #[expect(deprecated)]
+    let facade_factory: opendal::OperatorFactory = factory;
+    #[expect(deprecated)]
+    let core_factory: opendal_core::OperatorFactory = facade_factory;
+
+    let uri = OperatorUri::new("memory", [])?;
+    assert_eq!(core_factory(&uri)?.info().scheme(), "memory");
+    Ok(())
+}
+
+#[test]
 fn enabled_layers_are_registered_by_the_facade() -> Result<()> {
     #[cfg(not(feature = "auto-register-services"))]
     opendal::init_default_registry();

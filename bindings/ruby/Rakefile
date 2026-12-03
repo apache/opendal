@@ -34,6 +34,11 @@ CRATE_PACKAGE_NAME = "opendal-ruby"
 EXTENSION = "opendal_ruby"
 EXTENSION_FILE = "#{EXTENSION}.#{RbConfig::CONFIG["DLEXT"]}"
 EXTENSION_PATH = "lib/#{EXTENSION_FILE}"
+NATIVE_RUBY_VERSIONS = %w[3.3 3.4 4.0].freeze
+NATIVE_BUILD_DIR = "tmp/native"
+NATIVE_EXTENSION_PATHS = NATIVE_RUBY_VERSIONS.map do |version|
+  "#{version}/#{EXTENSION_FILE}"
+end.freeze
 
 desc "Copy core files for compilation"
 task :copy_core do
@@ -92,8 +97,9 @@ namespace :doc do
   task :rustdoc do
     target_dir = "tmp"
     ext_dir = "opendal-ruby"
+    toolchain = ENV.fetch("RUST_DOC_TOOLCHAIN", "nightly-2026-09-22")
     run(<<~CMD)
-      cargo +nightly-2025-10-12 rustdoc \
+      cargo +#{toolchain} rustdoc \
         --target-dir #{target_dir} \
         --package #{ext_dir} \
         -Zunstable-options \
@@ -122,20 +128,22 @@ end
 # Rake's file task below writes into lib/, so model the directory explicitly.
 directory "lib"
 
-extension_sources = FileList["Cargo.toml", "build.rs", "src/**/*.rs"]
-file EXTENSION_PATH => ["lib", "Cargo.lock", *extension_sources] do
+def compile_extension(destination)
   original_verbose = Gem.configuration.verbose
   # `:loud` enables RubyGems' highest verbosity and prints the exact Cargo
   # command plus compiler output. That context is helpful when native CI fails.
   Gem.configuration.verbose = :loud
-  Gem::Ext::CargoBuilder.new.build("Cargo.toml", ".", [], [], "lib", __dir__)
-  FileUtils.rm_f EXTENSION_FILE
+  Gem::Ext::CargoBuilder.new.build("Cargo.toml", destination, [], [], nil, __dir__)
 ensure
   Gem.configuration.verbose = original_verbose
 end
 
-# Make `rake clean` remove the generated native extension.
-CLEAN.include EXTENSION_PATH
+extension_sources = FileList["Cargo.toml", "build.rs", "src/**/*.rs"]
+file EXTENSION_PATH => ["lib", "Cargo.lock", *extension_sources] do
+  compile_extension("lib")
+end
+
+CLEAN.include EXTENSION_PATH, NATIVE_BUILD_DIR
 
 desc "Compile #{EXTENSION}"
 task "compile:#{EXTENSION}" => EXTENSION_PATH
@@ -145,27 +153,72 @@ task compile: "compile:#{EXTENSION}"
 
 Rake::Task[:test].prerequisites << EXTENSION_PATH
 
-namespace :native do
-  desc "Build a native gem for #{ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)}"
-  task PACKAGE_NAME do
-    platform = ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)
-    Rake::Task["native:#{PACKAGE_NAME}:#{platform}"].invoke
+def stage_native_extensions
+  missing_paths = NATIVE_EXTENSION_PATHS.reject { |path| File.file?(File.join(NATIVE_BUILD_DIR, path)) }
+  unless missing_paths.empty?
+    abort "Missing native extensions. Run rake native:compile with each supported Ruby.\n#{missing_paths.join("\n")}"
   end
 
-  task "#{PACKAGE_NAME}:#{ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)}" => EXTENSION_PATH do
-    platform = ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)
-    spec = GEMSPEC.dup
-    spec.platform = Gem::Platform.new(platform)
-    spec.extensions.clear
-    spec.files |= [EXTENSION_PATH]
+  extension_paths = NATIVE_EXTENSION_PATHS.map { |path| "lib/#{EXTENSION}/#{path}" }
+  FileUtils.mkdir_p "pkg"
+  NATIVE_EXTENSION_PATHS.zip(extension_paths).each do |source, destination|
+    FileUtils.mkdir_p File.dirname(destination)
+    FileUtils.cp File.join(NATIVE_BUILD_DIR, source), destination
+  end
 
-    FileUtils.mkdir_p "pkg"
-    gem_file = Gem::Package.build(spec)
-    FileUtils.mv gem_file, "pkg/#{File.basename(gem_file)}"
+  yield extension_paths
+ensure
+  FileUtils.rm_f extension_paths if extension_paths
+end
+
+namespace :native do
+  desc "Compile the native extension for the current Ruby ABI"
+  task :compile do
+    ruby_version = RUBY_VERSION.split(".").first(2).join(".")
+    abort "Unsupported native gem Ruby version: #{ruby_version}" unless NATIVE_RUBY_VERSIONS.include?(ruby_version)
+
+    compile_extension("#{NATIVE_BUILD_DIR}/#{ruby_version}")
+  end
+
+  desc "Package the conventional native gem for #{ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)}"
+  task PACKAGE_NAME do
+    platform = ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)
+    stage_native_extensions do |extension_paths|
+      spec = GEMSPEC.dup
+      spec.platform = Gem::Platform.new(platform)
+      spec.extensions = []
+      spec.requirements = []
+      # New Ruby ABIs need their own extension. The source gem has no upper bound.
+      spec.required_ruby_version = [*GEMSPEC.required_ruby_version.as_list, "< 4.1.dev"]
+      spec.files = GEMSPEC.files | extension_paths
+
+      gem_file = Gem::Package.build(spec)
+      FileUtils.mv gem_file, "pkg/#{File.basename(gem_file)}"
+    end
+  end
+
+  desc "Package content-addressable native gems for #{ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)}"
+  task :content_addressable do
+    abort "Content-addressable packaging requires RubyGems 4.1 or later" if Gem::Version.new(Gem::VERSION) < Gem::Version.new("4.1")
+
+    platform = ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)
+    stage_native_extensions do
+      NATIVE_RUBY_VERSIONS.each do |ruby_version|
+        spec = GEMSPEC.dup
+        spec.platform = Gem::Platform.new(platform)
+        spec.extensions = []
+        spec.requirements = []
+        spec.required_ruby_version = "~> #{ruby_version}.0"
+        spec.files = GEMSPEC.files | ["lib/#{EXTENSION}/#{ruby_version}/#{EXTENSION_FILE}"]
+
+        gem_file = Gem::Package.build(spec, content_addressable: true)
+        FileUtils.mv gem_file, "pkg/#{File.basename(gem_file)}"
+      end
+    end
   end
 end
 
-task native: "native:#{PACKAGE_NAME}"
+task native: ["native:#{PACKAGE_NAME}", "native:content_addressable"]
 
 # Ensure core files are copied before compilation and packaging
 Rake::Task["build"].enhance(["copy_core"]) if Rake::Task.task_defined?("build")
@@ -185,9 +238,20 @@ task release: [
 namespace :release do
   desc "Push all gems to RubyGems"
   task :rubygem_push do
-    # Push all gem files (source + platform-specific) like Nokogiri does
-    # Bundler's built_gem_path only returns the last modified gem, so we glob all gems instead
-    gem_files = Gem::Util.glob_files_in_dir("#{GEMSPEC.name}-*.gem", "pkg").sort
+    # Push source and conventional platform gems before content-addressable ABI
+    # gems so an ABI variant cannot claim the conventional slot if ABI push is off.
+    # Bundler's built_gem_path only returns the last modified gem, so we glob all gems instead.
+    gem_files = Gem::Util.glob_files_in_dir("#{GEMSPEC.name}-*.gem", "pkg").sort_by do |path|
+      package = Gem::Package.new(path)
+      priority = if package.spec.platform == Gem::Platform::RUBY
+        0
+      elsif package.content_address.nil?
+        1
+      else
+        2
+      end
+      [priority, File.basename(path)]
+    end
 
     if gem_files.empty?
       abort "No gem files found in pkg/"

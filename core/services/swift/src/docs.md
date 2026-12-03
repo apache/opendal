@@ -10,7 +10,10 @@ Depending on its configuration and the backing system, this service can expose:
 - [x] list
 - [x] copy
 - [ ] ~~rename~~
-- [ ] ~~presign~~
+- [x] presign (requires `temp_url_key`)
+
+For a presigned read with a byte range, send the `Range` header from the
+presigned request along with the TempURL.
 
 Inspect the effective capability set with [`opendal_core::Operator::info`] and
 [`opendal_core::OperatorInfo::capability`] after building an operator.
@@ -20,6 +23,20 @@ Inspect the effective capability set with [`opendal_core::Operator::info`] and
 Use [`crate::SwiftConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
+
+Use `endpoint` and `token` with a pre-issued token. You can omit the token for
+public objects or when you only need to presign requests for a known endpoint.
+
+For Keystone v3, set `auth_url`, `username`, `password`, and `project_name`.
+Both domain names default to `Default`. Set `endpoint` to choose the Swift
+account URL explicitly, or omit it to use the public `object-store` endpoint
+from Keystone's service catalog. OpenDAL loads and refreshes credentials as
+operations need them.
+
+[`Self::credential_provider_chain`] overrides both authentication modes. Add
+[`reqsign_openstack_keystone::DefaultCredentialProvider`] to the chain to use
+standard OpenStack environment settings, including `OS_AUTH_TOKEN` and
+`OS_STORAGE_URL`.
 
 ## Examples
 

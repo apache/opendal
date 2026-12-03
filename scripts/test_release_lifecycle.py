@@ -17,25 +17,30 @@
 
 """Release lifecycle contracts at GitHub/ATR and Git boundaries."""
 
+import base64
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
+import release_go
 import release_lifecycle as release
+from release_test_signing import local_signing_identity
 
 
 class LifecycleTests(unittest.TestCase):
     def setUp(self):
         self.candidate = release.Candidate("0.59.3-rc.2", "a" * 40)
         self.atr = {
+            "version": self.candidate.rc,
             "phase": "release_preview",
             "vote_resolved": "2026-09-14T00:00:00",
+            "voted_revision_number": "00003",
             "latest_revision_number": "00003",
+            "download_path_suffix": "",
             "current_vote_seq": 1,
         }
 
@@ -84,6 +89,125 @@ class LifecycleTests(unittest.TestCase):
                 release.publish(self.candidate)
             refs.assert_not_called()
 
+    def test_withdrawn_vote_and_approved_revision_select_only_the_second_git_rc(self):
+        first = release.Candidate("0.60.0-rc.1", "a" * 40)
+        second = release.Candidate("0.60.0-rc.2", "b" * 40)
+        artifacts = {
+            number: {"package.asc": "sha3-256:" + digest * 64}
+            for number, digest in [("00004", "c"), ("00009", "d")]
+        }
+        statuses = {
+            candidate.sha: [
+                candidate.revision_status(number, artifacts[number])
+                | {"creator": {"login": "github-actions[bot]"}}
+            ]
+            for candidate, number in [(first, "00004"), (second, "00009")]
+        }
+        state = self.atr | {
+            "project_key": "opendal",
+            "version": second.version,
+            "phase": "release_candidate",
+            "voted_revision_number": "00004",
+            "latest_revision_number": "00004",
+            "vote_resolved": None,
+            "commit_hash": "f" * 40,
+        }
+
+        def atr_read(url):
+            if url.endswith("/" + second.version):
+                return {"release": state.copy()}
+            if "/manifest/" in url:
+                number = url.rsplit("/", 1)[1]
+                return {
+                    "project": "opendal",
+                    "version": second.version,
+                    "revision": number,
+                    "files": [
+                        {"path": k, "digest": v} for k, v in artifacts[number].items()
+                    ],
+                }
+            raise urllib.error.HTTPError(
+                url, 404, "No such long-version release", {}, None
+            )
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {"GITHUB_OUTPUT": str(Path(directory, "outputs"))}),
+            patch.object(release, "candidates", return_value=[first.rc, second.rc]),
+            patch.object(
+                release,
+                "ref_sha",
+                side_effect=lambda kind, name: (
+                    first.sha if name.endswith(first.rc) else second.sha
+                ),
+            ),
+            patch.object(release, "request_json", side_effect=atr_read),
+            patch.object(
+                release, "pages", side_effect=lambda path: statuses[path.split("/")[4]]
+            ),
+            patch.object(release, "notice") as notice,
+            patch.object(
+                release,
+                "final_refs",
+                side_effect=InterruptedError("observed final refs"),
+            ) as refs,
+        ):
+            release.sync()
+            self.assertEqual(notice.call_args.args[0], first)
+            state.update(
+                phase="release_candidate_draft",
+                latest_revision_number="00009",
+                voted_revision_number=None,
+            )
+            release.sync()
+            self.assertEqual(notice.call_args.args[0], second)
+            state.update(
+                phase="release_preview",
+                voted_revision_number="00009",
+                latest_revision_number="00012",
+                vote_resolved="now",
+            )
+            release.sync()
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                release.publish(first)
+            refs.assert_not_called()
+            with self.assertRaises(InterruptedError):
+                release.publish(second)
+            refs.assert_called_once_with(second)
+            state.update(phase="release", latest_revision_number=None)
+            release.sync()
+            self.assertEqual(
+                Path(directory, "outputs").read_text().splitlines(),
+                [
+                    "candidates=[]",
+                    "candidates=[]",
+                    'candidates=["0.60.0-rc.2"]',
+                    'candidates=["0.60.0-rc.2"]',
+                ],
+            )
+            artifacts["00009"]["extra.asc"] = "sha3-256:" + "0" * 64
+            with self.assertRaisesRegex(RuntimeError, "no Git RC matches"):
+                release.sync()
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                release.publish(second)
+            self.assertEqual(refs.call_count, 1)
+
+    def test_existing_long_version_uses_its_own_vote(self):
+        legacy = self.atr | {"project_key": "opendal", "commit_hash": "f" * 40}
+        shared = f"{release.ATR}/api/release/get/opendal/{self.candidate.version}"
+        with patch.object(
+            release,
+            "request_json",
+            side_effect=[
+                urllib.error.HTTPError(shared, 404, "Not found", {}, None),
+                {"release": legacy},
+            ],
+        ) as get:
+            self.assertEqual(self.candidate.atr(), legacy)
+            get.assert_called_with(
+                f"{release.ATR}/api/release/get/opendal/{self.candidate.rc}"
+            )
+
     def test_conflicting_final_ref_cannot_be_replaced(self):
         with (
             patch.object(release, "ref_sha", side_effect=["b" * 40, None]),
@@ -99,7 +223,8 @@ class LifecycleTests(unittest.TestCase):
             release.final_refs(self.candidate)
             command.assert_not_called()
 
-    def test_partial_dispatch_resumes_only_missing_workflows(self):
+    @patch.object(release_go.GoRelease, "at", return_value=None)
+    def test_partial_dispatch_resumes_only_missing_workflows(self, inventory):
         done = {
             "headSha": "a" * 40,
             "event": "workflow_dispatch",
@@ -124,7 +249,8 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(release.publish_builds(self.candidate))
             dispatch.assert_not_called()
 
-    def test_failed_publication_requires_existing_run_recovery(self):
+    @patch.object(release_go.GoRelease, "at", return_value=None)
+    def test_failed_publication_requires_existing_run_recovery(self, inventory):
         failed = {
             "headSha": "a" * 40,
             "event": "workflow_dispatch",
@@ -173,6 +299,7 @@ class LifecycleTests(unittest.TestCase):
                     patch.object(release, "final_refs"),
                     patch.object(release, "publish_builds", side_effect=distribute),
                     patch.object(release, "nexus_release", return_value=True) as nexus,
+                    patch.object(release, "go_release", return_value=True),
                     patch.object(release, "api", return_value=None) as github,
                     patch.object(release, "version_notes", return_value=""),
                     patch.object(
@@ -210,6 +337,7 @@ class LifecycleTests(unittest.TestCase):
             patch.object(release, "final_refs"),
             patch.object(release, "publish_builds", return_value=True),
             patch.object(release, "nexus_release", return_value=True),
+            patch.object(release, "go_release", side_effect=[False, True]),
             patch.object(
                 release, "api", return_value={"draft": False, "prerelease": False}
             ) as api,
@@ -226,6 +354,8 @@ class LifecycleTests(unittest.TestCase):
             release.publish(self.candidate)
             http.assert_not_called()  # ATR has already sent the email.
             self.assertEqual(api.call_count, 1)  # GitHub Release already exists.
+            cleanup.assert_not_called()  # Go still needs its clean consumer check.
+            release.publish(self.candidate)
             cleanup.assert_called_once_with(self.candidate)
             notice_body = discussion.call_args.args[1]
             self.assertIn("has been released", notice_body)
@@ -244,7 +374,12 @@ class LifecycleTests(unittest.TestCase):
             ):
                 release.notice(
                     self.candidate,
-                    self.atr | {"phase": phase, "latest_revision_number": None},
+                    self.atr
+                    | {
+                        "phase": phase,
+                        "latest_revision_number": None,
+                        "voted_revision_number": None,
+                    },
                 )
 
     def test_sync_pr_can_recover_after_branch_push(self):
@@ -329,6 +464,37 @@ class LifecycleTests(unittest.TestCase):
     def test_new_announcement_uses_approved_atr_revision_and_waits_for_confirmation(
         self,
     ):
+        plan = {
+            "versions": [
+                {
+                    "package": "core",
+                    "previous": "0.59.2",
+                    "configured": "0.59.2",
+                    "target": "0.59.3",
+                    "breaking": False,
+                    "public_dependency_reason": None,
+                }
+            ],
+            "pulls": [
+                {
+                    "number": 7,
+                    "url": "https://github.com/apache/opendal/pull/7",
+                    "breaking": {
+                        "packages": ["bindings/zig"],
+                        "migration": "Update Zig imports.\n\nThen rebuild the application.",
+                    },
+                },
+                {
+                    "number": 8,
+                    "url": "https://github.com/apache/opendal/pull/8",
+                    "breaking": {
+                        "packages": ["bindings/ocaml"],
+                        "migration": "Include the generated Metadata module in wrappers.",
+                    },
+                },
+            ],
+        }
+        content = {"content": base64.b64encode(json.dumps(plan).encode()).decode()}
         with (
             patch.object(
                 release.Candidate,
@@ -338,10 +504,8 @@ class LifecycleTests(unittest.TestCase):
             patch.object(release, "final_refs"),
             patch.object(release, "publish_builds", return_value=True),
             patch.object(release, "nexus_release", return_value=True),
-            patch.object(release, "api", return_value=None) as github,
-            patch.object(
-                release, "version_notes", return_value="Frozen migration instructions"
-            ),
+            patch.object(release_go.GoRelease, "at", return_value=None),
+            patch.object(release, "api", side_effect=[None, content, None]) as github,
             patch.object(
                 release, "request_json", side_effect=[{"value": "test-jwt"}, {}]
             ) as http,
@@ -364,13 +528,19 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(
                 http.call_args.args[0], f"{release.ATR}/api/publisher/release/announce"
             )
+            notes = github.call_args.args[1]["body"]
+            self.assertIn("`bindings/zig` (no standalone artifact in this release)", notes)
+            self.assertIn("Update Zig imports.\n\nThen rebuild the application.", notes)
             self.assertIn(
-                "Frozen migration instructions", github.call_args.args[1]["body"]
+                "`bindings/ocaml` (no standalone artifact in this release)", notes
             )
+            self.assertIn("Include the generated Metadata module in wrappers.", notes)
+            self.assertIn("| core | 0.59.2 | 0.59.3 | Weekly patch |", notes)
             payload = http.call_args.args[1]
             self.assertEqual(payload["version"], self.candidate.rc)
             self.assertEqual(payload["revision"], "00003")
             self.assertEqual(payload["email_to"], "announce@apache.org")
+            self.assertIsNone(payload["path_suffix"])
             self.assertNotIn("commit_hash", payload)
             cleanup.assert_called_once()
 
@@ -535,102 +705,59 @@ class LifecycleTests(unittest.TestCase):
             )
 
     def test_real_git_signed_final_refs(self):
-        previous = Path.cwd()
         with tempfile.TemporaryDirectory(prefix="od-ref-test-", dir="/tmp") as tmp:
             root = Path(tmp)
-            remote, checkout, keys = (
-                root / "remote.git",
-                root / "checkout",
-                root / "keys",
-            )
-            keys.mkdir(mode=0o700)
-            release.command("git", "init", "--bare", str(remote))
-            release.command("git", "clone", str(remote), str(checkout))
-            try:
-                os.chdir(checkout)
+            remote, checkout = root / "remote.git", root / "checkout"
+            with local_signing_identity(root) as identity:
+                release.command("git", "init", "--template=", "--bare", str(remote))
                 release.command(
-                    "git",
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=test@example.invalid",
-                    "-c",
-                    "commit.gpgsign=false",
-                    "commit",
-                    "--allow-empty",
-                    "-m",
-                    "Candidate",
+                    "git", "clone", "--template=", str(remote), str(checkout)
                 )
-                sha = release.command("git", "rev-parse", "HEAD")
-                release.command(
-                    "git", "push", "origin", "HEAD:refs/heads/releases/0.59.3-rc.2"
-                )
-                release.command(
-                    "gpg",
-                    "--homedir",
-                    str(keys),
-                    "--batch",
-                    "--pinentry-mode",
-                    "loopback",
-                    "--passphrase",
-                    "",
-                    "--quick-generate-key",
-                    "Test <test@example.invalid>",
-                    "ed25519",
-                    "sign",
-                    "0",
-                )
-                listing = release.command(
-                    "gpg", "--homedir", str(keys), "--with-colons", "--list-keys"
-                )
-                fingerprint = next(
-                    line.split(":")[9]
-                    for line in listing.splitlines()
-                    if line.startswith("fpr:")
-                )
-                key = release.command(
-                    "gpg",
-                    "--homedir",
-                    str(keys),
-                    "--armor",
-                    "--export-secret-keys",
-                    fingerprint,
-                )
-                with (
-                    patch.object(release, "ref_sha", return_value=None),
-                    patch.dict(
-                        os.environ,
-                        {
-                            "GPG_SECRET_KEY": key,
-                            "SOURCE_SIGNING_FINGERPRINT": fingerprint,
-                        },
-                    ),
-                ):
-                    release.final_refs(release.Candidate("0.59.3-rc.2", sha))
-                self.assertEqual(
+                previous = Path.cwd()
+                try:
+                    os.chdir(checkout)
                     release.command(
                         "git",
-                        "--git-dir",
-                        str(remote),
-                        "rev-parse",
-                        "refs/heads/releases/0.59.3",
-                    ),
-                    sha,
-                )
-                self.assertEqual(
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.invalid",
+                        "-c",
+                        "commit.gpgsign=false",
+                        "commit",
+                        "--allow-empty",
+                        "-m",
+                        "Candidate",
+                    )
+                    sha = release.command("git", "rev-parse", "HEAD")
                     release.command(
-                        "git", "--git-dir", str(remote), "rev-parse", "v0.59.3^{commit}"
-                    ),
-                    sha,
-                )
-                with patch.dict(os.environ, {"GNUPGHOME": str(keys)}):
+                        "git", "push", "origin", "HEAD:refs/heads/releases/0.59.3-rc.2"
+                    )
+                    with (
+                        patch.object(release, "ref_sha", return_value=None),
+                        patch.dict(
+                            os.environ,
+                            {
+                                "GPG_SECRET_KEY": identity.gpg(
+                                    "--armor",
+                                    "--export-secret-keys",
+                                    identity.fingerprint,
+                                ).decode(),
+                                "SOURCE_SIGNING_FINGERPRINT": identity.fingerprint,
+                            },
+                        ),
+                    ):
+                        release.final_refs(release.Candidate("0.59.3-rc.2", sha))
+                    for ref in ("refs/heads/releases/0.59.3", "v0.59.3^{commit}"):
+                        self.assertEqual(
+                            release.command(
+                                "git", "--git-dir", str(remote), "rev-parse", ref
+                            ),
+                            sha,
+                        )
                     release.command("git", "verify-tag", "v0.59.3")
-            finally:
-                os.chdir(previous)
-                subprocess.run(
-                    ["gpgconf", "--homedir", str(keys), "--kill", "gpg-agent"],
-                    check=False,
-                )
+                finally:
+                    os.chdir(previous)
 
 
 if __name__ == "__main__":

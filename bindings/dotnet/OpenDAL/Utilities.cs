@@ -17,8 +17,11 @@
  * under the License.
  */
 
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 
 namespace OpenDAL;
 
@@ -81,6 +84,17 @@ public static class Utilities
 	}
 
 	/// <summary>
+	/// Splits a timestamp into whole Unix seconds and the nanoseconds within
+	/// that second, the inverse of <see cref="ToDateTimeOffset"/>.
+	/// </summary>
+	internal static (long Second, int Nanosecond) ToUnixSecondAndNanosecond(DateTimeOffset value)
+	{
+		var second = value.ToUnixTimeSeconds();
+		var nanosecond = (int)(value.UtcTicks % TimeSpan.TicksPerSecond * NanosecondsPerTick);
+		return (second, nanosecond);
+	}
+
+	/// <summary>
 	/// Reads two parallel native arrays of UTF-8 C strings into a dictionary.
 	/// </summary>
 	/// <param name="keysPtr">Pointer to an array of <paramref name="len"/> key string pointers.</param>
@@ -131,6 +145,27 @@ public static class Utilities
 			IFormattable f => f.ToString(null, CultureInfo.InvariantCulture) ?? string.Empty,
 			_ => value.ToString() ?? string.Empty,
 		};
+	}
+
+	/// <summary>
+	/// Encodes a map-valued service option as the JSON object string that OpenDAL core parses.
+	/// </summary>
+	/// <param name="value">Map to encode. Keys keep their case.</param>
+	/// <returns>A JSON object with keys in ordinal order, or <c>{}</c> for an empty map. A null value is written as JSON <c>null</c>, which core rejects with <see cref="ErrorCode.ConfigInvalid"/>.</returns>
+	internal static string ToOptionJson(IReadOnlyDictionary<string, string> value)
+	{
+		var buffer = new ArrayBufferWriter<byte>();
+		using (var writer = new Utf8JsonWriter(buffer))
+		{
+			writer.WriteStartObject();
+			foreach (var pair in value.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+			{
+				writer.WriteString(pair.Key, pair.Value);
+			}
+			writer.WriteEndObject();
+		}
+
+		return Encoding.UTF8.GetString(buffer.WrittenSpan);
 	}
 
 	/// <summary>

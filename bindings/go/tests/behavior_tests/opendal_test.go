@@ -18,6 +18,7 @@
 package opendal_test
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"math/big"
@@ -44,10 +45,7 @@ func TestMain(m *testing.M) {
 		closeFunc func()
 		err       error
 	)
-	op, closeFunc, err = newOperator(
-		opendal.WithTimeout(time.Minute, 10*time.Second),
-		opendal.WithRetry(),
-	)
+	op, closeFunc, err = newOperator()
 	if err != nil {
 		panic(err)
 	}
@@ -56,7 +54,7 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-type behaviorTest = func(assert *require.Assertions, op *opendal.Operator, fixture *fixture)
+type behaviorTest = func(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture)
 
 func TestBehavior(t *testing.T) {
 	assert := require.New(t)
@@ -94,32 +92,17 @@ func TestBehavior(t *testing.T) {
 			t.Parallel()
 			assert := require.New(t)
 
-			test(assert, op, fixture)
+			test(t.Context(), assert, op, fixture)
 		})
 	}
 }
 
-func newOperator(operatorOptions ...opendal.OperatorOption) (op *opendal.Operator, closeFunc func(), err error) {
-	test := os.Getenv("OPENDAL_TEST")
-	var scheme opendal.Scheme
-	for _, s := range schemes {
-		normalizedSchemeName := strings.ReplaceAll(test, "_", "-")
-		if s.Name() != test && s.Name() != normalizedSchemeName {
-			continue
-		}
-		err = s.LoadOnce()
-		if err != nil {
-			return
-		}
-		scheme = s
-		break
+func newOperator() (op *opendal.Operator, closeFunc func(), err error) {
+	scheme := os.Getenv("OPENDAL_TEST")
+	if scheme == "" {
+		return nil, nil, fmt.Errorf("OPENDAL_TEST must select a service")
 	}
-	if scheme == nil {
-		err = fmt.Errorf("unsupported scheme: %s", test)
-		return
-	}
-
-	prefix := fmt.Sprintf("OPENDAL_%s_", strings.ToUpper(scheme.Name()))
+	prefix := fmt.Sprintf("OPENDAL_%s_", strings.ToUpper(strings.ReplaceAll(scheme, "-", "_")))
 
 	opts := opendal.OperatorOptions{}
 	for _, env := range os.Environ() {
@@ -135,18 +118,22 @@ func newOperator(operatorOptions ...opendal.OperatorOption) (op *opendal.Operato
 		opts[strings.ToLower(strings.TrimPrefix(key, prefix))] = value
 	}
 
-	op, err = opendal.NewOperator(scheme, opts, operatorOptions...)
+	var retryOptions []opendal.RetryOption
+	if scheme == "b2" {
+		retryOptions = []opendal.RetryOption{
+			opendal.RetryMaxTimes(4),
+			opendal.RetryMinDelay(2 * time.Second),
+			opendal.RetryMaxDelay(8 * time.Second),
+		}
+	}
+	op, err = opendal.NewOperator(scheme, opts,
+		opendal.WithTimeout(time.Minute, 10*time.Second),
+		opendal.WithRetry(retryOptions...),
+	)
 	if err != nil {
-		err = fmt.Errorf("create operator must succeed: %s", err)
+		return nil, nil, fmt.Errorf("create %s operator: %w", scheme, err)
 	}
-
-	closeFunc = func() {
-		op.Close()
-
-		os.Remove(scheme.Path())
-	}
-
-	return
+	return op, op.Close, nil
 }
 
 func assertErrorCode(err error) opendal.ErrorCode {
@@ -281,7 +268,7 @@ func (f *fixture) Cleanup(assert *require.Assertions) {
 	defer f.lock.Unlock()
 
 	for i := len(f.paths) - 1; i >= 0; i-- {
-		f.op.Delete(f.paths[i])
+		f.op.Delete(context.Background(), f.paths[i])
 	}
 }
 

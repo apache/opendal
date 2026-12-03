@@ -15,15 +15,23 @@
 // specific language governing permissions and limitations
 // under the License.
 
+mod c;
+mod capabilities_docs;
 mod capability;
+mod checksum;
+mod core_options;
+mod cpp;
 mod docs;
 mod dotnet;
 mod gcs_grpc;
 mod java;
 mod metadata;
-mod options;
+mod nodejs;
+mod ocaml;
 mod parser;
 mod python;
+mod ruby;
+mod rustdoc;
 
 use crate::workspace_dir;
 use anyhow::Result;
@@ -33,6 +41,21 @@ pub fn run(language: &str) -> Result<()> {
 
     if language == "gcs-grpc" {
         return gcs_grpc::generate(workspace_dir);
+    }
+    if language == "ruby" || language == "rb" {
+        return ruby::generate(&workspace_dir);
+    }
+    if language == "c" || language == "go" {
+        return c::generate(&workspace_dir);
+    }
+    if language == "nodejs" || language == "node" {
+        return nodejs::generate(&workspace_dir);
+    }
+    if language == "ocaml" {
+        return ocaml::generate(&workspace_dir);
+    }
+    if language == "cpp" {
+        return cpp::generate(&workspace_dir);
     }
 
     let mut services = parser::Services::new();
@@ -53,7 +76,10 @@ pub fn run(language: &str) -> Result<()> {
         "java" => java::generate(workspace_dir, services),
         "python" | "py" => python::generate(workspace_dir, services),
         "dotnet" | "cs" => dotnet::generate(workspace_dir, services),
-        "docs" => docs::generate(workspace_dir, services),
+        "docs" => {
+            capabilities_docs::generate(&workspace_dir, &services)?;
+            docs::generate(workspace_dir, services)
+        }
         _ => anyhow::bail!("unsupported language: {}", language),
     }
 }

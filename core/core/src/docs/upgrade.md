@@ -1,10 +1,438 @@
 # Unreleased
 
+## Native Alluxio service removal
+
+OpenDAL removes the native Alluxio REST service, including the
+`services-alluxio` Cargo feature, the Rust builder `opendal::services::Alluxio`
+and `AlluxioConfig`, and the `opendal-service-alluxio` crate. The built-in
+registry no longer resolves the `alluxio` scheme. In Rust, `Operator::via_iter`
+and `Operator::from_uri` now return `ErrorKind::Unsupported` for that scheme.
+Java, Python, Node.js, and .NET also drop support for the scheme. Java, Python,
+and .NET remove their typed Alluxio configuration APIs.
+
+To keep using the Alluxio REST API, pin to an earlier OpenDAL release that
+includes the service (such as `opendal` 0.59.5 for Rust) or use a client that
+supports your Alluxio deployment. If your application can access the
+underlying storage directly through a supported OpenDAL service, configure
+that service with its own endpoint, credentials, and root. Verify that the
+paths resolve to the intended data and that the service supports the
+operations your application needs before switching.
+
+Python applications that compare `Scheme` members to integers or store their
+integer values need to migrate before upgrading. See the [Python upgrade guide](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#native-alluxio-service-removal).
+
+## Deprecation of `FoyerLayer`
+
+`FoyerLayer` (`layers-foyer`) is deprecated in favor of `CacheLayer` (`layers-cache`) backed by `services::Foyer` (`services-foyer`):
+
+```rust,ignore
+use opendal::{layers::CacheLayer, services, Operator, Result};
+
+let cache = Operator::new(services::Foyer::new().cache(hybrid_cache))?;
+let op = source.layer(CacheLayer::new(cache)?);
+```
+
+## Minimum supported Rust version
+
+OpenDAL now requires Rust 1.95 or later (up from 1.91).
+
+## Path normalization
+
+Operation paths preserve leading and trailing whitespace, including paths made
+entirely of whitespace. If your application previously relied on OpenDAL to
+trim user input, call `trim()` before passing the input to OpenDAL.
+
+Operation paths and service roots remove components equal to `.`. For example,
+`./data/./file` addresses `data/file`. Operation paths still use a trailing `/`
+to mark directories.
+
+## Write checksum intents
+
+Check `Capability::write_with_checksum` to discover native write checksum
+support. It replaces the four unreleased per-algorithm checksum flags. A service
+with this capability accepts `WriteChecksum::Any` on non-append writes and
+checks support for a requested algorithm before starting I/O.
+
+Existing `.write_with(...).checksum(checksum)` and
+`.writer_with(...).checksum(checksum)` calls continue to accept a `Checksum`.
+Convert a checksum with `.into()` when assigning it directly to
+`WriteOptions::checksum`, and match `WriteChecksum::Expected` when reading a
+caller-supplied digest from `OpWrite::checksum()`. `Metadata::checksum()` still
+returns a verified full-file `Checksum` when available.
+
+## Per-write expiration
+
+`WriteOptions` and `Capability` now have `expires` and `write_with_expires`
+fields, respectively. For exhaustive struct literals, add `expires: None` or
+`write_with_expires: false` to preserve the previous behavior, or use
+`..Default::default()` to pick up the new defaults.
+
+## `ReadOptions` gains `limit`
+
+Use `..Default::default()` in `ReadOptions` struct literals, or set
+`limit: None` to keep requiring the complete length of a bounded range.
+Set `limit: Some(n)` to read up to the first `n` bytes of the selected range
+and accept EOF after a valid starting byte.
+
+## Read and stat checksum hints
+
+`ReadOptions`, `ReaderOptions`, and `StatOptions` now have a `checksum` field
+that defaults to `false`. In exhaustive struct literals, set `checksum: false`
+or use `..Default::default()` to preserve the previous behavior. In exhaustive
+patterns, include `checksum` or ignore the new field with `..`.
+
+## Automatic capability simulation
+
+The `auto-simulate` feature in `opendal` and `opendal-core` controls whether
+`Operator::new` installs `SimulateLayer` automatically. Both crates currently
+enable the feature by default. A future release will remove `auto-simulate`
+from the default feature set.
+
+If you rely on automatic simulation, add `"auto-simulate"` to your dependency's
+`features` list now, even if you use default features.
+
+To opt out of automatic simulation today, set `default-features = false` and
+ensure that no dependency enables `auto-simulate`. To apply simulation to
+individual operators, see the runnable
+[`SimulateLayer` example][crate::layers::SimulateLayer#examples].
+
+## WebDAV recursive listing
+
+WebDAV now sends `Depth: infinity` for recursive listings by default. The
+reported nginx and ownCloud configurations reject that depth with HTTP 403
+and 412, respectively. Jianguoyun has been reported to return only one level.
+
+Set `disable_depth_infinity = true` in the affected endpoint's WebDAV
+configuration. The default `auto-simulate` feature installs `SimulateLayer`,
+which walks the directory tree with `Depth: 1` `PROPFIND` requests for
+recursive listing. If `auto-simulate` is disabled, add
+`SimulateLayer::default()` to the Rust operator to enable the walk. Collection
+deletion still uses one native `DELETE` request.
+
+## Glob listing
+
+`ListOptions` and `Capability` now have `glob` and `list_with_glob` fields,
+respectively. For exhaustive struct literals, add `glob: None` or
+`list_with_glob: false`, or use `..Default::default()`.
+
+For services without native `list_with_glob`, client-side glob simulation is
+provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
+`SimulateLayer::with_list_glob` and installed automatically when the default
+`auto-simulate` feature is enabled).
+
+## Shared semaphores for `ConcurrentLimitLayer`
+
+`ConcurrentLimitLayer` now uses asyncband 0.8. If you pass an `Arc<asyncband::semaphore::Semaphore>` to `with_semaphore` or `with_http_semaphore`, update your direct asyncband dependency to `0.8` and enable its `semaphore` feature. Semaphores from asyncband 0.7 no longer implement this version's `ConcurrentLimitSemaphore` trait.
+
+## Moka and MiniMoka configuration durations
+
+`MokaConfig` and `MiniMokaConfig` now use `Option<jiff::SignedDuration>` for
+`time_to_live` and `time_to_idle`, instead of `Option<String>`. Set these fields
+with `SignedDuration::from_secs(5)` or parse a duration string. The builder
+setters still accept `std::time::Duration`, and string/map configuration still
+accepts duration strings such as `"5s"`.
+
+## `jiff` upgraded to 1.0
+
+OpenDAL now uses `jiff` 1.0. `opendal::raw` re-exports `jiff::SignedDuration`,
+and `opendal::raw::Timestamp` exposes its inner `jiff::Timestamp` through
+`into_inner()` and `From` conversions. If your code uses these types directly,
+upgrade your direct `jiff` dependency to `1.0`. jiff 1.0 requires Rust 1.85,
+which is below OpenDAL's minimum supported Rust version.
+
+`SystemTime::from(opendal::raw::Timestamp)` keeps its signature, but it can
+still panic when the target's `SystemTime` cannot represent the timestamp,
+matching the previous jiff 0.2 conversion. For example, wasm cannot represent
+timestamps before the Unix epoch. Convert a `jiff::Timestamp` directly with
+`SystemTime::try_from(timestamp)` and handle the error.
+
+## reqsign 0.21 and crypto providers
+
+OpenDAL now uses reqsign 0.21 (`reqsign-core` 4.0). Request signing runs through
+a `reqsign_core::crypto::CryptoProvider`. The `opendal` facade defaults supply
+RustCrypto for the enabled signing services and select the algorithms those
+services use. The `reqsign-rustcrypto` feature enables all of RustCrypto's
+default algorithms for the target. `object_store_opendal` enables this feature
+by default.
+
+If your application uses `opendal::raw::reqsign_context` for its own signing,
+enable `reqsign-rustcrypto` to restore the full RustCrypto provider, or install
+a process-wide provider. For example, facade defaults with only `services-fs`
+supply no RustCrypto provider, and defaults with only `services-s3` supply
+SigV4 HMAC without RSA, P-256, or AES-GCM.
+
+If you use the facade with `default-features = false` or depend directly on
+the split service crates, choose a provider for local signing and credential
+providers that need cryptography. For the facade, enable RustCrypto as follows.
+
+```toml
+[dependencies]
+opendal = { version = "0.60", default-features = false, features = [
+  "services-s3",
+  "reqsign-rustcrypto",
+] }
+```
+
+Or install a process-wide provider before you build the operator. For example,
+with `reqsign-crypto-boring`:
+
+```toml
+[dependencies]
+opendal = { version = "0.60", default-features = false, features = ["services-s3"] }
+reqsign-crypto-boring = "1.0"
+```
+
+```rust,ignore
+use opendal::Operator;
+use opendal::reqsign_core::crypto::install_default;
+use opendal::services::S3;
+use reqsign_crypto_boring::BoringCryptoProvider;
+
+install_default(BoringCryptoProvider::new()).expect("install the crypto provider once");
+let op = Operator::new(S3::default().bucket("bucket").region("us-east-1"))?;
+```
+
+With `default-features = false`, `auto-register-services` is off, so
+`Operator::from_uri("s3://...")` returns `ErrorKind::Unsupported` until you call
+`opendal::init_default_registry()` or register the service yourself.
+
+For split-crate builds, enable `opendal-core/reqsign-rustcrypto` or call
+`opendal_core::reqsign_core::crypto::install_default` before building the
+operator. A provider installed before operator construction takes precedence
+over RustCrypto.
+
+When no provider is available, the result depends on where the operation
+needs cryptography.
+
+- When OpenDAL receives a missing-provider error directly from signing, it
+  returns `ErrorKind::ConfigInvalid`. For example, S3 `presign_read` with
+  static access keys returns this error.
+- A credential provider can need cryptography while loading credentials.
+  Reqsign's credential chain continues after a provider fails. If the chain
+  yields no credential, OpenDAL can report `ErrorKind::Unexpected` with
+  `failed to load signing credential` as the source. For example, this
+  happens with Azure Blob `stat` when the chain contains only a configured
+  client-certificate provider.
+- Azure Blob `presign_read` can forward a supplied SAS without a crypto
+  provider because the SAS already contains a signature.
+
+On `wasm32-unknown-unknown`, Reqsign's RustCrypto provider lacks RSA
+PKCS#1 v1.5 signing with SHA-256. GCS uses this operation to sign URLs
+locally and to create RS256 assertions for OAuth token exchange with a
+service-account key. Run these flows on a native target or install a
+process-wide provider that supports this operation on your Wasm target
+before building the operator.
+
+If you implement reqsign traits such as `ProvideCredential` or `SignRequest`
+against `opendal::reqsign_core`, update them to the `reqsign-core` 4.0 API, and
+upgrade any direct `reqsign-*` dependencies to the releases that depend on
+`reqsign-core` 4.0.
+
+S3 presigning now requires a lifetime from 1 second to 604800 seconds (7 days).
+reqsign encodes `X-Amz-Expires` in whole seconds, so a sub-second duration
+encodes as `0`. `presign_read`, `presign_stat`, `presign_write`, and
+`presign_delete` return an error for an encoded lifetime outside that range,
+including with default features. Previously, OpenDAL signed these URLs without
+checking the lifetime. Clamp the duration before you presign.
+
+## Tokio executor moved to `opendal-executor-tokio`
+
+If you depend directly on `opendal-core`, remove its `executors-tokio` feature
+and import `opendal_executor_tokio::TokioExecutor` from the new crate. Use
+`Executor::install_default(TokioExecutor::default())` before concurrent
+operations, or pass `Executor::with(TokioExecutor::default())` to your
+operator's `OperationContext`.
+
+The `opendal` facade still exposes `opendal::executors::TokioExecutor` with the
+`executors-tokio` feature. If you disable `auto-register-services` or your linker
+omits the process constructor, call `opendal::install_default()` to install
+Tokio and the other enabled defaults, or configure the executor explicitly.
+
+## `PrometheusClientLayer` uses `prometheus-client` 0.26
+
+`opendal-layer-prometheus-client` upgraded its `prometheus-client` dependency
+from 0.25 to 0.26. Callers that pass a `&mut prometheus_client::registry::Registry`
+to `PrometheusClientLayerBuilder::register` must update their direct
+`prometheus-client` dependency to 0.26; a 0.25 `Registry` no longer satisfies
+the signature.
+
+## `OtelMetricsLayer` and `OtelTraceLayer` use OpenTelemetry 0.33
+
+The `opendal-layer-otelmetrics` and `opendal-layer-oteltrace` crates now use
+`opentelemetry` 0.33, and the `opendal-layer-tracing` examples use
+`tracing-opentelemetry` 0.34. Update your direct `opentelemetry` crates to 0.33
+when you pass a `Meter` to `OtelMetricsLayerBuilder::register` or install the
+global OpenTelemetry tracer and meter providers used by these layers. A `Meter`
+from `opentelemetry` 0.32 no longer satisfies the signature.
+
 ## Raw API
+
+### Path helper names
+
+Use `build_absolute_path`, `build_rooted_absolute_path`, and
+`build_relative_path` in place of `build_abs_path`, `build_rooted_abs_path`,
+and `build_rel_path`, respectively. The old names are deprecated aliases.
+
+### Open range streams that can end at EOF
+
+`oio::Read::open` accepts EOF after a valid starting byte in a bounded
+forward range. `BytesRange::to_content_range` now clamps such a range to the
+available bytes. Keep using `oio::Read::read` for an exact bounded range.
 
 ### Submit tasks through `ConcurrentTasks::execute`
 
 `raw::ConcurrentTasks::create_task` has been removed. Submit inputs with `execute()` and collect outputs in submission order with `next()`. These methods keep task ownership, completion accounting, and retry handling inside the queue. If code needs input data after successful completion, include that data in the factory's output type.
+
+### `raw::oio::FlatLister` removed
+
+`raw::oio::FlatLister` has been removed. Recursive listing simulation for services without native recursive listing is provided by [`SimulateLayer`][crate::layers::SimulateLayer] (enabled automatically with the default `auto-simulate` feature). Use `SimulateLayer` instead of constructing `oio::FlatLister` directly.
+
+### `raw::OpDeleter` removed
+
+Remove imports and construction of `raw::OpDeleter` when the value is unused.
+If you used the type as a marker, define your own type, such as
+`struct DeleteMarker;`. If the marker was part of your crate's public API,
+make your type public and update your signatures or re-exports to use it.
+
+To set deleter options, pass
+[`options::DeleterOptions`][crate::options::DeleterOptions]
+to [`Operator::deleter_options`][crate::Operator::deleter_options] or use
+[`Operator::deleter_with`][crate::Operator::deleter_with], for example
+`op.deleter_with().concurrent(4).await?`.
+
+### Explicit executor and capability in `oio::MultipartCopier::new`
+
+`raw::oio::IntoMultipartCopyContext` has been removed, and
+`raw::oio::MultipartCopier::new` now takes `executor: Executor` and
+`capability: Capability` as explicit parameters instead of a single
+`impl IntoMultipartCopyContext` argument. Pass `executor` and `capability`
+separately when constructing a `MultipartCopier`.
+
+## Services
+
+### 3FS conditional writes
+
+`Hf3fs` no longer advertises `Capability::write_with_if_not_exists`. Earlier
+revisions of `main` used `if_not_exists` to open the final path with exclusive
+creation. An existing file caused `ErrorKind::ConditionNotMatch`. A new file
+could become visible before the write finished, and a failed or aborted write
+could leave a partial file.
+
+`write_with(...).if_not_exists(true)` and `writer_with(...).if_not_exists(true)`
+now return `ErrorKind::Unsupported` before any service I/O, regardless of whether
+the target exists.
+
+To publish a complete file atomically only when the target is absent, switch to
+a service whose operator advertises `write_with_if_not_exists` and keep
+`if_not_exists(true)`. Use a plain 3FS write only if overwriting is acceptable.
+A separate existence check leaves a race between the check and the write.
+
+### SFTP uses a built-in SSH client
+
+The SFTP service no longer runs the system `ssh` executable, so it works
+without an OpenSSH client and builds on Windows. This changes how the service
+finds its settings:
+
+- It does not read `~/.ssh/config`. Set `endpoint`, `user`, and `key`
+  explicitly. The default user comes from the `USER` or `USERNAME`
+  environment variable.
+- `known_hosts_strategy = "accept"` no longer records new host keys. Use
+  `add` to record them. `add` writes host names in plain text and rejects a
+  new host if it cannot record the key.
+- When `key` is set, the service authenticates only with that key. When it is
+  not set, the service tries the SSH agent on Unix, then `~/.ssh/id_rsa`,
+  `~/.ssh/id_ecdsa`, and `~/.ssh/id_ed25519`. User certificates are not
+  supported.
+- `control_directory` is deprecated and has no effect.
+
+For `ProxyJump`, passphrase-protected keys, and Windows, read "Differences
+from the OpenSSH client" in the
+[`Sftp` documentation](https://docs.rs/opendal-service-sftp/latest/opendal_service_sftp/struct.Sftp.html).
+
+### Redb requires `redb` 5
+
+`RedbBuilder::database` takes an `Arc<redb::Database>`, so the `redb` version OpenDAL builds
+with appears in your dependency graph. `opendal` now depends on `redb` 5. Upgrade your own
+`redb` dependency to `5.x` when you pass an externally created database to the builder.
+
+`redb` 5 changed the file locking protocol. Open the same database file with matching `redb` 5.x
+versions in every process, because `redb` 5 does not reliably detect a `redb` 4.2 or earlier
+process that keeps the file open.
+
+Existing databases need no data migration. `redb` 5 changed the encoding of `Option<&str>`,
+`Option<String>`, `Option<bool>`, and `Option<char>` only, and the Redb service stores entries
+in a `TableDefinition<&str, &[u8]>` table.
+
+### RocksDB on-disk compatibility
+
+The bundled native RocksDB version changed from 10.4.2 to 11.8.1. If you
+supply an external RocksDB library, check the version your build links to.
+RocksDB 11.8.1 cannot read block-based SST files in format 0 or 1, so it can
+fail to open a database that still uses either format. It writes new
+block-based SST files in format 7 by default.
+
+Before opening an existing directory with the upgraded build, keep a
+restorable pre-upgrade copy and test the upgrade on a separate copy. For
+format 0 or 1 files, follow the full-compaction upgrade path in the
+[RocksDB release history](https://github.com/facebook/rocksdb/blob/v11.8.1/HISTORY.md#L155-L188).
+
+In a native rollback test, RocksDB 9.11.2 rejected the format-7 SST file
+written by 11.8.1. To roll back to 9.11.2 after format-7 files have been
+written, use a pre-upgrade copy verified with 9.11.2. RocksDB 10.4.2
+supports format 7 and read data written by 11.8.1 in a separate native
+rollback test.
+
+## Zig binding
+
+`Operator.read()` returns `Bytes`. Use `slice()` to borrow the data and defer
+`deinit()` to release the allocation. The scheme passed to `Operator.init()`
+and paths passed to operator methods, including both paths for `copy()` and
+`rename()`, now use `[:0]const u8`. String literals still work directly.
+
+```diff
+-fn printObject(op: *const opendal.Operator, path: []const u8) !void {
+-    const data = try op.read(path);
+-    std.debug.print("{s}\n", .{data});
++fn printObject(op: *const opendal.Operator, path: [:0]const u8) !void {
++    var data = try op.read(path);
++    defer data.deinit();
++    std.debug.print("{s}\n", .{data.slice()});
+ }
+```
+
+Use `std.fmt.allocPrintZ` in place of `std.fmt.allocPrint` to format a path at
+runtime. Use `allocator.dupeZ(u8, input)` for an existing slice, such as a
+scheme or path from application configuration. Free the allocated string with
+the same allocator.
+
+```diff
+-const path = try std.fmt.allocPrint(allocator, "/object-{d}.txt", .{id});
++const path = try std.fmt.allocPrintZ(allocator, "/object-{d}.txt", .{id});
+ defer allocator.free(path);
+ try printObject(op, path);
+```
+
+`Entry.path()` and `Entry.name()` return `OwnedString`. The same ownership
+rules apply to `OperatorInfo.scheme()`, `root()`, and `name()`, and to values
+returned by the optional metadata getters `contentType()` and `etag()`. Keep
+each result in a single owner and use its slice before calling `deinit()`.
+`OwnedString.slice()` preserves the NUL sentinel, so an entry path can be
+passed directly to another operator method while the owner is alive.
+
+```diff
+-const path = entry.path();
+-const name = entry.name();
+-std.debug.print("{s}: {s}\n", .{ path, name });
++var path = entry.path();
++defer path.deinit();
++var name = entry.name();
++defer name.deinit();
++std.debug.print("{s}: {s}\n", .{ path.slice(), name.slice() });
+```
+
+`lastModified()` returns an `i64` timestamp in milliseconds since the Unix
+epoch, or `-1` when absent. Update exhaustive switches for `Code.CANCELLED`
+and `error.Cancelled` in `OpendalError`.
 
 # Upgrade to v0.59
 

@@ -41,6 +41,7 @@ pub use header::parse_last_modified;
 pub use header::parse_location;
 pub use header::parse_multipart_boundary;
 pub use header::parse_prefixed_headers;
+pub use header::parse_retry_after;
 
 mod uri;
 pub use uri::QueryPairsWriter;
@@ -49,6 +50,8 @@ pub use uri::percent_decode_path;
 pub use uri::percent_encode_path;
 
 mod error;
+#[cfg(feature = "reqsign")]
+pub use error::new_crypto_provider_missing_error;
 pub use error::new_request_build_error;
 pub use error::new_request_credential_error;
 pub use error::new_request_sign_error;

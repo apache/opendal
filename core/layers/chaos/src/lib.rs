@@ -27,6 +27,25 @@ use opendal_core::*;
 use rand::prelude::*;
 use rand::rngs::StdRng;
 
+/// Register the `chaos` layer with an operator registry.
+///
+/// Requires a finite `error_ratio` between `0` and `1`, inclusive. Each load
+/// creates its own random number generator.
+pub fn register_chaos_layer(registry: &OperatorRegistry) {
+    registry.register_layer("chaos", |options| {
+        let value = options
+            .get("error_ratio")
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "error_ratio is required"))?;
+        match value.parse::<f64>() {
+            Ok(ratio) if (0.0..=1.0).contains(&ratio) => Ok(ChaosLayer::new(ratio)),
+            _ => Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "error_ratio must be between 0 and 1 inclusive",
+            )),
+        }
+    });
+}
+
 /// `ChaosLayer` injects errors into services to test robustness.
 ///
 /// # Chaos
@@ -84,23 +103,16 @@ impl ChaosLayer {
 
 impl Layer for ChaosLayer {
     fn apply_service(&self, inner: Servicer) -> Servicer {
-        Arc::new(self.layer(inner))
-    }
-}
-
-impl ChaosLayer {
-    fn layer(&self, inner: Servicer) -> ChaosService {
-        ChaosService {
+        Arc::new(ChaosService {
             inner,
             rng: self.rng.clone(),
             error_ratio: self.error_ratio,
-        }
+        })
     }
 }
 
-#[doc(hidden)]
 #[derive(Debug)]
-pub struct ChaosService {
+struct ChaosService {
     inner: Servicer,
     rng: Arc<Mutex<StdRng>>,
     error_ratio: f64,
@@ -198,8 +210,7 @@ impl Service for ChaosService {
     }
 }
 
-#[doc(hidden)]
-pub struct ChaosReader<R> {
+struct ChaosReader<R> {
     inner: R,
     rng: Arc<Mutex<StdRng>>,
 
@@ -218,8 +229,8 @@ impl<R> ChaosReader<R> {
     /// If I feel lucky, we can return the correct response. Otherwise,
     /// we need to generate an error.
     fn i_feel_lucky(&self) -> bool {
-        let point: u32 = self.rng.lock().unwrap().random_range(0..100);
-        point >= (self.error_ratio * 100.0) as u32
+        let point: f64 = self.rng.lock().unwrap().random();
+        point >= self.error_ratio
     }
 
     fn unexpected_eof() -> Error {
@@ -259,5 +270,98 @@ impl<R: oio::Read> oio::Read for ChaosReader<R> {
         } else {
             Err(Self::unexpected_eof())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::{Context, Poll, Waker};
+
+    use super::*;
+
+    #[test]
+    fn registered_chaos_requires_a_finite_ratio() {
+        let registry = OperatorRegistry::get();
+        register_chaos_layer(registry);
+        let uri = "memory://?layers=chaos";
+        let err = registry.load(uri).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.message().contains("error_ratio"));
+
+        for value in [
+            "",
+            "-0.01",
+            "1.01",
+            "NaN",
+            "inf",
+            "-inf",
+            "invalid-ratio-marker",
+        ] {
+            let err = registry
+                .load((uri, [("layer.chaos.error_ratio", value)]))
+                .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            assert!(err.message().contains("error_ratio"));
+            assert!(!err.to_string().contains("invalid-ratio-marker"));
+            assert!(!format!("{err:?}").contains("invalid-ratio-marker"));
+        }
+    }
+
+    #[test]
+    fn registered_chaos_applies_ratio_boundaries() -> Result<()> {
+        let registry = OperatorRegistry::get();
+        register_chaos_layer(registry);
+        let uri = "memory://?layers=chaos&layer.chaos.future_option=";
+        let no_fault = registry.load((uri, [("layer.chaos.error_ratio", "0")]))?;
+        let always_fault = registry.load((uri, [("layer.chaos.error_ratio", "1")]))?;
+
+        let mut check = std::pin::pin!(async {
+            no_fault.write("object", "data").await?;
+            always_fault.write("object", "data").await?;
+            assert_eq!(no_fault.read("object").await?.to_vec(), b"data");
+            let err = always_fault.read("object").await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert!(err.is_temporary());
+            Ok(())
+        });
+        let Poll::Ready(result) = check.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+        else {
+            panic!("Memory operations should complete without waiting for I/O");
+        };
+        result
+    }
+
+    fn count_failures(error_ratio: f64, trials: usize) -> usize {
+        let reader = ChaosReader::new(
+            (),
+            Arc::new(Mutex::new(StdRng::seed_from_u64(0))),
+            error_ratio,
+        );
+        (0..trials).filter(|_| !reader.i_feel_lucky()).count()
+    }
+
+    #[test]
+    fn test_sub_percent_error_ratio_injects_errors() {
+        let failures = count_failures(0.005, 2_000);
+        assert!(
+            failures > 0 && failures < 2_000,
+            "expected error_ratio=0.005 to inject some errors, got {failures}/2000"
+        );
+    }
+
+    #[test]
+    fn test_fractional_percent_error_ratio_not_truncated() {
+        let failures_one_percent = count_failures(0.01, 2_000);
+        let failures_one_point_five_percent = count_failures(0.015, 2_000);
+        assert!(
+            failures_one_point_five_percent > failures_one_percent,
+            "expected error_ratio=0.015 ({failures_one_point_five_percent}/2000) to inject more errors than 0.01 ({failures_one_percent}/2000)"
+        );
+    }
+
+    #[test]
+    fn test_error_ratio_boundaries() {
+        assert_eq!(count_failures(0.0, 1_000), 0);
+        assert_eq!(count_failures(1.0, 1_000), 1_000);
     }
 }

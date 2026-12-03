@@ -18,12 +18,11 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use bytes::Buf;
 use http::StatusCode;
 use http::Uri;
 use log::debug;
-use reqsign_core::Context;
 use reqsign_core::OsEnv;
-use reqsign_core::Signer;
 use reqsign_file_read_tokio::TokioFileRead;
 use reqsign_tencent_cos::DefaultCredentialProvider;
 use reqsign_tencent_cos::RequestSigner;
@@ -31,6 +30,7 @@ use reqsign_tencent_cos::StaticCredentialProvider;
 
 use super::COS_SCHEME;
 use super::config::CosConfig;
+use super::copier::{COS_COPY_MAX_PART_SIZE, COS_COPY_MIN_PART_SIZE, CosCopier, CosCopiers};
 use super::core::parse_error;
 use super::core::*;
 use super::deleter::CosDeleter;
@@ -196,7 +196,7 @@ impl Builder for CosBuilder {
         debug!("backend use endpoint {}", endpoint);
 
         let os_env = OsEnv;
-        let ctx = Context::new()
+        let ctx = opendal_core::raw::reqsign_context()
             .with_file_read(TokioFileRead)
             .with_env(os_env);
 
@@ -222,13 +222,16 @@ impl Builder for CosBuilder {
             credential = credential.push_front(static_provider);
         }
 
-        let signer = Signer::new(ctx, credential, RequestSigner::new());
+        let credential_provider = Arc::new(credential);
+        let request_signer = Arc::new(RequestSigner::new());
 
         let info = ServiceInfo::new(COS_SCHEME, &root, &bucket);
         let capability = Capability {
             stat: true,
             stat_with_if_match: true,
             stat_with_if_none_match: true,
+            stat_with_if_modified_since: true,
+            stat_with_if_unmodified_since: true,
             stat_with_version: true,
 
             read: true,
@@ -238,17 +241,24 @@ impl Builder for CosBuilder {
             read_with_if_none_match: true,
             read_with_if_modified_since: true,
             read_with_if_unmodified_since: true,
+            read_with_override_cache_control: true,
+            read_with_override_content_disposition: true,
+            read_with_override_content_type: true,
             read_with_version: true,
 
             write: true,
             write_can_empty: true,
             write_can_append: true,
             write_can_multi: true,
+            write_with_checksum: true,
             write_with_content_type: true,
             write_with_cache_control: true,
             write_with_content_disposition: true,
             write_with_if_not_exists: true,
             copy_with_if_not_exists: true,
+            copy_with_source_version: true,
+            restore: true,
+            restore_with_version: true,
             // The min multipart size of COS is 1 MiB.
             //
             // ref: <https://www.tencentcloud.com/document/product/436/14112>
@@ -266,6 +276,9 @@ impl Builder for CosBuilder {
             delete: true,
             delete_with_version: true,
             copy: true,
+            copy_can_multi: true,
+            copy_multi_min_size: Some(COS_COPY_MIN_PART_SIZE),
+            copy_multi_max_size: Some(COS_COPY_MAX_PART_SIZE),
 
             list: true,
             list_with_recursive: true,
@@ -289,7 +302,10 @@ impl Builder for CosBuilder {
                 bucket: bucket.clone(),
                 root,
                 endpoint,
-                signer,
+                sign_ctx: ctx,
+                credential_provider,
+                request_signer,
+                signers: HttpTransportCache::new(),
             }),
         })
     }
@@ -306,7 +322,7 @@ impl Service for CosBackend {
     type Writer = CosWriters;
     type Lister = CosListers;
     type Deleter = oio::OneShotDeleter<CosDeleter>;
-    type Copier = oio::OneShotCopier;
+    type Copier = CosCopiers;
     type Composer = ();
 
     fn info(&self) -> ServiceInfo {
@@ -373,23 +389,18 @@ impl Service for CosBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: CosWriters = {
-            let writer = CosWriter::new(self.core.clone(), ctx.clone(), path, args.clone());
-
-            let w = if args.append() {
-                CosWriters::Two(oio::AppendWriter::new(writer))
-            } else {
-                CosWriters::One(oio::MultipartWriter::new(
-                    ctx.executor().clone(),
-                    writer,
-                    args.concurrent(),
-                ))
-            };
-
-            Ok(w)
-        }?;
-
-        Ok(output)
+        let append = args.append();
+        let concurrent = args.concurrent();
+        let writer = CosWriter::new(self.core.clone(), ctx.clone(), path, args)?;
+        Ok(if append {
+            CosWriters::Two(oio::AppendWriter::new(writer))
+        } else {
+            CosWriters::One(oio::MultipartWriter::new(
+                ctx.executor().clone(),
+                writer,
+                concurrent,
+            ))
+        })
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -435,46 +446,7 @@ impl Service for CosBackend {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let core = self.core.clone();
-        let ctx = ctx.clone();
-        let from = from.to_string();
-        let to = to.to_string();
-        Ok(oio::OneShotCopier::new(async move {
-            let source_size = match args.source_content_length_hint() {
-                Some(size) => size,
-                None => {
-                    let stat_args = options::StatOptions {
-                        version: args.source_version().map(str::to_owned),
-                        ..Default::default()
-                    }
-                    .into();
-                    let resp = core.cos_head_object(&ctx, &from, &stat_args).await?;
-                    match resp.status() {
-                        StatusCode::OK => {
-                            parse_into_metadata(&from, resp.headers())?.content_length()
-                        }
-                        _ => {
-                            return Err(parse_error(
-                                ErrorContext::new(ServiceOperation("HeadObject")),
-                                resp,
-                            ));
-                        }
-                    }
-                }
-            };
-            let resp = core.cos_copy_object(&ctx, &from, &to, &args).await?;
-
-            let status = resp.status();
-
-            match status {
-                StatusCode::OK => Ok(MetadataBuilder::file(source_size).build()),
-                _ => Err(parse_error(
-                    ErrorContext::new(ServiceOperation("CopyObject"))
-                        .with_if_not_exists(args.if_not_exists()),
-                    resp,
-                )),
-            }
-        }))
+        Ok(CosCopier::multipart(self.core.clone(), ctx, from, to, args))
     }
 
     async fn rename(
@@ -490,6 +462,95 @@ impl Service for CosBackend {
         ))
     }
 
+    async fn restore(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        args: OpRestore,
+    ) -> Result<RpRestore> {
+        if let Some(version) = args.version() {
+            let copy_args = OpCopy::from_options(
+                &self.capability(),
+                options::CopyOptions {
+                    source_version: Some(version.to_owned()),
+                    ..Default::default()
+                },
+            )?;
+            self.core
+                .cos_copy_object(ctx, path, path, &copy_args)
+                .await?;
+            return Ok(RpRestore::new());
+        }
+
+        let resp = self
+            .core
+            .cos_list_object_versions(ctx, path, "", Some(1), "", "")
+            .await?;
+        if resp.status() != StatusCode::OK {
+            return Err(parse_error(
+                ErrorContext::new(ServiceOperation("ListObjectVersions")),
+                resp,
+            ));
+        }
+
+        let output: ListObjectVersionsOutput =
+            quick_xml::de::from_reader(resp.into_body().reader())
+                .map_err(new_xml_deserialize_error)
+                .map_err(Error::set_temporary)?;
+        let abs_path = build_absolute_path(&self.core.root, path);
+
+        if output
+            .version
+            .iter()
+            .any(|version| version.key == abs_path && version.is_latest)
+        {
+            return Ok(RpRestore::new());
+        }
+
+        let Some(marker) = output
+            .delete_marker
+            .into_iter()
+            .find(|marker| marker.key == abs_path && marker.is_latest)
+        else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "no live object or current delete marker exists",
+            ));
+        };
+
+        let delete_args = OpDelete::from_options(
+            &self.capability(),
+            options::DeleteOptions {
+                version: Some(marker.version_id),
+                ..Default::default()
+            },
+        )?;
+        let resp = self.core.cos_delete_object(ctx, path, &delete_args).await?;
+        match resp.status() {
+            StatusCode::NO_CONTENT => {
+                // COS can still list a marker after it was deleted. Only a
+                // deletion of an existing marker returns this response header.
+                if resp
+                    .headers()
+                    .get("x-cos-delete-marker")
+                    .is_some_and(|v| v == "true")
+                {
+                    Ok(RpRestore::new())
+                } else {
+                    Err(Error::new(
+                        ErrorKind::Unexpected,
+                        "the listed delete marker no longer exists; retry after the version listing updates",
+                    )
+                    .set_temporary())
+                }
+            }
+            _ => Err(parse_error(
+                ErrorContext::new(ServiceOperation("DeleteObject")),
+                resp,
+            )),
+        }
+    }
+
     async fn presign(
         &self,
         ctx: &OperationContext,
@@ -500,6 +561,12 @@ impl Service for CosBackend {
             PresignOperation::Stat(v) => self.core.cos_head_object_request(path, v),
             PresignOperation::Read(range, v) => self.core.cos_get_object_request(path, *range, v),
             PresignOperation::Write(v) => {
+                if v.checksum().is_some() {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "COS cannot verify a checksum for a presigned write",
+                    ));
+                }
                 self.core
                     .cos_put_object_request(path, None, v, Buffer::new())
             }
@@ -551,7 +618,115 @@ fn build_endpoint(uri: &Uri, bucket: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use http::header::CONTENT_ENCODING;
+
     use super::*;
+
+    #[tokio::test]
+    async fn presign_read_signs_optional_response_overrides() {
+        let op = Operator::new(
+            CosBuilder::default()
+                .bucket("test")
+                .endpoint("https://cos.example.com")
+                .secret_id("test")
+                .secret_key("test")
+                .disable_config_load(),
+        )
+        .unwrap();
+
+        let cache_control = Some("private, max-age=42, no-transform");
+        let disposition = Some("attachment; filename=\"preview & report.txt\"");
+        let content_type = Some("application/json; profile=\"a&b\"");
+        for (cache_control, disposition, content_type) in [
+            (None, None, None),
+            (cache_control, None, None),
+            (None, disposition, None),
+            (None, None, content_type),
+            (cache_control, disposition, content_type),
+        ] {
+            let request = op
+                .presign_read_options(
+                    "object.txt",
+                    Duration::from_secs(60),
+                    options::ReadOptions {
+                        override_cache_control: cache_control.map(str::to_owned),
+                        override_content_disposition: disposition.map(str::to_owned),
+                        override_content_type: content_type.map(str::to_owned),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let query = request.uri().query().unwrap();
+            let signed_params = query
+                .split('&')
+                .find_map(|param| param.strip_prefix("q-url-param-list="))
+                .map(percent_decode_path)
+                .expect("missing COS signed query parameters");
+            for (key, expected) in [
+                ("response-cache-control", cache_control),
+                ("response-content-disposition", disposition),
+                ("response-content-type", content_type),
+            ] {
+                let values: Vec<_> = query
+                    .split('&')
+                    .filter_map(|param| param.split_once('='))
+                    .filter(|(name, _)| *name == key)
+                    .map(|(_, value)| percent_decode_path(value))
+                    .collect();
+                assert_eq!(values.as_slice(), expected.as_slice(), "{key} query values");
+                assert_eq!(
+                    signed_params.split(';').filter(|name| *name == key).count(),
+                    usize::from(expected.is_some()),
+                    "{key} signed query count"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn presign_write_signs_optional_content_encoding() {
+        let op = Operator::new(
+            CosBuilder::default()
+                .bucket("test")
+                .endpoint("https://cos.example.com")
+                .secret_id("test")
+                .secret_key("test")
+                .disable_config_load(),
+        )
+        .unwrap();
+
+        for encoding in [Some("gzip"), None] {
+            let request = op
+                .presign_write_options(
+                    "object.txt",
+                    Duration::from_secs(60),
+                    options::WriteOptions {
+                        content_type: Some("text/plain".to_owned()),
+                        content_encoding: encoding.map(str::to_owned),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let values: Vec<_> = request.header().get_all(CONTENT_ENCODING).iter().collect();
+            assert_eq!(values.as_slice(), encoding.as_slice());
+
+            let signed_headers = request
+                .uri()
+                .query()
+                .unwrap()
+                .split('&')
+                .find_map(|param| param.strip_prefix("q-header-list="))
+                .map(percent_decode_path)
+                .expect("missing COS signed headers");
+            let signed_count = signed_headers
+                .split(';')
+                .filter(|name| *name == CONTENT_ENCODING.as_str())
+                .count();
+            assert_eq!(signed_count, usize::from(encoding.is_some()));
+        }
+    }
 
     fn endpoint_of(raw: &str, bucket: &str) -> String {
         build_endpoint(&raw.parse::<Uri>().unwrap(), bucket).unwrap()

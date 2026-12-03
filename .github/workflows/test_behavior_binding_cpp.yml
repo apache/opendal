@@ -26,10 +26,23 @@ on:
       cases:
         required: true
         type: string
+      enable_secrets:
+        required: false
+        type: boolean
+        default: false
+      retry_attempts:
+        required: false
+        type: number
+        default: 1
+    secrets:
+      OP_CONNECT_HOST:
+        required: false
+      OP_CONNECT_TOKEN:
+        required: false
 
 concurrency:
-  group: binding_cpp-${{ inputs.os }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-binding_cpp-${{ inputs.os }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -39,6 +52,9 @@ jobs:
       fail-fast: false
       matrix:
         cases: ${{ fromJson(inputs.cases) }}
+    env:
+      # The runner uses composite inputs when it evaluates continue-on-error.
+      RETRY_ENABLED: ${{ inputs.retry_attempts > 1 }}
     steps:
       - uses: actions/checkout@v7
       - name: Setup Rust toolchain
@@ -50,6 +66,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup 1Password Connect
+        if: inputs.enable_secrets
         shell: bash
         run: |
           echo "::add-mask::${{ secrets.OP_CONNECT_HOST }}"
@@ -85,6 +102,16 @@ jobs:
           echo "C:\Program Files\LLVM\bin" >> $GITHUB_PATH
 
       - name: Test Core
+        id: test
+        continue-on-error: ${{ env.RETRY_ENABLED == 'true' }}
+        uses: ./.github/actions/test_behavior_binding_cpp
+        with:
+          setup: ${{ matrix.cases.setup }}
+          service: ${{ matrix.cases.service }}
+          feature: ${{ matrix.cases.feature }}
+
+      - name: Retry Test Core
+        if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
         uses: ./.github/actions/test_behavior_binding_cpp
         with:
           setup: ${{ matrix.cases.setup }}

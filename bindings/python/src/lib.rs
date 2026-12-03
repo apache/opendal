@@ -22,6 +22,8 @@ use pyo3::prelude::*;
 
 mod capability;
 pub use capability::*;
+mod entry;
+pub use entry::*;
 mod layers;
 pub use layers::*;
 mod lister;
@@ -38,6 +40,7 @@ mod errors;
 pub use errors::*;
 mod options;
 pub use options::*;
+mod runtime;
 mod services;
 pub use services::*;
 
@@ -105,9 +108,10 @@ mod _opendal {
             use pyo3::prelude::*;
 
             use crate::{
-                AlreadyExists, ConditionNotMatch, ConfigInvalid, Conflict, Error, IsADirectory,
-                IsSameFile, NotADirectory, NotFound, PermissionDenied, RangeNotSatisfied,
-                RateLimited, Unexpected, Unsupported, add_exceptions,
+                AlreadyExists, ChecksumMismatch, ConditionNotMatch, ConfigInvalid, Conflict, Error,
+                IsADirectory, IsSameFile, NotADirectory, NotFound, PermissionDenied,
+                RangeNotSatisfied, RateLimited, Unexpected, Unsupported, add_exceptions,
+                errors::add_file_checksum_mismatch,
             };
 
             add_exceptions!(
@@ -127,8 +131,10 @@ mod _opendal {
                     RateLimited,
                     RangeNotSatisfied,
                     Conflict,
+                    ChecksumMismatch,
                 ]
-            )
+            )?;
+            add_file_checksum_mismatch(m)
         }
     }
 

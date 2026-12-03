@@ -228,7 +228,14 @@ mod tests {
         assert_eq!(buf.to_vec(), data[10..20]);
 
         let err = op.read_with("test").range(95..105).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert_eq!(err.message(), "reader got too little data");
+
+        let err = op.read_with("test").range(100..105).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+
+        let buf = op.read_with("test").range(95..105).limit(10).await.unwrap();
+        assert_eq!(buf.to_vec(), data[95..]);
 
         let buf = op.read_with("test").range(100..).await.unwrap();
         assert!(buf.is_empty());
@@ -238,6 +245,22 @@ mod tests {
 
         let buf = op.read_with("test").range(200..200).await.unwrap();
         assert!(buf.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_auto_cache_memory_budget_counts_path_and_value_bytes() {
+        let op = Operator::new(Foyer::new().root("cache").memory(24)).unwrap();
+        op.write("é", "abc").await.unwrap();
+        assert_eq!(op.read("é").await.unwrap().to_vec(), b"abc");
+
+        // The stored paths "cache/é" and "cache/b" and their values weigh 25 bytes together.
+        op.write("b", "1234567").await.unwrap();
+        assert_eq!(op.read("b").await.unwrap().to_vec(), b"1234567");
+        let err = op
+            .read("é")
+            .await
+            .expect_err("the memory budget must evict the first entry");
+        assert_eq!(err.kind(), ErrorKind::NotFound);
     }
 
     #[tokio::test]

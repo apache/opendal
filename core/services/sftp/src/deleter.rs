@@ -36,18 +36,16 @@ impl SftpDeleter {
 impl oio::OneShotDelete for SftpDeleter {
     async fn delete_once(&self, path: String, _: OpDelete) -> Result<()> {
         let client = self.core.connect().await?;
-
-        let mut fs = client.fs();
-        fs.set_cwd(&self.core.root);
+        let remote_path = self.core.remote_path(&path);
 
         let res = if path.ends_with('/') {
-            fs.remove_dir(path).await
+            client.sftp.rmdir(remote_path).await
         } else {
-            fs.remove_file(path).await
+            client.sftp.remove(remote_path).await
         };
 
         match res {
-            Ok(()) => Ok(()),
+            Ok(_) => Ok(()),
             Err(e) if is_not_found(&e) => Ok(()),
             Err(e) => Err(parse_sftp_error(e)),
         }

@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -32,8 +33,8 @@ use http::header::IF_MATCH;
 use http::header::IF_MODIFIED_SINCE;
 use http::header::IF_NONE_MATCH;
 use http::header::IF_UNMODIFIED_SINCE;
-use reqsign_azure_storage::Credential;
-use reqsign_core::{Context, Signer};
+use reqsign_azure_storage::{Credential, RequestSigner};
+use reqsign_core::{Context, ProvideCredentialDyn, Signer};
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -56,8 +57,10 @@ pub struct AzdlsCore {
     pub endpoint: String,
     pub enable_hns: bool,
 
-    pub signer: Signer<Credential>,
     pub sign_ctx: Context,
+    pub credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
+    pub request_signer: Arc<RequestSigner>,
+    pub signers: HttpTransportCache<Signer<Credential>>,
 }
 
 impl Debug for AzdlsCore {
@@ -73,10 +76,21 @@ impl Debug for AzdlsCore {
 
 impl AzdlsCore {
     fn signer(&self, ctx: &OperationContext) -> Signer<Credential> {
-        self.signer.clone().with_context(
-            self.sign_ctx
-                .clone()
-                .with_http_send(ctx.http_transport().clone()),
+        self.signers.get_or_init(ctx.http_transport(), |transport| {
+            Signer::new(
+                self.sign_ctx.clone().with_http_send(transport),
+                self.credential_provider.clone(),
+                self.request_signer.clone(),
+            )
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn signer_with_context(&self, ctx: Context) -> Signer<Credential> {
+        Signer::new(
+            ctx,
+            self.credential_provider.clone(),
+            self.request_signer.clone(),
         )
     }
 
@@ -120,7 +134,7 @@ impl AzdlsCore {
         range: BytesRange,
         args: &OpRead,
     ) -> Result<Response<HttpBody>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let url = format!(
             "{}/{}/{}",
@@ -168,7 +182,7 @@ impl AzdlsCore {
         resource: &str,
         args: &OpWrite,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path)
+        let p = build_absolute_path(&self.root, path)
             .trim_end_matches('/')
             .to_string();
 
@@ -193,11 +207,9 @@ impl AzdlsCore {
         }
 
         if args.if_not_exists() {
-            req = req.header(IF_NONE_MATCH, "*")
-        }
-
-        if let Some(v) = args.if_none_match() {
-            req = req.header(IF_NONE_MATCH, v)
+            req = req.header(IF_NONE_MATCH, "*");
+        } else if let Some(v) = args.if_none_match() {
+            req = req.header(IF_NONE_MATCH, v);
         }
 
         if let Some(user_metadata) = args.user_metadata()
@@ -231,14 +243,14 @@ impl AzdlsCore {
         self.send(ctx, req).await
     }
 
-    pub async fn azdls_rename(
+    pub async fn azdls_rename_request(
         &self,
         ctx: &OperationContext,
         from: &str,
         to: &str,
-    ) -> Result<Response<Buffer>> {
-        let source = build_abs_path(&self.root, from);
-        let target = build_abs_path(&self.root, to);
+    ) -> Result<Request<Buffer>> {
+        let source = build_absolute_path(&self.root, from);
+        let target = build_absolute_path(&self.root, to);
 
         let url = format!(
             "{}/{}/{}",
@@ -248,16 +260,34 @@ impl AzdlsCore {
         );
 
         let source_path = format!("/{}/{}", self.filesystem, percent_encode_path(&source));
-
         let req = Request::put(&url)
-            .header(X_MS_RENAME_SOURCE, source_path)
+            .header(X_MS_RENAME_SOURCE, build_header_value(&source_path)?)
             .header(CONTENT_LENGTH, 0)
             .extension(Operation::Rename)
             .extension(ServiceOperation("RenamePath"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        let req = self.sign(ctx, req).await?;
+        let had_query = req.uri().query().is_some();
+        let mut req = self.sign(ctx, req).await?;
+        // Header-mode signing adds a query only for SAS. Use the same token
+        // for the source to avoid resolving credentials twice for one rename.
+        if !had_query && let Some(sas) = req.uri().query() {
+            let mut rename_source = build_header_value(&format!("{source_path}?{sas}"))?;
+            rename_source.set_sensitive(true);
+            req.headers_mut()
+                .insert(HeaderName::from_static(X_MS_RENAME_SOURCE), rename_source);
+        }
+        Ok(req)
+    }
+
+    pub async fn azdls_rename(
+        &self,
+        ctx: &OperationContext,
+        from: &str,
+        to: &str,
+    ) -> Result<Response<Buffer>> {
+        let req = self.azdls_rename_request(ctx, from, to).await?;
         self.send(ctx, req).await
     }
 
@@ -273,7 +303,7 @@ impl AzdlsCore {
         close: bool,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let mut url = format!(
             "{}/{}/{}?action=append&position={}",
@@ -314,7 +344,7 @@ impl AzdlsCore {
         position: u64,
         close: bool,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let mut url = format!(
             "{}/{}/{}?action=flush&position={}",
@@ -345,7 +375,7 @@ impl AzdlsCore {
         path: &str,
         args: &OpStat,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path)
+        let p = build_absolute_path(&self.root, path)
             .trim_end_matches('/')
             .to_string();
 
@@ -458,7 +488,7 @@ impl AzdlsCore {
         path: &str,
         args: &OpDelete,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path)
+        let p = build_absolute_path(&self.root, path)
             .trim_end_matches('/')
             .to_string();
 
@@ -491,7 +521,7 @@ impl AzdlsCore {
         path: &str,
         args: &OpDelete,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path)
+        let p = build_absolute_path(&self.root, path)
             .trim_end_matches('/')
             .to_string();
 
@@ -564,7 +594,7 @@ impl AzdlsCore {
         continuation: &str,
         limit: Option<usize>,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path)
+        let p = build_absolute_path(&self.root, path)
             .trim_end_matches('/')
             .to_string();
 
@@ -642,34 +672,133 @@ fn decode_user_metadata(value: &str) -> HashMap<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use reqsign_azure_storage::StaticCredentialProvider;
+
     use super::*;
 
-    #[test]
-    fn encode_then_decode_roundtrips() {
-        let mut input = HashMap::new();
-        input.insert("location".to_string(), "everywhere".to_string());
-        input.insert("owner".to_string(), "opendal".to_string());
+    #[tokio::test]
+    async fn test_rename_source_carries_only_sas_credential() {
+        let rename_source = async |credential: StaticCredentialProvider| {
+            let core = AzdlsCore {
+                info: ServiceInfo::new("azdls", "/", ""),
+                capability: Capability::default(),
+                filesystem: "fs".to_string(),
+                root: "/".to_string(),
+                endpoint: "https://acc.dfs.core.windows.net".to_string(),
+                enable_hns: false,
+                sign_ctx: reqsign_context(),
+                credential_provider: Arc::new(credential),
+                request_signer: Arc::new(RequestSigner::new()),
+                signers: HttpTransportCache::new(),
+            };
+            let req = core
+                .azdls_rename_request(&OperationContext::default(), "a", "b")
+                .await
+                .expect("must build");
+            let source = &req.headers()[X_MS_RENAME_SOURCE];
+            (source.to_str().unwrap().to_string(), source.is_sensitive())
+        };
 
-        let decoded = decode_user_metadata(&encode_user_metadata(&input));
-        assert_eq!(decoded, input);
+        assert_eq!(
+            rename_source(StaticCredentialProvider::new_shared_key("acc", "a2V5")).await,
+            ("/fs/a".to_string(), false)
+        );
+        assert_eq!(
+            rename_source(StaticCredentialProvider::new_sas_token("sv=x&sig=y")).await,
+            ("/fs/a?sv=x&sig=y".to_string(), true)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn test_rename_reuses_the_resolved_sas() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        use reqsign_core::time::Timestamp;
+        use reqsign_core::{ProvideCredential, ProvideCredentialChain};
+
+        use crate::Azdls;
+        use crate::backend::test_util::{ScriptedTransport, test_operator_with_builder};
+
+        const SAS: &str = "sv=2022-11-02&sig=dummy%2B%3D";
+
+        #[derive(Debug)]
+        struct RotatingCredential(Arc<AtomicUsize>);
+
+        impl ProvideCredential for RotatingCredential {
+            type Credential = Credential;
+
+            async fn provide_credential(
+                &self,
+                _: &Context,
+            ) -> reqsign_core::Result<Option<Credential>> {
+                let credential = if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // Usable for this request, but already due for proactive refresh.
+                    Credential::with_sas_token_expires_at(
+                        SAS,
+                        Timestamp::now() + Duration::from_secs(12),
+                    )
+                } else {
+                    Credential::with_shared_key("dummy", "a2V5")
+                };
+                Ok(Some(credential))
+            }
+        }
+
+        let loads = Arc::new(AtomicUsize::new(0));
+        let transport = ScriptedTransport::new(vec![
+            Response::builder()
+                .status(StatusCode::CREATED)
+                .body(bytes::Bytes::new())
+                .unwrap(),
+        ]);
+        let builder = Azdls::default().credential_provider_chain(
+            ProvideCredentialChain::new().push(RotatingCredential(loads.clone())),
+        );
+        let op = test_operator_with_builder(builder, transport.clone());
+        op.rename("source file", "target file").await.unwrap();
+
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        let uri: http::Uri = request.uri.parse().unwrap();
+        let source = &request.headers[X_MS_RENAME_SOURCE];
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert!(uri.query() == Some(SAS), "destination must use the SAS");
+        assert!(source == &format!("/test/source%20file?{SAS}"));
+        assert!(source.is_sensitive());
+        assert!(!request.headers.contains_key(http::header::AUTHORIZATION));
     }
 
     #[test]
-    fn encoded_value_is_base64_so_special_characters_survive() {
-        let mut input = HashMap::new();
-        input.insert("k".to_string(), "a=b,c".to_string());
-
-        let decoded = decode_user_metadata(&encode_user_metadata(&input));
-        assert_eq!(decoded.get("k"), Some(&"a=b,c".to_string()));
+    fn test_parse_error_range_not_satisfiable() {
+        let resp = Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header("x-ms-error-code", "InvalidRange")
+            .body(Buffer::new())
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("ReadFile")), resp);
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(!err.is_temporary());
     }
 
     #[test]
-    fn decode_preserves_utf8_multibyte_values() {
-        let mut input = HashMap::new();
-        input.insert("greeting".to_string(), "你好".to_string());
+    fn user_metadata_roundtrips_as_comma_separated_base64_values() {
+        let metadata = HashMap::from([
+            ("owner".to_string(), "opendal".to_string()),
+            ("tag".to_string(), "a=b,c".to_string()),
+            ("greeting".to_string(), "你好".to_string()),
+        ]);
 
-        let decoded = decode_user_metadata(&encode_user_metadata(&input));
-        assert_eq!(decoded, input);
+        let encoded = encode_user_metadata(&metadata);
+        let mut entries: Vec<_> = encoded.split(',').collect();
+        entries.sort_unstable();
+        assert_eq!(
+            entries,
+            ["greeting=5L2g5aW9", "owner=b3BlbmRhbA==", "tag=YT1iLGM="]
+        );
+        assert_eq!(decode_user_metadata(&encoded), metadata);
     }
 
     #[test]
@@ -742,6 +871,123 @@ mod tests {
             ErrorKind::Unexpected
         );
     }
+
+    #[test]
+    fn test_parse_error_json_dfs_payload_and_fallbacks() {
+        let json_body = r#"{"error":{"code":"PathNotFound","message":"The specified path does not exist.\nRequestId:abc"}}"#;
+
+        // JSON payload with x-ms-error-code header preserves message.
+        let resp = Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header("x-ms-error-code", "PathNotFound")
+            .body(Buffer::from(json_body))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("ReadFile")), resp);
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(err.to_string().contains("PathNotFound"));
+        assert!(
+            err.to_string()
+                .contains("The specified path does not exist.")
+        );
+
+        // JSON payload without x-ms-error-code header still extracts code and message.
+        let resp = Response::builder()
+            .status(StatusCode::CONFLICT)
+            .body(Buffer::from(
+                r#"{"error":{"code":"DirectoryNotEmpty","message":"The directory is not empty."}}"#,
+            ))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("DeletePath")), resp);
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        assert!(err.to_string().contains("DirectoryNotEmpty"));
+        assert!(err.to_string().contains("The directory is not empty."));
+
+        // JSON payload without code falls back to x-ms-error-code without dropping message.
+        let resp = Response::builder()
+            .status(StatusCode::CONFLICT)
+            .header("x-ms-error-code", "PathConflict")
+            .body(Buffer::from(
+                r#"{"error":{"message":"Conflicting path update."}}"#,
+            ))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("CreateFile")), resp);
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        assert!(err.to_string().contains("PathConflict"));
+        assert!(err.to_string().contains("Conflicting path update."));
+
+        // Unstructured body with x-ms-error-code preserves raw body message.
+        let resp = Response::builder()
+            .status(StatusCode::CONFLICT)
+            .header("x-ms-error-code", "PathConflict")
+            .body(Buffer::from("plain conflict message"))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("CreateFile")), resp);
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        assert!(err.to_string().contains("PathConflict"));
+        assert!(err.to_string().contains("plain conflict message"));
+
+        // XML fallback still parses code and message.
+        let resp = Response::builder()
+            .status(StatusCode::CONFLICT)
+            .body(Buffer::from(
+                "<Error><Code>PathAlreadyExists</Code><Message>xml exists detail</Message></Error>",
+            ))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("CreateFile")), resp);
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+        assert!(err.to_string().contains("xml exists detail"));
+    }
+
+    #[test]
+    fn test_parse_error_precondition_failed() {
+        let conditional_ctx =
+            ErrorContext::new(ServiceOperation("ReadFile")).with_caller_condition(true);
+        for code in [
+            "ConditionNotMet",
+            "SourceConditionNotMet",
+            "TargetConditionNotMet",
+            "AppendPositionConditionNotMet",
+            "UnsatisfiableCondition",
+        ] {
+            let body =
+                format!(r#"{{"error":{{"code":"{code}","message":"precondition failed"}}}}"#);
+            let resp = Response::builder()
+                .status(StatusCode::PRECONDITION_FAILED)
+                .header("x-ms-error-code", code)
+                .body(Buffer::from(body))
+                .unwrap();
+            let err = parse_error(conditional_ctx, resp);
+            assert_eq!(
+                err.kind(),
+                ErrorKind::ConditionNotMatch,
+                "412 with caller condition and code {code} must stay ConditionNotMatch"
+            );
+            assert!(!err.is_temporary());
+        }
+
+        // Known lease conflict codes still classify as Conflict on 412.
+        let resp = Response::builder()
+            .status(StatusCode::PRECONDITION_FAILED)
+            .header("x-ms-error-code", "LeaseIdMismatchWithPathOperation")
+            .body(Buffer::from(
+                r#"{"error":{"code":"LeaseIdMismatchWithPathOperation","message":"lease mismatch"}}"#,
+            ))
+            .unwrap();
+        let err = parse_error(conditional_ctx, resp);
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+
+        // Without caller condition, 412 ConditionNotMet / SourceConditionNotMet maps to Unexpected.
+        let unconditional_ctx = ErrorContext::new(ServiceOperation("ReadFile"));
+        for code in ["ConditionNotMet", "SourceConditionNotMet"] {
+            let resp = Response::builder()
+                .status(StatusCode::PRECONDITION_FAILED)
+                .header("x-ms-error-code", code)
+                .body(Buffer::new())
+                .unwrap();
+            let err = parse_error(unconditional_ctx, resp);
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+        }
+    }
 }
 
 use bytes::Buf;
@@ -749,6 +995,19 @@ use opendal_core::raw::ServiceOperation;
 use opendal_service_azure_common::with_azure_error_response_context;
 use quick_xml::de;
 use serde::Deserialize;
+
+/// AzdlsJsonErrorWrapper parses JSON error responses returned by the ADLS Gen2 DFS API.
+#[derive(Deserialize)]
+struct AzdlsJsonErrorWrapper {
+    error: AzdlsJsonError,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AzdlsJsonError {
+    code: String,
+    message: String,
+}
 
 /// AzdlsError is the error returned by azure dfs service.
 #[derive(Default, Deserialize)]
@@ -806,6 +1065,9 @@ impl ErrorContext {
         self
     }
 
+    /// Marks a create request that carries an `If-None-Match` precondition
+    /// (`*` or a specific ETag), where ADLS may report precondition failure
+    /// as `409 PathAlreadyExists`.
     pub(crate) const fn with_if_not_exists(mut self, if_not_exists: bool) -> Self {
         self.caller_condition = self.caller_condition || if_not_exists;
         self.if_not_exists = if_not_exists;
@@ -827,14 +1089,34 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     let (parts, body) = resp.into_parts();
     let bs = body.to_bytes();
 
-    let mut azdls_error = de::from_reader::<_, AzdlsError>(bs.clone().reader()).ok();
+    let mut azdls_error = serde_json::from_slice::<AzdlsJsonErrorWrapper>(&bs)
+        .ok()
+        .map(|wrapper| AzdlsError {
+            code: wrapper.error.code,
+            message: wrapper.error.message,
+            ..Default::default()
+        })
+        .filter(|err| !err.code.is_empty() || !err.message.is_empty())
+        .or_else(|| {
+            de::from_reader::<_, AzdlsError>(bs.clone().reader())
+                .ok()
+                .filter(|err| {
+                    !err.code.is_empty() || !err.message.is_empty() || !err.reason.is_empty()
+                })
+        });
     if azdls_error.as_ref().is_none_or(|err| err.code.is_empty())
         && let Some(code) = parts
             .headers
             .get("x-ms-error-code")
             .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
     {
-        azdls_error.get_or_insert_with(AzdlsError::default).code = code.to_string();
+        let err = azdls_error.get_or_insert_with(|| AzdlsError {
+            message: String::from_utf8_lossy(&bs).into_owned(),
+            ..Default::default()
+        });
+        err.code = code.to_string();
     }
 
     let (mut kind, mut retryable) = match parts.status {
@@ -846,6 +1128,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         StatusCode::PRECONDITION_FAILED | StatusCode::NOT_MODIFIED if ctx.caller_condition => {
             (ErrorKind::ConditionNotMatch, false)
         }
+        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
         StatusCode::TOO_MANY_REQUESTS => (ErrorKind::RateLimited, true),
         StatusCode::INTERNAL_SERVER_ERROR
         | StatusCode::BAD_GATEWAY
@@ -854,7 +1137,9 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
         _ => (ErrorKind::Unexpected, false),
     };
 
-    if let Some(azdls_error) = &azdls_error {
+    if let Some(azdls_error) = &azdls_error
+        && !azdls_error.code.is_empty()
+    {
         match azdls_error.code.as_str() {
             "ConditionNotMet" if ctx.caller_condition => {
                 (kind, retryable) = (ErrorKind::ConditionNotMatch, false);
@@ -884,10 +1169,8 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
             | "SourcePathIsBeingDeleted" => {
                 (kind, retryable) = (ErrorKind::Conflict, false);
             }
-            _ if matches!(
-                parts.status,
-                StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED
-            ) =>
+            _ if parts.status == StatusCode::CONFLICT
+                || (parts.status == StatusCode::PRECONDITION_FAILED && !ctx.caller_condition) =>
             {
                 (kind, retryable) = (ErrorKind::Unexpected, false);
             }

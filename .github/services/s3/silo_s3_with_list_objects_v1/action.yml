@@ -36,6 +36,7 @@ runs:
 
     - name: Setup
       shell: bash
+      # The pinned Silo release ignores destination preconditions on CopyObject.
       run: |
         cat << EOF >> $GITHUB_ENV
         OPENDAL_S3_BUCKET=test

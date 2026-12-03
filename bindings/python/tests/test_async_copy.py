@@ -20,7 +20,32 @@ from uuid import uuid4
 
 import pytest
 
-from opendal.exceptions import IsADirectory, IsSameFile, NotFound
+from opendal.exceptions import (
+    ConditionNotMatch,
+    ConfigInvalid,
+    IsADirectory,
+    IsSameFile,
+    NotFound,
+    Unsupported,
+)
+
+COPY_CONDITIONS = (
+    "if_match",
+    "if_none_match",
+    "if_version_match",
+    "if_version_not_match",
+)
+COPY_METADATA = {
+    "content_type": "text/csv",
+    "content_language": "fr-CA",
+    "user_metadata": {"origin": "copy"},
+}
+
+
+def has_identity(meta):
+    return meta.version is not None or (
+        meta.etag is not None and not meta.etag.startswith('W/"')
+    )
 
 
 @pytest.mark.asyncio
@@ -30,7 +55,7 @@ async def test_async_copy(service_name, operator, async_operator):
     content = os.urandom(1024)
     await async_operator.write(source_path, content)
     target_path = f"random_file_{str(uuid4())}"
-    await async_operator.copy(source_path, target_path)
+    assert await async_operator.copy(source_path, target_path) is None
     read_content = await async_operator.read(target_path)
     assert read_content is not None
     assert read_content == content
@@ -113,3 +138,137 @@ async def test_async_copy_overwrite(service_name, operator, async_operator):
     assert target_content == source_content
     await async_operator.delete(source_path)
     await async_operator.delete(target_path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "delete")
+async def test_async_copy_if_not_exists_unsupported(service_name, async_operator):
+    if service_name not in {"memory", "fs"}:
+        pytest.skip("test requires memory or fs")
+    if async_operator.capability().copy_with_if_not_exists:
+        pytest.skip("service supports conditional copy")
+
+    source_path = f"random_file_{uuid4()}"
+    target_path = f"random_file_{uuid4()}"
+    source_content = b"source contents"
+    target_content = b"target contents"
+    await async_operator.write(source_path, source_content)
+    await async_operator.write(target_path, target_content)
+    try:
+        with pytest.raises(Unsupported, match="if_not_exists"):
+            await async_operator.copy(source_path, target_path, if_not_exists=True)
+        assert await async_operator.read(source_path) == source_content
+        assert await async_operator.read(target_path) == target_content
+    finally:
+        await async_operator.delete(source_path)
+        await async_operator.delete(target_path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "stat", "delete", "copy")
+async def test_async_copy_with_conditions(async_operator):
+    source, target = f"random_file_{uuid4()}", f"random_file_{uuid4()}"
+    await async_operator.write(source, b"source")
+    await async_operator.write(target, b"target")
+    try:
+        cap = async_operator.capability()
+        for name in COPY_CONDITIONS:
+            if not getattr(cap, f"copy_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    await async_operator.copy(source, target, **{name: "1"})
+        meta = await async_operator.stat(target)
+        if cap.copy_with_if_none_match and meta.etag is not None:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.copy(source, target, if_none_match=meta.etag)
+        if cap.copy_with_if_version_match and meta.version is not None:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.copy(
+                    source, target, if_version_match=f"{meta.version}0"
+                )
+        if cap.copy_with_if_version_not_match and meta.version is not None:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.copy(
+                    source, target, if_version_not_match=meta.version
+                )
+        if cap.copy_with_if_match and meta.etag is not None:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.copy(source, target, if_match='"stale"')
+            assert await async_operator.read(target) == b"target"
+            await async_operator.copy(source, target, if_match=meta.etag)
+            assert await async_operator.read(target) == b"source"
+        else:
+            assert await async_operator.read(target) == b"target"
+    finally:
+        await async_operator.delete(source)
+        await async_operator.delete(target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "stat", "delete", "copy")
+async def test_async_copy_if_not_changed(async_operator):
+    source, target = f"random_file_{uuid4()}", f"random_file_{uuid4()}"
+    await async_operator.write(source, b"source")
+    await async_operator.write(target, b"first")
+    stale = await async_operator.stat(target)
+    await async_operator.write(target, b"second")
+    try:
+        cap = async_operator.capability()
+        if not has_identity(stale):
+            with pytest.raises(ConfigInvalid):
+                await async_operator.copy(source, target, if_not_changed=stale)
+        elif not (cap.copy_with_if_match or cap.copy_with_if_version_match):
+            with pytest.raises(Unsupported):
+                await async_operator.copy(source, target, if_not_changed=stale)
+        else:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.copy(source, target, if_not_changed=stale)
+            assert await async_operator.read(target) == b"second"
+            await async_operator.copy(
+                source, target, if_not_changed=await async_operator.stat(target)
+            )
+            assert await async_operator.read(target) == b"source"
+    finally:
+        await async_operator.delete(source)
+        await async_operator.delete(target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "stat", "delete", "copy")
+async def test_async_copy_with_metadata(async_operator):
+    source, target = f"random_file_{uuid4()}", f"random_file_{uuid4()}"
+    await async_operator.write(source, b"a,b")
+    try:
+        cap = async_operator.capability()
+        for name, value in COPY_METADATA.items():
+            if not getattr(cap, f"copy_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    await async_operator.copy(source, target, **{name: value})
+        if all(getattr(cap, f"copy_with_{name}") for name in COPY_METADATA):
+            await async_operator.copy(source, target, **COPY_METADATA)
+            meta = await async_operator.stat(target)
+            assert meta.content_type == COPY_METADATA["content_type"]
+            assert meta.content_language == COPY_METADATA["content_language"]
+            assert meta.user_metadata == COPY_METADATA["user_metadata"]
+            assert await async_operator.read(target) == b"a,b"
+    finally:
+        await async_operator.delete(source)
+        await async_operator.delete(target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "stat", "delete", "copy")
+async def test_async_copy_source_version(async_operator):
+    source, target = f"random_file_{uuid4()}", f"random_file_{uuid4()}"
+    await async_operator.write(source, b"first")
+    first = (await async_operator.stat(source)).version
+    await async_operator.write(source, b"second")
+    try:
+        if not async_operator.capability().copy_with_source_version:
+            with pytest.raises(Unsupported, match="source_version"):
+                await async_operator.copy(source, target, source_version="1")
+        elif first is not None:
+            await async_operator.copy(source, target, source_version=first)
+            assert await async_operator.read(target) == b"first"
+    finally:
+        await async_operator.delete(source)
+        await async_operator.delete(target)

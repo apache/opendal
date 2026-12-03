@@ -18,16 +18,20 @@
 # frozen_string_literal: true
 
 tracked_files_or_glob = lambda do |dir|
-  git_dir = File.join(dir, ".git")
+  git_files = begin
+    IO.popen(["git", "-C", dir, "ls-files", "-z"], err: File::NULL, &:read).split("\x0")
+  rescue Errno::ENOENT
+    []
+  end
 
-  if File.exist?(git_dir)
-    IO.popen(["git", "-C", dir, "ls-files", "-z"], &:read).split("\x0")
-  else
+  if git_files.empty?
     Dir.chdir(dir) do
       Dir.glob("**/*", File::FNM_DOTMATCH).reject do |f|
         File.directory?(f)
       end
     end
+  else
+    git_files
   end
 end
 
@@ -89,21 +93,20 @@ Gem::Specification.new do |spec|
 
   spec.require_paths = ["lib"]
 
-  native_extension = Dir.glob(File.join(__dir__, "lib", "opendal_ruby.*")).any? do |path|
-    File.file?(path) && File.extname(path) != ".rb"
-  end
+  # A development build writes an unversioned library into lib/. The native
+  # packaging task adds versioned libraries to the platform gem instead.
+  spec.files -= %w[lib/opendal_ruby.so lib/opendal_ruby.bundle]
+  native_extension = spec.files.any? { |path| path.match?(%r{\Alib/opendal_ruby/\d+\.\d+/opendal_ruby\.(so|bundle)\z}) }
   spec.extensions = native_extension ? [] : ["./Cargo.toml"]
 
   # Exclude non-Ruby files from RDoc to prevent parsing errors
   spec.rdoc_options = ["--exclude", "Cargo\\..*", "--exclude", "core/", "--exclude", "\\.rs$"]
 
-  spec.requirements = ["Rust >= 1.91"]
+  spec.requirements = ["Rust >= 1.95"]
   # use a Ruby version which:
   # - supports Rubygems with the ability of compilation of Rust gem
   # - not end of life
-  #
-  # keep in sync with `Rakefile`.
-  spec.required_ruby_version = ">= 3.2"
+  spec.required_ruby_version = ">= 3.3"
 
   # intentionally skipping rb_sys gem because newer Rubygems will be present
 end

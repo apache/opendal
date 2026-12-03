@@ -24,7 +24,7 @@ edition = "2021"
 homepage = "https://opendal.apache.org/"
 license = "Apache-2.0"
 repository = "https://github.com/apache/opendal"
-rust-version = "1.91"
+rust-version = "1.95"
 
 [lib]
 crate-type = ["cdylib", "staticlib"]
@@ -35,9 +35,116 @@ cbindgen = "0.29.0"
 
 [dependencies]
 bytes = "1.4.0"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+log = { version = "0.4.33", features = ["std"] }
 # this crate won't be published, we always use the local version
-opendal = { version = ">=0", path = "../../core", features = ["blocking"] }
-tokio = { version = "1.27", features = ["fs", "macros", "rt-multi-thread"] }
+opendal = { version = ">=0", path = "../../core" }
+tokio = { version = "1.27", features = [
+  "fs",
+  "macros",
+  "rt-multi-thread",
+  "sync",
+] }
+
+http = { version = "1.4", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+http = "1.4"
 
 [features]
+b2-behavior-diagnostics = ["dep:http", "dep:serde", "dep:serde_json"]
 default = []
+
+# Match the services shipped in Python's Linux, macOS, and Windows wheels.
+# The memory service is built into OpenDAL.
+services-go-common = [
+  "opendal/services-akamai",
+  "opendal/services-aliyun-drive",
+  "opendal/services-azblob",
+  "opendal/services-azdls",
+  "opendal/services-azfile",
+  "opendal/services-b2",
+  "opendal/services-b2-s3",
+  "opendal/services-baidu-netdisk",
+  "opendal/services-cacache",
+  "opendal/services-ceph-rgw",
+  "opendal/services-cos",
+  "opendal/services-cos-s3",
+  "opendal/services-dashmap",
+  "opendal/services-dropbox",
+  "opendal/services-exoscale",
+  "opendal/services-foyer",
+  "opendal/services-fs",
+  "opendal/services-ftp",
+  "opendal/services-garage",
+  "opendal/services-gcs",
+  "opendal/services-gcs-grpc",
+  "opendal/services-gcs-s3",
+  "opendal/services-gdrive",
+  "opendal/services-ghac",
+  "opendal/services-github",
+  "opendal/services-gridfs",
+  "opendal/services-hdfs-native",
+  "opendal/services-hetzner",
+  "opendal/services-hf",
+  "opendal/services-http",
+  "opendal/services-ibm-cos",
+  "opendal/services-idrive-e2",
+  "opendal/services-ionos",
+  "opendal/services-ipfs",
+  "opendal/services-ipmfs",
+  "opendal/services-koofr",
+  "opendal/services-lakefs-s3",
+  "opendal/services-memcached",
+  "opendal/services-mini-moka",
+  "opendal/services-minio",
+  "opendal/services-moka",
+  "opendal/services-mongodb",
+  "opendal/services-mysql",
+  "opendal/services-neon",
+  "opendal/services-obs",
+  "opendal/services-obs-s3",
+  "opendal/services-oci",
+  "opendal/services-onedrive",
+  "opendal/services-oss",
+  "opendal/services-oss-s3",
+  "opendal/services-ovhcloud",
+  "opendal/services-persy",
+  "opendal/services-postgresql",
+  "opendal/services-qingstor",
+  "opendal/services-r2",
+  "opendal/services-redb",
+  "opendal/services-redis",
+  "opendal/services-rustfs",
+  "opendal/services-s3",
+  "opendal/services-scaleway",
+  "opendal/services-seafile",
+  "opendal/services-seaweedfs",
+  "opendal/services-sftp",
+  "opendal/services-sled",
+  "opendal/services-spaces",
+  "opendal/services-sqlite",
+  "opendal/services-storj",
+  "opendal/services-supabase",
+  "opendal/services-swift",
+  "opendal/services-swift-s3api",
+  "opendal/services-tigris",
+  "opendal/services-tos",
+  "opendal/services-tos-s3",
+  "opendal/services-upyun",
+  "opendal/services-vercel-artifacts",
+  "opendal/services-wasabi",
+  "opendal/services-webdav",
+  "opendal/services-webhdfs",
+  "opendal/services-yandex-disk",
+]
+services-go-linux = ["services-go-common"]
+services-go-macos = ["services-go-common"]
+services-go-windows = ["services-go-common"]
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+strip = true

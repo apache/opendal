@@ -20,7 +20,8 @@ module github.com/apache/opendal/bindings/go
 go 1.26.0
 
 require (
-	github.com/ebitengine/purego v0.10.1
-	github.com/jupiterrider/ffi v0.7.0
-	golang.org/x/sys v0.48.0
+	github.com/ebitengine/purego v0.11.3
+	github.com/klauspost/compress v1.19.2
+	golang.org/x/mod v0.43.0
+	golang.org/x/sys v0.50.0
 )

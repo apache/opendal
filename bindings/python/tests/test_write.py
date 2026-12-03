@@ -18,6 +18,7 @@
 import gc
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 from random import randint
 from uuid import uuid4
@@ -25,7 +26,10 @@ from uuid import uuid4
 import pytest
 
 import opendal
-from opendal.exceptions import NotFound
+from opendal.exceptions import ConfigInvalid, NotFound, Unsupported
+
+LANGUAGE = "fr-CA, en"
+EXPIRES = timedelta(minutes=1)
 
 
 @pytest.mark.need_capability("write", "delete", "stat")
@@ -65,7 +69,7 @@ async def test_async_write(service_name, operator, async_operator):
     filename = f"test_file_{str(uuid4())}.txt"
     content = os.urandom(size)
     size = len(content)
-    await async_operator.write(filename, content)
+    assert await async_operator.write(filename, content) is None
     metadata = await async_operator.stat(filename)
     assert metadata is not None
     assert metadata.mode.is_file()
@@ -105,7 +109,7 @@ def test_sync_create_dir(service_name, operator, async_operator):
 @pytest.mark.need_capability("create_dir", "stat")
 async def test_async_create_dir(service_name, operator, async_operator):
     path = f"test_dir_{str(uuid4())}/"
-    await async_operator.create_dir(path)
+    assert await async_operator.create_dir(path) is None
     metadata = await async_operator.stat(path)
     assert metadata is not None
     assert metadata.mode.is_dir()
@@ -133,7 +137,7 @@ async def test_async_delete(service_name, operator, async_operator):
     content = os.urandom(size)
     size = len(content)
     await async_operator.write(filename, content)
-    await async_operator.delete(filename)
+    assert await async_operator.delete(filename) is None
     with pytest.raises(NotFound):
         await async_operator.stat(filename)
 
@@ -147,10 +151,33 @@ async def test_async_writer(service_name, operator, async_operator):
     f = await async_operator.open(filename, "wb")
     written_bytes = await f.write(content)
     assert written_bytes == size
-    await f.close()
+    assert await f.close() is None
     await async_operator.delete(filename)
     with pytest.raises(NotFound):
         await async_operator.stat(filename)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("write", "write_can_multi", "delete")
+async def test_async_writer_tell(async_operator):
+    filename = f"test_file_{uuid4()}"
+    try:
+        async with await async_operator.open(filename, "wb") as file:
+            assert await file.tell() == 0
+            assert await file.write(b"hello") == 5
+            assert await file.tell() == 5
+            assert await file.write(b"") == 0
+            assert await file.tell() == 5
+            assert await file.write(b" world") == 6
+            assert await file.tell() == 11
+            assert not await file.seekable()
+            with pytest.raises(OSError, match="write only file"):
+                await file.seek(0)
+            assert await file.tell() == 11
+        with pytest.raises(ValueError, match="closed file"):
+            await file.tell()
+    finally:
+        await async_operator.delete(filename)
 
 
 @pytest.mark.asyncio
@@ -242,6 +269,55 @@ def test_sync_writer(service_name, operator, async_operator):
     operator.delete(filename)
     with pytest.raises(NotFound):
         operator.stat(filename)
+
+
+@pytest.mark.need_capability("write", "write_can_multi", "delete")
+def test_sync_writer_tell(operator):
+    filename = f"test_file_{uuid4()}"
+    try:
+        with operator.open(filename, "wb") as file:
+            assert file.tell() == 0
+            assert file.write(b"hello") == 5
+            assert file.tell() == 5
+            assert file.write(b"") == 0
+            assert file.tell() == 5
+            assert file.write(b" world") == 6
+            assert file.tell() == 11
+            assert not file.seekable()
+            with pytest.raises(OSError, match="not supported"):
+                file.seek(0)
+            assert file.tell() == 11
+        with pytest.raises(ValueError, match="closed file"):
+            file.tell()
+    finally:
+        operator.delete(filename)
+
+
+@pytest.mark.asyncio
+async def test_async_writer_tell_after_first_flush_fails(service_name, tmp_path):
+    if service_name != "fs":
+        pytest.skip("requires the fs service")
+    (tmp_path / "directory").mkdir()
+    operator = opendal.AsyncOperator("fs", root=str(tmp_path))
+    file = await operator.open("directory", "wb", chunk=4)
+
+    # Opening the directory fails before the writer accepts its first chunk.
+    with pytest.raises(OSError, match="OpenForWrite"):
+        await file.write(b"abcdefgh")
+    assert await file.tell() == 0
+
+
+def test_sync_writer_tell_after_first_flush_fails(service_name, tmp_path):
+    if service_name != "fs":
+        pytest.skip("requires the fs service")
+    (tmp_path / "directory").mkdir()
+    operator = opendal.Operator("fs", root=str(tmp_path))
+    file = operator.open("directory", "wb", chunk=4)
+
+    # Opening the directory fails before the writer accepts its first chunk.
+    with pytest.raises(OSError, match="OpenForWrite"):
+        file.write(b"abcdefgh")
+    assert file.tell() == 0
 
 
 @pytest.mark.need_capability("write", "delete", "write_with_if_not_exists")
@@ -340,3 +416,101 @@ def test_sync_writer_preserves_bytes_only_input(operator):
         assert file.write(expected) == len(expected)
     assert operator.read(filename) == expected
     operator.delete(filename)
+
+
+@pytest.mark.need_capability("write", "stat", "delete", "write_with_content_language")
+def test_sync_write_with_content_language(operator):
+    path = f"test_file_{uuid4()}"
+    opened = f"test_file_{uuid4()}"
+    operator.write(path, b"bonjour", content_language=LANGUAGE)
+    with operator.open(opened, "wb", content_language=LANGUAGE) as file:
+        file.write(b"bonjour")
+    assert operator.stat(path).content_language == LANGUAGE
+    assert operator.stat(opened).content_language == LANGUAGE
+    operator.delete(path)
+    operator.delete(opened)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("write", "stat", "delete", "write_with_content_language")
+async def test_async_write_with_content_language(async_operator):
+    path = f"test_file_{uuid4()}"
+    opened = f"test_file_{uuid4()}"
+    await async_operator.write(path, b"bonjour", content_language=LANGUAGE)
+    async with await async_operator.open(
+        opened, "wb", content_language=LANGUAGE
+    ) as file:
+        await file.write(b"bonjour")
+    assert (await async_operator.stat(path)).content_language == LANGUAGE
+    assert (await async_operator.stat(opened)).content_language == LANGUAGE
+    await async_operator.delete(path)
+    await async_operator.delete(opened)
+
+
+@pytest.mark.need_capability("write", "read", "stat", "delete")
+def test_sync_write_with_expires(operator):
+    path = f"test_file_{uuid4()}"
+    opened = f"test_file_{uuid4()}"
+    with pytest.raises(ValueError, match="negative"):
+        operator.write(path, b"rejected", expires=timedelta(seconds=-1))
+    if not operator.capability().write_with_expires:
+        with pytest.raises(Unsupported, match="expires"):
+            operator.write(path, b"rejected", expires=EXPIRES)
+        with pytest.raises(Unsupported, match="expires"):
+            operator.open(opened, "wb", expires=EXPIRES)
+        assert not operator.exists(path)
+        assert not operator.exists(opened)
+        return
+
+    operator.write(path, b"written", expires=EXPIRES)
+    with operator.open(opened, "wb", expires=EXPIRES) as file:
+        file.write(b"streamed")
+    assert operator.read(path) == b"written"
+    assert operator.read(opened) == b"streamed"
+    operator.delete(path)
+    operator.delete(opened)
+
+    with pytest.raises(ConfigInvalid):
+        operator.write(path, b"rejected", expires=timedelta(0))
+    with (
+        pytest.raises(ConfigInvalid),
+        operator.open(opened, "wb", expires=timedelta(0)) as file,
+    ):
+        file.write(b"rejected")
+    assert not operator.exists(path)
+    assert not operator.exists(opened)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("write", "read", "stat", "delete")
+async def test_async_write_with_expires(async_operator):
+    path = f"test_file_{uuid4()}"
+    opened = f"test_file_{uuid4()}"
+    with pytest.raises(ValueError, match="negative"):
+        await async_operator.write(path, b"rejected", expires=timedelta(seconds=-1))
+    if not async_operator.capability().write_with_expires:
+        with pytest.raises(Unsupported, match="expires"):
+            await async_operator.write(path, b"rejected", expires=EXPIRES)
+        with pytest.raises(Unsupported, match="expires"):
+            await async_operator.open(opened, "wb", expires=EXPIRES)
+        assert not await async_operator.exists(path)
+        assert not await async_operator.exists(opened)
+        return
+
+    await async_operator.write(path, b"written", expires=EXPIRES)
+    async with await async_operator.open(opened, "wb", expires=EXPIRES) as file:
+        await file.write(b"streamed")
+    assert await async_operator.read(path) == b"written"
+    assert await async_operator.read(opened) == b"streamed"
+    await async_operator.delete(path)
+    await async_operator.delete(opened)
+
+    with pytest.raises(ConfigInvalid):
+        await async_operator.write(path, b"rejected", expires=timedelta(0))
+    with pytest.raises(ConfigInvalid):
+        async with await async_operator.open(
+            opened, "wb", expires=timedelta(0)
+        ) as file:
+            await file.write(b"rejected")
+    assert not await async_operator.exists(path)
+    assert not await async_operator.exists(opened)

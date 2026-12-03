@@ -31,6 +31,38 @@ use governor::state::NotKeyed;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+/// Register the `throttle` layer with an operator registry.
+///
+/// Requires positive `u32` values for `bandwidth` in bytes per second and
+/// `burst` in bytes. Operators loaded separately have independent quotas.
+pub fn register_throttle_layer(registry: &OperatorRegistry) {
+    registry.register_layer("throttle", |options| {
+        let parse_limit = |option: &'static str| -> Result<u32> {
+            let value = options.get(option).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "required throttle option is missing",
+                )
+                .with_context("option", option)
+            })?;
+            value
+                .parse::<NonZeroU32>()
+                .map(NonZeroU32::get)
+                .map_err(|_| {
+                    Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "expected a positive 32-bit integer",
+                    )
+                    .with_context("option", option)
+                })
+        };
+
+        let bandwidth = parse_limit("bandwidth")?;
+        let burst = parse_limit("burst")?;
+        Ok(ThrottleLayer::new(bandwidth, burst))
+    });
+}
+
 /// `ThrottleLayer` limits bandwidth for storage services.
 ///
 /// # Throttle
@@ -38,11 +70,14 @@ use opendal_core::*;
 /// This layer uses the Generic Cell Rate Algorithm (GCRA) from
 /// [Governor](https://docs.rs/governor/latest/governor/index.html).
 /// Set `bandwidth` and `burst` to control the service's byte-flow rate.
+/// Reads with a bounded raw range acquire quota for the requested size before
+/// starting range I/O. Reads with an unbounded raw range are not throttled.
+/// Writes acquire quota for each buffer before sending it to the service.
 ///
 /// # Note
 ///
-/// When setting the ThrottleLayer, always consider the largest possible operation size as the burst size,
-/// as **the burst size should be larger than any possible byte length to allow it to pass through**.
+/// Set the burst size to at least the largest bounded read range or write buffer.
+/// A range or buffer larger than the burst fails with [`ErrorKind::RateLimited`].
 ///
 /// Read more about [Quota](https://docs.rs/governor/latest/governor/struct.Quota.html#examples)
 ///
@@ -87,16 +122,10 @@ impl ThrottleLayer {
 
 impl Layer for ThrottleLayer {
     fn apply_service(&self, inner: Servicer) -> Servicer {
-        Arc::new(self.layer(inner))
-    }
-}
-
-impl ThrottleLayer {
-    fn layer(&self, inner: Servicer) -> ThrottleAccessor {
-        ThrottleAccessor {
+        Arc::new(ThrottleService {
             inner,
             rate_limiter: self.rate_limiter.clone(),
-        }
+        })
     }
 }
 
@@ -105,14 +134,32 @@ impl ThrottleLayer {
 /// Read more about [Middleware](https://docs.rs/governor/latest/governor/middleware/index.html)
 type SharedRateLimiter = Arc<RateLimiter<NotKeyed, InMemoryState, DefaultClock, NoOpMiddleware>>;
 
-#[doc(hidden)]
+async fn wait_for_quota(limiter: &SharedRateLimiter, len: u64) -> Result<()> {
+    let len = u32::try_from(len).map_err(|_| {
+        Error::new(
+            ErrorKind::RateLimited,
+            "request size exceeds throttle quota capacity",
+        )
+    })?;
+    let Some(len) = NonZeroU32::new(len) else {
+        return Ok(());
+    };
+
+    limiter.until_n_ready(len).await.map_err(|_| {
+        Error::new(
+            ErrorKind::RateLimited,
+            "burst size is smaller than the request size",
+        )
+    })
+}
+
 #[derive(Debug)]
-pub struct ThrottleAccessor {
+struct ThrottleService {
     inner: Servicer,
     rate_limiter: SharedRateLimiter,
 }
 
-impl Service for ThrottleAccessor {
+impl Service for ThrottleService {
     type Reader = ThrottleWrapper<oio::Reader>;
     type Writer = ThrottleWrapper<oio::Writer>;
     type Lister = oio::Lister;
@@ -208,8 +255,7 @@ impl Service for ThrottleAccessor {
     }
 }
 
-#[doc(hidden)]
-pub struct ThrottleWrapper<R> {
+struct ThrottleWrapper<R> {
     inner: R,
     limiter: SharedRateLimiter,
 }
@@ -231,6 +277,9 @@ impl<R: oio::ReadStream> oio::ReadStream for ThrottleWrapper<R> {
 
 impl<R: oio::Read> oio::Read for ThrottleWrapper<R> {
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        if let Some(size) = range.size() {
+            wait_for_quota(&self.limiter, size).await?;
+        }
         let (rp, stream) = self.inner.open(range).await?;
         Ok((
             rp,
@@ -240,34 +289,16 @@ impl<R: oio::Read> oio::Read for ThrottleWrapper<R> {
     }
 
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+        if let Some(size) = range.size() {
+            wait_for_quota(&self.limiter, size).await?;
+        }
         self.inner.read(range).await
     }
 }
 
 impl<R: oio::Write> oio::Write for ThrottleWrapper<R> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        let len = bs.len();
-        if len == 0 {
-            return self.inner.write(bs).await;
-        }
-
-        if len > u32::MAX as usize {
-            return Err(Error::new(
-                ErrorKind::RateLimited,
-                "request size exceeds throttle quota capacity",
-            ));
-        }
-
-        let buf_length =
-            NonZeroU32::new(len as u32).expect("len is non-zero so NonZeroU32 must exist");
-
-        self.limiter.until_n_ready(buf_length).await.map_err(|_| {
-            Error::new(
-                ErrorKind::RateLimited,
-                "burst size is smaller than the request size",
-            )
-        })?;
-
+        wait_for_quota(&self.limiter, bs.len() as u64).await?;
         self.inner.write(bs).await
     }
 
@@ -283,3 +314,6 @@ impl<R: oio::Write> oio::Write for ThrottleWrapper<R> {
         self.inner.abort().await
     }
 }
+
+#[cfg(test)]
+mod tests;

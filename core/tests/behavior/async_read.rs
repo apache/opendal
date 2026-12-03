@@ -18,8 +18,12 @@
 use std::str::FromStr;
 use std::time::Duration;
 
+use bytes::Bytes;
 use futures::AsyncReadExt;
 use futures::TryStreamExt;
+use http::HeaderValue;
+use http::Request;
+use http::Response;
 use http::StatusCode;
 use reqwest::Url;
 use tokio::time::sleep;
@@ -29,21 +33,23 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
+    if cap.read {
+        tests.extend(async_trials!(op, test_read_not_exist));
+    }
+
     if cap.read && cap.write {
         tests.extend(async_trials!(
             op,
             test_read_full,
             test_read_range,
+            test_read_limit,
             test_reader,
             test_buffer_stream_metadata,
-            test_buffer_stream_metadata_with_concurrent,
             test_futures_bytes_stream_metadata,
-            test_futures_bytes_stream_metadata_with_concurrent,
             test_reader_with_if_match,
             test_reader_with_if_none_match,
             test_reader_with_if_modified_since,
             test_reader_with_if_unmodified_since,
-            test_read_not_exist,
             test_read_with_if_match,
             test_read_with_if_none_match,
             test_read_with_version_conditions,
@@ -63,29 +69,50 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         tests.extend(async_trials!(
             op,
             test_read_suffix,
-            test_read_suffix_larger_than_file,
-            test_read_suffix_zero,
+            test_read_suffix_with_limit,
             test_reader_suffix_with_chunk
         ))
     }
+
+    // armadietto ignores Range, so its setup asserts the explicit error
+    // instead of the shared range assertions.
+    let remotestorage_ignores_range = op.info().scheme() == "remotestorage"
+        && std::env::var("OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE").as_deref() == Ok("true");
 
     if cap.read && !cap.write {
         tests.extend(async_trials!(
             op,
             test_read_only_read_full,
-            test_read_only_read_full_with_special_chars,
-            test_read_only_read_with_range,
-            test_read_only_read_not_exist,
             test_read_only_read_with_dir_path,
             test_read_only_read_with_if_match,
             test_read_only_read_with_if_none_match,
             test_reader_only_read_with_if_match,
             test_reader_only_read_with_if_none_match
-        ))
+        ));
+        if remotestorage_ignores_range {
+            tests.extend(async_trials!(
+                op,
+                test_remotestorage_read_only_ignored_range_fails
+            ));
+        } else {
+            tests.extend(async_trials!(op, test_read_only_read_with_range));
+        }
     }
 
-    if cap.read && !cap.write && cap.read_with_suffix {
+    if cap.read && !cap.write && cap.read_with_suffix && !remotestorage_ignores_range {
         tests.extend(async_trials!(op, test_read_only_read_with_suffix))
+    }
+
+    if cap.read
+        && cap.read_with_version
+        && cap.stat
+        && cap.stat_with_version
+        && cap.write
+        && cap.write_with_checksum
+        && cap.write_can_multi
+        && aws_s3_checksum_fixture(op)
+    {
+        tests.extend(async_trials!(op, test_s3_read_and_stat_with_checksum));
     }
 }
 
@@ -128,65 +155,94 @@ pub async fn test_read_range(op: Operator) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Read suffix content should match.
+/// A limited read returns the prefix of the requested range, including short reads.
+pub async fn test_read_limit(op: Operator) -> anyhow::Result<()> {
+    let (path, missing) = (TEST_FIXTURE.new_file_path(), TEST_FIXTURE.new_file_path());
+    op.write(&path, "abcdef").await?;
+
+    for (range, limit, expected) in [
+        (BytesRange::default(), 8, "abcdef"),
+        (BytesRange::default(), 6, "abcdef"),
+        (BytesRange::default(), 2, "ab"),
+        ((4..).into(), 8, "ef"),
+        ((1..8).into(), 8, "bcdef"),
+        ((1..5).into(), 2, "bc"),
+        ((1..3).into(), 8, "bc"),
+        ((1..1).into(), 8, ""),
+    ] {
+        let value = op.read_with(&path).range(range).limit(limit).await?;
+        assert_eq!(value.to_bytes(), expected, "range={range}, limit={limit}");
+    }
+
+    for offset in [6, 7] {
+        let err = op
+            .read_with(&path)
+            .range(offset..)
+            .limit(2)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied, "offset={offset}");
+    }
+
+    assert!(op.read_with(&missing).limit(0).await?.is_empty());
+    let err = op.read_with(&missing).limit(1).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::NotFound);
+
+    let err = op.read_with(&path).range(4..8).await.unwrap_err();
+    assert!(matches!(
+        err.kind(),
+        ErrorKind::Unexpected | ErrorKind::RangeNotSatisfied
+    ));
+
+    if op.info().capability().write_can_empty {
+        let empty = TEST_FIXTURE.new_file_path();
+        op.write(&empty, Buffer::new()).await?;
+        let err = op.read_with(&empty).limit(1).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(op.read_with(&empty).limit(0).await?.is_empty());
+    }
+    Ok(())
+}
+
+/// A limited suffix read starts at the beginning of the suffix selection.
+pub async fn test_read_suffix_with_limit(op: Operator) -> anyhow::Result<()> {
+    let path = TEST_FIXTURE.new_file_path();
+    op.write(&path, "abcdef").await?;
+
+    for (suffix, limit, expected) in [
+        (4, 2, "cd"),
+        (4, 8, "cdef"),
+        (8, 2, "ab"),
+        (4, 0, ""),
+        (0, 2, ""),
+    ] {
+        let value = op
+            .read_with(&path)
+            .limit(limit)
+            .range(BytesRange::suffix(suffix))
+            .await?;
+        assert_eq!(value.to_bytes(), expected, "suffix={suffix}, limit={limit}");
+    }
+    Ok(())
+}
+
+/// A suffix is clipped to the object's length.
 pub async fn test_read_suffix(op: Operator) -> anyhow::Result<()> {
     let path = TEST_FIXTURE.new_file_path();
     let content = gen_fixed_bytes(1024);
-    let suffix_size = 257;
+    op.write(&path, content.clone()).await?;
 
-    op.write(&path, content.clone())
-        .await
-        .expect("write must succeed");
-
-    let bs = op
-        .read_with(&path)
-        .range(BytesRange::suffix(suffix_size as u64))
-        .await?
-        .to_bytes();
-    assert_eq!(bs.len(), suffix_size, "read size");
-    assert_eq!(
-        sha256_digest(&bs),
-        sha256_digest(&content[content.len() - suffix_size..]),
-        "read content"
-    );
-
-    Ok(())
-}
-
-/// Read suffix larger than the file should return the full content.
-pub async fn test_read_suffix_larger_than_file(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
-    let content = gen_fixed_bytes(1024);
-
-    op.write(&path, content.clone())
-        .await
-        .expect("write must succeed");
-
-    let bs = op
-        .read_with(&path)
-        .range(BytesRange::suffix((content.len() * 2) as u64))
-        .await?
-        .to_bytes();
-    assert_eq!(bs.len(), content.len(), "read size");
-    assert_eq!(sha256_digest(&bs), sha256_digest(&content), "read content");
-
-    Ok(())
-}
-
-/// Read zero suffix should return empty content.
-pub async fn test_read_suffix_zero(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
-    let content = gen_fixed_bytes(1024);
-
-    op.write(&path, content).await.expect("write must succeed");
-
-    let bs = op
-        .read_with(&path)
-        .range(BytesRange::suffix(0))
-        .await?
-        .to_bytes();
-    assert!(bs.is_empty(), "read content must be empty");
-
+    for size in [257, content.len() * 2, 0] {
+        let actual = op
+            .read_with(&path)
+            .range(BytesRange::suffix(size as u64))
+            .await?;
+        assert_eq!(
+            actual.to_bytes(),
+            &content[content.len().saturating_sub(size)..],
+            "suffix={size}"
+        );
+    }
     Ok(())
 }
 
@@ -256,174 +312,167 @@ pub async fn test_reader(op: Operator) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// BufferStream should return complete object metadata before reading if supported.
+/// BufferStream exposes the full object length before streaming a range when metadata is supported.
 pub async fn test_buffer_stream_metadata(op: Operator) -> anyhow::Result<()> {
     let path = TEST_FIXTURE.new_file_path();
     let content = gen_fixed_bytes(1024);
-    let start = 128;
-    let end = 640;
+    op.write(&path, content.clone()).await?;
 
-    op.write(&path, content.clone())
-        .await
-        .expect("write must succeed");
-
-    let mut stream = op
-        .reader(&path)
-        .await?
-        .into_stream(start as u64..end as u64)
-        .await?;
-
-    match stream.metadata().await {
-        Ok(meta) => assert_eq!(
-            meta.content_length(),
-            content.len() as u64,
-            "metadata content length"
+    for (mode, reader) in [
+        ("default", op.reader(&path).await?),
+        (
+            "concurrent",
+            op.reader_with(&path).chunk(128).concurrent(4).await?,
         ),
-        Err(err) if err.kind() == ErrorKind::Unsupported => {}
-        Err(err) => return Err(err.into()),
+    ] {
+        let mut stream = reader.into_stream(128..640).await?;
+        match stream.metadata().await {
+            Ok(meta) => assert_eq!(meta.content_length(), content.len() as u64, "{mode}"),
+            Err(err) if err.kind() == ErrorKind::Unsupported => {}
+            Err(err) => return Err(err.into()),
+        }
+
+        let chunks: Vec<_> = stream.try_collect().await?;
+        let data: Buffer = chunks.into_iter().flatten().collect();
+        assert_eq!(data.to_bytes(), &content[128..640], "{mode}");
     }
-
-    let bs: Vec<_> = stream.try_collect().await?;
-    let bs: Buffer = bs.into_iter().flatten().collect();
-    assert_eq!(bs.len(), end - start, "read size");
-    assert_eq!(
-        sha256_digest(bs.to_bytes()),
-        sha256_digest(&content[start..end]),
-        "read content"
-    );
-
     Ok(())
 }
 
-/// BufferStream should return complete object metadata with concurrent reads if supported.
-pub async fn test_buffer_stream_metadata_with_concurrent(op: Operator) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
-    let content = gen_fixed_bytes(1024);
-    let start = 128;
-    let end = 640;
-
-    op.write(&path, content.clone())
-        .await
-        .expect("write must succeed");
-
-    let mut stream = op
-        .reader_with(&path)
-        .chunk(128)
-        .concurrent(4)
-        .await?
-        .into_stream(start as u64..end as u64)
-        .await?;
-
-    match stream.metadata().await {
-        Ok(meta) => assert_eq!(
-            meta.content_length(),
-            content.len() as u64,
-            "metadata content length"
-        ),
-        Err(err) if err.kind() == ErrorKind::Unsupported => {}
-        Err(err) => return Err(err.into()),
-    }
-
-    let bs: Vec<_> = stream.try_collect().await?;
-    let bs: Buffer = bs.into_iter().flatten().collect();
-    assert_eq!(bs.len(), end - start, "read size");
-    assert_eq!(
-        sha256_digest(bs.to_bytes()),
-        sha256_digest(&content[start..end]),
-        "read content"
-    );
-
-    Ok(())
-}
-
-/// FuturesBytesStream should return complete object metadata before reading if supported.
+/// FuturesBytesStream exposes the full object length before streaming a range when metadata is supported.
 pub async fn test_futures_bytes_stream_metadata(op: Operator) -> anyhow::Result<()> {
     let path = TEST_FIXTURE.new_file_path();
     let content = gen_fixed_bytes(1024);
-    let start = 128;
-    let end = 640;
+    op.write(&path, content.clone()).await?;
 
-    op.write(&path, content.clone())
-        .await
-        .expect("write must succeed");
-
-    let mut stream = op
-        .reader(&path)
-        .await?
-        .into_bytes_stream(start as u64..end as u64)
-        .await?;
-
-    match stream.metadata().await {
-        Ok(meta) => assert_eq!(
-            meta.content_length(),
-            content.len() as u64,
-            "metadata content length"
+    for (mode, reader) in [
+        ("default", op.reader(&path).await?),
+        (
+            "concurrent",
+            op.reader_with(&path).chunk(128).concurrent(4).await?,
         ),
-        Err(err) if err.kind() == ErrorKind::Unsupported => {}
-        Err(err) => return Err(err.into()),
+    ] {
+        let mut stream = reader.into_bytes_stream(128..640).await?;
+        match stream.metadata().await {
+            Ok(meta) => assert_eq!(meta.content_length(), content.len() as u64, "{mode}"),
+            Err(err) if err.kind() == ErrorKind::Unsupported => {}
+            Err(err) => return Err(err.into()),
+        }
+
+        let mut data = Vec::new();
+        while let Some(chunk) = stream.try_next().await? {
+            data.extend_from_slice(&chunk);
+        }
+        assert_eq!(data, content[128..640], "{mode}");
     }
-
-    let bs = stream
-        .try_fold(Vec::new(), |mut acc, chunk| {
-            acc.extend_from_slice(&chunk);
-            async { Ok(acc) }
-        })
-        .await?;
-    assert_eq!(bs.len(), end - start, "read size");
-    assert_eq!(
-        sha256_digest(&bs),
-        sha256_digest(&content[start..end]),
-        "read content"
-    );
-
     Ok(())
 }
 
-/// FuturesBytesStream should return complete object metadata with concurrent reads if supported.
-pub async fn test_futures_bytes_stream_metadata_with_concurrent(
-    op: Operator,
-) -> anyhow::Result<()> {
-    let path = TEST_FIXTURE.new_file_path();
-    let content = gen_fixed_bytes(1024);
-    let start = 128;
-    let end = 640;
+struct S3ReadChecksumTransport {
+    inner: HttpTransporter,
+    checksum_type: Option<&'static str>,
+}
 
-    op.write(&path, content.clone())
-        .await
-        .expect("write must succeed");
-
-    let mut stream = op
-        .reader_with(&path)
-        .chunk(128)
-        .concurrent(4)
-        .await?
-        .into_bytes_stream(start as u64..end as u64)
-        .await?;
-
-    match stream.metadata().await {
-        Ok(meta) => assert_eq!(
-            meta.content_length(),
-            content.len() as u64,
-            "metadata content length"
-        ),
-        Err(err) if err.kind() == ErrorKind::Unsupported => {}
-        Err(err) => return Err(err.into()),
+impl HttpTransport for S3ReadChecksumTransport {
+    async fn fetch(&self, request: Request<Buffer>) -> opendal::Result<Response<HttpBody>> {
+        let mode = self
+            .checksum_type
+            .map(|_| HeaderValue::from_static("ENABLED"));
+        assert_eq!(request.headers().get("x-amz-checksum-mode"), mode.as_ref());
+        let response = self.inner.fetch(request).await?;
+        if response.status().is_success()
+            && let Some(checksum_type) = self.checksum_type
+        {
+            // In particular, only a response carrying a composite checksum can
+            // test that OpenDAL omits it from public metadata.
+            assert_eq!(
+                response.headers().get("x-amz-checksum-type"),
+                Some(&HeaderValue::from_static(checksum_type))
+            );
+            assert!(response.headers().contains_key("x-amz-checksum-crc32c"));
+        }
+        Ok(response)
     }
+}
 
-    let bs = stream
-        .try_fold(Vec::new(), |mut acc, chunk| {
-            acc.extend_from_slice(&chunk);
-            async { Ok(acc) }
-        })
-        .await?;
-    assert_eq!(bs.len(), end - start, "read size");
-    assert_eq!(
-        sha256_digest(&bs),
-        sha256_digest(&content[start..end]),
-        "read content"
-    );
-
+async fn assert_s3_read_and_stat_checksum(
+    op: &Operator,
+    path: &str,
+    metadata: Metadata,
+    content: &[u8],
+    checksum_type: &'static str,
+    checksum: Option<Checksum>,
+) -> anyhow::Result<()> {
+    let version = metadata
+        .version()
+        .filter(|version| !version.is_empty() && *version != "null")
+        .expect("AWS fixture must return a version");
+    for (wire_type, expected) in [(None, None), (Some(checksum_type), checksum)] {
+        let context = op.context();
+        let op = op
+            .clone()
+            .with_context(context.with_http_transport(HttpTransporter::new(
+                S3ReadChecksumTransport {
+                    inner: context.http_transport().clone(),
+                    checksum_type: wire_type,
+                },
+            )));
+        let mut stat = op.stat_with(path).version(version);
+        let mut reader = op.reader_with(path).version(version);
+        if wire_type.is_some() {
+            stat = stat.checksum(true);
+            reader = reader.checksum(true);
+        }
+        assert_eq!(stat.await?.checksum(), expected);
+        let reader = reader.await?;
+        assert!(reader.read(..).await?.to_bytes().as_ref() == content);
+        assert_eq!(
+            reader.metadata().expect("read metadata").checksum(),
+            expected
+        );
+    }
     Ok(())
+}
+
+/// The checksum hint exposes only stored full-object digests on AWS S3.
+pub async fn test_s3_read_and_stat_with_checksum(op: Operator) -> anyhow::Result<()> {
+    let path = "s3-checksum-full-object";
+    TEST_FIXTURE.add_path(path.to_owned());
+    let content = Bytes::from_static(b"123456789");
+    let meta = op
+        .write_with(path, content.clone())
+        .checksum(ChecksumAlgo::Crc32c)
+        .await?;
+    let checksum = Checksum::new(ChecksumAlgo::Crc32c, [0xe3, 0x06, 0x92, 0x83]);
+    assert_s3_read_and_stat_checksum(&op, path, meta, &content, "FULL_OBJECT", Some(checksum))
+        .await?;
+
+    // The legacy CRC32C configuration creates composite multipart checksums.
+    // Keep that configuration local to the operator that seeds this object.
+    let mut config: std::collections::HashMap<_, _> = std::env::vars()
+        .filter_map(|(key, value)| {
+            let key = key.to_ascii_lowercase();
+            let key = key.strip_prefix("opendal_s3_")?;
+            (value != "__OPENDAL_TEST_UNSET__").then(|| (key.to_owned(), value))
+        })
+        .collect();
+    config.insert("root".to_string(), op.info().root().to_string());
+    config.insert("checksum_algorithm".to_string(), "crc32c".to_string());
+    let composite = Operator::via_iter("s3", config)?.with_context(op.context().clone());
+    let path = "s3-checksum-composite";
+    TEST_FIXTURE.add_path(path.to_owned());
+    let chunk = op
+        .info()
+        .capability()
+        .write_multi_min_size
+        .expect("S3 multipart minimum");
+    let mut content = vec![1; chunk + 1];
+    content[chunk] = 2;
+    let content = Bytes::from(content);
+    let mut writer = composite.writer_with(path).chunk(chunk).await?;
+    writer.write(content.clone()).await?;
+    let meta = writer.close().await?;
+    assert_s3_read_and_stat_checksum(&op, path, meta, &content, "COMPOSITE", None).await
 }
 
 /// Read not exist file should return NotFound
@@ -940,30 +989,15 @@ pub async fn test_read_with_if_unmodified_since(op: Operator) -> anyhow::Result<
 
 /// Read full content should match.
 pub async fn test_read_only_read_full(op: Operator) -> anyhow::Result<()> {
-    let bs = op.read("normal_file.txt").await?.to_bytes();
-    assert_eq!(bs.len(), 30482, "read size");
-    assert_eq!(
-        sha256_digest(&bs),
-        "943048ba817cdcd786db07d1f42d5500da7d10541c2f9353352cd2d3f66617e5",
-        "read content"
-    );
-
-    Ok(())
-}
-
-/// Read full content should match.
-pub async fn test_read_only_read_full_with_special_chars(op: Operator) -> anyhow::Result<()> {
-    let bs = op
-        .read("special_file  !@#$%^&()_+-=;',.txt")
-        .await?
-        .to_bytes();
-    assert_eq!(bs.len(), 30482, "read size");
-    assert_eq!(
-        sha256_digest(&bs),
-        "943048ba817cdcd786db07d1f42d5500da7d10541c2f9353352cd2d3f66617e5",
-        "read content"
-    );
-
+    for path in ["normal_file.txt", "special_file  !@#$%^&()_+-=;',.txt"] {
+        let bs = op.read(path).await?.to_bytes();
+        assert_eq!(bs.len(), 30482, "{path}");
+        assert_eq!(
+            sha256_digest(&bs),
+            "943048ba817cdcd786db07d1f42d5500da7d10541c2f9353352cd2d3f66617e5",
+            "{path}"
+        );
+    }
     Ok(())
 }
 
@@ -1001,13 +1035,23 @@ pub async fn test_read_only_read_with_suffix(op: Operator) -> anyhow::Result<()>
     Ok(())
 }
 
-/// Read not exist file should return NotFound
-pub async fn test_read_only_read_not_exist(op: Operator) -> anyhow::Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
+/// A remoteStorage server that ignores Range answers with the whole document.
+/// Offset and suffix reads must fail with a permanent `Unexpected` error.
+pub async fn test_remotestorage_read_only_ignored_range_fails(op: Operator) -> anyhow::Result<()> {
+    let offset = op.read_with("normal_file.txt").range(1024..2048).await;
+    let suffix = op
+        .read_with("normal_file.txt")
+        .range(BytesRange::suffix(1024))
+        .await;
 
-    let bs = op.read(&path).await;
-    assert!(bs.is_err());
-    assert_eq!(bs.unwrap_err().kind(), ErrorKind::NotFound);
+    for (name, result) in [("offset", offset), ("suffix", suffix)] {
+        let err = result.expect_err("ranged read must fail when the server ignores Range");
+        assert_eq!(err.kind(), ErrorKind::Unexpected, "{name} range");
+        assert!(
+            !err.is_temporary(),
+            "{name} range error must not be retried"
+        );
+    }
 
     Ok(())
 }

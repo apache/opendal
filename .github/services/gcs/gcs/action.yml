@@ -22,10 +22,13 @@ runs:
   using: "composite"
   steps:
     - name: Setup
-      uses: 1Password/load-secrets-action@eb2efd0703da22a93c467f2d1ffbb6826c11e19c # v4.1.1
+      uses: 1Password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
       with:
         export-env: true
       env:
         OPENDAL_GCS_ROOT: op://services/gcs/root
         OPENDAL_GCS_BUCKET: op://services/gcs/bucket
         OPENDAL_GCS_CREDENTIAL: op://services/gcs/credential
+    - name: Enable version history tests
+      shell: bash
+      run: echo "OPENDAL_TEST_GCS_VERSION_HISTORY=true" >> "$GITHUB_ENV"

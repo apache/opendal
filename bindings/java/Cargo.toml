@@ -24,25 +24,41 @@ edition = "2024"
 homepage = "https://opendal.apache.org/"
 license = "Apache-2.0"
 repository = "https://github.com/apache/opendal"
-rust-version = "1.91"
+rust-version = "1.95"
 
 [lib]
 crate-type = ["cdylib", "staticlib"]
 doc = false
 
+[features]
+test-native-panics = []
+
 [dependencies]
 jni = { version = "0.22.4" }
 # opendal-java won't be published to crates.io, we always use the local version
 opendal = { version = ">=0", path = "../../core", default-features = false, features = [
+  "auto-simulate",
   "blocking",
   "http-transport-reqwest",
   "executors-tokio",
+  "reqsign-rustcrypto",
 
   # enabled layers
+  "layers-cache",
+  "layers-capability-check",
+  "layers-chaos",
   "layers-concurrent-limit",
+  "layers-hedge",
+  "layers-immutable-index",
   "layers-logging",
+  "layers-mime-guess",
   "layers-retry",
+  "layers-route",
+  "layers-sanity-check",
+  "layers-tail-cut",
+  "layers-throttle",
   "layers-timeout",
+  "layers-tracing",
 
   # enabled services
   "services-azblob",
@@ -55,8 +71,38 @@ opendal = { version = ">=0", path = "../../core", default-features = false, feat
   "services-http",
   "services-ipmfs",
   "services-memory",
+  "services-minio",
   "services-obs",
   "services-oss",
+  "services-r2",
+  "services-akamai",
+  "services-ceph-rgw",
+  "services-garage",
+  "services-ibm-cos",
+  "services-idrive-e2",
+  "services-ionos",
+  "services-neon",
+  "services-rustfs",
+  "services-seaweedfs",
+  "services-storj",
+  "services-exoscale",
+  "services-hetzner",
+  "services-oci",
+  "services-ovhcloud",
+  "services-qingstor",
+  "services-scaleway",
+  "services-spaces",
+  "services-supabase",
+  "services-tigris",
+  "services-wasabi",
+  "services-b2-s3",
+  "services-cos-s3",
+  "services-gcs-s3",
+  "services-lakefs-s3",
+  "services-obs-s3",
+  "services-oss-s3",
+  "services-swift-s3api",
+  "services-tos-s3",
   "services-s3",
   "services-tos",
   "services-webdav",
@@ -88,6 +134,7 @@ opendal = { version = ">=0", path = "../../core", default-features = false, feat
   "services-redis",
   # FIXME: rocksdb will lead to "cannot allocate memory in static TLS block" while linking.
   # "services-rocksdb",
+  "services-sftp",
   "services-sled",
   "services-tikv",
   "services-vercel-artifacts",
@@ -96,21 +143,12 @@ opendal = { version = ">=0", path = "../../core", default-features = false, feat
   "services-sqlite",
   "services-azfile",
   "services-swift",
-  "services-alluxio",
   "services-goosefs",
   "services-b2",
+  "services-baidu-netdisk",
+  "services-remotestorage",
   "services-seafile",
   "services-upyun",
   "services-yandex-disk",
 ] }
 tokio = { version = "1.49.0", features = ["full"] }
-
-# This is not optimal. See also the Cargo issue:
-# https://github.com/rust-lang/cargo/issues/1197#issuecomment-1641086954
-[target.'cfg(unix)'.dependencies.opendal]
-default-features = false
-features = [
-  # Depend on "openssh" which depends on "tokio-pipe" that is unavailable on Windows.
-  "services-sftp",
-]
-path = "../../core"

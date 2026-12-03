@@ -32,18 +32,51 @@ mod async_rename;
 mod async_restore;
 mod async_stat;
 mod async_write;
+mod blocking_compose;
+mod logging;
 
-// External dependencies
+use std::future::Future;
+
 use libtest_mimic::Arguments;
+use libtest_mimic::Failed;
 use libtest_mimic::Trial;
-use logforth::append::Testing;
-use logforth::filter::rustlog::RustLogFilterBuilder;
-use logforth::layout::TextLayout;
+use opendal::raw::MaybeSend;
 use opendal::tests::TEST_RUNTIME;
 use opendal::tests::init_test_service;
 use opendal::*;
+use tokio::time::{Instant, sleep};
 
 pub static TEST_FIXTURE: Fixture = Fixture::new();
+
+fn build_async_trial<F, Fut>(name: &str, op: &Operator, f: F) -> Trial
+where
+    F: FnOnce(Operator) -> Fut + MaybeSend + 'static,
+    Fut: Future<Output = anyhow::Result<()>>,
+{
+    let handle = TEST_RUNTIME.handle().clone();
+    let op = op.clone();
+
+    Trial::test(format!("behavior::{name}"), move || {
+        handle
+            .block_on(f(op))
+            .map_err(|err| Failed::from(err.to_string()))
+    })
+}
+
+fn build_blocking_trial<F>(name: &str, op: &Operator, f: F) -> Trial
+where
+    F: FnOnce(blocking::Operator) -> anyhow::Result<()> + MaybeSend + 'static,
+{
+    let op = op.clone();
+
+    Trial::test(format!("behavior::{name}"), move || {
+        let op = {
+            let _guard = TEST_RUNTIME.enter();
+            blocking::Operator::new(op).map_err(|err| Failed::from(err.to_string()))?
+        };
+        f(op).map_err(|err| Failed::from(err.to_string()))
+    })
+}
 
 fn main() -> anyhow::Result<()> {
     let args = Arguments::from_args();
@@ -67,15 +100,11 @@ fn main() -> anyhow::Result<()> {
     async_restore::tests(&op, &mut tests);
     async_stat::tests(&op, &mut tests);
     async_write::tests(&op, &mut tests);
+    blocking_compose::tests(&op, &mut tests);
 
     // Don't init logging while building operator which may break cargo
     // nextest output
-    let _ = logforth::starter_log::builder()
-        .dispatch(|d| {
-            d.filter(RustLogFilterBuilder::from_default_env().build())
-                .append(Testing::default().with_layout(TextLayout::default()))
-        })
-        .try_apply();
+    logging::init(logforth::starter_log::testing());
 
     let conclusion = libtest_mimic::run(&args, tests);
 

@@ -42,7 +42,7 @@ runs:
             shell: bash
             working-directory: bindings/c/tests
             run: |
-              make clean && make
+              make clean && make OPENDAL_TEST=${{ inputs.service }}
           - name: Run Test Framework
             shell: bash
             working-directory: bindings/c/tests

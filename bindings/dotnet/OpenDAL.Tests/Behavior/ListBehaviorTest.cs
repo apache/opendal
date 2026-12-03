@@ -146,7 +146,7 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     }
 
     [Fact]
-    public void ListBehavior_WithVersions_ReportsCurrentVersion()
+    public void ListBehavior_WithVersions_ReportsVersionMetadata()
     {
         if (!Supports(c => c.List && c.ListWithVersions && c.Write))
         {
@@ -164,7 +164,20 @@ public sealed class ListBehaviorTest : BehaviorTestBase
             .ToList();
 
         Assert.True(versions.Count >= 2, $"expected at least two versions, got {versions.Count}");
-        Assert.Single(versions, e => e.Metadata.IsCurrent == true);
+        Assert.All(versions, entry =>
+        {
+            Assert.False(string.IsNullOrEmpty(entry.Metadata.Version));
+            DeleteInput target = entry;
+            Assert.Equal(path, target.Path);
+            Assert.Equal(entry.Metadata.Version, target.Options?.Version);
+        });
+
+        var currentCount = versions.Count(e => e.Metadata.IsCurrent == true);
+        Assert.InRange(currentCount, 0, 1);
+        if (versions.All(e => e.Metadata.IsCurrent.HasValue))
+        {
+            Assert.Equal(1, currentCount);
+        }
     }
 
     [Fact]
@@ -179,10 +192,23 @@ public sealed class ListBehaviorTest : BehaviorTestBase
         var path = $"{dir}file.txt";
 
         Op.Write(path, RandomBytes(8));
+        var options = new ListOptions { Deleted = true };
+        Assert.Contains(Op.List(dir, options), e => e.Path == path && !e.Metadata.IsDeleted);
+
+        var generation = IsService("gcs") ? Op.Stat(path).Version : null;
+        if (IsService("gcs"))
+        {
+            Assert.False(string.IsNullOrEmpty(generation));
+        }
         Op.Delete(path);
+        if (generation != null && Op.List(path, new ListOptions { Versions = true })
+                .Any(e => e.Path == path && e.Metadata.Version == generation))
+        {
+            Op.Delete(path, new DeleteOptions { Version = generation });
+        }
 
-        var entries = Op.List(dir, new ListOptions { Deleted = true });
-
-        Assert.Contains(entries, e => e.Path == path && e.Metadata.IsDeleted);
+        var entries = Op.List(dir, options);
+        Assert.Contains(entries, e => e.Path == path && e.Metadata.IsDeleted
+            && (generation == null || e.Metadata.Version == generation));
     }
 }

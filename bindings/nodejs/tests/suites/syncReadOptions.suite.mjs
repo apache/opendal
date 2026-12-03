@@ -31,6 +31,11 @@ export function run(op) {
   const readerWithIfNoneMatch = capability.readWithIfNoneMatch && capability.statWithIfNoneMatch
   const readerWithIfModifiedSince = capability.readWithIfModifiedSince && capability.statWithIfModifiedSince
   const readerWithIfUnmodifiedSince = capability.readWithIfUnmodifiedSince && capability.statWithIfUnmodifiedSince
+  const readerWithVersionConditions =
+    capability.readWithIfVersionMatch &&
+    capability.readWithIfVersionNotMatch &&
+    capability.statWithIfVersionMatch &&
+    capability.statWithIfVersionNotMatch
 
   describe.runIf(capability.read && capability.write)('sync read options', () => {
     test('read with range', () => {
@@ -179,6 +184,27 @@ export function run(op) {
       op.deleteSync(filename)
       op.deleteSync(filename2)
     })
+
+    test.runIf(capability.readWithIfVersionMatch && capability.readWithIfVersionNotMatch)(
+      'read with version conditions',
+      () => {
+        const filename = `random_file_${randomUUID()}`
+        const content = generateBytes()
+        op.writeSync(filename, generateBytes())
+        const stale = op.statSync(filename).version
+        expect(stale).toBeTypeOf('string')
+        op.writeSync(filename, content)
+        const current = op.statSync(filename).version
+        expect(current).toBeTypeOf('string')
+
+        assert.equal(Buffer.compare(op.readSync(filename, { ifVersionMatch: current }), content), 0)
+        expect(() => op.readSync(filename, { ifVersionMatch: stale })).toThrowError('ConditionNotMatch')
+        assert.equal(Buffer.compare(op.readSync(filename, { ifVersionNotMatch: stale }), content), 0)
+        expect(() => op.readSync(filename, { ifVersionNotMatch: current })).toThrowError('ConditionNotMatch')
+
+        op.deleteSync(filename)
+      },
+    )
   })
 
   describe.runIf(capability.read && capability.write)('sync reader options', () => {
@@ -305,6 +331,33 @@ export function run(op) {
           op.deleteSync(filename)
         })
       }, 1000)
+    })
+
+    test.runIf(readerWithVersionConditions)('reader with version conditions', () => {
+      const filename = `random_file_${randomUUID()}`
+      const content = generateBytes()
+      op.writeSync(filename, generateBytes())
+      const stale = op.statSync(filename).version
+      expect(stale).toBeTypeOf('string')
+      op.writeSync(filename, content)
+      const current = op.statSync(filename).version
+      expect(current).toBeTypeOf('string')
+
+      for (const options of [{ ifVersionMatch: stale }, { ifVersionNotMatch: current }]) {
+        const reader = op.readerSync(filename, options)
+        expect(() => reader.read(Buffer.alloc(1))).toThrowError('ConditionNotMatch')
+      }
+      for (const options of [{ ifVersionMatch: current }, { ifVersionNotMatch: stale }]) {
+        const reader = op.readerSync(filename, options)
+        const buf = Buffer.alloc(content.length)
+        let n = 0
+        for (let read; (read = Number(reader.read(buf.subarray(n)))) > 0; ) {
+          n += read
+        }
+        assert.equal(Buffer.compare(buf.subarray(0, n), content), 0)
+      }
+
+      op.deleteSync(filename)
     })
   })
 }

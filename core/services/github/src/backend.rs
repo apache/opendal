@@ -21,6 +21,8 @@ use std::sync::Arc;
 use bytes::Buf;
 use http::StatusCode;
 use log::debug;
+use reqsign_core::Context;
+use reqsign_github::Credential;
 
 use super::GITHUB_SCHEME;
 use super::config::GithubConfig;
@@ -64,9 +66,10 @@ impl GithubBuilder {
         self
     }
 
-    /// Github access_token.
+    /// Set the optional GitHub access token.
     ///
-    /// required.
+    /// Pass the raw token as visible ASCII without whitespace. An empty input
+    /// leaves the current token setting unchanged.
     pub fn token(mut self, token: &str) -> Self {
         if !token.is_empty() {
             self.config.token = Some(token.to_string());
@@ -117,6 +120,16 @@ impl Builder for GithubBuilder {
 
         debug!("backend use repo {}", self.config.repo);
 
+        let credential = match self.config.token {
+            Some(token) => Credential::new(token).map_err(|err| {
+                Error::new(ErrorKind::ConfigInvalid, "invalid GitHub token")
+                    .with_operation("Builder::build")
+                    .with_context("service", GITHUB_SCHEME)
+                    .set_source(err)
+            })?,
+            None => Credential::anonymous(),
+        };
+
         Ok(GithubBackend {
             core: Arc::new(GithubCore {
                 info: ServiceInfo::new(GITHUB_SCHEME, &root, ""),
@@ -124,6 +137,7 @@ impl Builder for GithubBuilder {
                     stat: true,
 
                     read: true,
+                    read_with_if_none_match: true,
                     read_with_suffix: true,
 
                     create_dir: true,
@@ -132,6 +146,7 @@ impl Builder for GithubBuilder {
                     write_can_empty: true,
 
                     delete: true,
+                    delete_with_if_match: true,
 
                     list: true,
                     list_with_recursive: true,
@@ -141,7 +156,8 @@ impl Builder for GithubBuilder {
                     ..Default::default()
                 },
                 root,
-                token: self.config.token.clone(),
+                credential,
+                sign_context: Context::new(),
                 owner: self.config.owner.clone(),
                 repo: self.config.repo.clone(),
             }),

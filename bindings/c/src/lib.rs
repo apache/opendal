@@ -32,12 +32,25 @@
 //!
 //! For examples, you may see the examples subdirectory
 
+use std::ffi::c_char;
+
+#[cfg(feature = "b2-behavior-diagnostics")]
+#[path = "../tests/b2_behavior/observer.rs"]
+mod b2_behavior;
+
+mod cancel;
+pub use cancel::opendal_cancel_token;
+
 mod error;
 pub use error::opendal_code;
 pub use error::opendal_error;
 
 mod lister;
 pub use lister::opendal_lister;
+
+mod logging;
+pub use logging::opendal_log_callback;
+pub use logging::opendal_logging_init;
 
 mod layer;
 pub use layer::opendal_operator_layers;
@@ -52,37 +65,29 @@ pub use operator::opendal_operator;
 
 mod operator_info;
 
+mod capability;
+pub use capability::opendal_capability;
+
 mod presign;
 pub use presign::opendal_http_header_pair;
 pub use presign::opendal_presigned_request;
-pub use presign::opendal_result_presign;
 
-mod result;
-pub use result::opendal_result_copier_next;
-pub use result::opendal_result_exists;
-pub use result::opendal_result_is_exist;
-pub use result::opendal_result_list;
-pub use result::opendal_result_lister_next;
-pub use result::opendal_result_operator_copier;
-pub use result::opendal_result_operator_new;
-pub use result::opendal_result_operator_reader;
-pub use result::opendal_result_operator_writer;
-pub use result::opendal_result_read;
-pub use result::opendal_result_reader_read;
-pub use result::opendal_result_stat;
-pub use result::opendal_result_write;
-pub use result::opendal_result_writer_write;
+// cbindgen writes functions in module order, so `buffer`, the generated
+// `options`, and `types` stay in this order to keep the order of opendal.h.
+mod buffer;
+pub use buffer::opendal_bytes;
+
+mod options;
+pub use options::opendal_copy_options;
+pub use options::opendal_delete_options;
+pub use options::opendal_list_options;
+pub use options::opendal_read_options;
+pub use options::opendal_reader_options;
+pub use options::opendal_stat_options;
+pub use options::opendal_write_options;
 
 mod types;
-pub use types::opendal_bytes;
-pub use types::opendal_copy_options;
-pub use types::opendal_delete_options;
-pub use types::opendal_list_options;
 pub use types::opendal_operator_options;
-pub use types::opendal_read_options;
-pub use types::opendal_reader_options;
-pub use types::opendal_stat_options;
-pub use types::opendal_write_options;
 pub use types::opendal_write_user_metadata_pair;
 
 mod entry;
@@ -96,3 +101,35 @@ pub use writer::opendal_writer;
 
 mod copier;
 pub use copier::opendal_copier;
+
+mod deleter;
+pub use deleter::opendal_deleter;
+
+/// Returns the C ABI version. This value changes on incompatible changes to the
+/// C ABI, including changes to exported struct layouts.
+#[no_mangle]
+pub extern "C" fn opendal_c_abi_version() -> u32 {
+    1
+}
+
+/// Returns the size in bytes of the library's `opendal_capability` struct.
+#[no_mangle]
+pub extern "C" fn opendal_c_capability_size() -> usize {
+    std::mem::size_of::<opendal_capability>()
+}
+
+/// Returns the compiled OpenDAL core version as a NUL-terminated string.
+///
+/// The library owns the read-only string. It remains valid while the library
+/// is loaded.
+#[no_mangle]
+pub extern "C" fn opendal_c_version() -> *const c_char {
+    const VERSION: &str = opendal::raw::VERSION;
+    static C_VERSION: [u8; VERSION.len() + 1] = {
+        let mut bytes = [0; VERSION.len() + 1];
+        let (version, _) = bytes.split_at_mut(VERSION.len());
+        version.copy_from_slice(VERSION.as_bytes());
+        bytes
+    };
+    C_VERSION.as_ptr().cast()
+}

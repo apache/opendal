@@ -43,7 +43,7 @@ impl Debug for HdfsNativeCore {
 
 impl HdfsNativeCore {
     pub async fn hdfs_create_dir(&self, path: &str) -> Result<()> {
-        let p = build_rooted_abs_path(&self.root, path);
+        let p = build_rooted_absolute_path(&self.root, path);
 
         self.client
             .mkdirs(&p, 0o777, true)
@@ -54,7 +54,7 @@ impl HdfsNativeCore {
     }
 
     pub async fn hdfs_stat(&self, path: &str) -> Result<Metadata> {
-        let p = build_rooted_abs_path(&self.root, path);
+        let p = build_rooted_absolute_path(&self.root, path);
 
         let status: hdfs_native::client::FileStatus = self
             .client
@@ -81,7 +81,7 @@ impl HdfsNativeCore {
     }
 
     pub async fn hdfs_open(&self, path: &str) -> Result<hdfs_native::file::FileReader> {
-        let p = build_rooted_abs_path(&self.root, path);
+        let p = build_rooted_absolute_path(&self.root, path);
 
         self.client.read(&p).await.map_err(parse_hdfs_error)
     }
@@ -91,7 +91,23 @@ impl HdfsNativeCore {
         path: &str,
         args: &OpWrite,
     ) -> Result<(hdfs_native::file::FileWriter, u64)> {
-        let target_path = build_rooted_abs_path(&self.root, path);
+        let target_path = build_rooted_absolute_path(&self.root, path);
+
+        if args.if_not_exists() {
+            let f = self
+                .client
+                .create(&target_path, WriteOptions::default())
+                .await
+                .map_err(|err| match err {
+                    HdfsError::AlreadyExists(_) => {
+                        Error::new(ErrorKind::ConditionNotMatch, "file already exists")
+                            .set_source(err)
+                    }
+                    err => parse_hdfs_error(err),
+                })?;
+            return Ok((f, 0));
+        }
+
         let mut initial_size = 0;
 
         let target_exists = match self.client.get_file_info(&target_path).await {
@@ -129,11 +145,11 @@ impl HdfsNativeCore {
         Ok((f, initial_size))
     }
 
-    pub async fn hdfs_delete(&self, path: &str) -> Result<()> {
-        let p = build_rooted_abs_path(&self.root, path);
+    pub async fn hdfs_delete(&self, path: &str, recursive: bool) -> Result<()> {
+        let p = build_rooted_absolute_path(&self.root, path);
 
         self.client
-            .delete(&p, true)
+            .delete(&p, recursive)
             .await
             .map_err(parse_hdfs_error)?;
 
@@ -141,7 +157,7 @@ impl HdfsNativeCore {
     }
 
     pub async fn hdfs_list(&self, path: &str) -> Result<Option<(String, Option<String>)>> {
-        let p: String = build_rooted_abs_path(&self.root, path);
+        let p: String = build_rooted_absolute_path(&self.root, path);
 
         let isdir = match self.client.get_file_info(&p).await {
             Ok(status) => status.isdir,
@@ -166,37 +182,84 @@ impl HdfsNativeCore {
         Ok(Some((p, current_path)))
     }
 
-    pub async fn hdfs_rename(&self, from: &str, to: &str) -> Result<()> {
-        let from_path = build_rooted_abs_path(&self.root, from);
-        let to_path = build_rooted_abs_path(&self.root, to);
+    pub async fn hdfs_rename(&self, from: &str, to: &str, args: &OpRename) -> Result<()> {
+        let from_path = build_rooted_absolute_path(&self.root, from);
+        let to_path = build_rooted_absolute_path(&self.root, to);
 
-        match self.client.get_file_info(&to_path).await {
+        let source = self
+            .client
+            .get_file_info(&from_path)
+            .await
+            .map_err(parse_hdfs_error)?;
+        if source.isdir {
+            return Err(Error::new(ErrorKind::IsADirectory, "path should be a file")
+                .with_context("input", &from_path));
+        }
+
+        let target_exists = match self.client.get_file_info(&to_path).await {
             Ok(status) => {
                 if status.isdir {
                     return Err(Error::new(ErrorKind::IsADirectory, "path should be a file")
                         .with_context("input", &to_path));
-                } else {
-                    self.client
-                        .delete(&to_path, true)
-                        .await
-                        .map_err(parse_hdfs_error)?;
                 }
+                true
             }
             Err(err) => match &err {
-                HdfsError::FileNotFound(_) => {
-                    self.client
-                        .create(&to_path, WriteOptions::default().create_parent(true))
-                        .await
-                        .map_err(parse_hdfs_error)?;
-                }
+                HdfsError::FileNotFound(_) => false,
                 _ => return Err(parse_hdfs_error(err)),
             },
         };
 
+        if target_exists {
+            if args.if_not_exists() {
+                return Err(Error::new(
+                    ErrorKind::ConditionNotMatch,
+                    "target path already exists while if_not_exists is set",
+                )
+                .with_context("input", &to_path));
+            }
+
+            return self
+                .client
+                .rename(&from_path, &to_path, true)
+                .await
+                .map_err(parse_hdfs_error);
+        }
+
+        if let Some((parent, _)) = to_path
+            .rsplit_once('/')
+            .filter(|(parent, _)| !parent.is_empty())
+        {
+            let parent_exists = match self.client.get_file_info(parent).await {
+                Ok(_) => true,
+                Err(err) => match &err {
+                    HdfsError::FileNotFound(_) => false,
+                    _ => return Err(parse_hdfs_error(err)),
+                },
+            };
+            if !parent_exists {
+                self.client
+                    .mkdirs(parent, 0o777, true)
+                    .await
+                    .map_err(parse_hdfs_error)?;
+            }
+        }
+
         self.client
-            .rename(&from_path, &to_path, true)
+            .rename(&from_path, &to_path, !args.if_not_exists())
             .await
-            .map_err(parse_hdfs_error)?;
+            .map_err(|err| {
+                if args.if_not_exists() && matches!(&err, HdfsError::AlreadyExists(_)) {
+                    Error::new(
+                        ErrorKind::ConditionNotMatch,
+                        "target path already exists while if_not_exists is set",
+                    )
+                    .with_context("input", &to_path)
+                    .set_source(err)
+                } else {
+                    parse_hdfs_error(err)
+                }
+            })?;
 
         Ok(())
     }
@@ -218,6 +281,8 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
         HdfsError::RPCError(msg0, msg1) => {
             if msg0.contains("java.io.FileNotFoundException") {
                 (ErrorKind::NotFound, false, msg1.clone())
+            } else if msg0.contains("org.apache.hadoop.security.AccessControlException") {
+                (ErrorKind::PermissionDenied, false, msg1.clone())
             } else {
                 (ErrorKind::Unexpected, false, msg1.clone())
             }
@@ -239,4 +304,25 @@ pub fn parse_hdfs_error(hdfs_error: HdfsError) -> Error {
     }
 
     err
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_hdfs_error_maps_access_control_exception_to_permission_denied() {
+        // Class and message as a MiniDFS NameNode returns them for a denied read.
+        let err = parse_hdfs_error(HdfsError::RPCError(
+            "org.apache.hadoop.security.AccessControlException".to_string(),
+            "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------".to_string(),
+        ));
+
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(
+            err.message(),
+            "Permission denied: user=bob, access=READ, inode=\"/od9038/alice-secret.txt\":alice:supergroup:-rw-------"
+        );
+        assert!(!err.is_temporary());
+    }
 }

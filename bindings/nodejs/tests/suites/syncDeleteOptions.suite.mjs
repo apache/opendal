@@ -88,5 +88,51 @@ export function run(op) {
       op.deleteSync(filename2, { version })
       op.deleteSync(filename1)
     })
+
+    test.runIf(capability.deleteWithIfNoneMatch)('test delete with if none match', () => {
+      const filename = `random_file_${randomUUID()}`
+      op.writeSync(filename, generateBytes())
+      const meta = op.statSync(filename)
+
+      expect(() => op.deleteSync(filename, { ifNoneMatch: meta.etag })).toThrowError('ConditionNotMatch')
+      assert.isTrue(op.existsSync(filename))
+      op.deleteSync(filename, { ifNoneMatch: '"invalid_etag"' })
+      assert.isFalse(op.existsSync(filename))
+    })
+
+    test.runIf(capability.deleteWithIfVersionMatch && capability.deleteWithIfVersionNotMatch)(
+      'test delete with version conditions',
+      () => {
+        const filename = `random_file_${randomUUID()}`
+        op.writeSync(filename, generateBytes())
+        const stale = op.statSync(filename).version
+        expect(stale).toBeTypeOf('string')
+        op.writeSync(filename, generateBytes())
+        const current = op.statSync(filename).version
+        expect(current).toBeTypeOf('string')
+
+        expect(() => op.deleteSync(filename, { ifVersionMatch: stale })).toThrowError('ConditionNotMatch')
+        expect(() => op.deleteSync(filename, { ifVersionNotMatch: current })).toThrowError('ConditionNotMatch')
+        assert.isTrue(op.existsSync(filename))
+        op.deleteSync(filename, { ifVersionMatch: current })
+        assert.isFalse(op.existsSync(filename))
+      },
+    )
+
+    test.runIf(capability.deleteWithIfMatch || capability.deleteWithIfVersionMatch)(
+      'test delete with if not changed',
+      () => {
+        const filename = `random_file_${randomUUID()}`
+        op.writeSync(filename, generateBytes())
+        const stale = op.statSync(filename)
+        op.writeSync(filename, generateBytes())
+        const current = op.statSync(filename)
+
+        expect(() => op.deleteSync(filename, { ifNotChanged: stale })).toThrowError('ConditionNotMatch')
+        assert.isTrue(op.existsSync(filename))
+        op.deleteSync(filename, { ifNotChanged: current })
+        assert.isFalse(op.existsSync(filename))
+      },
+    )
   })
 }

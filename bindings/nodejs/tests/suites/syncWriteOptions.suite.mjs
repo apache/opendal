@@ -18,16 +18,21 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { setTimeout } from 'node:timers/promises'
 import { test, describe, expect, assert } from 'vitest'
 
 import { EntryMode, Metadata } from '../../index.mjs'
-import { generateBytes, generateFixedBytes } from '../utils.mjs'
+import { CHECK_DIGESTS, CHECK_INPUT, generateBytes, generateFixedBytes } from '../utils.mjs'
 
 /**
  * @param {import("../../index").Operator} op
  */
-export function run(op) {
+export function run(op, scheme) {
   const capability = op.capability()
+  // Core checks named algorithms and multipart `'any'` writes on these schemes only.
+  const s3Checksums = scheme === 's3' || scheme === 'seaweedfs'
+  // The pinned MinIO fixture lacks CRC64NVME, which `'any'` selects.
+  const minioWithoutCrc64nvme = scheme === 'minio' && process.env.OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME === 'true'
 
   describe.runIf(capability.read && capability.write && capability.stat)('sync writeOptions test', () => {
     test.runIf(capability.writeCanMulti)('write with concurrent', () => {
@@ -144,6 +149,17 @@ export function run(op) {
       op.deleteSync(filename)
     })
 
+    test.runIf(capability.writeWithExpires)('write with expires', async () => {
+      const filename = `random_file_${randomUUID()}`
+
+      // `expires` is in seconds, so the file outlives 500 ms and expires
+      // within a few seconds.
+      op.writeSync(filename, generateBytes(), { expires: 3 })
+      await setTimeout(500)
+      expect(op.existsSync(filename)).toBe(true)
+      await expect.poll(() => op.existsSync(filename), { timeout: 5000, interval: 100 }).toBe(false)
+    })
+
     test.runIf(capability.writeWithIfMatch)('write with if match', () => {
       const filenameA = `random_file_${randomUUID()}`
       const filenameB = `random_file_${randomUUID()}`
@@ -211,5 +227,138 @@ export function run(op) {
 
       op.deleteSync(filename)
     })
+
+    test.runIf(capability.writeWithIfVersionMatch && capability.writeWithIfVersionNotMatch)(
+      'write with version conditions',
+      () => {
+        const filename = `random_file_${randomUUID()}`
+        op.writeSync(filename, generateBytes())
+        const stale = op.statSync(filename).version
+        expect(stale).toBeTypeOf('string')
+        op.writeSync(filename, generateBytes())
+        const current = op.statSync(filename).version
+        expect(current).toBeTypeOf('string')
+
+        expect(() => op.writeSync(filename, generateBytes(), { ifVersionMatch: stale })).toThrowError(
+          'ConditionNotMatch',
+        )
+        expect(() => op.writeSync(filename, generateBytes(), { ifVersionNotMatch: current })).toThrowError(
+          'ConditionNotMatch',
+        )
+        op.writeSync(filename, generateBytes(), { ifVersionNotMatch: stale })
+        const latest = op.statSync(filename).version
+        const content = generateBytes()
+        op.writeSync(filename, content, { ifVersionMatch: latest })
+        assert.equal(Buffer.compare(op.readSync(filename), content), 0)
+
+        op.deleteSync(filename)
+      },
+    )
+
+    test.runIf(capability.writeWithIfMatch || capability.writeWithIfVersionMatch)('write with if not changed', () => {
+      const filename = `random_file_${randomUUID()}`
+      op.writeSync(filename, generateBytes())
+      const stale = op.statSync(filename)
+      op.writeSync(filename, generateBytes())
+      const current = op.statSync(filename)
+
+      expect(() => op.writeSync(filename, generateBytes(), { ifNotChanged: stale })).toThrowError('ConditionNotMatch')
+      const content = generateBytes()
+      op.writeSync(filename, content, { ifNotChanged: current })
+      assert.equal(Buffer.compare(op.readSync(filename), content), 0)
+
+      op.deleteSync(filename)
+    })
   })
+
+  describe.runIf(capability.read && capability.write && capability.writeWithChecksum)(
+    'sync write checksum test',
+    () => {
+      const versions = (path) =>
+        capability.listWithVersions
+          ? op
+              .listSync(path, { versions: true })
+              .filter((entry) => entry.path() === path)
+              .map((entry) => entry.metadata().version)
+          : []
+      const writeWithWriter = (path, content, options) => {
+        const writer = op.writerSync(path, options)
+        writer.write(content)
+        writer.close()
+      }
+
+      test.runIf(s3Checksums)('write verifies an expected checksum before commit', () => {
+        const path = `random_file_${randomUUID()}`
+        let verified = 0
+        for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
+          const checksum = { algorithm, value: Buffer.from(digest, 'hex') }
+          let written
+          try {
+            written = op.writeSync(path, CHECK_INPUT, { checksum })
+          } catch (error) {
+            // The service does not verify this algorithm.
+            expect(error.message).toMatch(/^Unsupported /)
+            continue
+          }
+          verified++
+          expect(written.checksum).toEqual(checksum)
+          const before = versions(path)
+
+          // A wrong digest fails before commit and keeps the stored file.
+          const wrong = Buffer.from(digest, 'hex')
+          wrong[0] ^= 0xff
+          const options = { checksum: { algorithm, value: wrong } }
+          expect(() => op.writeSync(path, 'tampered', options)).toThrowError(/^ChecksumMismatch /)
+          expect(() => writeWithWriter(path, 'tampered', options)).toThrowError(/^ChecksumMismatch /)
+          expect(op.readSync(path).toString()).toBe(CHECK_INPUT)
+          expect(versions(path)).toEqual(before)
+          if (written.version !== null) {
+            expect(op.statSync(path).version).toBe(written.version)
+          }
+        }
+        expect(verified).toBeGreaterThan(0)
+
+        op.deleteSync(path)
+      })
+
+      test.runIf(s3Checksums)('write returns the digest of the named algorithm', () => {
+        const path = `random_file_${randomUUID()}`
+        let verified = 0
+        for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
+          let written
+          try {
+            written = op.writeSync(path, CHECK_INPUT, { checksum: algorithm })
+          } catch (error) {
+            expect(error.message).toMatch(/^Unsupported /)
+            continue
+          }
+          verified++
+          expect(written.checksum).toEqual({ algorithm, value: Buffer.from(digest, 'hex') })
+        }
+        expect(verified).toBeGreaterThan(0)
+
+        op.deleteSync(path)
+      })
+
+      test.runIf(!minioWithoutCrc64nvme)('write with any checksum', () => {
+        const path = `random_file_${randomUUID()}`
+        op.writeSync(path, CHECK_INPUT, { checksum: 'any' })
+        expect(op.readSync(path).toString()).toBe(CHECK_INPUT)
+        writeWithWriter(path, 'OpenDAL', { checksum: 'any' })
+        expect(op.readSync(path).toString()).toBe('OpenDAL')
+
+        op.deleteSync(path)
+      })
+
+      test.runIf(s3Checksums && capability.writeCanMulti)('write parts with any checksum', () => {
+        const path = `random_file_${randomUUID()}`
+        const part = capability.writeMultiMinSize ?? 5n * 1024n * 1024n
+        const content = generateFixedBytes(Number(part) * 2 + 1)
+        op.writeSync(path, content, { checksum: 'any', chunk: part })
+        assert.equal(Buffer.compare(op.readSync(path), content), 0)
+
+        op.deleteSync(path)
+      })
+    },
+  )
 }

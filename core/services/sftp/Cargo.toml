@@ -35,14 +35,22 @@ all-features = true
 opendal-core = { path = "../../core", version = "0.59.5", default-features = false }
 
 asyncband = { workspace = true, features = ["pool"] }
-bytes = { workspace = true }
 futures = { workspace = true }
+hmac = "0.13"
 log = { workspace = true }
-openssh = "0.11.0"
-openssh-sftp-client = { version = "0.15.3", features = ["openssh", "tracing"] }
+percent-encoding = "2.3"
+russh = "0.65.4"
+russh-sftp = { version = "4.0.0", features = ["raw-string"] }
 serde = { workspace = true, features = ["derive"] }
-tokio = { workspace = true }
+sha1 = "0.11"
+tokio = { workspace = true, features = ["rt", "time"] }
+url = { workspace = true }
 
 [dev-dependencies]
 anyhow = "1.0"
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tempfile = "3"
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "test-util",
+] }

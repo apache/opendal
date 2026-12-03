@@ -19,38 +19,36 @@ name: Bindings Lua CI
 
 on:
   push:
-    branches:
-      - main
     tags:
       - '*'
-    paths: &paths
-      - "bindings/lua/**"
-      - "core/**"
-      - ".github/actions/setup/**"
-      - ".github/workflows/ci_bindings_lua.yml"
   pull_request:
     branches:
       - main
-    paths: *paths
+    paths:
+      - "bindings/lua/**"
+      - ".github/actions/setup/**"
+      - ".github/workflows/ci_bindings_lua.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: ci-bindings-lua-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Ubuntu 26.04's lua-busted installs Lua 5.1, which opendal-lua doesn't support.
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v7
       - name: Setup lua toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua-busted luarocks liblua5.2-dev
+          sudo apt-get install -y lua-busted luarocks liblua5.2-dev lua-ldoc
 
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
@@ -74,3 +72,7 @@ jobs:
         working-directory: "bindings/lua"
         run: |
           LUA_CPATH="$(luarocks path --lr-cpath)" lua5.2 example/getting-started.lua
+
+      - name: Build docs
+        working-directory: "bindings/lua"
+        run: ldoc ./src

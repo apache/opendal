@@ -23,7 +23,8 @@ use http::Request;
 use http::Response;
 use http::StatusCode;
 use http::header;
-use http::request;
+use reqsign_core::Signer;
+use reqsign_vercel::BlobCredential;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
@@ -58,8 +59,7 @@ pub struct VercelBlobCore {
     pub capability: Capability,
     /// The root of this core.
     pub root: String,
-    /// Vercel Blob token.
-    pub token: String,
+    pub signer: Signer<BlobCredential>,
 }
 
 impl Debug for VercelBlobCore {
@@ -71,21 +71,17 @@ impl Debug for VercelBlobCore {
 }
 
 impl VercelBlobCore {
-    #[inline]
-    pub async fn send(
-        &self,
-        ctx: &OperationContext,
-        req: Request<Buffer>,
-    ) -> Result<Response<Buffer>> {
-        ctx.http_transport().send(req).await
+    async fn send(&self, ctx: &OperationContext, req: Request<Buffer>) -> Result<Response<Buffer>> {
+        let (mut parts, body) = req.into_parts();
+        self.signer
+            .sign(&mut parts, None)
+            .await
+            .map_err(|err| new_request_sign_error(err.into()))?;
+        ctx.http_transport()
+            .send(Request::from_parts(parts, body))
+            .await
     }
 
-    pub fn sign(&self, req: request::Builder) -> request::Builder {
-        req.header(header::AUTHORIZATION, format!("Bearer {}", self.token))
-    }
-}
-
-impl VercelBlobCore {
     pub async fn download(
         &self,
         ctx: &OperationContext,
@@ -93,7 +89,7 @@ impl VercelBlobCore {
         range: BytesRange,
         _: &OpRead,
     ) -> Result<Response<HttpBody>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
         // Vercel blob use an unguessable random id url to download the file
         // So we use list to get the url of the file and then use it to download the file
         let resp = self.list(ctx, &p, Some(1), None).await?;
@@ -129,7 +125,7 @@ impl VercelBlobCore {
         args: &OpWrite,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let url = format!(
             "https://blob.vercel-storage.com/{}",
@@ -146,8 +142,6 @@ impl VercelBlobCore {
             req = req.header(X_VERCEL_BLOB_CONTENT_TYPE, mime)
         }
 
-        let req = self.sign(req);
-
         // Set body
         let req = req
             .extension(Operation::Write)
@@ -159,7 +153,7 @@ impl VercelBlobCore {
     }
 
     pub async fn head(&self, ctx: &OperationContext, path: &str) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let resp = self.list(ctx, &p, Some(1), None).await?;
 
@@ -173,8 +167,6 @@ impl VercelBlobCore {
             "https://blob.vercel-storage.com?url={}",
             percent_encode_path(&url)
         ));
-
-        let req = self.sign(req);
 
         // Set body
         let req = req
@@ -192,7 +184,7 @@ impl VercelBlobCore {
         from: &str,
         to: &str,
     ) -> Result<Response<Buffer>> {
-        let from = build_abs_path(&self.root, from);
+        let from = build_absolute_path(&self.root, from);
 
         let resp = self.list(ctx, &from, Some(1), None).await?;
 
@@ -202,7 +194,7 @@ impl VercelBlobCore {
             return Err(Error::new(ErrorKind::NotFound, "Blob not found"));
         }
 
-        let to = build_abs_path(&self.root, to);
+        let to = build_absolute_path(&self.root, to);
 
         let to_url = format!(
             "https://blob.vercel-storage.com/{}?fromUrl={}",
@@ -211,8 +203,6 @@ impl VercelBlobCore {
         );
 
         let req = Request::put(&to_url);
-
-        let req = self.sign(req);
 
         // Set body
         let req = req
@@ -248,8 +238,6 @@ impl VercelBlobCore {
 
         let req = Request::get(&url);
 
-        let req = self.sign(req);
-
         // Set body
         let req = req
             .extension(Operation::List)
@@ -277,7 +265,7 @@ impl VercelBlobCore {
     }
 
     pub async fn vercel_delete_blob(&self, ctx: &OperationContext, path: &str) -> Result<()> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let resp = self.list(ctx, &p, Some(1), None).await?;
 
@@ -288,8 +276,6 @@ impl VercelBlobCore {
         }
 
         let req = Request::post("https://blob.vercel-storage.com/delete");
-
-        let req = self.sign(req);
 
         let req_body = &json!({
             "urls": vec![url]
@@ -322,16 +308,14 @@ impl VercelBlobCore {
         path: &str,
         args: &OpWrite,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let url = format!(
             "https://blob.vercel-storage.com/mpu/{}",
             percent_encode_path(&p)
         );
 
-        let req = Request::post(&url);
-
-        let mut req = self.sign(req);
+        let mut req = Request::post(&url);
 
         req = req.header(X_VERCEL_BLOB_MPU_ACTION, "create");
         req = req.header(X_VERCEL_BLOB_ADD_RANDOM_SUFFIX, "0");
@@ -359,7 +343,7 @@ impl VercelBlobCore {
         size: u64,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let url = format!(
             "https://blob.vercel-storage.com/mpu/{}",
@@ -373,8 +357,6 @@ impl VercelBlobCore {
         req = req.header(X_VERCEL_BLOB_MPU_KEY, p);
         req = req.header(X_VERCEL_BLOB_MPU_UPLOAD_ID, upload_id);
         req = req.header(X_VERCEL_BLOB_MPU_PART_NUMBER, part_number);
-
-        let req = self.sign(req);
 
         // Set body
         let req = req
@@ -393,7 +375,7 @@ impl VercelBlobCore {
         upload_id: &str,
         parts: Vec<Part>,
     ) -> Result<Response<Buffer>> {
-        let p = build_abs_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
         let url = format!(
             "https://blob.vercel-storage.com/mpu/{}",
@@ -405,8 +387,6 @@ impl VercelBlobCore {
         req = req.header(X_VERCEL_BLOB_MPU_ACTION, "complete");
         req = req.header(X_VERCEL_BLOB_MPU_KEY, p);
         req = req.header(X_VERCEL_BLOB_MPU_UPLOAD_ID, upload_id);
-
-        let req = self.sign(req);
 
         let parts_json = json!(parts);
 

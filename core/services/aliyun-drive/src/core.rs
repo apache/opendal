@@ -17,6 +17,7 @@
 
 use std::fmt::Debug;
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 use asyncband::mutex::Mutex;
 use bytes::Buf;
@@ -25,6 +26,10 @@ use http::Request;
 use http::Response;
 use http::header;
 use http::header::HeaderValue;
+use reqsign_aliyun_drive::Credential;
+use reqsign_aliyun_drive::RequestSigner;
+use reqsign_core::Context;
+use reqsign_core::SignRequest;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -47,15 +52,15 @@ pub enum DriveType {
     Resource,
 }
 
-/// Available Aliyun Drive Signer Set
-pub enum AliyunDriveSign {
+pub(super) enum AliyunDriveAuth {
     Refresh(String, String, String, Option<String>, i64),
     Access(String),
 }
 
-pub struct AliyunDriveSigner {
-    pub drive_id: Option<String>,
-    pub sign: AliyunDriveSign,
+// Keep the refresh cache across transport changes and preserve the token endpoint's OpenDAL errors.
+pub(super) struct AliyunDriveSession {
+    pub(super) drive_id: Option<String>,
+    pub(super) auth: AliyunDriveAuth,
 }
 
 pub struct AliyunDriveCore {
@@ -66,7 +71,7 @@ pub struct AliyunDriveCore {
     pub root: String,
     pub drive_type: DriveType,
 
-    pub signer: Arc<Mutex<AliyunDriveSigner>>,
+    pub(super) session: Mutex<AliyunDriveSession>,
     pub dir_lock: Arc<Mutex<()>>,
 }
 
@@ -84,7 +89,7 @@ impl AliyunDriveCore {
         &self,
         ctx: &OperationContext,
         mut req: Request<Buffer>,
-        token: Option<&str>,
+        token: Option<String>,
     ) -> Result<Response<Buffer>> {
         // AliyunDrive raise NullPointerException if you haven't set a user-agent.
         req.headers_mut().insert(
@@ -99,11 +104,16 @@ impl AliyunDriveCore {
             );
         }
         if let Some(token) = token {
-            req.headers_mut().insert(
-                header::AUTHORIZATION,
-                HeaderValue::from_str(&format_authorization_by_bearer(token)?)
-                    .expect("access token must be valid header value"),
-            );
+            static SIGNING_CONTEXT: LazyLock<Context> = LazyLock::new(Context::new);
+
+            let credential =
+                Credential::new(token).map_err(|err| new_request_sign_error(err.into()))?;
+            let (mut parts, body) = req.into_parts();
+            RequestSigner
+                .sign_request(&SIGNING_CONTEXT, &mut parts, Some(&credential), None)
+                .await
+                .map_err(|err| new_request_sign_error(err.into()))?;
+            req = Request::from_parts(parts, body);
         }
         ctx.http_transport().send(req).await
     }
@@ -135,7 +145,7 @@ impl AliyunDriveCore {
         Ok(res.into_body())
     }
 
-    async fn get_drive_id(&self, ctx: &OperationContext, token: Option<&str>) -> Result<Buffer> {
+    async fn get_drive_id(&self, ctx: &OperationContext, token: Option<String>) -> Result<Buffer> {
         let req = Request::post(format!("{}/adrive/v1.0/user/getDriveInfo", self.endpoint))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
@@ -153,10 +163,10 @@ impl AliyunDriveCore {
         &self,
         ctx: &OperationContext,
     ) -> Result<(Option<String>, String)> {
-        let mut signer = self.signer.lock().await;
-        let token = match &mut signer.sign {
-            AliyunDriveSign::Access(access_token) => Some(access_token.clone()),
-            AliyunDriveSign::Refresh(
+        let mut session = self.session.lock().await;
+        let token = match &mut session.auth {
+            AliyunDriveAuth::Access(access_token) => Some(access_token.clone()),
+            AliyunDriveAuth::Refresh(
                 client_id,
                 client_secret,
                 refresh_token,
@@ -177,8 +187,8 @@ impl AliyunDriveCore {
                 access_token.clone()
             }
         };
-        let Some(drive_id) = &signer.drive_id else {
-            let res = self.get_drive_id(ctx, token.as_deref()).await?;
+        let Some(drive_id) = &session.drive_id else {
+            let res = self.get_drive_id(ctx, token.clone()).await?;
             let output: DriveInfoResponse =
                 serde_json::from_reader(res.reader()).map_err(new_json_deserialize_error)?;
             let drive_id = match self.drive_type {
@@ -186,7 +196,7 @@ impl AliyunDriveCore {
                 DriveType::Backup => output.backup_drive_id.unwrap_or(output.default_drive_id),
                 DriveType::Resource => output.resource_drive_id.unwrap_or(output.default_drive_id),
             };
-            signer.drive_id = Some(drive_id.clone());
+            session.drive_id = Some(drive_id.clone());
             return Ok((token, drive_id));
         };
         Ok((token, drive_id.clone()))
@@ -194,9 +204,9 @@ impl AliyunDriveCore {
 
     pub fn build_path(&self, path: &str, rooted: bool) -> String {
         let file_path = if rooted {
-            build_rooted_abs_path(&self.root, path)
+            build_rooted_absolute_path(&self.root, path)
         } else {
-            build_abs_path(&self.root, path)
+            build_absolute_path(&self.root, path)
         };
         let file_path = file_path.strip_suffix('/').unwrap_or(&file_path);
         if file_path.is_empty() {
@@ -222,7 +232,7 @@ impl AliyunDriveCore {
             .extension(ServiceOperation("GetFileByPath"))
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("GetFileByPath")),
@@ -298,7 +308,7 @@ impl AliyunDriveCore {
             .extension(ServiceOperation("CreateFile"))
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("CreateFile")),
@@ -337,7 +347,7 @@ impl AliyunDriveCore {
         .body(Buffer::from(body))
         .map_err(new_request_build_error)?;
 
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("GetDownloadUrl")),
@@ -387,7 +397,7 @@ impl AliyunDriveCore {
             .extension(ServiceOperation("MoveFile"))
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("MoveFile")),
@@ -416,7 +426,7 @@ impl AliyunDriveCore {
             .extension(ServiceOperation("UpdateFile"))
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("UpdateFile")),
@@ -446,7 +456,7 @@ impl AliyunDriveCore {
             .extension(ServiceOperation("CopyFile"))
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("CopyFile")),
@@ -468,7 +478,7 @@ impl AliyunDriveCore {
             .extension(ServiceOperation("DeleteFile"))
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("DeleteFile")),
@@ -498,7 +508,7 @@ impl AliyunDriveCore {
             .extension(ServiceOperation("ListFiles"))
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("ListFiles")),
@@ -526,7 +536,7 @@ impl AliyunDriveCore {
             .extension(ServiceOperation("CompleteUpload"))
             .body(Buffer::from(body))
             .map_err(new_request_build_error)?;
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("CompleteUpload")),
@@ -564,7 +574,7 @@ impl AliyunDriveCore {
         .body(Buffer::from(body))
         .map_err(new_request_build_error)?;
 
-        let res = self.send(ctx, req, token.as_deref()).await?;
+        let res = self.send(ctx, req, token).await?;
         if !res.status().is_success() {
             return Err(parse_error(
                 ErrorContext::new(ServiceOperation("GetUploadUrl")),

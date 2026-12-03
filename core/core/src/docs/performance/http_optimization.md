@@ -10,9 +10,9 @@ before `main`. Applications that need a different process-wide default must
 disable `auto-register-services`, initialize the service registry when needed,
 and install their transport before another default is installed.
 
-A simpler option is to replace the transport for one operator. Add
-`opendal-http-transport-reqwest` and `reqwest` as direct dependencies, build one
-client, and reuse the resulting operator:
+To replace the transport for one operator, add `opendal`,
+`opendal-http-transport-reqwest`, and `reqwest` 0.13 as direct dependencies.
+Build one client and reuse the resulting operator.
 
 ```rust,ignore
 use opendal::{HttpTransporter, Operator};
@@ -27,6 +27,82 @@ fn with_reqwest_client(op: Operator, client: reqwest::Client) -> Operator {
 
 Creating a client or operator per request discards DNS and connection-pool
 state and repeatedly pays connection setup costs.
+
+## Customize request headers
+
+### Set default request headers
+
+Use `ClientBuilder::default_headers` on the reqwest client you install with
+`with_reqwest_client` to set a default header for one operator.
+
+```rust,ignore
+use reqwest::header::{HeaderMap, HeaderValue};
+
+let mut headers = HeaderMap::new();
+headers.insert("x-client-label", HeaderValue::from_static("example"));
+let client = reqwest::Client::builder().default_headers(headers).build()?;
+let op = with_reqwest_client(op, client);
+```
+
+Reqwest fills in missing headers. Explicit request headers take precedence.
+Use values suitable for every endpoint the client may contact, including
+credential endpoints and redirect destinations.
+
+### Set headers for specific operations
+
+Wrap the operator's [`HttpTransporter`] when a header should apply only to
+particular operations. For example, a gateway might serve objects in their
+stored zstd encoding when the client advertises it. The wrapper below adds
+`Accept-Encoding: zstd` to requests tagged `Operation::Read` that lack an
+`Accept-Encoding` header. It preserves any existing value and passes through
+listing `GET` requests tagged `Operation::List` and untagged requests such as
+credential fetches.
+
+Add `http` 1 as a direct dependency for the request and response types.
+
+```rust,ignore
+use http::{HeaderValue, Request, Response, header::ACCEPT_ENCODING};
+use opendal::raw::Operation;
+use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, Operator, Result};
+
+struct ReadZstdTransport {
+    inner: HttpTransporter,
+}
+
+impl HttpTransport for ReadZstdTransport {
+    async fn fetch(&self, mut req: Request<Buffer>) -> Result<Response<HttpBody>> {
+        if req.extensions().get::<Operation>() == Some(&Operation::Read) {
+            req.headers_mut()
+                .entry(ACCEPT_ENCODING)
+                .or_insert(HeaderValue::from_static("zstd"));
+        }
+        self.inner.fetch(req).await
+    }
+}
+
+fn with_read_zstd(op: Operator) -> Operator {
+    let inner = op.base_context().http_transport().clone();
+    let transport = HttpTransporter::new(ReadZstdTransport { inner });
+    let ctx = op.base_context().with_http_transport(transport);
+    op.with_context(ctx)
+}
+```
+
+Call `with_read_zstd(op)` to install the wrapper on an existing operator. The
+wrapper starts from the operator's base transport. [`Operator::with_context`]
+reapplies the existing layers to the new base context.
+
+Services such as S3 sign requests before handing them to the transport. Use
+either approach only for headers the service accepts outside the signature,
+and preserve the values of signed headers.
+
+`Accept-Encoding` advertises a response encoding. With reqwest, automatic
+zstd decoding depends on the `zstd` feature and client configuration. Use
+`ClientBuilder::no_zstd` to disable automatic zstd decoding when the application
+needs the encoded response bytes.
+
+[`HttpTransporter`]: crate::HttpTransporter
+[`Operator::with_context`]: crate::Operator::with_context
 
 ## Prefer HTTP/1.1 for large transfers
 

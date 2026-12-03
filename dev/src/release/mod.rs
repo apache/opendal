@@ -88,7 +88,7 @@ pub fn update_version(
 
     let mut updated = false;
     for package in packages {
-        updated |= package::update_package_version(&package);
+        updated |= package::update_package_version(&package, sync);
     }
     if !updated {
         println!("all package versions are up-to-date");

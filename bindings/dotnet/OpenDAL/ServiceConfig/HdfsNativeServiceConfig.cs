@@ -29,37 +29,85 @@ namespace OpenDAL.ServiceConfig
     public sealed class HdfsNativeServiceConfig : IServiceConfig
     {
         /// <summary>
+        /// Directory that contains the Hadoop configuration files. The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and `mapred-site.xml` from one directory: `config_dir` when it is set, otherwise `HADOOP_CONF_DIR`, otherwise `$HADOOP_HOME/etc/hadoop`. Setting `config_dir` stops the client from reading the files in `HADOOP_CONF_DIR` and `HADOOP_HOME`. Properties in `options` override the values from these files. Building the service fails with `ConfigInvalid` when `config_dir` is not a directory.
+        /// </summary>
+        public string? ConfigDir { get; init; }
+        /// <summary>
         /// Deprecated: HDFS Native append capability is enabled by default.
         /// </summary>
         [System.Obsolete("HDFS Native append capability is enabled by default and this option is no longer needed.")]
         public bool? EnableAppend { get; init; }
         /// <summary>
-        /// name_node of this backend
+        /// Kerberos credential cache that the client reads tickets from. Requires `kerberos_principal`. With `kerberos_keytab`, the client also stores the tickets it obtains from the keytab in this cache.
+        /// </summary>
+        public string? KerberosCache { get; init; }
+        /// <summary>
+        /// Path to the keytab that the client obtains Kerberos tickets from. Requires `kerberos_principal`. The client keeps the tickets in an in-memory credential cache that belongs to this service, unless `kerberos_cache` is set.
+        /// </summary>
+        public string? KerberosKeytab { get; init; }
+        /// <summary>
+        /// Kerberos principal that the client authenticates as. Set `hadoop.security.authentication` to `kerberos` in `options` or in the Hadoop configuration files. With any `kerberos_*` option, building the service, for example through `Operator::new`, fails with `ConfigInvalid` when the effective value is unset or exactly `simple`, because the client would ignore the Kerberos settings and connect with simple authentication. Other values pass this check, and building does not connect to the cluster, so other authentication problems surface on the first operation. Without `kerberos_keytab` or `kerberos_cache`, the client looks up this principal's tickets in the default credential cache. When no `kerberos_*` option is set, a client with Kerberos authentication uses the default principal of the default credential cache.
+        /// </summary>
+        public string? KerberosPrincipal { get; init; }
+        /// <summary>
+        /// NameNode or cluster that the client connects to. - `default`: use `fs.defaultFS` from the Hadoop configuration or `options`. - `hdfs://mycluster`: use a logical nameservice configured in Hadoop. - `hdfs://127.0.0.1:9000`: connect to a single NameNode. - `hdfs://namenode1:9000,namenode2:9000`: connect to an HDFS HA cluster by its addresses. - `viewfs://mycluster`: use the ViewFS mount table `fs.viewfs.mounttable.mycluster.*` from the Hadoop configuration.
         /// </summary>
         public string? NameNode { get; init; }
+        /// <summary>
+        /// Hadoop configuration properties for the client, such as `dfs.client.socket-timeout`. These properties override the values from the Hadoop configuration files. See `config_dir` for the files the client reads.
+        /// </summary>
+        public IReadOnlyDictionary<string, string>? Options { get; init; }
         /// <summary>
         /// work dir of this backend
         /// </summary>
         public string? Root { get; init; }
+        /// <summary>
+        /// HDFS user that the client acts as. Without Kerberos, the NameNode accepts this name as the caller. When `user` is unset, the client uses `HADOOP_USER_NAME`, then the operating system user. With Kerberos, the authenticated principal impersonates this user. The cluster must allow the impersonation through its `hadoop.proxyuser.*` settings. When `user` is unset, the client uses `HADOOP_PROXY_USER`; when that is also unset, it acts as the principal.
+        /// </summary>
+        public string? User { get; init; }
 
         public string Scheme => "hdfs-native";
 
         public IReadOnlyDictionary<string, string> ToOptions()
         {
             var map = new Dictionary<string, string>();
+            if (ConfigDir is not null)
+            {
+                map["config_dir"] = Utilities.ToOptionString(ConfigDir);
+            }
 #pragma warning disable CS0618
             if (EnableAppend is not null)
             {
                 map["enable_append"] = Utilities.ToOptionString(EnableAppend);
             }
 #pragma warning restore CS0618
+            if (KerberosCache is not null)
+            {
+                map["kerberos_cache"] = Utilities.ToOptionString(KerberosCache);
+            }
+            if (KerberosKeytab is not null)
+            {
+                map["kerberos_keytab"] = Utilities.ToOptionString(KerberosKeytab);
+            }
+            if (KerberosPrincipal is not null)
+            {
+                map["kerberos_principal"] = Utilities.ToOptionString(KerberosPrincipal);
+            }
             if (NameNode is not null)
             {
                 map["name_node"] = Utilities.ToOptionString(NameNode);
             }
+            if (Options is not null)
+            {
+                map["options"] = Utilities.ToOptionJson(Options);
+            }
             if (Root is not null)
             {
                 map["root"] = Utilities.ToOptionString(Root);
+            }
+            if (User is not null)
+            {
+                map["user"] = Utilities.ToOptionString(User);
             }
             return map;
         }

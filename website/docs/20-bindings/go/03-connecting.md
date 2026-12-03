@@ -1,43 +1,32 @@
 ---
 title: Connecting to your storage
 sidebar_label: Connecting to your storage
-description: Build an OpenDAL operator in Go for any backend — scheme packages, configuration, and credentials.
+description: Build an OpenDAL operator in Go from a service name or URI and configure its credentials.
 ---
 
 # Connecting to your storage
 
-Switching backends is a configuration change, not a code change. For the
-configuration keys of a specific service, see [Services](/services).
-
-## Add the scheme package
-
-Each service is a separate companion module under
-`github.com/apache/opendal-go-services/<scheme>`. Add the ones you use, then
-import the package to get its `Scheme` value:
-
-```shell
-go get github.com/apache/opendal-go-services/s3
-```
+Use the same Go binding import for every storage service.
 
 ```go
-import (
-	"github.com/apache/opendal-go-services/s3"
-	opendal "github.com/apache/opendal/bindings/go"
-)
+import opendal "github.com/apache/opendal/bindings/go"
 ```
 
-Forgetting to import the scheme package is the most common reason a service is
-unavailable at build time.
+The Go examples in [Services](/services) cover the schemes in the common
+companion library. To use another service, or to run from this checkout, build
+a matching library with the required service feature. Set
+`OPENDAL_C_LIB_PATH` before creating the first operator.
+[Build the library from source](https://github.com/apache/opendal/blob/main/bindings/go/CONTRIBUTING.md#run-the-guide)
 
 ## Build an operator
 
-`NewOperator` takes a `Scheme` and an `OperatorOptions` map of configuration
-keys. The keys are the same as each service's configuration fields:
+`NewOperator` takes a service name and an `OperatorOptions` map. Use that
+service's configuration keys and string values.
 
 ```go
-op, err := opendal.NewOperator(s3.Scheme, opendal.OperatorOptions{
+op, err := opendal.NewOperator("s3", opendal.OperatorOptions{
 	"bucket":   "my-bucket",
-	"region":   "us-east-1",
+	"region":   "us-west-2",
 	"endpoint": "https://s3.amazonaws.com",
 })
 if err != nil {
@@ -46,46 +35,34 @@ if err != nil {
 defer op.Close()
 ```
 
-A local filesystem operator roots every path under one directory:
+A local filesystem operator roots every path under one directory.
 
 ```go
-import "github.com/apache/opendal-go-services/fs"
-
-op, err := opendal.NewOperator(fs.Scheme, opendal.OperatorOptions{
+op, err := opendal.NewOperator("fs", opendal.OperatorOptions{
 	"root": "/tmp/opendal",
 })
 ```
 
-Always `defer op.Close()` after a successful `NewOperator` — the operator holds
-native resources that must be released.
+Use `NewOperatorFromURI` when the storage location is a URI. The constructor
+passes the URI through unchanged, including any underscores in its path or
+query. Explicit options override values supplied by the URI.
+
+```go
+op, err := opendal.NewOperatorFromURI("memory:///my_root/", nil)
+```
+
+Call `defer op.Close()` after successful construction to release native resources.
 
 ## Credentials
 
-Credentials are just more configuration keys. Set them in `OperatorOptions` —
-for example S3's `access_key_id` and `secret_access_key`:
+Some services load credentials from their platform's default sources. You can
+also pass credentials in `OperatorOptions`. Read them from the environment or a
+secret manager. See the service's page for its credential behavior and keys.
 
 ```go
-op, err := opendal.NewOperator(s3.Scheme, opendal.OperatorOptions{
+op, err := opendal.NewOperator("s3", opendal.OperatorOptions{
 	"bucket":            "my-bucket",
-	"region":            "us-east-1",
-	"access_key_id":     "...",
-	"secret_access_key": "...",
-})
-```
-
-Some services also load credentials from their platform's default sources. See
-each service's page under [Services](/services) for the exact keys and
-credential behavior.
-
-Avoid hard-coding secrets in source. Read them from the environment or a secret
-manager and pass them in when you build the operator:
-
-```go
-import "os"
-
-op, err := opendal.NewOperator(s3.Scheme, opendal.OperatorOptions{
-	"bucket":            "my-bucket",
-	"region":            "us-east-1",
+	"region":            "us-west-2",
 	"access_key_id":     os.Getenv("AWS_ACCESS_KEY_ID"),
 	"secret_access_key": os.Getenv("AWS_SECRET_ACCESS_KEY"),
 })
@@ -93,11 +70,10 @@ op, err := opendal.NewOperator(s3.Scheme, opendal.OperatorOptions{
 
 ## Verify the connection
 
-`Check` performs a health check against the backend, so you can fail fast if the
-configuration or credentials are wrong:
+Use `Check` to verify that the operator can reach the configured backend.
 
 ```go
-if err := op.Check(); err != nil {
+if err := op.Check(ctx); err != nil {
 	log.Fatalf("operator is not reachable: %v", err)
 }
 ```
@@ -105,5 +81,4 @@ if err := op.Check(); err != nil {
 ## One operator per service and root
 
 An operator maps to one service and one root path. To work with two buckets or
-two roots, build two operators — each is an independent handle. Remember to
-`Close` each one when you are done with it.
+two roots, build two operators and close each when you are done with it.

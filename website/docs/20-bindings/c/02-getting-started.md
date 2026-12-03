@@ -8,16 +8,35 @@ description: Build an OpenDAL operator in C, write and read data, check errors, 
 
 ## Build the library
 
+The C binding is available as source. The default CMake build includes the
+built-in `memory` service and enables the `fs` service.
+
 From `bindings/c/`:
 
 ```shell
 mkdir -p build && cd build
 cmake ..
-make
+cmake --build .
 ```
 
-This produces `libopendal_c` under `../../target/debug/`. Link against it and
-include `bindings/c/include/opendal.h`.
+This produces `libopendal_c` under `bindings/c/target/debug/`. Link against it
+and include `bindings/c/include/opendal.h`.
+
+`FEATURES` is a comma-separated list of Cargo features. Use the
+`opendal/` prefix for service features listed in the [core Cargo.toml](https://github.com/apache/opendal/blob/main/core/Cargo.toml).
+Setting `FEATURES` replaces the default list, so include `opendal/services-fs`
+to retain the `fs` service.
+
+To add S3 and GCS, reconfigure and rebuild from the same build directory:
+
+```shell
+cmake .. -DFEATURES="opendal/services-fs,opendal/services-s3,opendal/services-gcs"
+cmake --build .
+```
+
+Configuration-driven layers require a registered factory and the corresponding
+`opendal/layers-*` Cargo feature. The default build supports `concurrent_limit`,
+`logging`, `retry`, and `timeout` as names in the `layers` option.
 
 ## Your first program
 
@@ -28,8 +47,8 @@ credentials and no filesystem access.
 ```c file=bindings/c/examples/getting-started.c region=quickstart
 ```
 
-Every operation returns either an `opendal_error *` (NULL on success) or a
-result struct whose `.error` field is NULL on success. See
+Every fallible operation returns an `opendal_error *` (`NULL` on success) and
+writes any output value through a caller-provided output pointer. See
 [Error handling](#error-handling) below.
 
 ## Point it at a real backend
@@ -42,11 +61,11 @@ Operations stay identical across all services.
 opendal_operator_options *opts = opendal_operator_options_new();
 opendal_operator_options_set(opts, "root", "/tmp/mydata");
 
-opendal_result_operator_new result = opendal_operator_new("fs", opts);
+opendal_operator *op = NULL;
+opendal_error *err = opendal_operator_new("fs", opts, &op);
 opendal_operator_options_free(opts);   /* options are copied; free immediately */
 
-assert(result.op != NULL);
-opendal_operator *op = result.op;
+assert(err == NULL && op != NULL);
 /* ... same write/read/stat/delete calls ... */
 opendal_operator_free(op);
 ```
@@ -54,10 +73,38 @@ opendal_operator_free(op);
 For S3 or any other service, set the configuration keys documented on
 [/services](/services) as key-value pairs via `opendal_operator_options_set`.
 
+## Configure an operator
+
+Both constructors accept `context.http.*` options for the reqwest HTTP
+context and a comma-separated `layers` list in inner-to-outer order.
+Use `layer.<name>.*` to set options for a listed layer. Pass configuration
+from trusted sources.
+
+`opendal_operator_new` appends its default retry and logging layers after the
+configured layers, so `layers=retry` adds a second retry layer inside the
+default one. To use a single configured retry layer, call
+`opendal_operator_new_with_layers` with a `NULL` C layer handle:
+
+```c
+opendal_operator_options *opts = opendal_operator_options_new();
+opendal_operator_options_set(opts, "layers", "retry");
+opendal_operator_options_set(opts, "layer.retry.max_times", "1");
+
+opendal_operator *op = NULL;
+opendal_error *err = opendal_operator_new_with_layers("memory", opts, NULL, &op);
+opendal_operator_options_free(opts);
+assert(err == NULL && op != NULL);
+/* ... use the operator ... */
+opendal_operator_free(op);
+```
+
+A non-`NULL` C layer handle appends its layers in insertion order after the
+configured layers. Both constructors retain OpenDAL's core layers.
+
 ## Error handling
 
-C has no exceptions. Every function that can fail returns either a bare
-`opendal_error *` or a result struct with an `.error` field:
+C has no exceptions. Every function that can fail returns an `opendal_error *`
+and initializes any output parameter on both success and failure:
 
 - `NULL` → success.
 - non-NULL → failure; inspect `.code` (an `opendal_code` enum) and `.message`
@@ -65,15 +112,16 @@ C has no exceptions. Every function that can fail returns either a bare
   Call `opendal_error_free` when done.
 
 ```c
-opendal_result_read r = opendal_operator_read(op, "/no-such-file");
-if (r.error != NULL) {
+opendal_bytes data;
+opendal_error *err = opendal_operator_read(op, "/no-such-file", &data);
+if (err != NULL) {
     /* .message is NOT NUL-terminated; use the length. */
     fprintf(stderr, "error %d: %.*s\n",
-            r.error->code,
-            (int)r.error->message.len,
-            r.error->message.data);
-    opendal_error_free(r.error);
-    /* r.data is invalid when error != NULL */
+            err->code,
+            (int)err->message.len,
+            err->message.data);
+    opendal_error_free(err);
+    /* data is zero-initialized on failure */
 }
 ```
 

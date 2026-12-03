@@ -157,7 +157,7 @@ int main(int argc, char* argv[])
     }
 
     printf("Service: %s\n", config->scheme);
-    if (config->random_root) {
+    if (config->random_root && strcmp(config->scheme, "b2") != 0) {
         printf("Random root: %s\n", config->random_root);
     }
 
@@ -169,7 +169,8 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    opendal_capability cap = opendal_operator_info_get_capability(info);
+    opendal_capability cap;
+    opendal_operator_info_get_capability(info, &cap);
 
     // Check operator availability - only perform list-based check if list is supported
     if (cap.list) {

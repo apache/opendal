@@ -28,6 +28,7 @@ mod http_transport;
 pub use http_transport::HttpBody;
 pub use http_transport::HttpRedirect;
 pub use http_transport::HttpTransport;
+pub(crate) use http_transport::HttpTransportDyn;
 pub use http_transport::HttpTransporter;
 pub use http_transport::HttpUri;
 
@@ -81,6 +82,12 @@ pub use error::Result;
 
 mod capability;
 pub use capability::Capability;
+
+mod checksum;
+pub use checksum::Checksum;
+pub use checksum::ChecksumAlgo;
+pub use checksum::WriteChecksum;
+pub use checksum::WriteChecksumPolicy;
 
 mod bytes_range;
 pub use bytes_range::BytesRange;

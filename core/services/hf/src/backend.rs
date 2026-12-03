@@ -37,6 +37,7 @@ use opendal_core::*;
 #[derive(Debug, Default)]
 pub struct HfBuilder {
     pub(super) config: HfConfig,
+    pub(super) invalid_repo_type: Option<String>,
 }
 
 impl HfBuilder {
@@ -51,10 +52,17 @@ impl HfBuilder {
     ///
     /// [Reference](https://huggingface.co/docs/hub/repositories)
     pub fn repo_type(mut self, repo_type: &str) -> Self {
-        if !repo_type.is_empty()
-            && let Ok(rt) = HfRepoType::parse(repo_type)
-        {
-            self.config.repo_type = Some(rt);
+        if !repo_type.is_empty() {
+            match HfRepoType::parse(repo_type) {
+                Ok(rt) => {
+                    self.config.repo_type = Some(rt);
+                    self.invalid_repo_type = None;
+                }
+                Err(_) => {
+                    self.config.repo_type = None;
+                    self.invalid_repo_type = Some(repo_type.to_string());
+                }
+            }
         }
         self
     }
@@ -126,9 +134,9 @@ impl HfBuilder {
     /// See <https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables#hfhubdisablexet>.
     pub fn download_mode(mut self, mode: &str) -> Self {
         if !mode.is_empty()
-            && let Ok(m) = HfDownloadMode::parse(mode)
+            && let Ok(mode) = HfDownloadMode::parse(mode)
         {
-            self.config.download_mode = Some(m);
+            self.config.download_mode = Some(mode);
         }
         self
     }
@@ -167,27 +175,43 @@ impl HfBuilder {
         self
     }
 
+    /// Disable loading config from the environment.
+    ///
+    /// See [`HfConfig::disable_config_load`] for details.
+    pub fn disable_config_load(mut self) -> Self {
+        self.config.disable_config_load = true;
+        self
+    }
+
     /// Resolve the Hub base URL: an explicit config value wins, then
-    /// `HF_ENDPOINT`, then the public Hub. A trailing slash is trimmed
-    /// because every URL is built by appending `/api/...` to this, and HF
-    /// answers the resulting `//api/...` with a 404.
+    /// `HF_ENDPOINT` unless disable_config_load is set, then the public Hub.
+    /// A trailing slash is trimmed because every URL is built by appending
+    /// `/api/...` to this, and HF answers the resulting `//api/...` with a 404.
     fn hf_endpoint(&self) -> String {
         self.config
             .endpoint
             .clone()
-            .or_else(|| std::env::var("HF_ENDPOINT").ok())
+            .or_else(|| {
+                if self.config.disable_config_load {
+                    None
+                } else {
+                    std::env::var("HF_ENDPOINT").ok()
+                }
+            })
             .unwrap_or_else(|| "https://huggingface.co".to_string())
             .trim_end_matches('/')
             .to_string()
     }
 
-    /// Resolve the download mode: an explicit config value wins; otherwise a set,
-    /// non-empty HF_HUB_DISABLE_XET (a huggingface_hub env var) forces http; default Xet.
+    /// Resolve the download mode: an explicit config value wins; otherwise, unless
+    /// disable_config_load is set, a set, non-empty HF_HUB_DISABLE_XET (a
+    /// huggingface_hub env var) forces http; default Xet.
     fn hf_download_mode(&self) -> HfDownloadMode {
         if let Some(mode) = self.config.download_mode {
             return mode;
         }
-        if let Ok(val) = std::env::var("HF_HUB_DISABLE_XET")
+        if !self.config.disable_config_load
+            && let Ok(val) = std::env::var("HF_HUB_DISABLE_XET")
             && !val.is_empty()
         {
             return HfDownloadMode::Http;
@@ -207,10 +231,14 @@ impl HfBuilder {
     }
 
     /// Resolve the authentication token using the same priority order as hf-hub:
-    /// explicit config → HF_HUB_DISABLE_IMPLICIT_TOKEN check → HF_TOKEN env → token file.
+    /// explicit config → disable_config_load → HF_HUB_DISABLE_IMPLICIT_TOKEN check →
+    /// HF_TOKEN env → token file.
     fn hf_token(&self) -> Option<String> {
         if let Some(t) = self.config.token.clone() {
             return Some(t);
+        }
+        if self.config.disable_config_load {
+            return None;
         }
         if let Ok(val) = std::env::var("HF_HUB_DISABLE_IMPLICIT_TOKEN")
             && !val.is_empty()
@@ -239,6 +267,12 @@ impl Builder for HfBuilder {
 
     fn build(self) -> Result<impl Service> {
         debug!("backend build started: {:?}", self);
+
+        if let Some(invalid_repo_type) = &self.invalid_repo_type {
+            return Err(HfRepoType::parse(invalid_repo_type)
+                .unwrap_err()
+                .with_operation("Builder::build"));
+        }
 
         let token = self.hf_token();
         let endpoint = self.hf_endpoint();
@@ -559,6 +593,54 @@ mod tests {
     }
 
     #[test]
+    fn hf_token_disable_config_load_ignores_env() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = std::env::temp_dir().join("opendal-hf-disable-config-load");
+        std::fs::create_dir_all(dir.join("huggingface")).unwrap();
+        std::fs::write(dir.join("token"), "file-token").unwrap();
+        std::fs::write(dir.join("huggingface/token"), "xdg-token").unwrap();
+
+        // Each source alone yields a token, unless config loading is disabled.
+        let keys = ["HF_TOKEN", "HF_TOKEN_PATH", "HF_HOME", "XDG_CACHE_HOME"];
+        let values = [
+            std::ffi::OsString::from("env-token"),
+            dir.join("token").into(),
+            dir.clone().into(),
+            dir.clone().into(),
+        ];
+        let saved = keys.map(std::env::var_os);
+        unsafe { std::env::remove_var("HF_HUB_DISABLE_IMPLICIT_TOKEN") };
+        let mut results = Vec::new();
+        for (key, value) in keys.iter().zip(&values) {
+            for key in keys {
+                unsafe { std::env::remove_var(key) };
+            }
+            unsafe { std::env::set_var(key, value) };
+            results.push((
+                *key,
+                builder_no_token().hf_token(),
+                builder_no_token().disable_config_load().hf_token(),
+            ));
+        }
+        let explicit = builder_with_token("config-token")
+            .disable_config_load()
+            .hf_token();
+        for (key, value) in keys.iter().zip(saved) {
+            match value {
+                Some(value) => unsafe { std::env::set_var(key, value) },
+                None => unsafe { std::env::remove_var(key) },
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
+
+        for (key, loaded, disabled) in results {
+            assert!(loaded.is_some(), "{key} should provide a token");
+            assert_eq!(disabled, None, "{key} should be ignored");
+        }
+        assert_eq!(explicit.as_deref(), Some("config-token"));
+    }
+
+    #[test]
     fn hf_token_reads_from_file_via_hf_token_path() {
         let _guard = ENV_LOCK.lock().unwrap();
         let token_file = std::env::temp_dir().join("opendal-hf-token-test");
@@ -646,6 +728,20 @@ mod tests {
         assert_eq!(mode, HfDownloadMode::Xet);
     }
 
+    #[test]
+    fn disable_config_load_ignores_endpoint_and_download_mode_env() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        unsafe { std::env::set_var("HF_ENDPOINT", "https://env.example.com") };
+        unsafe { std::env::set_var("HF_HUB_DISABLE_XET", "1") };
+        let builder = HfBuilder::default().disable_config_load();
+        let endpoint = builder.hf_endpoint();
+        let mode = builder.hf_download_mode();
+        unsafe { std::env::remove_var("HF_ENDPOINT") };
+        unsafe { std::env::remove_var("HF_HUB_DISABLE_XET") };
+        assert_eq!(endpoint, "https://huggingface.co");
+        assert_eq!(mode, HfDownloadMode::Xet);
+    }
+
     #[tokio::test]
     async fn build_resolve_cache_requires_opt_in() -> Result<()> {
         use super::super::core::test_utils::MockHttpTransport;
@@ -689,6 +785,34 @@ mod tests {
             .repo_type("space")
             .build()
             .expect("builder should accept space repo type");
+    }
+
+    #[test]
+    fn build_rejects_invalid_repo_type() {
+        let err = HfBuilder::default()
+            .repo_type("invalid")
+            .repo_id("org/repo")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains("unknown repo type: invalid"));
+
+        let err = HfBuilder::default()
+            .repo_type("dataset")
+            .repo_type("invalid")
+            .repo_id("org/repo")
+            .build()
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains("unknown repo type: invalid"));
+
+        // Overwriting an invalid repo_type with a valid one recovers.
+        HfBuilder::default()
+            .repo_type("invalid")
+            .repo_type("dataset")
+            .repo_id("org/repo")
+            .build()
+            .expect("valid repo_type should clear prior invalid value");
     }
 
     #[test]

@@ -30,6 +30,7 @@ mod writer;
 
 pub use backend::SwiftBuilder as Swift;
 pub use config::SwiftConfig;
+pub use reqsign_openstack_keystone;
 
 /// URI scheme used for service registration and scheme-driven construction.
 pub const SWIFT_SCHEME: &str = "swift";

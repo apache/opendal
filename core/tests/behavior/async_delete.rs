@@ -15,7 +15,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use anyhow::Result;
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
 use futures::TryStreamExt;
 use opendal::layers::CapabilityOverrideLayer;
 
@@ -34,12 +36,28 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_delete_stream,
             test_remove_one_file,
             test_delete_with_version,
+            test_delete_with_version_keeps_newer_object,
             test_delete_with_not_existing_version,
             test_batch_delete,
-            test_batch_delete_with_version
+            test_batch_delete_with_version,
+            test_batch_delete_with_version_keeps_newer_objects
         ));
         if cap.delete_with_recursive {
             tests.extend(async_trials!(op, test_delete_with_recursive_basic));
+            if op.info().scheme() == "gcs"
+                && cap.list_with_recursive
+                && cap.list_with_versions
+                && cap.read_with_version
+                && cap.delete_with_version
+                && std::env::var("OPENDAL_TEST_GCS_VERSION_HISTORY").as_deref() == Ok("true")
+                && !std::env::vars_os()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("OPENDAL_GCS_ENDPOINT"))
+            {
+                tests.extend(async_trials!(
+                    op,
+                    test_delete_with_recursive_preserves_versions
+                ));
+            }
         }
         if cap.list_with_recursive {
             tests.extend(async_trials!(op, test_remove_all_basic));
@@ -196,47 +214,48 @@ pub async fn test_delete_stream(op: Operator) -> Result<()> {
     Ok(())
 }
 
-async fn test_blocking_remove_all_with_objects(
-    op: Operator,
-    parent: String,
-    paths: impl IntoIterator<Item = &'static str>,
-) -> Result<()> {
-    for path in paths {
-        let path = format!("{parent}/{path}");
-        let (content, _) = gen_bytes(op.info().capability());
-        op.write(&path, content).await.expect("write must succeed");
-    }
-
-    op.delete_with(&parent).recursive(true).await?;
-
-    let found = op
-        .lister_with(&format!("{parent}/"))
-        .recursive(true)
-        .await
-        .expect("list must succeed")
-        .try_next()
-        .await
-        .expect("list must succeed")
-        .is_some();
-
-    assert!(!found, "all objects should be removed");
-
-    Ok(())
-}
-
-/// Remove all under a prefix
+/// Remove a directory and its descendants without deleting sibling prefixes.
+#[allow(deprecated)]
 pub async fn test_remove_all_basic(op: Operator) -> Result<()> {
     #[cfg(feature = "services-hf")]
     {
         if op.info().scheme() == services::HF_SCHEME {
-            // Hugging Face only guarantees recursive listing for repository trees,
-            // while this case expects prefix-recursive semantics for a non-directory path.
+            // Hugging Face does not provide a stable recursive delete contract
+            // for repository trees under concurrent commits.
             return Ok(());
         }
     }
 
-    let parent = uuid::Uuid::new_v4().to_string();
-    test_blocking_remove_all_with_objects(op, parent, ["a/b", "a/c", "a/d/e"]).await
+    let base = uuid::Uuid::new_v4();
+    let directory = format!("{base}/a/");
+    let descendants = [format!("{directory}b.txt"), format!("{directory}c/d.txt")];
+    let sibling_file = format!("{base}/ab/e.txt");
+
+    for path in descendants.iter().chain(std::iter::once(&sibling_file)) {
+        TEST_FIXTURE.add_path(path.clone());
+        op.write(path, "recursive delete").await?;
+    }
+
+    assert!(op.exists(&directory).await?, "{directory} should exist");
+    op.remove_all(&directory).await?;
+
+    // COS ListObjects is eventually consistent after deletes, so the removed
+    // directory can stay visible to existence checks that list its prefix.
+    // See apache/opendal#7502.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while op.exists(&directory).await? {
+        assert!(Instant::now() < deadline, "{directory} should be removed");
+        sleep(Duration::from_millis(250)).await;
+    }
+    for path in descendants {
+        assert!(!op.exists(&path).await?, "{path} should be removed");
+    }
+    assert!(
+        op.exists(&sibling_file).await?,
+        "{sibling_file} should remain"
+    );
+
+    Ok(())
 }
 
 /// Remove all under a prefix, while the prefix itself is also an object.
@@ -255,17 +274,43 @@ pub async fn test_remove_all_with_prefix_exists(op: Operator) -> Result<()> {
         }
     }
 
+    // remoteStorage answers 409 when a document and a folder share a name
+    // (draft-dejong-remotestorage section 5), so `parent` and `parent/a`
+    // cannot coexist.
+    if op.info().scheme() == "remotestorage" {
+        return Ok(());
+    }
+
     let parent = uuid::Uuid::new_v4().to_string();
     let (content, _) = gen_bytes(op.info().capability());
     op.write(&parent, content)
         .await
         .expect("write must succeed");
 
-    test_blocking_remove_all_with_objects(op, parent, ["a", "a/b", "a/c", "a/b/e"]).await
+    for child in ["a", "a/b", "a/c", "a/b/e"] {
+        let path = format!("{parent}/{child}");
+        let (content, _) = gen_bytes(op.info().capability());
+        op.write(&path, content).await.expect("write must succeed");
+    }
+
+    op.delete_with(&parent).recursive(true).await?;
+
+    let mut lister = op
+        .lister_with(&format!("{parent}/"))
+        .recursive(true)
+        .await?;
+    assert!(
+        lister.try_next().await?.is_none(),
+        "all objects should be removed"
+    );
+
+    Ok(())
 }
 
 pub async fn test_delete_with_version(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_version {
+    let cap = op.info().capability();
+    // This test verifies deleted versions through versioned stat.
+    if !cap.delete_with_version || !cap.stat_with_version {
         return Ok(());
     }
 
@@ -300,6 +345,54 @@ pub async fn test_delete_with_version(op: Operator) -> Result<()> {
     Ok(())
 }
 
+pub async fn test_delete_with_version_keeps_newer_object(op: Operator) -> Result<()> {
+    if !op.info().capability().delete_with_version {
+        return Ok(());
+    }
+
+    let (path, old_content, _) = TEST_FIXTURE.new_file(op.clone());
+    op.write(path.as_str(), old_content)
+        .await
+        .expect("write must success");
+    let old_version = op
+        .stat(path.as_str())
+        .await
+        .expect("stat must success")
+        .version()
+        .expect("must have version")
+        .to_string();
+
+    let (new_content, _) = gen_bytes(op.info().capability());
+    op.write(path.as_str(), new_content.clone())
+        .await
+        .expect("write must success");
+    let new_version = op
+        .stat(path.as_str())
+        .await
+        .expect("stat must success")
+        .version()
+        .expect("must have version")
+        .to_string();
+    assert_ne!(old_version, new_version);
+
+    // Deleting an older version must not touch the current object.
+    op.delete_with(path.as_str())
+        .version(old_version.as_str())
+        .await
+        .expect("delete must success");
+    let bs = op.read(path.as_str()).await.expect("read must success");
+    assert_eq!(bs.to_bytes(), new_content);
+
+    // Deleting the current version removes the object.
+    op.delete_with(path.as_str())
+        .version(new_version.as_str())
+        .await
+        .expect("delete must success");
+    assert!(!op.exists(path.as_str()).await?);
+
+    Ok(())
+}
+
 pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
     if !op.info().capability().delete_with_version {
         return Ok(());
@@ -327,6 +420,61 @@ pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
         .version(version.as_str())
         .await;
     assert!(ret.is_ok());
+
+    Ok(())
+}
+
+pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) -> Result<()> {
+    let mut cap = op.info().capability();
+    if !cap.delete_with_version {
+        return Ok(());
+    }
+    if cap.delete_max_size.unwrap_or(1) <= 1 {
+        return Ok(());
+    }
+
+    cap.delete_max_size = Some(2);
+    let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
+
+    let mut files = Vec::new();
+    let mut deletes = Vec::new();
+    for _ in 0..2 {
+        let (path, old_content, _) = TEST_FIXTURE.new_file(op.clone());
+        op.write(path.as_str(), old_content)
+            .await
+            .expect("write must succeed");
+        let old_version = op
+            .stat(path.as_str())
+            .await
+            .expect("stat must succeed")
+            .version()
+            .expect("must have version")
+            .to_string();
+
+        let (new_content, _) = gen_bytes(op.info().capability());
+        op.write(path.as_str(), new_content.clone())
+            .await
+            .expect("write must succeed");
+
+        deletes.push((
+            path.clone(),
+            options::DeleteOptions {
+                version: Some(old_version),
+                ..Default::default()
+            },
+        ));
+        files.push((path, new_content));
+    }
+
+    // Deleting older versions in a batch must not touch the current objects.
+    op.delete_iter(deletes)
+        .await
+        .expect("batch delete must succeed");
+
+    for (path, new_content) in files {
+        let bs = op.read(path.as_str()).await.expect("read must succeed");
+        assert_eq!(bs.to_bytes(), new_content);
+    }
 
     Ok(())
 }
@@ -369,6 +517,101 @@ pub async fn test_delete_with_recursive_basic(op: Operator) -> Result<()> {
         assert!(!op.exists(path).await?, "{path} should be removed");
     }
 
+    Ok(())
+}
+
+pub async fn test_delete_with_recursive_preserves_versions(op: Operator) -> Result<()> {
+    let prefix = format!("delete_recursive_versions_{}/", uuid::Uuid::new_v4());
+    let path = format!("{prefix}nested/file.txt");
+    let older_bytes = "older version";
+    let live_bytes = "version live before recursive delete";
+    let checks = async {
+        let older_metadata = op.write(&path, older_bytes).await?;
+        let older = older_metadata
+            .version()
+            .context("the older upload must return its generation")?;
+        let live_metadata = op.write(&path, live_bytes).await?;
+        let live = live_metadata
+            .version()
+            .context("the live upload must return its generation")?;
+        ensure!(older != live, "uploads must have distinct generations");
+        ensure!(
+            op.stat(&path).await?.version() == Some(live),
+            "the second upload must be live before deletion"
+        );
+        let older_before = op
+            .read_with(&path)
+            .version(older)
+            .await
+            .context("the GCS fixture must retain older generations after overwrite")?;
+        ensure!(older_before.to_bytes() == older_bytes, "older bytes differ");
+
+        op.delete_with(&prefix).recursive(true).await?;
+        ensure!(
+            op.list_with(&prefix).recursive(true).await?.is_empty(),
+            "ordinary listing must be empty after recursive deletion"
+        );
+        ensure!(!op.exists(&path).await?, "the live path must be absent");
+        for (version, expected) in [(older, older_bytes), (live, live_bytes)] {
+            let body = op
+                .read_with(&path)
+                .version(version)
+                .await
+                .with_context(|| format!("generation {version} must remain readable"))?;
+            ensure!(
+                body.to_bytes() == expected,
+                "generation {version} changed bytes"
+            );
+        }
+        Ok(())
+    }
+    .await;
+
+    let cleanup = cleanup_recursive_delete_versions(&op, &prefix, &path).await;
+    match (checks, cleanup) {
+        (Err(check), Err(cleanup)) => {
+            anyhow::bail!(
+                "recursive delete check failed: {check:#}\nfixture cleanup failed: {cleanup:#}"
+            )
+        }
+        (checks, cleanup) => checks.and(cleanup),
+    }
+}
+
+async fn cleanup_recursive_delete_versions(op: &Operator, prefix: &str, path: &str) -> Result<()> {
+    // A failed write or a retried request can leave generations that the writer
+    // did not return. Validate the full owned inventory before deleting any.
+    let entries = op.list_with(prefix).recursive(true).versions(true).await?;
+    let mut versions = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        ensure!(
+            entry.path() == path,
+            "unexpected path in fixture version inventory"
+        );
+        let version = entry
+            .metadata()
+            .version()
+            .context("fixture entry has no generation")?;
+        versions.push(version);
+    }
+
+    let mut failures = Vec::new();
+    for version in versions {
+        if let Err(err) = op.delete_with(path).version(version).await {
+            failures.push(format!("deleting generation {version}: {err:#}"));
+        }
+    }
+    match op.list_with(prefix).recursive(true).versions(true).await {
+        Ok(entries) if entries.is_empty() => {}
+        Ok(entries) => failures.push(format!(
+            "{} entries remain in the fixture version inventory",
+            entries.len()
+        )),
+        Err(err) => failures.push(format!(
+            "checking the final fixture version inventory: {err:#}"
+        )),
+    }
+    ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
 
@@ -435,6 +678,10 @@ pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
         .expect("batch delete must succeed");
 
     for (path, args) in files {
+        assert!(!op.exists(path.as_str()).await?);
+        if !cap.stat_with_version {
+            continue;
+        }
         let stat = op
             .stat_with(path.as_str())
             .version(args.version.as_deref().unwrap())

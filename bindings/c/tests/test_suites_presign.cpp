@@ -19,6 +19,17 @@
 
 #include "test_framework.h"
 
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <memory>
+#include <string_view>
+#include <thread>
+
+#ifdef OPENDAL_B2_BEHAVIOR
+#include <nlohmann/json.hpp>
+#endif
+
 typedef struct presign_header_context {
     size_t content_length;
     int content_length_found;
@@ -35,6 +46,7 @@ typedef struct presign_upload_context {
     const char* data;
     size_t len;
     size_t offset;
+    bool allow_rewind;
 } presign_upload_context;
 
 static const size_t PRESIGN_NO_OVERRIDE = (size_t)(-1);
@@ -45,6 +57,9 @@ static int presign_seek_callback(void* userdata, curl_off_t offset, int origin)
 
     if (ctx == NULL) {
         return CURL_SEEKFUNC_CANTSEEK;
+    }
+    if (!ctx->allow_rewind && ctx->offset != 0) {
+        return CURL_SEEKFUNC_FAIL;
     }
 
     if (origin != SEEK_SET) {
@@ -394,14 +409,15 @@ void test_presign_read(opendal_test_context* ctx)
     opendal_error* error = opendal_operator_write(ctx->config->operator_instance, path, &data);
     OPENDAL_ASSERT_NO_ERROR(error, "Write operation should succeed");
 
-    opendal_result_presign presign_result = opendal_operator_presign_read(ctx->config->operator_instance, path, 3600);
-    OPENDAL_ASSERT_NO_ERROR(presign_result.error, "Presign read should succeed");
-    OPENDAL_ASSERT_NOT_NULL(presign_result.req, "Presigned request should not be null");
+    opendal_presigned_request* req = NULL;
+    error = opendal_operator_presign_read(ctx->config->operator_instance, path, 3600, &req);
+    OPENDAL_ASSERT_NO_ERROR(error, "Presign read should succeed");
+    OPENDAL_ASSERT_NOT_NULL(req, "Presigned request should not be null");
 
-    const char* method = opendal_presigned_request_method(presign_result.req);
-    const char* url = opendal_presigned_request_uri(presign_result.req);
-    const opendal_http_header_pair* headers = opendal_presigned_request_headers(presign_result.req);
-    uintptr_t headers_len = opendal_presigned_request_headers_len(presign_result.req);
+    const char* method = opendal_presigned_request_method(req);
+    const char* url = opendal_presigned_request_uri(req);
+    const opendal_http_header_pair* headers = opendal_presigned_request_headers(req);
+    uintptr_t headers_len = opendal_presigned_request_headers_len(req);
     OPENDAL_ASSERT_NOT_NULL(method, "Presigned method should not be null");
     OPENDAL_ASSERT_STR_EQ("GET", method, "Presigned method should be GET");
     OPENDAL_ASSERT_NOT_NULL(url, "Presigned URL should not be null");
@@ -462,7 +478,7 @@ void test_presign_read(opendal_test_context* ctx)
     size_t received_len = body_ctx.offset;
     int mismatch = body_ctx.mismatch;
 
-    opendal_presigned_request_free(presign_result.req);
+    opendal_presigned_request_free(req);
 
     opendal_error* delete_error = opendal_operator_delete(ctx->config->operator_instance, path);
     OPENDAL_ASSERT_NO_ERROR(delete_error, "Cleanup delete should succeed");
@@ -496,15 +512,16 @@ void test_presign_read_with_range(opendal_test_context* ctx)
     OPENDAL_ASSERT_NOT_NULL(opts, "Read options should not be null");
     opendal_read_options_set_range(opts, 2, expected_len);
 
-    opendal_result_presign presign_result = opendal_operator_presign_read_with(ctx->config->operator_instance, path, 3600, opts);
+    opendal_presigned_request* req = NULL;
+    error = opendal_operator_presign_read_with(ctx->config->operator_instance, path, 3600, opts, &req);
     opendal_read_options_free(opts);
-    OPENDAL_ASSERT_NO_ERROR(presign_result.error, "Presign read with range should succeed");
-    OPENDAL_ASSERT_NOT_NULL(presign_result.req, "Presigned request should not be null");
+    OPENDAL_ASSERT_NO_ERROR(error, "Presign read with range should succeed");
+    OPENDAL_ASSERT_NOT_NULL(req, "Presigned request should not be null");
 
-    const char* method = opendal_presigned_request_method(presign_result.req);
-    const char* url = opendal_presigned_request_uri(presign_result.req);
-    const opendal_http_header_pair* headers = opendal_presigned_request_headers(presign_result.req);
-    uintptr_t headers_len = opendal_presigned_request_headers_len(presign_result.req);
+    const char* method = opendal_presigned_request_method(req);
+    const char* url = opendal_presigned_request_uri(req);
+    const opendal_http_header_pair* headers = opendal_presigned_request_headers(req);
+    uintptr_t headers_len = opendal_presigned_request_headers_len(req);
     OPENDAL_ASSERT_NOT_NULL(method, "Presigned method should not be null");
     OPENDAL_ASSERT_STR_EQ("GET", method, "Presigned method should be GET");
     OPENDAL_ASSERT_NOT_NULL(url, "Presigned URL should not be null");
@@ -547,7 +564,7 @@ void test_presign_read_with_range(opendal_test_context* ctx)
     size_t received_len = body_ctx.offset;
     int mismatch = body_ctx.mismatch;
 
-    opendal_presigned_request_free(presign_result.req);
+    opendal_presigned_request_free(req);
 
     opendal_error* delete_error = opendal_operator_delete(ctx->config->operator_instance, path);
     OPENDAL_ASSERT_NO_ERROR(delete_error, "Cleanup delete should succeed");
@@ -557,101 +574,151 @@ void test_presign_read_with_range(opendal_test_context* ctx)
     OPENDAL_ASSERT(mismatch == 0, "Downloaded range content should match");
 }
 
+static constexpr size_t max_b2_error_body = 4096;
+
+struct presign_upload_response {
+    std::array<char, max_b2_error_body + 1> data;
+    size_t len = 0;
+};
+
+static size_t collect_upload_response(char* data, size_t size, size_t count, void* userdata)
+{
+    auto& response = *static_cast<presign_upload_response*>(userdata);
+    const size_t len = size * count;
+    const size_t saved = std::min(len, response.data.size() - response.len);
+    memcpy(response.data.data() + response.len, data, saved);
+    response.len += saved;
+    return len;
+}
+
+static bool b2_upload_rejected(const presign_upload_response& response)
+{
+#ifdef OPENDAL_B2_BEHAVIOR
+    const std::string_view body(response.data.data(), response.len);
+    if (body.size() > max_b2_error_body || body.find('\0') != body.npos) {
+        return false;
+    }
+
+    unsigned status_fields = 0;
+    unsigned code_fields = 0;
+    const auto record_key = [&](int depth, nlohmann::json::parse_event_t event, nlohmann::json& key) {
+        if (depth == 1 && event == nlohmann::json::parse_event_t::key) {
+            status_fields += key == "status";
+            code_fields += key == "code";
+        }
+        return true;
+    };
+    const auto error = nlohmann::json::parse(body, record_key, false);
+    return error.is_object() && status_fields == 1 && code_fields == 1
+        && error["status"].is_number_integer() && error["status"] == 503
+        && error["code"] == "service_unavailable";
+#else
+    (void)response;
+    return false;
+#endif
+}
+
 // Test: Presign write operation
 void test_presign_write(opendal_test_context* ctx)
 {
     const char* path = "test_presign_write.txt";
     const char* content = "Presign write content";
-    size_t content_len = strlen(content);
+    const size_t content_len = strlen(content);
+    const bool b2 = strcmp(ctx->config->scheme, "b2") == 0;
+    constexpr std::array retry_delays{2, 4, 8, 8};
 
-    opendal_result_presign presign_result = opendal_operator_presign_write(ctx->config->operator_instance, path, 3600);
-    OPENDAL_ASSERT_NO_ERROR(presign_result.error, "Presign write should succeed");
-    OPENDAL_ASSERT_NOT_NULL(presign_result.req, "Presigned request should not be null");
+    for (size_t attempt = 0;; ++attempt) {
+        opendal_presigned_request* req = NULL;
+        opendal_error* error = opendal_operator_presign_write(ctx->config->operator_instance, path, 3600, &req);
+        std::unique_ptr<opendal_presigned_request, decltype(&opendal_presigned_request_free)> request(req, opendal_presigned_request_free);
+        OPENDAL_ASSERT_NO_ERROR(error, "Presign write should succeed");
+        OPENDAL_ASSERT_NOT_NULL(req, "Presigned request should not be null");
 
-    const char* method = opendal_presigned_request_method(presign_result.req);
-    const char* url = opendal_presigned_request_uri(presign_result.req);
-    const opendal_http_header_pair* headers = opendal_presigned_request_headers(presign_result.req);
-    uintptr_t headers_len = opendal_presigned_request_headers_len(presign_result.req);
-    OPENDAL_ASSERT_NOT_NULL(method, "Presigned method should not be null");
-    OPENDAL_ASSERT_NOT_NULL(url, "Presigned URL should not be null");
-    OPENDAL_ASSERT(headers_len == 0 || headers != NULL, "Headers pointer must be valid when headers exist");
+        const char* method = opendal_presigned_request_method(req);
+        const char* url = opendal_presigned_request_uri(req);
+        const opendal_http_header_pair* headers = opendal_presigned_request_headers(req);
+        uintptr_t headers_len = opendal_presigned_request_headers_len(req);
+        OPENDAL_ASSERT_NOT_NULL(method, "Presigned method should not be null");
+        OPENDAL_ASSERT_NOT_NULL(url, "Presigned URL should not be null");
+        OPENDAL_ASSERT(headers_len == 0 || headers != NULL, "Headers pointer must be valid when headers exist");
 
-    CURL* curl = curl_easy_init();
-    OPENDAL_ASSERT_NOT_NULL(curl, "CURL initialization should succeed");
+        CURL* curl = curl_easy_init();
+        OPENDAL_ASSERT_NOT_NULL(curl, "CURL initialization should succeed");
 
-    struct curl_slist* chunk = NULL;
-    CURLcode setup_error = CURLE_OK;
-    presign_prepare_result prepare_res = presign_prepare_curl(curl, url, method,
-        headers, headers_len, content_len, &chunk, &setup_error);
-    PRESIGN_ASSERT_PREPARE_OK(curl, chunk, prepare_res, setup_error);
+        struct curl_slist* chunk = NULL;
+        CURLcode setup_error = CURLE_OK;
+        presign_prepare_result prepare_res = presign_prepare_curl(curl, url, method,
+            headers, headers_len, content_len, &chunk, &setup_error);
+        PRESIGN_ASSERT_PREPARE_OK(curl, chunk, prepare_res, setup_error);
+        const auto cleanup = [chunk](CURL* handle) { presign_cleanup_curl(handle, chunk); };
+        std::unique_ptr<CURL, decltype(cleanup)> transfer(curl, cleanup);
 
-    CURLcode opt_res = CURLE_OK;
-
-    presign_upload_context upload_ctx;
-    upload_ctx.data = content;
-    upload_ctx.len = content_len;
-    upload_ctx.offset = 0;
-
-    opt_res = curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
-    if (opt_res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
+        // An authorized retry creates a new request and starts reading at byte zero.
+        presign_upload_context upload_ctx{content, content_len, 0, !b2};
+        presign_upload_response response;
+        CURLcode opt_res = curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Enabling CURL upload should succeed");
-    }
-    opt_res = curl_easy_setopt(curl, CURLOPT_READFUNCTION, presign_upload_callback);
-    if (opt_res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
+        opt_res = curl_easy_setopt(curl, CURLOPT_READFUNCTION, presign_upload_callback);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL read callback should succeed");
-    }
-    opt_res = curl_easy_setopt(curl, CURLOPT_READDATA, &upload_ctx);
-    if (opt_res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
+        opt_res = curl_easy_setopt(curl, CURLOPT_READDATA, &upload_ctx);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL read data should succeed");
-    }
-    opt_res = curl_easy_setopt(curl, CURLOPT_SEEKFUNCTION, presign_seek_callback);
-    if (opt_res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
+        opt_res = curl_easy_setopt(curl, CURLOPT_SEEKFUNCTION, presign_seek_callback);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL seek callback should succeed");
-    }
-    opt_res = curl_easy_setopt(curl, CURLOPT_SEEKDATA, &upload_ctx);
-    if (opt_res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
+        opt_res = curl_easy_setopt(curl, CURLOPT_SEEKDATA, &upload_ctx);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL seek data should succeed");
-    }
-    opt_res = curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)content_len);
-    if (opt_res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
+        opt_res = curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)content_len);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL upload size should succeed");
-    }
-
-    opt_res = curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, presign_sink_callback);
-    if (opt_res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
+        if (b2) {
+            OPENDAL_ASSERT(presign_str_ieq(method, "POST"), "B2 presign should return POST");
+            opt_res = curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+            OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Disabling B2 upload redirects should succeed");
+            opt_res = curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+            OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting B2 response data should succeed");
+        }
+        opt_res = curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, b2 ? collect_upload_response : presign_sink_callback);
         OPENDAL_ASSERT_EQ(CURLE_OK, opt_res, "Setting CURL sink callback should succeed");
-    }
 
-    CURLcode res = curl_easy_perform(curl);
-    if (res != CURLE_OK) {
-        presign_cleanup_curl(curl, chunk);
+        CURLcode res = curl_easy_perform(curl);
+        long response_code = 0;
+        CURLcode info_res = curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+        transfer.reset();
+
+        if (b2) {
+            // The binding reports the allocation for this presign before curl sends it.
+            fprintf(stderr, "B2 upload attempt=%zu http=%ld curl=%d getinfo=%d\n",
+                attempt + 1, response_code, (int)res, (int)info_res);
+            if (res == CURLE_OK && info_res == CURLE_OK && response_code == 503
+                && attempt < retry_delays.size() && b2_upload_rejected(response)) {
+                std::this_thread::sleep_for(std::chrono::seconds(retry_delays[attempt]));
+                continue;
+            }
+        }
+
         OPENDAL_ASSERT_EQ(CURLE_OK, res, "CURL perform should succeed");
+        OPENDAL_ASSERT_EQ(CURLE_OK, info_res, "Retrieving response code should succeed");
+        char status_message[96];
+        snprintf(status_message, sizeof(status_message),
+            "Presigned upload returned HTTP %ld (expected 2xx)", response_code);
+        OPENDAL_ASSERT(response_code >= 200 && response_code < 300, status_message);
+        break;
     }
 
-    presign_cleanup_curl(curl, chunk);
-    opendal_presigned_request_free(presign_result.req);
-
-    opendal_result_stat stat_res = opendal_operator_stat(ctx->config->operator_instance, path);
-    OPENDAL_ASSERT_NO_ERROR(stat_res.error, "Stat after presign write should succeed");
-    OPENDAL_ASSERT_NOT_NULL(stat_res.meta, "Stat metadata should not be null");
-    OPENDAL_ASSERT_EQ(content_len, (size_t)opendal_metadata_content_length(stat_res.meta),
+    opendal_metadata* meta = NULL;
+    opendal_error* error = opendal_operator_stat(ctx->config->operator_instance, path, &meta);
+    OPENDAL_ASSERT_NO_ERROR(error, "Stat after presign write should succeed");
+    OPENDAL_ASSERT_NOT_NULL(meta, "Stat metadata should not be null");
+    OPENDAL_ASSERT_EQ(content_len, (size_t)opendal_metadata_content_length(meta),
         "Stat size should match uploaded content length");
 
-    opendal_metadata_free(stat_res.meta);
+    opendal_metadata_free(meta);
 
-    opendal_result_read read_res = opendal_operator_read(ctx->config->operator_instance, path);
-    OPENDAL_ASSERT_NO_ERROR(read_res.error, "Read after presign write should succeed");
-    OPENDAL_ASSERT_EQ(content_len, read_res.data.len, "Read length should match uploaded content length");
-    OPENDAL_ASSERT(memcmp(content, read_res.data.data, read_res.data.len) == 0,
+    opendal_bytes read_data;
+    error = opendal_operator_read(ctx->config->operator_instance, path, &read_data);
+    OPENDAL_ASSERT_NO_ERROR(error, "Read after presign write should succeed");
+    OPENDAL_ASSERT_EQ(content_len, read_data.len, "Read length should match uploaded content length");
+    OPENDAL_ASSERT(memcmp(content, read_data.data, read_data.len) == 0,
         "Read content should match uploaded content");
-    opendal_bytes_free(&read_res.data);
+    opendal_bytes_free(&read_data);
 
     opendal_error* delete_error = opendal_operator_delete(ctx->config->operator_instance, path);
     OPENDAL_ASSERT_NO_ERROR(delete_error, "Cleanup delete should succeed");
@@ -671,14 +738,15 @@ void test_presign_stat(opendal_test_context* ctx)
     opendal_error* error = opendal_operator_write(ctx->config->operator_instance, path, &data);
     OPENDAL_ASSERT_NO_ERROR(error, "Write operation should succeed");
 
-    opendal_result_presign presign_result = opendal_operator_presign_stat(ctx->config->operator_instance, path, 3600);
-    OPENDAL_ASSERT_NO_ERROR(presign_result.error, "Presign stat should succeed");
-    OPENDAL_ASSERT_NOT_NULL(presign_result.req, "Presigned request should not be null");
+    opendal_presigned_request* req = NULL;
+    error = opendal_operator_presign_stat(ctx->config->operator_instance, path, 3600, &req);
+    OPENDAL_ASSERT_NO_ERROR(error, "Presign stat should succeed");
+    OPENDAL_ASSERT_NOT_NULL(req, "Presigned request should not be null");
 
-    const char* method = opendal_presigned_request_method(presign_result.req);
-    const char* url = opendal_presigned_request_uri(presign_result.req);
-    const opendal_http_header_pair* headers = opendal_presigned_request_headers(presign_result.req);
-    uintptr_t headers_len = opendal_presigned_request_headers_len(presign_result.req);
+    const char* method = opendal_presigned_request_method(req);
+    const char* url = opendal_presigned_request_uri(req);
+    const opendal_http_header_pair* headers = opendal_presigned_request_headers(req);
+    uintptr_t headers_len = opendal_presigned_request_headers_len(req);
     OPENDAL_ASSERT_NOT_NULL(method, "Presigned method should not be null");
     OPENDAL_ASSERT_NOT_NULL(url, "Presigned URL should not be null");
 
@@ -727,7 +795,7 @@ void test_presign_stat(opendal_test_context* ctx)
     }
 
     presign_cleanup_curl(curl, chunk);
-    opendal_presigned_request_free(presign_result.req);
+    opendal_presigned_request_free(req);
 
     OPENDAL_ASSERT_EQ(200, response_code, "Presign stat should return 200 status");
     OPENDAL_ASSERT(header_ctx.content_length_found, "Stat response should include Content-Length");
@@ -743,7 +811,8 @@ void test_presign_delete(opendal_test_context* ctx)
 {
     opendal_operator_info* info = opendal_operator_info_new(ctx->config->operator_instance);
     OPENDAL_ASSERT_NOT_NULL(info, "Operator info should not be null");
-    opendal_capability cap = opendal_operator_info_get_capability(info);
+    opendal_capability cap;
+    opendal_operator_info_get_capability(info, &cap);
     opendal_operator_info_free(info);
     if (!cap.presign_delete) {
         return;
@@ -759,14 +828,15 @@ void test_presign_delete(opendal_test_context* ctx)
     opendal_error* error = opendal_operator_write(ctx->config->operator_instance, path, &data);
     OPENDAL_ASSERT_NO_ERROR(error, "Write operation should succeed");
 
-    opendal_result_presign presign_result = opendal_operator_presign_delete(ctx->config->operator_instance, path, 3600);
-    OPENDAL_ASSERT_NO_ERROR(presign_result.error, "Presign delete should succeed");
-    OPENDAL_ASSERT_NOT_NULL(presign_result.req, "Presigned request should not be null");
+    opendal_presigned_request* req = NULL;
+    error = opendal_operator_presign_delete(ctx->config->operator_instance, path, 3600, &req);
+    OPENDAL_ASSERT_NO_ERROR(error, "Presign delete should succeed");
+    OPENDAL_ASSERT_NOT_NULL(req, "Presigned request should not be null");
 
-    const char* method = opendal_presigned_request_method(presign_result.req);
-    const char* url = opendal_presigned_request_uri(presign_result.req);
-    const opendal_http_header_pair* headers = opendal_presigned_request_headers(presign_result.req);
-    uintptr_t headers_len = opendal_presigned_request_headers_len(presign_result.req);
+    const char* method = opendal_presigned_request_method(req);
+    const char* url = opendal_presigned_request_uri(req);
+    const opendal_http_header_pair* headers = opendal_presigned_request_headers(req);
+    uintptr_t headers_len = opendal_presigned_request_headers_len(req);
     OPENDAL_ASSERT_NOT_NULL(method, "Presigned method should not be null");
     OPENDAL_ASSERT_NOT_NULL(url, "Presigned URL should not be null");
 
@@ -792,11 +862,12 @@ void test_presign_delete(opendal_test_context* ctx)
     }
 
     presign_cleanup_curl(curl, chunk);
-    opendal_presigned_request_free(presign_result.req);
+    opendal_presigned_request_free(req);
 
-    opendal_result_exists exists_res = opendal_operator_exists(ctx->config->operator_instance, path);
-    OPENDAL_ASSERT_NO_ERROR(exists_res.error, "Exists after presign delete should succeed");
-    OPENDAL_ASSERT(!exists_res.exists, "Object should not exist after presign delete");
+    bool exists = true;
+    error = opendal_operator_exists(ctx->config->operator_instance, path, &exists);
+    OPENDAL_ASSERT_NO_ERROR(error, "Exists after presign delete should succeed");
+    OPENDAL_ASSERT(!exists, "Object should not exist after presign delete");
 
     // Ensure cleanup is idempotent
     opendal_error* delete_error = opendal_operator_delete(ctx->config->operator_instance, path);

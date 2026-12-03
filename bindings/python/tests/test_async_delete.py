@@ -41,7 +41,7 @@ async def test_async_remove_all(service_name, operator, async_operator):
             await async_operator.create_dir(f"{parent}/{path}")
         else:
             await async_operator.write(f"{parent}/{path}", os.urandom(1024))
-    await async_operator.remove_all(f"{parent}/x/")
+    assert await async_operator.remove_all(f"{parent}/x/") is None
     for path in excepted:
         if not path.endswith("/"):
             with pytest.raises(NotFound):

@@ -39,13 +39,14 @@ jobs:
     permissions:
       discussions: write
       contents: read
+      statuses: read
     outputs:
       candidates: ${{ steps.sync.outputs.candidates }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Synchronize ATR state
@@ -68,6 +69,7 @@ jobs:
       discussions: write
       pull-requests: write
       id-token: write
+      statuses: read
     # A reusable workflow preserves the caller's ASF-linked actor for ATR OIDC.
     uses: ./.github/workflows/release_publish.yml
     with:

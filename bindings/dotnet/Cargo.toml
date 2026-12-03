@@ -24,7 +24,7 @@ edition = "2024"
 homepage = "https://opendal.apache.org/"
 license = "Apache-2.0"
 repository = "https://github.com/apache/opendal"
-rust-version = "1.91"
+rust-version = "1.95"
 
 [lib]
 crate-type = ["cdylib"]
@@ -32,7 +32,7 @@ doc = false
 
 [dependencies]
 # this crate won't be published, we always use the local version
-asyncband = { version = "0.7.1", features = ["mutex"] }
+asyncband = { version = "0.8.0", features = ["mutex"] }
 bytes = "1.12.1"
 futures = "0.3"
 opendal = { version = ">=0", path = "../../core", features = [
@@ -59,8 +59,38 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-http",
   "services-ipmfs",
   "services-memory",
+  "services-minio",
   "services-obs",
   "services-oss",
+  "services-r2",
+  "services-akamai",
+  "services-ceph-rgw",
+  "services-garage",
+  "services-ibm-cos",
+  "services-idrive-e2",
+  "services-ionos",
+  "services-neon",
+  "services-rustfs",
+  "services-seaweedfs",
+  "services-storj",
+  "services-exoscale",
+  "services-hetzner",
+  "services-oci",
+  "services-ovhcloud",
+  "services-qingstor",
+  "services-scaleway",
+  "services-spaces",
+  "services-supabase",
+  "services-tigris",
+  "services-wasabi",
+  "services-b2-s3",
+  "services-cos-s3",
+  "services-gcs-s3",
+  "services-lakefs-s3",
+  "services-obs-s3",
+  "services-oss-s3",
+  "services-swift-s3api",
+  "services-tos-s3",
   "services-s3",
   "services-tos",
   "services-webdav",
@@ -93,6 +123,7 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-redis",
   # FIXME: rocksdb will lead to "cannot allocate memory in static TLS block" while linking.
   # "services-rocksdb",
+  "services-sftp",
   "services-sled",
   "services-tikv",
   "services-vercel-artifacts",
@@ -101,9 +132,10 @@ opendal = { version = ">=0", path = "../../core", features = [
   "services-sqlite",
   "services-azfile",
   "services-swift",
-  "services-alluxio",
   "services-goosefs",
   "services-b2",
+  "services-baidu-netdisk",
+  "services-remotestorage",
   "services-seafile",
   "services-upyun",
   "services-yandex-disk",
@@ -116,7 +148,6 @@ tokio = { version = "1.49.0", features = ["full"] }
 features = [
   # Depend on unix-only dependency stacks in current implementations.
   "services-monoiofs",
-  "services-sftp",
 ]
 path = "../../core"
 

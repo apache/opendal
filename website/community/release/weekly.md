@@ -32,14 +32,16 @@ is queued.
 
 Weekly preparation reads the merged PRs between the last published source commit
 and the fixed cutoff. It validates their optional breaking change declarations,
-then calls `update-version --patch --breaking <package>` for each affected package.
-Unmarked PRs require no release metadata and retain the normal patch policy.
+then calls `update-version --patch` and adds `--breaking <package>` for each
+affected package in `dev/src/release/package.rs`. Unmarked PRs require no release
+metadata and retain the normal patch policy.
 
 Each package receives at least a patch increment from the latest published final
-GitHub Release. Declared breaking changes require an incompatible increment:
-minor for `0.x` packages, major for stable `1.x` and later packages (`0.0.x` follows
-Cargo's patch compatibility boundary). Multiple breaking PRs increment a package
-only once. Higher configured versions and new package versions are preserved.
+GitHub Release. For a declared breaking change to a release package, the weekly
+plan increments the minor version for `0.x` packages and the major version for
+stable `1.x` and later packages. Packages at `0.0.x` follow Cargo's patch
+compatibility boundary. Multiple breaking PRs increment a package only once.
+Higher configured versions and new package versions are preserved.
 Public dependency compatibility changes also raise affected integration versions;
 a core breaking change does not automatically require an incompatible binding
 version. Existing manifest and dependency update code applies the resulting plan.
@@ -51,8 +53,10 @@ candidate unchanged; preparing another RC can collect corrected PR declarations.
 The next weekly range starts at the published plan's source SHA, independently of
 whether the version-sync PR has merged. For older releases without a plan, it
 starts at the merge base of the final tag and cutoff. Draft and prerelease GitHub
-Releases do not advance the baseline. Missing PR associations or malformed breaking
-declarations stop preparation with the affected commit or PR identified.
+Releases do not advance the baseline. Preparation stops on missing or ambiguous
+PR associations and malformed breaking declarations. For two historical merge
+commits, preparation uses archived declarations when GitHub returns no associated
+PRs. The exact commits and supporting records are in `scripts/release_impact.py`.
 
 ## Declaring breaking changes
 
@@ -68,9 +72,17 @@ Migration:
 - Replace `old_api()` with `new_api()`.
 ```
 
-Use comma-separated package names from `dev/src/release/package.rs`. Include
-bindings whose public behavior changes even when their source files do not.
-Explain the migration or the available alternatives for removed functionality.
+Use comma-separated package names from `dev/src/release/package.rs`. You can also
+declare `bindings/ocaml` and `bindings/zig` for migration instructions in the
+candidate discussion and final release notes. These bindings have no standalone
+source archives. A declaration limited to these bindings keeps the normal patch
+policy for released packages. The first Go release in ATR uses the configured
+Go version `0.2.0`. Subsequent Go versions follow the same patch and breaking
+increments as the other release packages.
+
+Include bindings whose public behavior changes even when their source files do
+not. Explain the migration or the available alternatives for removed
+functionality.
 The **Breaking change declaration** CI check provides feedback on the label,
 package names and migration text on PR changes and label/description edits. It
 does not add a required merge check. Weekly preparation validates declarations
@@ -141,20 +153,24 @@ checks passed. The RM independently verifies the candidate before opening voting
 
 ## Vote and community notification
 
+ATR uses the final version, such as `0.60.0`, as the release name. Each Git RC keeps its own tag and commit. After a vote is withdrawn, the next compose replaces the entire draft with the next signed bundle, including signatures and checksums. Compose verifies the paths and digests in ATR's accepted revision and records that revision on the Git RC commit. The project publish location is `{{VERSION}}`, so the approved files land directly under `downloads.apache.org/opendal/0.60.0/`.
+
+For an existing ATR draft registered as `X.Y.Z-rc.N`, continue using its full ATR name. When starting its vote in the ATR web form, set **Publish location** to `X.Y.Z`. To replace an older candidate with a new Git RC, withdraw any active vote first. Once the final-version ATR record exists, the lifecycle follows its revisions for that version.
+
 Use the [official ATR CLI](https://github.com/apache/tooling-releases-client/blob/main/RELEASE-PROCESS.md)
-or ATR's browser controls. The candidate Discussion substitutes the real RC and
+or ATR's browser controls. The candidate Discussion substitutes the ATR release name and
 revision into these commands:
 
 ```bash
-atr check status opendal 0.59.3-rc.1 00001
+atr check status opendal 0.60.0 00004
 uv run --python 3.13 --with "apache-trusted-releases @ git+https://github.com/apache/tooling-releases-client" python - <<'PYTHON'
 from atrclient import api
 from atrclient.models.api import VoteStartArgs
 
 task = api.vote_start(VoteStartArgs(
     project="opendal",
-    version="0.59.3-rc.1",
-    revision="00001",
+    version="0.60.0",
+    revision="00004",
     email_to="dev@opendal.apache.org",
     automatic_resolve_when_finished=True,
     automatic_publish_when_resolved=True,
@@ -184,8 +200,8 @@ count as ATR Trusted Vote ballots; follow ATR's instructions to cast a ballot.
 For manual recovery, inspect the tally and resolve according to the result:
 
 ```bash
-atr vote tabulate opendal 0.59.3-rc.1
-atr vote resolve opendal 0.59.3-rc.1 passed
+atr vote tabulate opendal 0.60.0
+atr vote resolve opendal 0.60.0 passed
 ```
 
 Use ATR's browser controls to cancel a vote or inspect the tally if the CLI is
@@ -259,10 +275,7 @@ one.
 For new `releases/<version>-rc.N` candidates, the hourly workflow calls
 `release_publish.yml` once ATR reports a resolved passing vote. It:
 
-1. Verifies the RC branch and tag identify the same commit. Creates the retained
-   `releases/<version>` branch and signed `v<version>` tag at that commit. Existing
-   final refs must agree; they are never moved. ATR's OIDC `commit_hash` is not
-   used because the upload workflow starts on main before generating the RC.
+1. Matches the vote's locked revision and its full file manifest to the compose status on the Git RC commit. The RC branch and tag must point to that commit. Creates the retained `releases/<version>` branch and signed `v<version>` tag there, or verifies existing final refs on a retry.
 2. Creates the GitHub Release and asks ATR to send the announcement to
    `announce@apache.org`. ATR checks source publication and download propagation.
    Posts the reviewed announcement in GitHub Announcements, which the repository
@@ -277,8 +290,14 @@ For new `releases/<version>-rc.N` candidates, the hourly workflow calls
 4. Independently follows optional language distributions: dispatches existing
    Rust, Python, Node.js, Ruby, .NET, Dart and Docs workflows at the final tag,
    skipping disabled workflows, and promotes the approved Java Nexus staging
-   repository. Go belongs to its separate repository. Pending or failed package
-   jobs do not block the GitHub Release, announcements or version-sync PR.
+   repository. When the voted inventory includes Go, dispatches
+   `release_go_publish.yml` after ATR reaches `release`. It publishes one frozen
+   five-target bundle on the final core release. The lifecycle checks the ASF
+   origin and Go checksum database, then signs and pushes the Go module tag for
+   the voted commit and runs a fresh Go consumer from the public proxy. Before
+   `bindings/go/v0.2.0`, the legacy repository admin must disable and drain the
+   polling workflow, update the migration README and archive the repository.
+   The ASF release, announcement and version-sync PR can proceed independently.
 5. Reports optional distribution progress in the candidate Discussion. Retains
    RC branches while distribution needs follow-up so hourly discovery can resume
    it. Once complete, removes same-version RC branches; each deletion requires
@@ -298,9 +317,11 @@ gh workflow run release_publish.yml --repo apache/opendal --ref main \
 If the version-sync PR was closed without merging, reopen it before resuming.
 If pushing its branch succeeded but PR creation failed, the retry reuses that
 branch. A successful publication run can still mean it is waiting for packages;
-inspect the candidate Discussion and downstream results for completion. Package
-workflow success is the automatic gate; RMs can also verify registry propagation
-using each package's version, as described in the release procedure.
+inspect the candidate Discussion and downstream results for completion. For Go,
+official workflow success and registry verification both precede branch cleanup.
+If the Go upload fails, rerun failed jobs on the original publication run to reuse
+the frozen bundle and signatures. An existing asset with a different SHA-256
+requires investigation before retry.
 
 This lifecycle discovers only the new branch namespace. Existing
 `release-candidates/weekly-*` candidates, including 0.59.2, retain

@@ -29,6 +29,7 @@ use http::header;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::auth::GdriveAuth;
 use super::path_index::GdrivePathIndex;
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -38,8 +39,10 @@ pub struct GdriveCore {
     pub capability: Capability,
 
     pub root: String,
+    /// The shared drive to operate on, or `None` for the user's My Drive.
+    pub drive_id: Option<String>,
 
-    pub signer: Arc<Mutex<GdriveSigner>>,
+    pub(super) auth: Arc<GdriveAuth>,
 
     /// Service-local path index for resolving path -> file id mappings.
     pub path_index: GdrivePathIndex<GdrivePathQuery>,
@@ -54,6 +57,7 @@ impl Debug for GdriveCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GdriveCore")
             .field("root", &self.root)
+            .field("drive_id", &self.drive_id)
             .finish()
     }
 }
@@ -241,16 +245,37 @@ impl GdriveCore {
         ctx: &OperationContext,
         file_id: &str,
     ) -> Result<Response<Buffer>> {
-        // The file metadata in the Google Drive API is very complex.
-        // For now, we only need the file id, name, mime type and modified time.
-        let mut req = Request::get(format!(
-            "https://www.googleapis.com/drive/v3/files/{file_id}?fields=id,name,mimeType,size,modifiedTime"
+        let req = Request::get(format!(
+            "https://www.googleapis.com/drive/v3/files/{file_id}?fields=id,name,mimeType,size,modifiedTime,headRevisionId&supportsAllDrives=true"
         ))
         .extension(Operation::Stat)
         .extension(ServiceOperation("GetFile"))
         .body(Buffer::new())
         .map_err(new_request_build_error)?;
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
+
+        ctx.http_transport().send(req).await
+    }
+
+    fn revision_url(file_id: &str, revision_id: &str) -> String {
+        let file_id = percent_encode_path(file_id).replace('/', "%2F");
+        let revision_id = percent_encode_path(revision_id).replace('/', "%2F");
+        format!("https://www.googleapis.com/drive/v3/files/{file_id}/revisions/{revision_id}")
+    }
+
+    pub async fn gdrive_stat_revision_by_id(
+        &self,
+        ctx: &OperationContext,
+        file_id: &str,
+        revision_id: &str,
+    ) -> Result<Response<Buffer>> {
+        let url = Self::revision_url(file_id, revision_id);
+        let req = Request::get(format!("{url}?fields=id,size,mimeType,modifiedTime"))
+            .extension(Operation::Stat)
+            .extension(ServiceOperation("GetRevision"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().send(req).await
     }
@@ -260,8 +285,9 @@ impl GdriveCore {
         ctx: &OperationContext,
         path: &str,
         range: BytesRange,
+        version: Option<&str>,
     ) -> Result<Response<HttpBody>> {
-        let path = build_abs_path(&self.root, path);
+        let path = build_absolute_path(&self.root, path);
         match self.recent_entry_for_path(&path).await {
             GdriveRecentPathState::Deleted => {
                 return Err(Error::new(
@@ -284,15 +310,21 @@ impl GdriveCore {
             },
         };
 
-        let url: String = format!("https://www.googleapis.com/drive/v3/files/{path_id}?alt=media");
+        let url = if let Some(revision_id) = version {
+            format!("{}?alt=media", Self::revision_url(&path_id, revision_id))
+        } else {
+            format!(
+                "https://www.googleapis.com/drive/v3/files/{path_id}?alt=media&supportsAllDrives=true"
+            )
+        };
 
-        let mut req = Request::get(&url)
+        let req = Request::get(&url)
             .extension(Operation::Read)
             .extension(ServiceOperation("DownloadFile"))
             .header(header::RANGE, range.to_header())
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().fetch(req).await
     }
@@ -316,13 +348,19 @@ impl GdriveCore {
         if !next_page_token.is_empty() {
             url = url.push("pageToken", next_page_token);
         };
+        url = url.push("supportsAllDrives", "true");
+        url = url.push("includeItemsFromAllDrives", "true");
+        if let Some(drive_id) = &self.drive_id {
+            url = url.push("corpora", "drive");
+            url = url.push("driveId", &percent_encode_path(drive_id));
+        }
 
-        let mut req = Request::get(url.finish())
+        let req = Request::get(url.finish())
             .extension(Operation::List)
             .extension(ServiceOperation("ListFiles"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().send(req).await
     }
@@ -364,13 +402,19 @@ impl GdriveCore {
         if !next_page_token.is_empty() {
             url = url.push("pageToken", next_page_token);
         };
+        url = url.push("supportsAllDrives", "true");
+        url = url.push("includeItemsFromAllDrives", "true");
+        if let Some(drive_id) = &self.drive_id {
+            url = url.push("corpora", "drive");
+            url = url.push("driveId", &percent_encode_path(drive_id));
+        }
 
-        let mut req = Request::get(url.finish())
+        let req = Request::get(url.finish())
             .extension(Operation::List)
             .extension(ServiceOperation("ListFiles"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().send(req).await
     }
@@ -411,15 +455,15 @@ impl GdriveCore {
         });
 
         let url = format!(
-            "https://www.googleapis.com/drive/v3/files/{source_file_id}?fields=id,name,mimeType,size,modifiedTime,parents"
+            "https://www.googleapis.com/drive/v3/files/{source_file_id}?fields=id,name,mimeType,size,modifiedTime,parents&supportsAllDrives=true"
         );
-        let mut req = Request::patch(url)
+        let req = Request::patch(url)
             .extension(Operation::Rename)
             .extension(ServiceOperation("MoveFile"))
             .body(Buffer::from(Bytes::from(metadata.to_string())))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().send(req).await
     }
@@ -429,20 +473,21 @@ impl GdriveCore {
         ctx: &OperationContext,
         file_id: &str,
     ) -> Result<Response<Buffer>> {
-        let url = format!("https://www.googleapis.com/drive/v3/files/{file_id}");
+        let url =
+            format!("https://www.googleapis.com/drive/v3/files/{file_id}?supportsAllDrives=true");
 
         let body = serde_json::to_vec(&json!({
             "trashed": true
         }))
         .map_err(new_json_serialize_error)?;
 
-        let mut req = Request::patch(&url)
+        let req = Request::patch(&url)
             .extension(Operation::Delete)
             .extension(ServiceOperation("TrashFile"))
             .body(Buffer::from(Bytes::from(body)))
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().send(req).await
     }
@@ -457,7 +502,7 @@ impl GdriveCore {
     ) -> Result<Response<Buffer>> {
         let parent = self.ensure_dir(ctx, get_parent(path)).await?;
 
-        let url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart";
+        let url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true";
 
         let file_name = get_basename(path);
 
@@ -490,9 +535,9 @@ impl GdriveCore {
                     .content(body),
             );
 
-        let mut req = multipart.apply(req)?;
+        let req = multipart.apply(req)?;
 
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().send(req).await
     }
@@ -509,10 +554,11 @@ impl GdriveCore {
         size: u64,
         body: Buffer,
     ) -> Result<Response<Buffer>> {
-        let url =
-            format!("https://www.googleapis.com/upload/drive/v3/files/{file_id}?uploadType=media");
+        let url = format!(
+            "https://www.googleapis.com/upload/drive/v3/files/{file_id}?uploadType=media&supportsAllDrives=true"
+        );
 
-        let mut req = Request::patch(url)
+        let req = Request::patch(url)
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(header::CONTENT_LENGTH, size)
             .header("X-Upload-Content-Length", size)
@@ -521,14 +567,105 @@ impl GdriveCore {
             .body(body)
             .map_err(new_request_build_error)?;
 
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().send(req).await
     }
 
-    pub async fn sign<T>(&self, ctx: &OperationContext, req: &mut Request<T>) -> Result<()> {
-        let mut signer = self.signer.lock().await;
-        signer.sign(ctx, req).await
+    pub async fn gdrive_initiate_resumable_upload(
+        &self,
+        ctx: &OperationContext,
+        path: &str,
+        file_id: Option<&str>,
+    ) -> Result<Response<Buffer>> {
+        let (builder, metadata) = if let Some(file_id) = file_id {
+            (
+                Request::patch(format!(
+                    "https://www.googleapis.com/upload/drive/v3/files/{file_id}?uploadType=resumable&supportsAllDrives=true"
+                )),
+                json!({}),
+            )
+        } else {
+            let parent = self.ensure_dir(ctx, get_parent(path)).await?;
+            (
+                Request::post(
+                    "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true",
+                ),
+                json!({"name": get_basename(path), "parents": [parent]}),
+            )
+        };
+        let body = serde_json::to_vec(&metadata).map_err(new_json_serialize_error)?;
+        let req = builder
+            .header(header::CONTENT_TYPE, "application/json; charset=UTF-8")
+            .header(header::CONTENT_LENGTH, body.len())
+            .header("X-Upload-Content-Type", "application/octet-stream")
+            .extension(Operation::Write)
+            .extension(ServiceOperation("InitiateResumableUpload"))
+            .body(Buffer::from(body))
+            .map_err(new_request_build_error)?;
+        let req = self.auth.sign(ctx, req).await?;
+        ctx.http_transport().send(req).await
+    }
+
+    pub async fn gdrive_upload_resumable_chunk(
+        &self,
+        ctx: &OperationContext,
+        session_uri: &str,
+        offset: u64,
+        body: Buffer,
+        total: Option<u64>,
+    ) -> Result<Response<Buffer>> {
+        let mut range =
+            BytesContentRange::default().with_range(offset, offset + body.len() as u64 - 1);
+        if let Some(total) = total {
+            range = range.with_size(total);
+        }
+        let req = Request::put(session_uri)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CONTENT_LENGTH, body.len())
+            .header(header::CONTENT_RANGE, range.to_header())
+            .extension(Operation::Write)
+            .extension(ServiceOperation("UploadResumableChunk"))
+            .body(body)
+            .map_err(new_request_build_error)?;
+        let req = self.auth.sign(ctx, req).await?;
+        ctx.http_transport().send(req).await
+    }
+
+    pub async fn gdrive_query_resumable_upload(
+        &self,
+        ctx: &OperationContext,
+        session_uri: &str,
+        total: Option<u64>,
+    ) -> Result<Response<Buffer>> {
+        let range = match total {
+            Some(total) => format!("bytes */{total}"),
+            None => "bytes */*".to_string(),
+        };
+        let req = Request::put(session_uri)
+            .header(header::CONTENT_LENGTH, 0)
+            .header(header::CONTENT_RANGE, range)
+            .extension(Operation::Write)
+            .extension(ServiceOperation("QueryResumableUpload"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let req = self.auth.sign(ctx, req).await?;
+        ctx.http_transport().send(req).await
+    }
+
+    pub async fn gdrive_cancel_resumable_upload(
+        &self,
+        ctx: &OperationContext,
+        session_uri: &str,
+    ) -> Result<Response<Buffer>> {
+        let req = Request::delete(session_uri)
+            .header(header::CONTENT_LENGTH, 0)
+            .extension(Operation::Write)
+            .extension(ServiceOperation("CancelResumableUpload"))
+            .body(Buffer::new())
+            .map_err(new_request_build_error)?;
+        let req = self.auth.sign(ctx, req).await?;
+        ctx.http_transport().send(req).await
     }
 
     pub async fn gdrive_copy(
@@ -537,7 +674,7 @@ impl GdriveCore {
         from: &str,
         to: &str,
     ) -> Result<Response<Buffer>> {
-        let from = build_abs_path(&self.root, from);
+        let from = build_absolute_path(&self.root, from);
 
         let from_file_id = match self.resolve_path(ctx, &from).await? {
             Some(id) => id,
@@ -553,13 +690,13 @@ impl GdriveCore {
         };
 
         let to_name = get_basename(to);
-        let to_path = build_abs_path(&self.root, to);
+        let to_path = build_absolute_path(&self.root, to);
         let to_parent_id = self.ensure_dir(ctx, get_parent(&to_path)).await?;
 
         self.trash_path_if_exists(ctx, &to_path).await?;
 
         let url = format!(
-            "https://www.googleapis.com/drive/v3/files/{from_file_id}/copy?fields=id,name,mimeType,size,modifiedTime,parents"
+            "https://www.googleapis.com/drive/v3/files/{from_file_id}/copy?fields=id,name,mimeType,size,modifiedTime,parents&supportsAllDrives=true"
         );
 
         let request_body = &json!({
@@ -568,12 +705,12 @@ impl GdriveCore {
         });
         let body = Buffer::from(Bytes::from(request_body.to_string()));
 
-        let mut req = Request::post(&url)
+        let req = Request::post(&url)
             .extension(Operation::Copy)
             .extension(ServiceOperation("CopyFile"))
             .body(body)
             .map_err(new_request_build_error)?;
-        self.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         ctx.http_transport().send(req).await
     }
@@ -713,92 +850,24 @@ fn recent_entry_in_scope(scope_path: &str, path: &str, mode: EntryMode, recursiv
     }
 }
 
-#[derive(Clone)]
-pub struct GdriveSigner {
-    pub client_id: String,
-    pub client_secret: String,
-    pub refresh_token: String,
-
-    pub access_token: String,
-    pub expires_in: Timestamp,
-}
-
-impl GdriveSigner {
-    /// Create a new signer.
-    pub fn new() -> Self {
-        GdriveSigner {
-            client_id: "".to_string(),
-            client_secret: "".to_string(),
-            refresh_token: "".to_string(),
-            access_token: "".to_string(),
-            expires_in: Timestamp::MIN,
-        }
-    }
-
-    /// Sign a request.
-    pub async fn sign<T>(&mut self, ctx: &OperationContext, req: &mut Request<T>) -> Result<()> {
-        if !self.access_token.is_empty() && self.expires_in > Timestamp::now() {
-            let value = format!("Bearer {}", self.access_token)
-                .parse()
-                .expect("access token must be valid header value");
-
-            req.headers_mut().insert(header::AUTHORIZATION, value);
-            return Ok(());
-        }
-
-        let url = format!(
-            "https://oauth2.googleapis.com/token?refresh_token={}&client_id={}&client_secret={}&grant_type=refresh_token",
-            self.refresh_token, self.client_id, self.client_secret
-        );
-
-        {
-            let req = Request::post(url)
-                .header(header::CONTENT_LENGTH, 0)
-                .body(Buffer::new())
-                .map_err(new_request_build_error)?;
-
-            let resp = ctx.http_transport().send(req).await?;
-            let status = resp.status();
-
-            match status {
-                StatusCode::OK => {
-                    let resp_body = resp.into_body();
-                    let token: GdriveTokenResponse = serde_json::from_reader(resp_body.reader())
-                        .map_err(new_json_deserialize_error)?;
-                    self.access_token.clone_from(&token.access_token);
-                    self.expires_in = Timestamp::now() + Duration::from_secs(token.expires_in)
-                        - Duration::from_secs(120);
-                }
-                _ => {
-                    return Err(parse_error(
-                        ErrorContext::new(ServiceOperation("RefreshAccessToken")),
-                        resp,
-                    ));
-                }
-            }
-        }
-
-        let auth_header_content = format!("Bearer {}", self.access_token);
-        req.headers_mut()
-            .insert(header::AUTHORIZATION, auth_header_content.parse().unwrap());
-
-        Ok(())
-    }
-}
-
 pub struct GdrivePathQuery {
-    pub signer: Arc<Mutex<GdriveSigner>>,
+    auth: Arc<GdriveAuth>,
+    drive_id: Option<String>,
 }
 
 impl GdrivePathQuery {
-    pub fn new(signer: Arc<Mutex<GdriveSigner>>) -> Self {
-        GdrivePathQuery { signer }
+    pub fn new(auth: Arc<GdriveAuth>, drive_id: Option<String>) -> Self {
+        Self { auth, drive_id }
     }
 }
 
 impl crate::path_index::GdrivePathQueryer for GdrivePathQuery {
     async fn root(&self, _: &OperationContext) -> Result<String> {
-        Ok("root".to_string())
+        // The id of a shared drive is also the id of its root folder.
+        match &self.drive_id {
+            Some(drive_id) => Ok(drive_id.clone()),
+            None => Ok("root".to_string()),
+        }
     }
 
     async fn query(
@@ -824,19 +893,23 @@ impl crate::path_index::GdrivePathQueryer for GdrivePathQuery {
         let query = queries.join(" and ");
         let order_by = "modifiedTime desc,createdTime desc";
 
-        let url = format!(
-            "https://www.googleapis.com/drive/v3/files?q={}&orderBy={}&pageSize=1",
+        let mut url = format!(
+            "https://www.googleapis.com/drive/v3/files?q={}&orderBy={}&pageSize=1&supportsAllDrives=true&includeItemsFromAllDrives=true",
             percent_encode_path(query.as_str()),
             percent_encode_path(order_by)
         );
+        if let Some(drive_id) = &self.drive_id {
+            url.push_str("&corpora=drive&driveId=");
+            url.push_str(&percent_encode_path(drive_id));
+        }
 
-        let mut req = Request::get(&url)
+        let req = Request::get(&url)
             .extension(Operation::Stat)
             .extension(ServiceOperation("ListFiles"))
             .body(Buffer::new())
             .map_err(new_request_build_error)?;
 
-        self.signer.lock().await.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         let resp = ctx.http_transport().send(req).await?;
         let status = resp.status();
@@ -866,7 +939,7 @@ impl crate::path_index::GdrivePathQueryer for GdrivePathQuery {
         parent_id: &str,
         name: &str,
     ) -> Result<String> {
-        let url = "https://www.googleapis.com/drive/v3/files";
+        let url = "https://www.googleapis.com/drive/v3/files?supportsAllDrives=true";
 
         let content = serde_json::to_vec(&json!({
             "name": name.trim_end_matches('/'),
@@ -876,14 +949,14 @@ impl crate::path_index::GdrivePathQueryer for GdrivePathQuery {
         }))
         .map_err(new_json_serialize_error)?;
 
-        let mut req = Request::post(url)
+        let req = Request::post(url)
             .extension(Operation::CreateDir)
             .extension(ServiceOperation("CreateFolder"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Buffer::from(Bytes::from(content)))
             .map_err(new_request_build_error)?;
 
-        self.signer.lock().await.sign(ctx, &mut req).await?;
+        let req = self.auth.sign(ctx, req).await?;
 
         let resp = ctx.http_transport().send(req).await?;
         if !resp.status().is_success() {
@@ -900,12 +973,6 @@ impl crate::path_index::GdrivePathQueryer for GdrivePathQuery {
     }
 }
 
-#[derive(Deserialize)]
-pub struct GdriveTokenResponse {
-    access_token: String,
-    expires_in: u64,
-}
-
 /// This is the file struct returned by the Google Drive API.
 /// This is a complex struct, but we only add the fields we need.
 /// refer to https://developers.google.com/drive/api/reference/rest/v3/files#File
@@ -915,6 +982,7 @@ pub struct GdriveFile {
     pub mime_type: String,
     pub id: String,
     pub name: String,
+    pub head_revision_id: Option<String>,
     pub size: Option<String>,
     // The modified time is not returned unless the `fields`
     // query parameter contains `modifiedTime`.
@@ -928,6 +996,38 @@ pub struct GdriveFile {
     pub parents: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct GdriveRevision {
+    id: String,
+    mime_type: String,
+    size: Option<String>,
+    modified_time: String,
+}
+
+impl GdriveRevision {
+    pub(super) fn into_metadata(self) -> Result<Metadata> {
+        let Some(size) = self.size else {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "version stat requires a Google Drive binary file revision",
+            ));
+        };
+        let size = size.parse::<u64>().map_err(|e| {
+            Error::new(ErrorKind::Unexpected, "parse revision content length").set_source(e)
+        })?;
+        let modified_time = self.modified_time.parse::<Timestamp>().map_err(|e| {
+            Error::new(ErrorKind::Unexpected, "parse revision last modified time").set_source(e)
+        })?;
+        let mut metadata = MetadataBuilder::file(size);
+        metadata
+            .content_type(self.mime_type)
+            .last_modified(modified_time)
+            .version(self.id);
+        Ok(metadata.build())
+    }
+}
+
 /// refer to https://developers.google.com/drive/api/reference/rest/v3/files/list
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -936,20 +1036,61 @@ pub(crate) struct GdriveFileList {
     pub(crate) next_page_token: Option<String>,
 }
 
+pub(crate) fn metadata_from_gdrive_file(file: &GdriveFile) -> Result<Metadata> {
+    let mut metadata =
+        if file.mime_type.as_str() == "application/vnd.google-apps.folder" {
+            MetadataBuilder::dir()
+        } else if let Some(size) = &file.size {
+            MetadataBuilder::file(size.parse::<u64>().map_err(|e| {
+                Error::new(ErrorKind::Unexpected, "parse content length").set_source(e)
+            })?)
+        } else {
+            MetadataBuilder::unknown()
+        };
+    metadata.content_type(file.mime_type.clone());
+    if let Some(revision_id) = &file.head_revision_id {
+        metadata.version(revision_id);
+    }
+    if let Some(modified_time) = &file.modified_time {
+        metadata.last_modified(modified_time.parse::<Timestamp>().map_err(|e| {
+            Error::new(ErrorKind::Unexpected, "parse last modified time").set_source(e)
+        })?);
+    }
+
+    Ok(metadata.build())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn test_parse_error_range_not_satisfiable() {
+        let resp = Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .body(Buffer::from(
+                r#"{"error":{"message":"Request range not satisfiable"}}"#,
+            ))
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("DownloadFile")), resp);
+        assert_eq!(err.kind(), ErrorKind::RangeNotSatisfied);
+        assert!(!err.is_temporary());
+    }
+
     fn mock_gdrive_core() -> GdriveCore {
         let info = ServiceInfo::new("gdrive", "", "");
-        let signer = Arc::new(Mutex::new(GdriveSigner::new()));
+        let auth = Arc::new(GdriveAuth::new(
+            Arc::new(reqsign_google::TokenCredentialProvider::new("test-token")),
+            crate::auth::DEFAULT_SCOPE.to_string(),
+        ));
 
         GdriveCore {
-            info: info.clone(),
+            info,
             capability: Capability::default(),
             root: "/".to_string(),
-            signer: signer.clone(),
-            path_index: GdrivePathIndex::new(GdrivePathQuery::new(signer)),
+            drive_id: None,
+            auth: auth.clone(),
+            path_index: GdrivePathIndex::new(GdrivePathQuery::new(auth, None)),
             recent_entries: Mutex::new(GdriveRecentState::default()),
         }
     }
@@ -1091,6 +1232,53 @@ mod tests {
             vec!["parent/dir/".to_string(), "parent/dir/file.txt".to_string()]
         );
     }
+    fn gdrive_file(mime_type: &str, size: Option<&str>) -> GdriveFile {
+        GdriveFile {
+            mime_type: mime_type.to_string(),
+            id: "file-id".to_string(),
+            name: "name".to_string(),
+            size: size.map(str::to_string),
+            head_revision_id: None,
+            modified_time: Some("2024-01-02T03:04:05.000Z".to_string()),
+            parents: vec![],
+        }
+    }
+
+    #[test]
+    fn test_metadata_from_gdrive_file_without_size() {
+        let file = gdrive_file("application/vnd.google-apps.document", None);
+        let metadata = metadata_from_gdrive_file(&file).unwrap();
+
+        assert_eq!(metadata.mode(), EntryMode::Unknown);
+        assert_eq!(
+            metadata.content_type(),
+            Some("application/vnd.google-apps.document")
+        );
+        assert!(metadata.last_modified().is_some());
+        assert_eq!(metadata.version(), None);
+    }
+
+    #[test]
+    fn test_metadata_from_gdrive_file_with_revision() {
+        let file = serde_json::from_str(
+            r#"{"id":"file-id","name":"name","mimeType":"text/plain","size":"42","headRevisionId":"revision-id"}"#,
+        )
+        .unwrap();
+        let metadata = metadata_from_gdrive_file(&file).unwrap();
+
+        assert_eq!(metadata.mode(), EntryMode::FILE);
+        assert_eq!(metadata.content_length(), 42);
+        assert_eq!(metadata.content_type(), Some("text/plain"));
+        assert_eq!(metadata.version(), Some("revision-id"));
+    }
+
+    #[test]
+    fn test_metadata_from_gdrive_file_folder() {
+        let file = gdrive_file("application/vnd.google-apps.folder", None);
+        let metadata = metadata_from_gdrive_file(&file).unwrap();
+
+        assert_eq!(metadata.mode(), EntryMode::DIR);
+    }
 }
 
 #[derive(Default, Debug, Deserialize)]
@@ -1123,6 +1311,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
     let (mut kind, mut retryable) = match parts.status {
         StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
         StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
+        StatusCode::RANGE_NOT_SATISFIABLE => (ErrorKind::RangeNotSatisfied, false),
         StatusCode::INTERNAL_SERVER_ERROR
         | StatusCode::BAD_GATEWAY
         | StatusCode::SERVICE_UNAVAILABLE

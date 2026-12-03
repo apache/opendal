@@ -21,6 +21,10 @@ version.
 
 ## Installation
 
+The Ruby binding requires Ruby 3.3 or later. Precompiled gems support Ruby
+3.3, 3.4, and 4.0. The source gem builds the native extension during
+installation and requires Rust 1.95 or later.
+
 ```shell
 gem install opendal
 ```

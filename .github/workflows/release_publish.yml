@@ -55,17 +55,24 @@ jobs:
       discussions: write
       pull-requests: write
       id-token: write
+      statuses: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: ./.github/actions/setup
         with:
           need-deny: true
+      - uses: actions/setup-go@v7
+        # Optional Go distribution runs after the source release is public.
+        continue-on-error: true
+        with:
+          go-version-file: bindings/go/go.mod
+          cache: false
       - name: Resume approved publication
         env:
           GH_TOKEN: ${{ github.token }}

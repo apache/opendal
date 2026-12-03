@@ -47,6 +47,8 @@ use serde::Serialize;
 /// Developers should use `capability` to determine available operations.
 /// Conditional capability fields follow the
 /// [conditional operation specification][crate::docs::specs::conditional_operations].
+/// For [`Self::write_with_checksum`], see the
+/// [checksum specification][crate::docs::specs::checksum].
 ///
 /// # Field Naming Conventions
 ///
@@ -110,6 +112,10 @@ pub struct Capability {
     pub read_with_version: bool,
     /// Indicates if suffix read operations are supported.
     pub read_with_suffix: bool,
+    /// Indicates if the operator supports requesting stored full-file checksum metadata.
+    /// Stat and read responses may include that metadata when requested.
+    #[serde(default)]
+    pub read_with_checksum: bool,
 
     /// Indicates if the operator supports write operations.
     pub write: bool,
@@ -119,8 +125,9 @@ pub struct Capability {
     pub write_can_empty: bool,
     /// Indicates if append operations are supported.
     pub write_can_append: bool,
-    /// Indicates if a non-append writer can natively copy source ranges into an in-progress write.
-    /// `Writer::copy_from` remains available through streaming fallback when false or when appending.
+    /// Indicates if an open, non-append writer can copy eligible byte ranges from
+    /// existing objects without transferring the copied bytes through the client.
+    /// Whole-object copy is a separate capability.
     pub write_can_copy_from: bool,
     /// Indicates if Content-Type can be specified during write operations.
     pub write_with_content_type: bool,
@@ -128,6 +135,8 @@ pub struct Capability {
     pub write_with_content_disposition: bool,
     /// Indicates if Content-Encoding can be specified during write operations.
     pub write_with_content_encoding: bool,
+    /// Indicates if a write can store Content-Language and a subsequent stat can retrieve it.
+    pub write_with_content_language: bool,
     /// Indicates if Cache-Control can be specified during write operations.
     pub write_with_cache_control: bool,
     /// Indicates if conditional write operations using If-Match are supported.
@@ -142,6 +151,15 @@ pub struct Capability {
     pub write_with_if_not_exists: bool,
     /// Indicates if custom user metadata can be attached during write operations.
     pub write_with_user_metadata: bool,
+    /// Indicates if writes can set a lifetime for the new file.
+    pub write_with_expires: bool,
+    /// Indicates if non-append writes support native verification with a checksum
+    /// algorithm selected by the service. Verification may cover only individual
+    /// upload requests, parts, or blocks. Support for caller-selected algorithms
+    /// and full-object verification depends on the service and write mode.
+    /// OpenDAL rejects unsupported explicit checksum requests before performing I/O.
+    #[serde(default)]
+    pub write_with_checksum: bool,
     /// Maximum size supported for multipart uploads.
     /// For example, AWS S3 supports up to 5GiB per part in multipart uploads.
     pub write_multi_max_size: Option<usize>,
@@ -186,6 +204,12 @@ pub struct Capability {
     pub copy_with_if_version_not_match: bool,
     /// Indicates if copy operations from a specific source version are supported.
     pub copy_with_source_version: bool,
+    /// Indicates if copy operations can replace the destination's user metadata.
+    pub copy_with_user_metadata: bool,
+    /// Indicates if copy operations can replace the destination's Content-Type.
+    pub copy_with_content_type: bool,
+    /// Indicates if copy operations can replace the destination's Content-Language.
+    pub copy_with_content_language: bool,
     /// Indicates if copy operations can be split into multiple server-side tasks.
     pub copy_can_multi: bool,
     /// Maximum size supported for segmented copy tasks.
@@ -244,6 +268,8 @@ pub struct Capability {
     pub list_with_versions: bool,
     /// Indicates if listing with deleted files included is supported.
     pub list_with_deleted: bool,
+    /// Indicates if listing with a glob pattern is supported by this service stack.
+    pub list_with_glob: bool,
 
     /// Indicates if presigned URL generation is supported.
     pub presign: bool,

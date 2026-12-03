@@ -53,17 +53,8 @@ module Lister = struct
   let next = Opendal_core.Operator.lister_next
 end
 
+module Metadata = Metadata
 (** Metadata module for file/directory information *)
-module Metadata = struct
-  let is_file = Opendal_core.Operator.metadata_is_file
-  let is_dir = Opendal_core.Operator.metadata_is_dir
-  let content_length = Opendal_core.Operator.metadata_content_length
-  let content_md5 = Opendal_core.Operator.metadata_content_md5
-  let content_type = Opendal_core.Operator.metadata_content_type
-  let content_disposition = Opendal_core.Operator.metadata_content_disposition
-  let etag = Opendal_core.Operator.metadata_etag
-  let last_modified = Opendal_core.Operator.metadata_last_modified
-end
 
 (** Entry module for directory entry information *)
 module Entry = struct
@@ -80,25 +71,5 @@ module OperatorInfo = struct
   let capability = Opendal_core.Operator.operator_info_capability
 end
 
+module Capability = Capability
 (** Capability module for checking supported operations *)
-module Capability = struct
-  let stat = Opendal_core.Operator.capability_stat
-  let read = Opendal_core.Operator.capability_read
-  let write = Opendal_core.Operator.capability_write
-  let create_dir = Opendal_core.Operator.capability_create_dir
-  let delete = Opendal_core.Operator.capability_delete
-  let copy = Opendal_core.Operator.capability_copy
-  let rename = Opendal_core.Operator.capability_rename
-  let list = Opendal_core.Operator.capability_list
-  let list_with_limit = Opendal_core.Operator.capability_list_with_limit
-
-  let list_with_start_after =
-    Opendal_core.Operator.capability_list_with_start_after
-
-  let list_with_recursive = Opendal_core.Operator.capability_list_with_recursive
-  let presign = Opendal_core.Operator.capability_presign
-  let presign_read = Opendal_core.Operator.capability_presign_read
-  let presign_stat = Opendal_core.Operator.capability_presign_stat
-  let presign_write = Opendal_core.Operator.capability_presign_write
-  let shared = Opendal_core.Operator.capability_shared
-end

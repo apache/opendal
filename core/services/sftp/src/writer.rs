@@ -15,46 +15,85 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::pin::Pin;
+use std::collections::VecDeque;
 
-use bytes::Buf;
-use openssh_sftp_client::file::File;
-use openssh_sftp_client::file::TokioCompatFile;
-use tokio::io::AsyncWriteExt;
+use russh_sftp::client::RawSftpSession;
+use russh_sftp::client::rawsession::PendingWrite;
+use russh_sftp::protocol::SftpHandle;
 
+use super::core::OpenHandle;
+use super::core::parse_sftp_error;
 use opendal_core::raw::*;
 use opendal_core::*;
 
+/// Write requests sent before the writer waits for the oldest acknowledgement.
+/// Each request needs a round trip, so one request at a time is bound by latency.
+const MAX_PENDING_WRITES: usize = 16;
+
 pub struct SftpWriter {
-    /// TODO: maybe we can use `File` directly?
-    file: Pin<Box<TokioCompatFile>>,
+    state: WriterState,
+    /// End of the data that the server has acknowledged.
+    offset: u64,
+}
+
+enum WriterState {
+    Open(OpenHandle),
+    /// A close was sent, but its result is unknown because it failed or the
+    /// caller stopped waiting. The file can be incomplete.
+    Closing,
+    Closed,
 }
 
 impl SftpWriter {
-    pub fn new(file: File) -> Self {
+    pub fn new(file: OpenHandle) -> Self {
         SftpWriter {
-            file: Box::pin(TokioCompatFile::new(file)),
+            state: WriterState::Open(file),
+            offset: 0,
         }
     }
 }
 
 impl oio::Write for SftpWriter {
-    async fn write(&mut self, mut bs: Buffer) -> Result<()> {
-        while bs.has_remaining() {
-            let n = self
-                .file
-                .write(bs.chunk())
-                .await
-                .map_err(new_std_io_error)?;
-            bs.advance(n);
-        }
+    async fn write(&mut self, bs: Buffer) -> Result<()> {
+        let WriterState::Open(file) = &self.state else {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                "sftp writer has already been closed",
+            ));
+        };
+        let client = file.client();
 
+        // A failed write keeps the offset, so a retry sends the same bytes to
+        // the same offsets.
+        self.offset = write_at(
+            &client.sftp,
+            file.handle(),
+            client.write_len,
+            self.offset,
+            bs,
+        )
+        .await?;
         Ok(())
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.file.shutdown().await.map_err(new_std_io_error)?;
+        match std::mem::replace(&mut self.state, WriterState::Closing) {
+            WriterState::Open(file) => {
+                // The server releases the handle even when close fails, so a
+                // retry cannot help.
+                file.close().await.map_err(Error::set_permanent)?;
+            }
+            WriterState::Closing => {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "an earlier close of the sftp writer did not succeed, so the file can be incomplete",
+                )
+                .set_permanent());
+            }
+            WriterState::Closed => {}
+        }
 
+        self.state = WriterState::Closed;
         Ok(MetadataBuilder::unknown().build())
     }
 
@@ -63,5 +102,96 @@ impl oio::Write for SftpWriter {
             ErrorKind::Unsupported,
             "SftpWriter doesn't support abort",
         ))
+    }
+}
+
+/// Writes `bs` to the file at `offset` and returns the offset after it once
+/// the server has acknowledged every request.
+async fn write_at(
+    sftp: &RawSftpSession,
+    handle: &SftpHandle,
+    write_len: u32,
+    mut offset: u64,
+    bs: Buffer,
+) -> Result<u64> {
+    let mut pending: VecDeque<PendingWrite> = VecDeque::with_capacity(MAX_PENDING_WRITES);
+    for bytes in bs {
+        for data in bytes.chunks(write_len as usize) {
+            if pending.len() == MAX_PENDING_WRITES
+                && let Some(ack) = pending.pop_front()
+            {
+                ack.await.map_err(parse_sftp_error)?;
+            }
+            pending.push_back(
+                sftp.write_nowait(handle, offset, data)
+                    .map_err(parse_sftp_error)?,
+            );
+            offset += data.len() as u64;
+        }
+    }
+    for ack in pending {
+        ack.await.map_err(parse_sftp_error)?;
+    }
+    Ok(offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use opendal_core::raw::oio::Write;
+    use russh_sftp::protocol::OpenFlags;
+
+    use super::*;
+    use crate::test_server::{Faults, TestServer};
+
+    async fn writer(server: &TestServer) -> SftpWriter {
+        let conn = Arc::new(server.core(None).connect().await.unwrap());
+        let file = OpenHandle::open(conn, "file".into(), OpenFlags::WRITE)
+            .await
+            .unwrap();
+        SftpWriter::new(file)
+    }
+
+    #[tokio::test]
+    async fn retried_write_after_partial_acknowledgement_writes_each_byte_once() {
+        // The first write is one request. The server acknowledges the first
+        // request of the second write and fails the next one once.
+        let server = TestServer::start(Faults {
+            fail_write: Some(3),
+            ..Default::default()
+        })
+        .await;
+        let mut writer = writer(&server).await;
+        let head = b"head".to_vec();
+        let tail: Vec<u8> = (0..100_000u32).map(|i| i as u8).collect();
+
+        writer.write(Buffer::from(head.clone())).await.unwrap();
+        let err = writer.write(Buffer::from(tail.clone())).await.unwrap_err();
+        assert!(err.is_temporary(), "{err:?}");
+        writer.write(Buffer::from(tail.clone())).await.unwrap();
+        writer.close().await.unwrap();
+
+        assert_eq!(server.state.lock().unwrap().file, [head, tail].concat());
+    }
+
+    #[tokio::test]
+    async fn failed_close_is_reported_again() {
+        let server = TestServer::start(Faults {
+            fail_close: true,
+            ..Default::default()
+        })
+        .await;
+        let mut writer = writer(&server).await;
+        writer.write(Buffer::from(b"data".to_vec())).await.unwrap();
+
+        let err = writer.close().await.unwrap_err();
+        assert!(!err.is_temporary(), "{err:?}");
+        let err = writer.close().await.unwrap_err();
+        assert!(err.to_string().contains("can be incomplete"), "{err}");
+        writer
+            .write(Buffer::from(b"more".to_vec()))
+            .await
+            .unwrap_err();
     }
 }

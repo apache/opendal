@@ -15,71 +15,85 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::sync::Arc;
+
+use log::debug;
+use russh_sftp::protocol::OpenFlags;
+
 use super::backend::*;
-use super::core::Manager;
+use super::core::OpenHandle;
+use super::core::create_dir_all;
+use super::core::is_eof;
 use super::core::is_not_found;
 use super::core::is_sftp_failure;
 use super::core::parse_sftp_error;
 use super::lister::SftpLister;
 use super::writer::SftpWriter;
-use asyncband::pool::bounded;
-use bytes::BytesMut;
 use opendal_core::raw::*;
 use opendal_core::*;
-use openssh_sftp_client::file::File;
-use std::io::SeekFrom;
-use tokio::io::AsyncSeekExt;
 
 pub struct SftpReadStream {
-    /// Keep the connection alive while data stream is alive.
-    _conn: bounded::Object<Manager>,
-
-    file: File,
-    chunk: usize,
-    size: Option<usize>,
-    read: usize,
-    buf: BytesMut,
+    /// `None` once the stream has reached the end of the file or range.
+    file: Option<OpenHandle>,
+    offset: u64,
+    remaining: Option<u64>,
 }
 
 impl SftpReadStream {
-    pub fn new(conn: bounded::Object<Manager>, file: File, size: Option<u64>) -> Self {
+    pub fn new(file: OpenHandle, offset: u64, size: Option<u64>) -> Self {
         Self {
-            _conn: conn,
-            file,
-            size: size.map(|v| v as usize),
-            chunk: 2 * 1024 * 1024,
-            read: 0,
-            buf: BytesMut::new(),
+            file: Some(file),
+            offset,
+            remaining: size,
+        }
+    }
+
+    async fn finish(&mut self) {
+        if let Some(file) = self.file.take()
+            && let Err(err) = file.close().await
+        {
+            // All data has been read, so a failed close loses nothing.
+            debug!("failed to close SFTP file after reading: {err}");
         }
     }
 }
 
 impl oio::ReadStream for SftpReadStream {
     async fn read(&mut self) -> Result<Buffer> {
-        if self.read >= self.size.unwrap_or(usize::MAX) {
+        let Some(file) = self.file.as_ref() else {
+            return Ok(Buffer::new());
+        };
+        let len = match self.remaining {
+            Some(0) => {
+                self.finish().await;
+                return Ok(Buffer::new());
+            }
+            Some(remaining) => remaining.min(u64::from(file.client().read_len)) as u32,
+            None => file.client().read_len,
+        };
+
+        let data = match file
+            .client()
+            .sftp
+            .read(file.handle().clone(), self.offset, len)
+            .await
+        {
+            Ok(data) => data.data,
+            Err(err) if is_eof(&err) => Vec::new(),
+            Err(err) => return Err(parse_sftp_error(err)),
+        };
+        if data.is_empty() {
+            self.finish().await;
             return Ok(Buffer::new());
         }
 
-        let size = if let Some(size) = self.size {
-            (size - self.read).min(self.chunk)
-        } else {
-            self.chunk
-        };
-        self.buf.reserve(size);
-
-        let Some(bytes) = self
-            .file
-            .read(size as u32, self.buf.split_off(0))
-            .await
-            .map_err(parse_sftp_error)?
-        else {
-            return Ok(Buffer::new());
-        };
-
-        self.read += bytes.len();
-        self.buf = bytes;
-        let bs = self.buf.split();
-        Ok(Buffer::from(bs.freeze()))
+        // A server can return fewer bytes than requested before the end of the file.
+        let read = data.len() as u64;
+        self.offset += read;
+        if let Some(remaining) = self.remaining.as_mut() {
+            *remaining = remaining.saturating_sub(read);
+        }
+        Ok(Buffer::from(data))
     }
 }
 
@@ -100,52 +114,31 @@ impl SftpReader {
 
 impl oio::StreamRead for SftpReader {
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        let backend = &self.backend;
-        let path = self.path.as_str();
-
-        let client = backend.core.connect().await?;
-
-        let mut fs = client.fs();
-        fs.set_cwd(&backend.core.root);
-
-        let path = fs.canonicalize(path).await.map_err(parse_sftp_error)?;
-
-        let mut f = client
-            .open(path.as_path())
+        let core = &self.backend.core;
+        let client = Arc::new(core.connect().await?);
+        let file = OpenHandle::open(client, core.remote_path(&self.path).into(), OpenFlags::READ)
             .await
             .map_err(parse_sftp_error)?;
 
-        if range.offset() != 0 {
-            f.seek(SeekFrom::Start(range.offset()))
-                .await
-                .map_err(new_std_io_error)?;
-        }
-
-        let rp = RpRead::default();
-        let stream = SftpReadStream::new(client, f, range.size());
-
-        Ok((rp, Box::new(stream) as Box<dyn oio::ReadStreamDyn>))
+        let stream = SftpReadStream::new(file, range.offset(), range.size());
+        Ok((
+            RpRead::default(),
+            Box::new(stream) as Box<dyn oio::ReadStreamDyn>,
+        ))
     }
 }
 
 pub struct SftpLazyWriter {
     backend: SftpBackend,
-    ctx: OperationContext,
     path: String,
     op: OpWrite,
     inner: Option<SftpWriter>,
 }
 
 impl SftpLazyWriter {
-    pub(super) fn new(
-        backend: SftpBackend,
-        ctx: OperationContext,
-        path: &str,
-        op: OpWrite,
-    ) -> Self {
+    pub(super) fn new(backend: SftpBackend, path: &str, op: OpWrite) -> Self {
         Self {
             backend,
-            ctx,
             path: path.to_string(),
             op,
             inner: None,
@@ -154,39 +147,23 @@ impl SftpLazyWriter {
 
     async fn inner(&mut self) -> Result<&mut SftpWriter> {
         if self.inner.is_none() {
+            let core = &self.backend.core;
+            let client = Arc::new(core.connect().await?);
+
             if let Some((dir, _)) = self.path.rsplit_once('/') {
-                self.backend
-                    .create_dir(&self.ctx, dir, OpCreateDir::default())
-                    .await?;
+                create_dir_all(&client.sftp, &core.root, dir).await?;
             }
 
-            let client = self.backend.core.connect().await?;
-
-            let mut fs = client.fs();
-            fs.set_cwd(&self.backend.core.root);
-            let path = fs
-                .canonicalize(&self.path)
-                .await
-                .map_err(parse_sftp_error)?;
-
-            let mut option = client.options();
+            let path = core.remote_path(&self.path);
+            let mut flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE;
             if self.op.if_not_exists() {
-                option.create_new(true);
-            } else {
-                option.create(true);
+                flags |= OpenFlags::EXCLUDE;
             }
 
-            if self.op.append() {
-                option.append(true);
-            } else {
-                option.write(true).truncate(true);
-            }
-
-            let res = option.open(&path).await;
-            let file = match res {
-                Ok(f) => f,
+            let file = match OpenHandle::open(client.clone(), path.as_str().into(), flags).await {
+                Ok(file) => file,
                 Err(e) if self.op.if_not_exists() && is_sftp_failure(&e) => {
-                    if fs.metadata(&path).await.is_ok() {
+                    if client.sftp.stat(path.as_str()).await.is_ok() {
                         return Err(Error::new(
                             ErrorKind::ConditionNotMatch,
                             "file already exists, doesn't match the condition if_not_exists",
@@ -215,7 +192,13 @@ impl oio::Write for SftpLazyWriter {
     }
 
     async fn abort(&mut self) -> Result<()> {
-        self.inner().await?.abort().await
+        match &mut self.inner {
+            Some(w) => w.abort().await,
+            None => Err(Error::new(
+                ErrorKind::Unsupported,
+                "SftpWriter doesn't support abort",
+            )),
+        }
     }
 }
 
@@ -238,14 +221,12 @@ impl SftpLazyLister {
 impl oio::List for SftpLazyLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         if self.inner.is_none() {
-            let client = self.backend.core.connect().await?;
-            let mut fs = client.fs();
-            fs.set_cwd(&self.backend.core.root);
+            let core = &self.backend.core;
+            let client = Arc::new(core.connect().await?);
+            let dir = OpenHandle::open_dir(client, core.remote_path(&self.path).into()).await;
 
-            let file_path = format!("./{}", self.path);
-
-            self.inner = Some(match fs.open_dir(&file_path).await {
-                Ok(dir) => Some(SftpLister::new(dir.read_dir(), self.path.clone())),
+            self.inner = Some(match dir {
+                Ok(dir) => Some(SftpLister::new(dir, &self.path)),
                 Err(e) if is_not_found(&e) => None,
                 Err(e) => return Err(parse_sftp_error(e)),
             });

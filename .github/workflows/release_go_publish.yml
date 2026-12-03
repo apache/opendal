@@ -1,0 +1,96 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Publish voted Go companion modules
+run-name: Publish Go companions for ${{ inputs.rc }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      rc:
+        description: Approved release candidate, for example 0.59.6-rc.4
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  statuses: read
+
+concurrency:
+  group: go-release-publication
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'apache/opendal' && github.ref_type == 'tag'
+    uses: ./.github/workflows/release_go.yml
+    with:
+      rc: ${{ inputs.rc }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      statuses: read
+    env:
+      RC: ${{ inputs.rc }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Recheck voted release and find frozen signatures from this run
+        id: signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release_go.py authorize --rc "$RC"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=go-signatures-$GITHUB_RUN_ID"             --jq '.artifacts[] | select(.expired == false) | .id')
+          printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/go-bundle
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        if: steps.signatures.outputs.id != ''
+        with:
+          artifact-ids: ${{ steps.signatures.outputs.id }}
+          path: ${{ runner.temp }}/go-signatures
+          merge-multiple: true
+      - name: Sign the frozen companion zips
+        if: steps.signatures.outputs.id == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GPG_SECRET_KEY: ${{ secrets.GPG_SECRET_KEY }}
+          SOURCE_SIGNING_FINGERPRINT: ${{ vars.SOURCE_SIGNING_FINGERPRINT }}
+        run: >-
+          python3 scripts/release_go.py sign --rc "$RC"
+          --bundle "$RUNNER_TEMP/go-bundle" --signatures "$RUNNER_TEMP/go-signatures"
+      - uses: actions/upload-artifact@v7
+        if: steps.signatures.outputs.id == ''
+        with:
+          name: go-signatures-${{ github.run_id }}
+          path: ${{ runner.temp }}/go-signatures/
+          if-no-files-found: error
+      - name: Publish missing assets and check existing bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 scripts/release_go.py upload --rc "$RC"
+          --bundle "$RUNNER_TEMP/go-bundle" --signatures "$RUNNER_TEMP/go-signatures"

@@ -18,13 +18,9 @@
 package opendal
 
 import (
-	"context"
 	"errors"
 	"math"
 	"time"
-	"unsafe"
-
-	"github.com/jupiterrider/ffi"
 )
 
 // OperatorOption configures operator layers.
@@ -43,7 +39,7 @@ func (f operatorOptionFunc) apply(config *operatorConfig) error {
 }
 
 type operatorLayer interface {
-	apply(context.Context, *operatorLayers) error
+	apply(*bindings, *operatorLayers) error
 }
 
 type timeoutLayer struct {
@@ -125,8 +121,8 @@ func RetryMaxTimes(maxTimes int) RetryOption {
 // RetryFactor sets the retry layer backoff factor.
 func RetryFactor(factor float64) RetryOption {
 	return retryOptionFunc(func(config *retryConfig) error {
-		if math.IsNaN(factor) || math.IsInf(factor, 0) || factor < 1 {
-			return errors.New("retry factor must be finite and greater than or equal to 1")
+		if math.IsNaN(factor) || math.IsInf(factor, 0) || factor < 1 || factor > math.MaxFloat32 {
+			return errors.New("retry factor must be finite, greater than or equal to 1, and representable as float32")
 		}
 		config.factor = float32(factor)
 		return nil
@@ -183,13 +179,13 @@ func WithTimeout(timeout, ioTimeout time.Duration) OperatorOption {
 	})
 }
 
-func (l timeoutLayer) apply(ctx context.Context, layers *operatorLayers) error {
-	ffiOperatorLayersAddTimeout.symbol(ctx)(layers, uint64(l.timeout), uint64(l.ioTimeout))
+func (l timeoutLayer) apply(ffi *bindings, layers *operatorLayers) error {
+	ffi.cOperatorLayersAddTimeout(layers, uint64(l.timeout), uint64(l.ioTimeout))
 	return nil
 }
 
-func (l retryLayer) apply(ctx context.Context, layers *operatorLayers) error {
-	ffiOperatorLayersAddRetry.symbol(ctx)(
+func (l retryLayer) apply(ffi *bindings, layers *operatorLayers) error {
+	ffi.cOperatorLayersAddRetry(
 		layers,
 		l.jitter,
 		l.factor,
@@ -201,66 +197,3 @@ func (l retryLayer) apply(ctx context.Context, layers *operatorLayers) error {
 }
 
 type operatorLayers struct{}
-
-var ffiOperatorLayersNew = newFFI(ffiOpts{
-	sym:   "opendal_operator_layers_new",
-	rType: &ffi.TypePointer,
-}, func(_ context.Context, ffiCall ffiCall) func() (layers *operatorLayers) {
-	return func() (layers *operatorLayers) {
-		ffiCall(unsafe.Pointer(&layers))
-		return
-	}
-})
-
-var ffiOperatorLayersAddRetry = newFFI(ffiOpts{
-	sym:   "opendal_operator_layers_add_retry",
-	rType: &ffi.TypeVoid,
-	aTypes: []*ffi.Type{
-		&ffi.TypePointer,
-		&ffi.TypeUint8,
-		&ffi.TypeFloat,
-		&ffi.TypeUint64,
-		&ffi.TypeUint64,
-		&ffi.TypeUint64,
-	},
-}, func(_ context.Context, ffiCall ffiCall) func(layers *operatorLayers, jitter bool, factor float32, minDelayNS, maxDelayNS, maxTimes uint64) {
-	return func(layers *operatorLayers, jitter bool, factor float32, minDelayNS, maxDelayNS, maxTimes uint64) {
-		ffiCall(
-			nil,
-			unsafe.Pointer(&layers),
-			unsafe.Pointer(&jitter),
-			unsafe.Pointer(&factor),
-			unsafe.Pointer(&minDelayNS),
-			unsafe.Pointer(&maxDelayNS),
-			unsafe.Pointer(&maxTimes),
-		)
-	}
-})
-
-var ffiOperatorLayersAddTimeout = newFFI(ffiOpts{
-	sym:    "opendal_operator_layers_add_timeout",
-	rType:  &ffi.TypeVoid,
-	aTypes: []*ffi.Type{&ffi.TypePointer, &ffi.TypeUint64, &ffi.TypeUint64},
-}, func(_ context.Context, ffiCall ffiCall) func(layers *operatorLayers, timeoutNS, ioTimeoutNS uint64) {
-	return func(layers *operatorLayers, timeoutNS, ioTimeoutNS uint64) {
-		ffiCall(
-			nil,
-			unsafe.Pointer(&layers),
-			unsafe.Pointer(&timeoutNS),
-			unsafe.Pointer(&ioTimeoutNS),
-		)
-	}
-})
-
-var ffiOperatorLayersFree = newFFI(ffiOpts{
-	sym:    "opendal_operator_layers_free",
-	rType:  &ffi.TypeVoid,
-	aTypes: []*ffi.Type{&ffi.TypePointer},
-}, func(_ context.Context, ffiCall ffiCall) func(layers *operatorLayers) {
-	return func(layers *operatorLayers) {
-		ffiCall(
-			nil,
-			unsafe.Pointer(&layers),
-		)
-	}
-})

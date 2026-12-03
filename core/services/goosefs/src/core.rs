@@ -33,8 +33,9 @@ use opendal_core::*;
 ///
 /// # Connection architecture
 ///
-/// Unlike AlluxioCore which directly builds HTTP requests, `GoosefsCore`
-/// delegates to the goosefs-sdk high-level API which handles:
+/// `GoosefsCore` delegates connection management and streaming I/O to the
+/// goosefs-sdk high-level API.
+///
 /// - HA master discovery (`PollingMasterInquireClient`)
 /// - Consistent hash worker routing (`WorkerRouter`)
 /// - Block-level bidirectional streaming I/O (`GrpcBlockReader/Writer`)
@@ -200,7 +201,7 @@ impl GoosefsCore {
 
     /// Build the full GooseFS path from a relative OpenDAL path.
     fn full_path(&self, path: &str) -> String {
-        build_rooted_abs_path(&self.root, path)
+        build_rooted_absolute_path(&self.root, path)
     }
 
     // ── Metadata Operations ──────────────────────────────────
@@ -266,8 +267,7 @@ impl GoosefsCore {
     /// `get_status`. Destination must never be deleted when `if_not_exists` is
     /// true.
     ///
-    /// Mirror HDFS / Alluxio semantics so GooseFS passes OpenDAL's behavior
-    /// contract for rename:
+    /// GooseFS handles three cases to satisfy OpenDAL's rename contract.
     ///
     /// 1. Destination parent directory is created on demand — but only when
     ///    Master reports it missing. Under `CACHE_THROUGH`,
@@ -582,7 +582,7 @@ impl GoosefsCore {
         } else {
             path
         };
-        let rel = build_rel_path(&self.root, &rel_path);
+        let rel = build_relative_path(&self.root, &rel_path);
         Ok((rel, self.file_info_to_metadata(info)?))
     }
 }
@@ -627,7 +627,7 @@ async fn rename_creating_parent_if_missing(
 ///
 /// Input paths here are always produced by [`GoosefsCore::full_path`],
 /// so they are already normalized, absolute (leading `/`) and do not
-/// contain trailing slashes (OpenDAL's `build_rooted_abs_path` strips
+/// contain trailing slashes (OpenDAL's `build_rooted_absolute_path` strips
 /// them for non-directory paths). We deliberately do not depend on
 /// `opendal_core::raw::get_parent` because that function's contract is
 /// defined for OpenDAL *relative* paths and treats trailing slashes

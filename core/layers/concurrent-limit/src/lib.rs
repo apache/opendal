@@ -20,6 +20,7 @@
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
@@ -31,6 +32,46 @@ use futures::Stream;
 use futures::StreamExt;
 use opendal_core::raw::*;
 use opendal_core::*;
+
+/// Register the `concurrent_limit` layer with an operator registry.
+///
+/// Requires `permits`. The `read_permits`, `write_permits`, `list_permits`, and
+/// `http_permits` options set dedicated limits. Every supplied limit must be
+/// positive. Operators loaded separately have independent limits.
+pub fn register_concurrent_limit_layer(registry: &OperatorRegistry) {
+    registry.register_layer("concurrent_limit", |options| {
+        let permits = options
+            .get("permits")
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, "permits is required"))?;
+        let mut layer = ConcurrentLimitLayer::new(parse_permits("permits", permits)?);
+        if let Some(value) = options.get("read_permits") {
+            layer = layer.with_read_concurrent_limit(parse_permits("read_permits", value)?);
+        }
+        if let Some(value) = options.get("write_permits") {
+            layer = layer.with_write_concurrent_limit(parse_permits("write_permits", value)?);
+        }
+        if let Some(value) = options.get("list_permits") {
+            layer = layer.with_list_concurrent_limit(parse_permits("list_permits", value)?);
+        }
+        if let Some(value) = options.get("http_permits") {
+            layer = layer.with_http_concurrent_limit(parse_permits("http_permits", value)?);
+        }
+        Ok(layer)
+    });
+}
+
+fn parse_permits(option: &'static str, value: &str) -> Result<usize> {
+    value
+        .parse::<NonZeroUsize>()
+        .map(NonZeroUsize::get)
+        .map_err(|_| {
+            Error::new(
+                ErrorKind::ConfigInvalid,
+                "expected a positive number of permits",
+            )
+            .with_context("option", option)
+        })
+}
 
 /// ConcurrentLimitSemaphore abstracts a semaphore-like concurrency primitive
 /// that yields an owned permit released on drop.
@@ -51,12 +92,16 @@ impl ConcurrentLimitSemaphore for Arc<Semaphore> {
     }
 }
 
-/// `ConcurrentLimitLayer` controls how many concurrent requests OpenDAL can send
-/// to a storage service.
+/// `ConcurrentLimitLayer` limits concurrent storage operations.
 ///
-/// Operators that reuse the same [`ConcurrentLimitLayer`] instance share a
-/// semaphore. This lets an application enforce one total concurrent-request
-/// limit across multiple operators.
+/// Each operation kind with a dedicated limit (`read`, `write`, or `list`)
+/// uses only its dedicated semaphore. Operations without a dedicated limit
+/// share the default semaphore. With dedicated limits, total concurrency
+/// across operations can exceed the default limit.
+///
+/// Operators that reuse the same [`ConcurrentLimitLayer`] instance share its
+/// semaphores. The HTTP request limit is independent of the storage operation
+/// limits.
 ///
 /// # Examples
 ///
@@ -71,6 +116,25 @@ impl ConcurrentLimitSemaphore for Arc<Semaphore> {
 /// # fn main() -> Result<()> {
 /// let _ = Operator::new(services::Memory::default())?
 ///     .layer(ConcurrentLimitLayer::new(1024));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Configure limits of eight reads, four writes, and two lists, plus eight
+/// operations sharing the default semaphore. Up to 22 operations can run
+/// concurrently under these limits.
+///
+/// ```no_run
+/// # use opendal_core::services;
+/// # use opendal_core::Operator;
+/// # use opendal_core::Result;
+/// # use opendal_layer_concurrent_limit::ConcurrentLimitLayer;
+/// # fn main() -> Result<()> {
+/// let limit = ConcurrentLimitLayer::new(8)
+///     .with_read_concurrent_limit(8)
+///     .with_write_concurrent_limit(4)
+///     .with_list_concurrent_limit(2);
+/// let _op = Operator::new(services::Memory::default())?.layer(limit);
 /// # Ok(())
 /// # }
 /// ```
@@ -96,24 +160,44 @@ impl ConcurrentLimitSemaphore for Arc<Semaphore> {
 #[derive(Clone)]
 pub struct ConcurrentLimitLayer<S: ConcurrentLimitSemaphore = Arc<Semaphore>> {
     operation_semaphore: S,
+    read_semaphore: Option<S>,
+    write_semaphore: Option<S>,
+    list_semaphore: Option<S>,
     http_semaphore: Option<S>,
 }
 
 impl<S: ConcurrentLimitSemaphore> std::fmt::Debug for ConcurrentLimitLayer<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConcurrentLimitLayer")
+            .field("has_read_limit", &self.read_semaphore.is_some())
+            .field("has_write_limit", &self.write_semaphore.is_some())
+            .field("has_list_limit", &self.list_semaphore.is_some())
             .field("has_http_limit", &self.http_semaphore.is_some())
             .finish_non_exhaustive()
     }
 }
 
 impl ConcurrentLimitLayer<Arc<Semaphore>> {
-    /// Create a new `ConcurrentLimitLayer` with the specified number of
-    /// permits.
+    /// Create a layer with the specified number of default operation permits.
     ///
-    /// These permits will be applied to all operations.
+    /// Operations without a dedicated semaphore share these permits.
     pub fn new(permits: usize) -> Self {
         Self::with_semaphore(Arc::new(Semaphore::new(permits)))
+    }
+
+    /// Set a dedicated concurrency limit for reads.
+    pub fn with_read_concurrent_limit(self, permits: usize) -> Self {
+        self.with_read_semaphore(Arc::new(Semaphore::new(permits)))
+    }
+
+    /// Set a dedicated concurrency limit for writes.
+    pub fn with_write_concurrent_limit(self, permits: usize) -> Self {
+        self.with_write_semaphore(Arc::new(Semaphore::new(permits)))
+    }
+
+    /// Set a dedicated concurrency limit for lists.
+    pub fn with_list_concurrent_limit(self, permits: usize) -> Self {
+        self.with_list_semaphore(Arc::new(Semaphore::new(permits)))
     }
 
     /// Set a concurrent limit for HTTP requests.
@@ -128,7 +212,9 @@ impl ConcurrentLimitLayer<Arc<Semaphore>> {
 }
 
 impl<S: ConcurrentLimitSemaphore> ConcurrentLimitLayer<S> {
-    /// Create a layer with any ConcurrentLimitSemaphore implementation.
+    /// Create a layer with a custom default operation semaphore.
+    ///
+    /// Operations without a dedicated semaphore share this semaphore.
     ///
     /// ```
     /// # use std::sync::Arc;
@@ -140,8 +226,29 @@ impl<S: ConcurrentLimitSemaphore> ConcurrentLimitLayer<S> {
     pub fn with_semaphore(operation_semaphore: S) -> Self {
         Self {
             operation_semaphore,
+            read_semaphore: None,
+            write_semaphore: None,
+            list_semaphore: None,
             http_semaphore: None,
         }
+    }
+
+    /// Set the dedicated semaphore for reads.
+    pub fn with_read_semaphore(mut self, semaphore: S) -> Self {
+        self.read_semaphore = Some(semaphore);
+        self
+    }
+
+    /// Set the dedicated semaphore for writes.
+    pub fn with_write_semaphore(mut self, semaphore: S) -> Self {
+        self.write_semaphore = Some(semaphore);
+        self
+    }
+
+    /// Set the dedicated semaphore for lists.
+    pub fn with_list_semaphore(mut self, semaphore: S) -> Self {
+        self.list_semaphore = Some(semaphore);
+        self
     }
 
     /// Provide a custom HTTP concurrency semaphore instance.
@@ -156,7 +263,13 @@ where
     S::Permit: Send + Sync + 'static + Unpin,
 {
     fn apply_service(&self, inner: Servicer) -> Servicer {
-        Arc::new(self.layer(inner))
+        Arc::new(ConcurrentLimitService {
+            inner,
+            operation_semaphore: self.operation_semaphore.clone(),
+            read_semaphore: self.read_semaphore.clone(),
+            write_semaphore: self.write_semaphore.clone(),
+            list_semaphore: self.list_semaphore.clone(),
+        })
     }
 
     fn apply_context(&self, _srv: Servicer, inner: OperationContext) -> OperationContext {
@@ -170,20 +283,7 @@ where
     }
 }
 
-impl<S: ConcurrentLimitSemaphore> ConcurrentLimitLayer<S>
-where
-    S::Permit: Send + Sync + 'static + Unpin,
-{
-    fn layer(&self, inner: Servicer) -> ConcurrentLimitService<S> {
-        ConcurrentLimitService {
-            inner,
-            semaphore: self.operation_semaphore.clone(),
-        }
-    }
-}
-
-#[doc(hidden)]
-pub struct ConcurrentLimitHttpTransport<S: ConcurrentLimitSemaphore> {
+struct ConcurrentLimitHttpTransport<S: ConcurrentLimitSemaphore> {
     inner: HttpTransporter,
     http_semaphore: Option<S>,
 }
@@ -231,11 +331,13 @@ where
     }
 }
 
-#[doc(hidden)]
 #[derive(Clone)]
-pub struct ConcurrentLimitService<S: ConcurrentLimitSemaphore> {
+struct ConcurrentLimitService<S: ConcurrentLimitSemaphore> {
     inner: Servicer,
-    semaphore: S,
+    operation_semaphore: S,
+    read_semaphore: Option<S>,
+    write_semaphore: Option<S>,
+    list_semaphore: Option<S>,
 }
 
 impl<S: ConcurrentLimitSemaphore> std::fmt::Debug for ConcurrentLimitService<S> {
@@ -271,20 +373,26 @@ where
         path: &str,
         args: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        let _permit = self.semaphore.acquire().await;
+        let _permit = self.operation_semaphore.acquire().await;
         self.inner.create_dir(ctx, path, args).await
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        self.inner
-            .read(ctx, path, args)
-            .map(|r| ConcurrentLimitReader::new(r, self.semaphore.clone()))
+        let inner = self.inner.read(ctx, path, args)?;
+        let semaphore = self
+            .read_semaphore
+            .as_ref()
+            .unwrap_or(&self.operation_semaphore);
+        Ok(ConcurrentLimitReader::new(inner, semaphore.clone()))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        self.inner
-            .write(ctx, path, args)
-            .map(|w| ConcurrentLimitWrapper::new(w, self.semaphore.clone()))
+        let inner = self.inner.write(ctx, path, args)?;
+        let semaphore = self
+            .write_semaphore
+            .as_ref()
+            .unwrap_or(&self.operation_semaphore);
+        Ok(ConcurrentLimitWrapper::new(inner, semaphore.clone()))
     }
 
     fn copy(
@@ -296,13 +404,13 @@ where
     ) -> Result<Self::Copier> {
         self.inner
             .copy(ctx, from, to, args)
-            .map(|c| ConcurrentLimitWrapper::new(c, self.semaphore.clone()))
+            .map(|c| ConcurrentLimitWrapper::new(c, self.operation_semaphore.clone()))
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         self.inner
             .compose(ctx, to, args)
-            .map(|c| ConcurrentLimitWrapper::new(c, self.semaphore.clone()))
+            .map(|c| ConcurrentLimitWrapper::new(c, self.operation_semaphore.clone()))
     }
 
     async fn rename(
@@ -312,7 +420,7 @@ where
         to: &str,
         args: OpRename,
     ) -> Result<RpRename> {
-        let _permit = self.semaphore.acquire().await;
+        let _permit = self.operation_semaphore.acquire().await;
         self.inner.rename(ctx, from, to, args).await
     }
 
@@ -322,25 +430,28 @@ where
         path: &str,
         args: OpRestore,
     ) -> Result<RpRestore> {
-        let _permit = self.semaphore.acquire().await;
+        let _permit = self.operation_semaphore.acquire().await;
         self.inner.restore(ctx, path, args).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
-        let _permit = self.semaphore.acquire().await;
+        let _permit = self.operation_semaphore.acquire().await;
         self.inner.stat(ctx, path, args).await
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
         self.inner
             .delete(ctx)
-            .map(|w| ConcurrentLimitWrapper::new(w, self.semaphore.clone()))
+            .map(|w| ConcurrentLimitWrapper::new(w, self.operation_semaphore.clone()))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        self.inner
-            .list(ctx, path, args)
-            .map(|s| ConcurrentLimitWrapper::new(s, self.semaphore.clone()))
+        let inner = self.inner.list(ctx, path, args)?;
+        let semaphore = self
+            .list_semaphore
+            .as_ref()
+            .unwrap_or(&self.operation_semaphore);
+        Ok(ConcurrentLimitWrapper::new(inner, semaphore.clone()))
     }
 
     async fn presign(
@@ -349,13 +460,12 @@ where
         path: &str,
         args: OpPresign,
     ) -> Result<RpPresign> {
-        let _permit = self.semaphore.acquire().await;
+        let _permit = self.operation_semaphore.acquire().await;
         self.inner.presign(ctx, path, args).await
     }
 }
 
-#[doc(hidden)]
-pub struct ConcurrentLimitReader<R, S> {
+struct ConcurrentLimitReader<R, S> {
     inner: R,
     semaphore: S,
 }
@@ -389,8 +499,7 @@ where
     }
 }
 
-#[doc(hidden)]
-pub struct ConcurrentLimitWrapper<R, S: ConcurrentLimitSemaphore> {
+struct ConcurrentLimitWrapper<R, S: ConcurrentLimitSemaphore> {
     inner: R,
     semaphore: S,
     // Hold this permit until the wrapped operation body is dropped.
@@ -429,19 +538,6 @@ where
     async fn read(&mut self) -> Result<Buffer> {
         self.acquire().await;
         self.inner.read().await
-    }
-}
-
-impl<R: oio::Read, S: ConcurrentLimitSemaphore> oio::Read for ConcurrentLimitWrapper<R, S>
-where
-    S::Permit: Send + Sync + 'static + Unpin,
-{
-    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        self.inner.open(range).await
-    }
-
-    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        self.inner.read(range).await
     }
 }
 
@@ -535,13 +631,257 @@ mod tests {
     use super::*;
     use opendal_core::Operator;
     use opendal_core::services;
+    use opendal_executor_tokio::TokioExecutor;
     use std::future::pending;
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::time::timeout;
 
+    use futures::FutureExt;
     use futures::stream;
     use http::Response;
+
+    #[test]
+    fn registered_concurrent_limit_requires_positive_permits() {
+        let registry = OperatorRegistry::get();
+        register_concurrent_limit_layer(registry);
+        let err = registry
+            .load("memory://?layers=concurrent_limit")
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert_eq!(err.message(), "permits is required");
+
+        for option in [
+            "permits",
+            "read_permits",
+            "write_permits",
+            "list_permits",
+            "http_permits",
+        ] {
+            for value in ["", "0", "-1", "invalid-config-marker"] {
+                let err = registry
+                    .load((
+                        "memory://?layers=concurrent_limit&layer.concurrent_limit.permits=1",
+                        [(format!("layer.concurrent_limit.{option}"), value)],
+                    ))
+                    .unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+                assert!(err.to_string().contains(&format!("option: {option}")));
+                assert!(!err.to_string().contains("invalid-config-marker"));
+                assert!(!format!("{err:?}").contains("invalid-config-marker"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn registered_concurrent_limit_keeps_independent_list_permits() -> Result<()> {
+        let registry = OperatorRegistry::get();
+        register_concurrent_limit_layer(registry);
+        let uri = concat!(
+            "memory://?layers=concurrent_limit&layer.concurrent_limit.permits=2",
+            "&layer.concurrent_limit.list_permits=1&layer.concurrent_limit.future_option=",
+            "&layer.concurrent_limit.read_permits=2&layer.concurrent_limit.write_permits=3",
+            "&layer.concurrent_limit.http_permits=4",
+        );
+        let first = registry.load(uri)?;
+        let second = registry.load(uri)?;
+        first.write("object", "a").await?;
+        second.write("object", "b").await?;
+
+        let mut lister = first.lister("/").await?;
+        assert_eq!(lister.next().await.unwrap()?.path(), "object");
+        assert!(first.list("/").now_or_never().is_none());
+        assert!(first.stat("object").now_or_never().unwrap().is_ok());
+        assert_eq!(
+            second.list("/").now_or_never().unwrap()?[0].path(),
+            "object"
+        );
+
+        drop(lister);
+        assert_eq!(first.list("/").now_or_never().unwrap()?[0].path(), "object");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dedicated_operation_limits_are_independent() {
+        let default_semaphore = Arc::new(Semaphore::new(1));
+        let list_semaphore = Arc::new(Semaphore::new(1));
+        let op = Operator::new(services::Memory::default()).unwrap().layer(
+            ConcurrentLimitLayer::with_semaphore(default_semaphore.clone())
+                .with_read_concurrent_limit(1)
+                .with_write_concurrent_limit(1)
+                .with_list_semaphore(list_semaphore.clone()),
+        );
+        op.write("source", "data").await.unwrap();
+        let default_permit = default_semaphore.try_acquire_owned(1).unwrap();
+
+        let service = op.service();
+        let ctx = op.context();
+        let reader = service.read(ctx, "source", OpRead::default()).unwrap();
+        let range = BytesRange::from(0..4);
+        let (_, data) = reader
+            .read_dyn(range)
+            .now_or_never()
+            .expect("buffered read should proceed while the default limit is exhausted")
+            .unwrap();
+        assert_eq!(data.to_bytes(), "data");
+        let (_, stream) = reader
+            .open_dyn(range)
+            .now_or_never()
+            .expect("opening a read stream should proceed while the default limit is exhausted")
+            .unwrap();
+
+        let mut writer = service.write(ctx, "target", OpWrite::default()).unwrap();
+        writer
+            .write_dyn(Buffer::from("data"))
+            .now_or_never()
+            .expect("write should proceed while the default limit is exhausted")
+            .unwrap();
+
+        let mut lister = service.list(ctx, "/", OpList::default()).unwrap();
+        assert_eq!(list_semaphore.available_permits(), 1);
+        let entry = lister
+            .next_dyn()
+            .now_or_never()
+            .expect("list should proceed while the default limit is exhausted")
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.path(), "source");
+        assert_eq!(list_semaphore.available_permits(), 0);
+
+        drop(default_permit);
+        // The three dedicated permits are held while the default permit is free.
+        assert!(op.stat("source").now_or_never().unwrap().is_ok());
+        assert!(reader.open_dyn(range).now_or_never().is_none());
+        assert!(reader.read_dyn(range).now_or_never().is_none());
+        assert!(op.write("other", "data").now_or_never().is_none());
+        assert!(op.list("/").now_or_never().is_none());
+
+        drop(stream);
+        drop(writer);
+        drop(lister);
+        assert!(op.read("source").now_or_never().unwrap().is_ok());
+        assert!(op.write("other", "data").now_or_never().unwrap().is_ok());
+        assert!(op.list("/").now_or_never().unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn unconfigured_operations_share_the_default_limit() {
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .layer(ConcurrentLimitLayer::new(1));
+        op.write("source", "data").await.unwrap();
+
+        let service = op.service();
+        let ctx = op.context();
+        let mut deleter = service.delete(ctx).unwrap();
+        assert!(op.stat("source").now_or_never().unwrap().is_ok());
+        deleter
+            .delete_dyn("absent", OpDelete::default())
+            .await
+            .unwrap();
+
+        assert!(op.stat("source").now_or_never().is_none());
+        assert!(op.create_dir("dir/").now_or_never().is_none());
+        assert!(op.read("source").now_or_never().is_none());
+        assert!(op.write("target", "data").now_or_never().is_none());
+        assert!(op.list("/").now_or_never().is_none());
+        assert!(op.delete("source").now_or_never().is_none());
+
+        drop(deleter);
+        assert!(op.stat("source").now_or_never().unwrap().is_ok());
+        assert!(op.create_dir("dir/").now_or_never().unwrap().is_ok());
+        assert!(op.delete("source").now_or_never().unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn read_and_write_errors_preserve_permit_lifetimes() {
+        let read_semaphore = Arc::new(Semaphore::new(1));
+        let write_semaphore = Arc::new(Semaphore::new(1));
+        let op = Operator::new(services::Memory::default()).unwrap().layer(
+            ConcurrentLimitLayer::new(1)
+                .with_read_semaphore(read_semaphore.clone())
+                .with_write_semaphore(write_semaphore.clone()),
+        );
+        op.write("existing", "data").await.unwrap();
+        let service = op.service();
+        let ctx = op.context();
+        let reader = service.read(ctx, "missing", OpRead::default()).unwrap();
+        let range = BytesRange::from(0..4);
+        let error = reader
+            .open_dyn(range)
+            .await
+            .err()
+            .expect("object is missing");
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert_eq!(read_semaphore.available_permits(), 1);
+        let error = reader.read_dyn(range).now_or_never().unwrap().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert_eq!(read_semaphore.available_permits(), 1);
+
+        let options = options::WriteOptions {
+            if_not_exists: true,
+            ..Default::default()
+        };
+        let (args, _) = OpWrite::from_options(&service.capability(), options).unwrap();
+        let mut writer = service.write(ctx, "existing", args).unwrap();
+        assert_eq!(write_semaphore.available_permits(), 1);
+        let error = writer.close_dyn().await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConditionNotMatch);
+        assert_eq!(write_semaphore.available_permits(), 0);
+        drop(writer);
+        assert_eq!(write_semaphore.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn read_stream_and_lister_errors_hold_permits_until_drop() {
+        struct FailingBody;
+
+        impl oio::ReadStream for FailingBody {
+            async fn read(&mut self) -> Result<Buffer> {
+                Err(Error::new(ErrorKind::Unexpected, "read failed"))
+            }
+        }
+
+        impl oio::StreamRead for FailingBody {
+            async fn open(&self, _: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+                Ok((
+                    RpRead::new(MetadataBuilder::file(4).build()),
+                    Box::new(FailingBody),
+                ))
+            }
+        }
+
+        impl oio::List for FailingBody {
+            async fn next(&mut self) -> Result<Option<oio::Entry>> {
+                Err(Error::new(ErrorKind::Unexpected, "list failed"))
+            }
+        }
+
+        let read_semaphore = Arc::new(Semaphore::new(1));
+        let reader =
+            ConcurrentLimitReader::new(oio::StreamReader::new(FailingBody), read_semaphore.clone());
+        let (_, mut stream) = oio::Read::open(&reader, BytesRange::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            stream.read_dyn().await.unwrap_err().kind(),
+            ErrorKind::Unexpected
+        );
+        assert_eq!(read_semaphore.available_permits(), 0);
+        drop(stream);
+        assert_eq!(read_semaphore.available_permits(), 1);
+
+        let list_semaphore = Arc::new(Semaphore::new(1));
+        let mut lister = ConcurrentLimitWrapper::new(FailingBody, list_semaphore.clone());
+        assert_eq!(
+            oio::List::next(&mut lister).await.unwrap_err().kind(),
+            ErrorKind::Unexpected
+        );
+        assert_eq!(list_semaphore.available_permits(), 0);
+        drop(lister);
+        assert_eq!(list_semaphore.available_permits(), 1);
+    }
 
     #[tokio::test]
     async fn operation_semaphore_can_be_shared() {
@@ -1057,7 +1397,9 @@ mod tests {
             }),
         )
         .with_context(
-            OperationContext::new().with_http_transport(HttpTransporter::new(EchoTransport)),
+            OperationContext::new()
+                .with_http_transport(HttpTransporter::new(EchoTransport))
+                .with_executor(Executor::with(TokioExecutor::default())),
         )
         .layer(ConcurrentLimitLayer::new(1024).with_http_concurrent_limit(2));
 

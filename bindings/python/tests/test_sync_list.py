@@ -19,6 +19,8 @@ from uuid import uuid4
 
 import pytest
 
+import opendal
+
 
 @pytest.mark.need_capability("read", "write", "copy", "list", "list_with_start_after")
 def test_sync_list_with_start_after(service_name, operator, async_operator):
@@ -53,4 +55,19 @@ def test_sync_list_with_start_after(service_name, operator, async_operator):
         f"Expected {expected_files_after} after {start_after_file}, got {entries_after}"
     )
     # 6. Cleanup
+    operator.remove_all(test_dir)
+
+
+@pytest.mark.need_capability("write", "list", "list_with_glob")
+def test_sync_list_with_glob(service_name, operator, async_operator):
+    test_dir = f"test_sync_list_glob_dir_{uuid4()}/"
+    for path in ["a.txt", "b.log", "sub/c.txt"]:
+        operator.write(f"{test_dir}{path}", b"test_content")
+
+    entries = sorted(entry.path for entry in operator.list(test_dir, glob="**/*.txt"))
+    assert entries == [f"{test_dir}a.txt", f"{test_dir}sub/c.txt"]
+
+    with pytest.raises(opendal.exceptions.ConfigInvalid):
+        operator.list(test_dir, glob="")
+
     operator.remove_all(test_dir)

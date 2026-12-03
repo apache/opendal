@@ -29,6 +29,7 @@
 "fpr" = "fpr"
 # Tech words
 "WRONLY" = "WRONLY"
+"aimd" = "aimd"
 "typ" = "typ"
 
 [files]
@@ -36,6 +37,7 @@ extend-exclude = [
   # Generated SSH Keys.
   "fixtures/sftp/test_ssh_key",
   "fixtures/sftp/test_ssh_key.pub",
+  "core/services/sftp/src/testdata/*_key",
   # Generated pnpm locks.
   "website/pnpm-lock.yaml",
   "CHANGELOG.md",

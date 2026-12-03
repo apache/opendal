@@ -18,12 +18,16 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use asyncband::once::OnceCell;
 use log::debug;
+use reqsign_core::ProvideCredential;
+use reqsign_core::ProvideCredentialDyn;
+use reqsign_seafile::AccountTokenCredentialProvider;
+use reqsign_seafile::Credential;
 
 use super::SEAFILE_SCHEME;
 use super::config::SeafileConfig;
 use super::core::SeafileCore;
+use super::core::SeafileCredentialProvider;
 use super::core::parse_dir_detail;
 use super::core::parse_file_detail;
 use super::deleter::SeafileDeleter;
@@ -39,6 +43,7 @@ use opendal_core::*;
 #[derive(Default)]
 pub struct SeafileBuilder {
     pub(super) config: SeafileConfig,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for SeafileBuilder {
@@ -76,9 +81,9 @@ impl SeafileBuilder {
         self
     }
 
-    /// username of this backend.
+    /// Set the account username, for example `me@example.com`.
     ///
-    /// It is required. e.g. `me@example.com`
+    /// Required when using the built-in account login.
     pub fn username(mut self, username: &str) -> Self {
         self.config.username = if username.is_empty() {
             None
@@ -89,9 +94,9 @@ impl SeafileBuilder {
         self
     }
 
-    /// password of this backend.
+    /// Set the account password.
     ///
-    /// It is required. e.g. `asecret`
+    /// Required when using the built-in account login.
     pub fn password(mut self, password: &str) -> Self {
         self.config.password = if password.is_empty() {
             None
@@ -99,6 +104,22 @@ impl SeafileBuilder {
             Some(password.to_string())
         };
 
+        self
+    }
+
+    /// Use a Reqsign credential provider in place of the built-in account login.
+    ///
+    /// The provider must supply an account token that can list the configured
+    /// library. The endpoint and repository name are still required. Username
+    /// and password are ignored when a provider is set.
+    ///
+    /// Use [`crate::reqsign_seafile::StaticCredentialProvider`] to supply an
+    /// existing account token.
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -131,26 +152,33 @@ impl Builder for SeafileBuilder {
 
         debug!("backend use repo_name {}", self.config.repo_name);
 
-        let endpoint = match &self.config.endpoint {
-            Some(endpoint) => Ok(endpoint.clone()),
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
+        let endpoint = self.config.endpoint.ok_or_else(|| {
+            Error::new(ErrorKind::ConfigInvalid, "endpoint is empty")
                 .with_operation("Builder::build")
-                .with_context("service", SEAFILE_SCHEME)),
-        }?;
+                .with_context("service", SEAFILE_SCHEME)
+        })?;
+        let endpoint = endpoint.trim_end_matches('/').to_string();
 
-        let username = match &self.config.username {
-            Some(username) => Ok(username.clone()),
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "username is empty")
-                .with_operation("Builder::build")
-                .with_context("service", SEAFILE_SCHEME)),
-        }?;
-
-        let password = match &self.config.password {
-            Some(password) => Ok(password.clone()),
-            None => Err(Error::new(ErrorKind::ConfigInvalid, "password is empty")
-                .with_operation("Builder::build")
-                .with_context("service", SEAFILE_SCHEME)),
-        }?;
+        let credential_provider = match self.credential_provider {
+            Some(provider) => SeafileCredentialProvider::Custom(provider),
+            None => {
+                let username = self.config.username.ok_or_else(|| {
+                    Error::new(ErrorKind::ConfigInvalid, "username is empty")
+                        .with_operation("Builder::build")
+                        .with_context("service", SEAFILE_SCHEME)
+                })?;
+                let password = self.config.password.ok_or_else(|| {
+                    Error::new(ErrorKind::ConfigInvalid, "password is empty")
+                        .with_operation("Builder::build")
+                        .with_context("service", SEAFILE_SCHEME)
+                })?;
+                SeafileCredentialProvider::Account(AccountTokenCredentialProvider::new(
+                    endpoint.clone(),
+                    username,
+                    password,
+                ))
+            }
+        };
 
         Ok(SeafileBackend {
             core: Arc::new(SeafileCore {
@@ -174,10 +202,9 @@ impl Builder for SeafileBuilder {
                 },
                 root,
                 endpoint,
-                username,
-                password,
-                repo_name: self.config.repo_name.clone(),
-                auth_info: Arc::new(OnceCell::new()),
+                repo_name: self.config.repo_name,
+                credential_provider,
+                auth_info: HttpTransportCache::new(),
             }),
         })
     }

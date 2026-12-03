@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
 import io
 import os
 from datetime import timedelta
@@ -24,7 +25,16 @@ from uuid import uuid4
 
 import pytest
 
-from opendal.exceptions import ConditionNotMatch, NotFound
+import opendal
+from opendal.exceptions import (
+    ConditionNotMatch,
+    ConfigInvalid,
+    NotFound,
+    RangeNotSatisfied,
+    Unsupported,
+)
+
+VERSION_CONDITIONS = ("if_version_match", "if_version_not_match")
 
 
 @pytest.mark.need_capability("read", "write", "delete")
@@ -107,7 +117,29 @@ def test_sync_reader_read_sizes(operator):
         reader.seek(2)
         assert reader.read() == b"llo, world"
 
+    with pytest.raises(ValueError, match="closed file"):
+        reader.tell()
     operator.delete(filename)
+
+
+@pytest.mark.need_capability("read", "write", "delete")
+def test_sync_reader_rejects_negative_seek_set(operator):
+    filename = f"random_file_{str(uuid4())}"
+    operator.write(filename, b"0123456789")
+
+    try:
+        with operator.open(filename, "rb") as reader:
+            assert reader.seek(3) == 3
+            with pytest.raises(ValueError, match="negative seek value -1"):
+                reader.seek(-1, 0)
+            assert reader.tell() == 3
+            with pytest.raises(ValueError, match="negative seek value -1"):
+                reader.seek(-1)
+            assert reader.tell() == 3
+
+            assert reader.read() == b"3456789"
+    finally:
+        operator.delete(filename)
 
 
 @pytest.mark.need_capability("read", "write", "delete")
@@ -244,7 +276,71 @@ async def test_async_reader_read_sizes(async_operator):
         await reader.seek(2)
         assert await reader.read() == b"llo, world"
 
+    with pytest.raises(ValueError, match="closed file"):
+        await reader.tell()
     await async_operator.delete(filename)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "delete")
+async def test_async_reader_rejects_negative_seek_set(async_operator):
+    filename = f"random_file_{str(uuid4())}"
+    await async_operator.write(filename, b"0123456789")
+
+    try:
+        async with await async_operator.open(filename, "rb") as reader:
+            assert await reader.seek(3) == 3
+            with pytest.raises(ValueError, match="negative seek value -1"):
+                await reader.seek(-1, 0)
+            assert await reader.tell() == 3
+            with pytest.raises(ValueError, match="negative seek value -1"):
+                await reader.seek(-1)
+            assert await reader.tell() == 3
+
+            assert await reader.read() == b"3456789"
+    finally:
+        await async_operator.delete(filename)
+
+
+@pytest.mark.asyncio
+async def test_async_reader_read_buffered_coalesces_chunks():
+    operator = opendal.AsyncOperator("memory")
+    await operator.write("object", b"0123456789")
+
+    async with await operator.open("object", "rb", chunk=2) as reader:
+        assert await reader.read(5) == b"01"
+        assert await reader.read_buffered(5) == b"23456"
+        assert await reader.tell() == 7
+        assert await reader.read_buffered(5) == b"789"
+        assert await reader.read_buffered(5) == b""
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "delete")
+async def test_async_reader_read_buffered_range(async_operator):
+    filename = f"read_buffered_{uuid4()}"
+    await async_operator.write(filename, b"0123456789")
+    try:
+        async with await async_operator.open(
+            filename, "rb", offset=2, size=5
+        ) as reader:
+            with pytest.raises(OverflowError):
+                reader.read_buffered(-1)
+            assert await reader.read_buffered(0) == b""
+            assert await reader.tell() == 0
+            assert await reader.read_buffered(2) == b"23"
+            assert await reader.tell() == 2
+            assert await reader.seek(-1, 1) == 1
+            assert await reader.seek(-2, 2) == 3
+            assert await reader.read_buffered(32) == b"56"
+            assert await reader.tell() == 5
+            assert await reader.read_buffered(32) == b""
+            assert await reader.tell() == 5
+
+        with pytest.raises(OSError, match="closed file"):
+            await reader.read_buffered(1)
+    finally:
+        await async_operator.delete(filename)
 
 
 @pytest.mark.asyncio
@@ -259,7 +355,8 @@ async def test_async_reader_without_context(service_name, operator, async_operat
     read_content = await reader.read()
     assert read_content is not None
     assert read_content == content
-    await reader.close()
+    assert await reader.__aexit__(None, None, None) is None
+    assert await reader.closed
 
     await async_operator.delete(filename)
 
@@ -364,3 +461,277 @@ def test_sync_readinto_buffer_boundaries(operator):
             assert target == b"??abcdef??"
     finally:
         operator.delete(filename)
+
+
+@pytest.mark.need_capability("read", "write", "delete")
+def test_sync_readinto_empty_buffers(operator):
+    filename = f"readinto_empty_{uuid4()}"
+    operator.write(filename, b"abcdef")
+    try:
+        with operator.open(filename, "rb") as reader:
+            # Zero-length buffers may carry a NULL data pointer; `readinto`
+            # must return 0 instead of panicking.
+            assert reader.readinto(bytearray()) == 0
+            assert reader.readinto(memoryview(bytearray(0))) == 0
+            assert reader.tell() == 0
+
+        with operator.open(filename, "rb") as reader:
+            # A zero-length read at EOF also returns 0 without touching the
+            # buffer pointer.
+            reader.read()
+            assert reader.readinto(bytearray(4)) == 0
+    finally:
+        operator.delete(filename)
+
+
+@pytest.mark.need_capability("read", "write", "delete")
+def test_sync_readinto_readonly_empty_buffer(operator):
+    filename = f"readinto_empty_readonly_{uuid4()}"
+    operator.write(filename, b"abcdef")
+    try:
+        with (
+            operator.open(filename, "rb") as reader,
+            pytest.raises(OSError, match="not writable"),
+        ):
+            # A zero-length but readonly buffer is still rejected.
+            reader.readinto(memoryview(b""))
+    finally:
+        operator.delete(filename)
+
+
+def test_sync_open_range_overflow_raises_range_not_satisfied():
+    op = opendal.Operator("memory")
+    op.write("test", b"hello")
+
+    large_offset = (1 << 32) + 1024
+    with op.open("test", "rb", offset=0, size=large_offset) as reader:
+        assert reader.read(5) == b"hello"
+
+    with (
+        op.open("test", "rb", offset=large_offset, size=1024) as reader,
+        pytest.raises(OSError, match="RangeNotSatisfied"),
+    ):
+        reader.read()
+
+    with pytest.raises(RangeNotSatisfied):
+        op.read("test", offset=large_offset, size=1024)
+
+    with pytest.raises(RangeNotSatisfied):
+        op.open("test", "rb", offset=(1 << 64) - 1, size=1)
+
+    with pytest.raises(RangeNotSatisfied):
+        op.open("test", "rb", offset=1, size=(1 << 64) - 1)
+
+    with pytest.raises(RangeNotSatisfied):
+        op.read("test", offset=(1 << 64) - 1, size=1)
+
+
+@pytest.mark.asyncio
+async def test_async_open_range_overflow_raises_range_not_satisfied():
+    aop = opendal.AsyncOperator("memory")
+    await aop.write("test", b"hello")
+
+    large_offset = (1 << 32) + 1024
+    async with await aop.open("test", "rb", offset=0, size=large_offset) as reader:
+        assert await reader.read(5) == b"hello"
+
+    async with await aop.open("test", "rb", offset=large_offset, size=1024) as reader:
+        with pytest.raises(OSError, match="RangeNotSatisfied"):
+            await reader.read()
+
+    with pytest.raises(RangeNotSatisfied):
+        await aop.read("test", offset=large_offset, size=1024)
+
+    with pytest.raises(RangeNotSatisfied):
+        await aop.open("test", "rb", offset=(1 << 64) - 1, size=1)
+
+    with pytest.raises(RangeNotSatisfied):
+        await aop.open("test", "rb", offset=1, size=(1 << 64) - 1)
+
+    with pytest.raises(RangeNotSatisfied):
+        await aop.read("test", offset=(1 << 64) - 1, size=1)
+
+
+@pytest.mark.asyncio
+async def test_async_file_reentrant_calls_do_not_raise_already_borrowed():
+    aop = opendal.AsyncOperator("memory")
+    await aop.write("test", b"abcdef")
+
+    async with await aop.open("test", "rb") as reader:
+        reentrant_tasks: list[asyncio.Future[int]] = []
+
+        class ReentrantInt:
+            def __index__(self) -> int:
+                reentrant_tasks.append(asyncio.ensure_future(reader.tell()))
+                return 3
+
+        assert await reader.seek(ReentrantInt()) == 3
+        assert await reentrant_tasks[0] in (0, 3)
+        assert await reader.read() == b"def"
+
+    loop = asyncio.get_running_loop()
+    original_create_future = loop.create_future
+    writer = await aop.open("reentrant_write", "wb")
+    nested_calls: list[asyncio.Future[object]] = []
+    entered = False
+
+    def reentrant_create_future() -> asyncio.Future[object]:
+        nonlocal entered
+        if not entered:
+            entered = True
+            nested_calls.append(asyncio.ensure_future(writer.tell()))
+            nested_calls.append(asyncio.ensure_future(writer.writable()))
+        return original_create_future()
+
+    loop.create_future = reentrant_create_future
+    try:
+        assert await writer.write(b"hello") == 5
+        await asyncio.gather(*nested_calls)
+        entered = False
+        await writer.close()
+    finally:
+        loop.create_future = original_create_future
+        await asyncio.gather(*nested_calls, return_exceptions=True)
+
+    assert await aop.read("reentrant_write") == b"hello"
+
+
+@pytest.mark.need_capability("read", "write", "delete")
+def test_sync_read_with_limit(operator):
+    path = f"random_file_{uuid4()}"
+    operator.write(path, b"0123456789")
+    try:
+        assert operator.read(path, limit=4) == b"0123"
+        assert operator.read(path, offset=8, limit=4) == b"89"
+        assert operator.read(path, limit=0) == b""
+        with pytest.raises(RangeNotSatisfied):
+            operator.read(path, offset=10, limit=1)
+        with pytest.raises(ConfigInvalid):
+            operator.read(path, limit=4, chunk=2)
+        with pytest.raises(ConfigInvalid):
+            operator.read(path, limit=4, concurrent=2)
+        with pytest.raises(ValueError, match="limit"):
+            operator.read(path, limit=4, prefetch=1)
+    finally:
+        operator.delete(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "delete")
+async def test_async_read_with_limit(async_operator):
+    path = f"random_file_{uuid4()}"
+    await async_operator.write(path, b"0123456789")
+    try:
+        assert await async_operator.read(path, limit=4) == b"0123"
+        assert await async_operator.read(path, offset=8, limit=4) == b"89"
+        assert await async_operator.read(path, limit=0) == b""
+        with pytest.raises(RangeNotSatisfied):
+            await async_operator.read(path, offset=10, limit=1)
+        with pytest.raises(ConfigInvalid):
+            await async_operator.read(path, limit=4, chunk=2)
+        with pytest.raises(ConfigInvalid):
+            await async_operator.read(path, limit=4, concurrent=2)
+        with pytest.raises(ValueError, match="limit"):
+            await async_operator.read(path, limit=4, prefetch=1)
+    finally:
+        await async_operator.delete(path)
+
+
+@pytest.mark.need_capability("read", "write", "delete")
+def test_sync_read_plans_with_content_length_hint(operator):
+    path = f"random_file_{uuid4()}"
+    missing = f"random_file_{uuid4()}"
+    operator.write(path, b"0123456789")
+    try:
+        # A chunked read without `size` plans its range from the hint
+        # instead of a stat, so a short hint returns a short read.
+        assert operator.read(path, chunk=4, content_length_hint=6) == b"012345"
+        with operator.open(path, "rb", chunk=4, content_length_hint=6) as file:
+            assert file.read() == b"012345"
+        with pytest.raises(NotFound):
+            operator.open(missing, "rb", chunk=4)
+        file = operator.open(missing, "rb", chunk=4, content_length_hint=6)
+        with pytest.raises(OSError, match="NotFound"):
+            file.read()
+    finally:
+        operator.delete(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "delete")
+async def test_async_read_plans_with_content_length_hint(async_operator):
+    path = f"random_file_{uuid4()}"
+    missing = f"random_file_{uuid4()}"
+    await async_operator.write(path, b"0123456789")
+    try:
+        read = await async_operator.read(path, chunk=4, content_length_hint=6)
+        assert read == b"012345"
+        file = await async_operator.open(path, "rb", chunk=4, content_length_hint=6)
+        async with file:
+            assert await file.read() == b"012345"
+        with pytest.raises(NotFound):
+            await async_operator.open(missing, "rb", chunk=4)
+        file = await async_operator.open(missing, "rb", chunk=4, content_length_hint=6)
+        with pytest.raises(OSError, match="NotFound"):
+            await file.read()
+    finally:
+        await async_operator.delete(path)
+
+
+@pytest.mark.need_capability("read", "write", "stat", "delete")
+def test_sync_read_with_version_conditions(operator):
+    path = f"random_file_{uuid4()}"
+    operator.write(path, b"version conditions")
+    try:
+        cap = operator.capability()
+        for name in VERSION_CONDITIONS:
+            if not getattr(cap, f"read_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    operator.read(path, **{name: "1"})
+                with pytest.raises(Unsupported, match=name):
+                    operator.open(path, "rb", **{name: "1"})
+        version = operator.stat(path).version
+        if cap.read_with_if_version_match and version is not None:
+            assert (
+                operator.read(path, if_version_match=version) == b"version conditions"
+            )
+            with operator.open(path, "rb", if_version_match=version) as file:
+                assert file.read() == b"version conditions"
+            with pytest.raises(ConditionNotMatch):
+                operator.read(path, if_version_match=f"{version}0")
+        if cap.read_with_if_version_not_match and version is not None:
+            with pytest.raises(ConditionNotMatch):
+                operator.read(path, if_version_not_match=version)
+            with (
+                operator.open(path, "rb", if_version_not_match=version) as file,
+                pytest.raises(OSError, match="ConditionNotMatch"),
+            ):
+                file.read()
+    finally:
+        operator.delete(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.need_capability("read", "write", "stat", "delete")
+async def test_async_read_with_version_conditions(async_operator):
+    path = f"random_file_{uuid4()}"
+    await async_operator.write(path, b"version conditions")
+    try:
+        cap = async_operator.capability()
+        for name in VERSION_CONDITIONS:
+            if not getattr(cap, f"read_with_{name}"):
+                with pytest.raises(Unsupported, match=name):
+                    await async_operator.read(path, **{name: "1"})
+                with pytest.raises(Unsupported, match=name):
+                    await async_operator.open(path, "rb", **{name: "1"})
+        version = (await async_operator.stat(path)).version
+        if cap.read_with_if_version_match and version is not None:
+            read = await async_operator.read(path, if_version_match=version)
+            assert read == b"version conditions"
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.read(path, if_version_match=f"{version}0")
+        if cap.read_with_if_version_not_match and version is not None:
+            with pytest.raises(ConditionNotMatch):
+                await async_operator.read(path, if_version_not_match=version)
+    finally:
+        await async_operator.delete(path)

@@ -18,36 +18,45 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use asyncband::mutex::Mutex;
 use bytes::Buf;
 use http::StatusCode;
+use log::debug;
+use reqsign_core::{ProvideCredential, ProvideCredentialDyn};
+use reqsign_google::{
+    AuthorizedUserCredentialProvider, Credential, DefaultCredentialProvider,
+    FileCredentialProvider, OAuth2Credentials, StaticCredentialProvider, TokenCredentialProvider,
+    VmMetadataCredentialProvider,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use reqsign_google::{EnvCredentialProvider, WellKnownCredentialProvider};
 
+use super::GDRIVE_SCHEME;
+use super::auth::{DEFAULT_SCOPE, GdriveAuth};
+use super::config::GdriveConfig;
 use super::core::GdriveFile;
+use super::core::GdrivePathQuery;
 use super::core::GdriveRecentPathState;
+use super::core::GdriveRevision;
+use super::core::metadata_from_gdrive_file;
 use super::core::normalize_dir_path;
 use super::core::parse_error;
 use super::core::{ErrorContext, GdriveCore};
 use super::deleter::GdriveDeleter;
 use super::lister::GdriveFlatLister;
 use super::lister::GdriveLister;
+use super::path_index::GdrivePathIndex;
 use super::reader::*;
 use super::writer::GdriveWriter;
 use opendal_core::raw::*;
 use opendal_core::*;
-
-use asyncband::mutex::Mutex;
-use log::debug;
-
-use super::GDRIVE_SCHEME;
-use super::config::GdriveConfig;
-use super::core::GdrivePathQuery;
-use super::core::GdriveSigner;
-use super::path_index::GdrivePathIndex;
 
 /// [GoogleDrive](https://drive.google.com/) backend support.
 #[derive(Default)]
 #[doc = include_str!("docs.md")]
 pub struct GdriveBuilder {
     pub(super) config: GdriveConfig,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for GdriveBuilder {
@@ -65,6 +74,21 @@ impl GdriveBuilder {
             None
         } else {
             Some(root.to_string())
+        };
+
+        self
+    }
+
+    /// Set the shared drive (formerly Team Drive) id of GoogleDrive.
+    ///
+    /// When set, `root` resolves inside this shared drive instead of the
+    /// user's My Drive. The id appears at the end of the shared drive URL,
+    /// for example `https://drive.google.com/drive/folders/<drive_id>`.
+    pub fn drive_id(mut self, drive_id: &str) -> Self {
+        self.config.drive_id = if drive_id.is_empty() {
+            None
+        } else {
+            Some(drive_id.to_string())
         };
 
         self
@@ -110,6 +134,40 @@ impl GdriveBuilder {
         self.config.client_secret = Some(client_secret.to_string());
         self
     }
+
+    /// Set the OAuth 2.0 scope to request when obtaining a Drive access token.
+    ///
+    /// The default is `https://www.googleapis.com/auth/drive`.
+    pub fn scope(mut self, scope: &str) -> Self {
+        self.config.scope = Some(scope.to_string());
+        self
+    }
+
+    /// Set base64-encoded Google credentials JSON.
+    pub fn credential(mut self, credential: &str) -> Self {
+        self.config.credential = Some(credential.to_string());
+        self
+    }
+
+    /// Set the path to a local Google credentials JSON file on native targets.
+    pub fn credential_path(mut self, path: &str) -> Self {
+        self.config.credential_path = Some(path.to_string());
+        self
+    }
+
+    /// Use a custom Google credential provider in place of the configured sources.
+    ///
+    /// The builder ignores explicit token settings when this provider is set.
+    /// The provider must return a credential when an operation needs to sign a
+    /// request. Implement it against [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_google`] to use the same types as this service.
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
+        self
+    }
 }
 
 impl Builder for GdriveBuilder {
@@ -122,14 +180,17 @@ impl Builder for GdriveBuilder {
         let info = ServiceInfo::new(GDRIVE_SCHEME, &root, "");
         let capability = Capability {
             stat: true,
+            stat_with_version: true,
 
             read: true,
+            read_with_version: true,
             read_with_suffix: true,
 
             list: true,
             list_with_recursive: true,
 
             write: true,
+            write_can_multi: true,
 
             create_dir: true,
             delete: true,
@@ -142,15 +203,24 @@ impl Builder for GdriveBuilder {
             ..Default::default()
         };
 
-        let accessor_info = info;
-        let mut signer = GdriveSigner::new();
-        match (self.config.access_token, self.config.refresh_token) {
-            (Some(access_token), None) => {
-                signer.access_token = access_token;
-                // We will never expire user specified access token.
-                signer.expires_in = Timestamp::MAX;
-            }
-            (None, Some(refresh_token)) => {
+        let scope = self
+            .config
+            .scope
+            .filter(|scope| !scope.is_empty())
+            .unwrap_or_else(|| DEFAULT_SCOPE.to_string());
+        let credential_provider: Arc<dyn ProvideCredentialDyn<Credential = Credential>> =
+            if let Some(provider) = self.credential_provider {
+                provider
+            } else if let Some(access_token) = self.config.access_token {
+                if self.config.refresh_token.is_some() {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "access_token and refresh_token cannot be set at the same time",
+                    )
+                    .with_context("service", GDRIVE_SCHEME));
+                }
+                Arc::new(TokenCredentialProvider::new(access_token))
+            } else if let Some(refresh_token) = self.config.refresh_token {
                 let client_id = self.config.client_id.ok_or_else(|| {
                     Error::new(
                         ErrorKind::ConfigInvalid,
@@ -165,36 +235,42 @@ impl Builder for GdriveBuilder {
                     )
                     .with_context("service", GDRIVE_SCHEME)
                 })?;
-
-                signer.refresh_token = refresh_token;
-                signer.client_id = client_id;
-                signer.client_secret = client_secret;
-            }
-            (Some(_), Some(_)) => {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "access_token and refresh_token cannot be set at the same time",
-                )
-                .with_context("service", GDRIVE_SCHEME));
-            }
-            (None, None) => {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "access_token or refresh_token must be set",
-                )
-                .with_context("service", GDRIVE_SCHEME));
-            }
-        };
-
-        let signer = Arc::new(Mutex::new(signer));
+                Arc::new(AuthorizedUserCredentialProvider::new(OAuth2Credentials {
+                    client_id,
+                    client_secret,
+                    refresh_token,
+                }))
+            } else if let Some(content) = self.config.credential {
+                let provider = StaticCredentialProvider::from_base64(content).map_err(|err| {
+                    Error::new(ErrorKind::ConfigInvalid, "invalid base64 credential")
+                        .with_context("service", GDRIVE_SCHEME)
+                        .set_source(err)
+                })?;
+                Arc::new(provider.with_scope(&scope))
+            } else if let Some(path) = self.config.credential_path {
+                Arc::new(FileCredentialProvider::new(path).with_scope(&scope))
+            } else {
+                let provider = DefaultCredentialProvider::builder()
+                    .vm_metadata(VmMetadataCredentialProvider::new().with_scope(&scope));
+                #[cfg(not(target_arch = "wasm32"))]
+                let provider = provider
+                    .env(EnvCredentialProvider::new().with_scope(&scope))
+                    .well_known(WellKnownCredentialProvider::new().with_scope(&scope));
+                #[cfg(target_arch = "wasm32")]
+                let provider = provider.no_env().no_well_known();
+                Arc::new(provider.build())
+            };
+        let auth = Arc::new(GdriveAuth::new(credential_provider, scope));
+        let drive_id = self.config.drive_id.filter(|v| !v.is_empty());
 
         Ok(GdriveBackend {
             core: Arc::new(GdriveCore {
-                info: accessor_info.clone(),
+                info,
                 capability,
                 root,
-                signer: signer.clone(),
-                path_index: GdrivePathIndex::new(GdrivePathQuery::new(signer)),
+                drive_id: drive_id.clone(),
+                auth: auth.clone(),
+                path_index: GdrivePathIndex::new(GdrivePathQuery::new(auth, drive_id)),
                 recent_entries: Mutex::default(),
             }),
         })
@@ -211,7 +287,7 @@ pub type GdriveListers = TwoWays<oio::PageLister<GdriveLister>, GdriveFlatLister
 
 impl Service for GdriveBackend {
     type Reader = oio::StreamReader<GdriveReader>;
-    type Writer = oio::OneShotWriter<GdriveWriter>;
+    type Writer = GdriveWriter;
     type Lister = GdriveListers;
     type Deleter = oio::OneShotDeleter<GdriveDeleter>;
     type Copier = oio::OneShotCopier;
@@ -231,7 +307,7 @@ impl Service for GdriveBackend {
         path: &str,
         _args: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        let path = build_abs_path(&self.core.root, path);
+        let path = build_absolute_path(&self.core.root, path);
         let dir_id = self.core.ensure_dir(ctx, &path).await?;
         let metadata = MetadataBuilder::dir().build();
 
@@ -241,12 +317,19 @@ impl Service for GdriveBackend {
         Ok(RpCreateDir::default())
     }
 
-    async fn stat(&self, ctx: &OperationContext, path: &str, _args: OpStat) -> Result<RpStat> {
-        let path = build_abs_path(&self.core.root, path);
+    async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
+        let version = args.version();
+        if matches!(version, Some("" | "." | "..")) {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "invalid Google Drive revision ID",
+            ));
+        }
+        let path = build_absolute_path(&self.core.root, path);
 
         match self.core.recent_entry_for_path(&path).await {
             GdriveRecentPathState::Present(metadata) => {
-                if metadata.mode().is_dir() && path.ends_with('/') {
+                if version.is_none() && metadata.mode().is_dir() && path.ends_with('/') {
                     return Ok(RpStat::new(*metadata));
                 }
             }
@@ -271,7 +354,15 @@ impl Service for GdriveBackend {
                 }
             },
         };
-        let mut resp = self.core.gdrive_stat_by_id(ctx, &file_id).await?;
+        let stat_by_id = async |file_id: &str| match version {
+            Some(revision_id) => {
+                self.core
+                    .gdrive_stat_revision_by_id(ctx, file_id, revision_id)
+                    .await
+            }
+            None => self.core.gdrive_stat_by_id(ctx, file_id).await,
+        };
+        let mut resp = stat_by_id(&file_id).await?;
 
         if resp.status() == StatusCode::NOT_FOUND {
             file_id = self
@@ -282,72 +373,55 @@ impl Service for GdriveBackend {
                     ErrorKind::NotFound,
                     format!("path not found: {path}"),
                 ))?;
-            resp = self.core.gdrive_stat_by_id(ctx, &file_id).await?;
+            resp = stat_by_id(&file_id).await?;
         }
 
         if resp.status() != StatusCode::OK {
-            return Err(parse_error(
-                ErrorContext::new(ServiceOperation("GetFile")),
-                resp,
+            let operation = if version.is_some() {
+                ServiceOperation("GetRevision")
+            } else {
+                ServiceOperation("GetFile")
+            };
+            return Err(parse_error(ErrorContext::new(operation), resp));
+        }
+
+        let body = resp.into_body();
+        let metadata = if version.is_some() {
+            let revision: GdriveRevision =
+                serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
+            revision.into_metadata()?
+        } else {
+            let file: GdriveFile =
+                serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
+            metadata_from_gdrive_file(&file)?
+        };
+        Ok(RpStat::new(metadata))
+    }
+    fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
+        // These values cannot address a revision as a URL path segment.
+        if matches!(args.version(), Some("" | "." | "..")) {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "invalid Google Drive revision ID",
             ));
         }
 
-        let bs = resp.into_body();
-        let gdrive_file: GdriveFile =
-            serde_json::from_reader(bs.reader()).map_err(new_json_deserialize_error)?;
-
-        let file_type = if gdrive_file.mime_type == "application/vnd.google-apps.folder" {
-            EntryMode::DIR
-        } else {
-            EntryMode::FILE
-        };
-        let mut meta = if file_type == EntryMode::FILE {
-            let size = gdrive_file.size.as_deref().ok_or_else(|| {
-                Error::new(
-                    ErrorKind::Unexpected,
-                    "gdrive stat response does not contain file size",
-                )
-            })?;
-            MetadataBuilder::file(size.parse::<u64>().map_err(|e| {
-                Error::new(ErrorKind::Unexpected, "parse content length").set_source(e)
-            })?)
-        } else {
-            MetadataBuilder::dir()
-        };
-        meta.content_type(gdrive_file.mime_type);
-        if let Some(v) = gdrive_file.modified_time {
-            meta.last_modified(v.parse::<Timestamp>().map_err(|e| {
-                Error::new(ErrorKind::Unexpected, "parse last modified time").set_source(e)
-            })?);
-        }
-        Ok(RpStat::new(meta.build()))
-    }
-    fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<GdriveReader> = {
-            Ok(oio::StreamReader::new(GdriveReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(GdriveReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: oio::OneShotWriter<GdriveWriter> = {
-            let path = build_abs_path(&self.core.root, path);
-
-            Ok(oio::OneShotWriter::new(GdriveWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                path,
-                None,
-            )))
-        }?;
-
-        Ok(output)
+        let path = build_absolute_path(&self.core.root, path);
+        Ok(GdriveWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            path,
+            None,
+        ))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
@@ -363,7 +437,7 @@ impl Service for GdriveBackend {
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
         let output: GdriveListers = {
-            let path = build_abs_path(&self.core.root, path);
+            let path = build_absolute_path(&self.core.root, path);
 
             if args.recursive() {
                 // Use optimized batch-query recursive lister
@@ -392,8 +466,8 @@ impl Service for GdriveBackend {
         let to = to.to_string();
 
         Ok(oio::OneShotCopier::new(async move {
-            let source = build_abs_path(&core.root, &from);
-            let target = build_abs_path(&core.root, &to);
+            let source = build_absolute_path(&core.root, &from);
+            let target = build_absolute_path(&core.root, &to);
             let resp = core.gdrive_copy(&ctx, &from, &to).await?;
 
             match resp.status() {
@@ -402,7 +476,7 @@ impl Service for GdriveBackend {
                     let meta: GdriveFile = serde_json::from_reader(body.reader())
                         .map_err(new_json_deserialize_error)?;
 
-                    let to_path = build_abs_path(&core.root, &to);
+                    let to_path = build_absolute_path(&core.root, &to);
                     let is_dir = meta.mime_type == "application/vnd.google-apps.folder";
                     let metadata = if is_dir {
                         MetadataBuilder::dir()
@@ -438,7 +512,7 @@ impl Service for GdriveBackend {
                             let meta: GdriveFile = serde_json::from_reader(body.reader())
                                 .map_err(new_json_deserialize_error)?;
 
-                            let to_path = build_abs_path(&core.root, &to);
+                            let to_path = build_absolute_path(&core.root, &to);
                             let is_dir = meta.mime_type == "application/vnd.google-apps.folder";
                             let metadata = if is_dir {
                                 MetadataBuilder::dir()
@@ -486,8 +560,8 @@ impl Service for GdriveBackend {
         to: &str,
         _args: OpRename,
     ) -> Result<RpRename> {
-        let source = build_abs_path(&self.core.root, from);
-        let target = build_abs_path(&self.core.root, to);
+        let source = build_absolute_path(&self.core.root, from);
+        let target = build_absolute_path(&self.core.root, to);
 
         // rename will overwrite `to`, delete it if exist
         self.core.trash_path_if_exists(ctx, &target).await?;
@@ -506,29 +580,17 @@ impl Service for GdriveBackend {
                     serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
 
                 let source_path = if meta.mime_type == "application/vnd.google-apps.folder" {
-                    normalize_dir_path(&build_abs_path(&self.core.root, from))
+                    normalize_dir_path(&build_absolute_path(&self.core.root, from))
                 } else {
-                    build_abs_path(&self.core.root, from)
+                    build_absolute_path(&self.core.root, from)
                 };
                 let target_path = if meta.mime_type == "application/vnd.google-apps.folder" {
-                    normalize_dir_path(&build_abs_path(&self.core.root, to))
+                    normalize_dir_path(&build_absolute_path(&self.core.root, to))
                 } else {
-                    build_abs_path(&self.core.root, to)
+                    build_absolute_path(&self.core.root, to)
                 };
                 let is_dir = meta.mime_type == "application/vnd.google-apps.folder";
-                let metadata = if is_dir {
-                    MetadataBuilder::dir()
-                } else {
-                    let size = meta.size.as_deref().ok_or_else(|| {
-                        Error::new(
-                            ErrorKind::Unexpected,
-                            "gdrive move response does not contain file size",
-                        )
-                    })?;
-                    MetadataBuilder::file(size.parse::<u64>().map_err(|e| {
-                        Error::new(ErrorKind::Unexpected, "parse content length").set_source(e)
-                    })?)
-                };
+                let metadata = metadata_from_gdrive_file(&meta)?;
 
                 if is_dir {
                     self.core.invalidate_dir_id(&source_path).await;
@@ -547,9 +609,7 @@ impl Service for GdriveBackend {
                         },
                     )
                     .await;
-                self.core
-                    .record_recent_upsert(&target_path, metadata.build())
-                    .await;
+                self.core.record_recent_upsert(&target_path, metadata).await;
 
                 Ok(RpRename::default())
             }
@@ -574,29 +634,17 @@ impl Service for GdriveBackend {
                     serde_json::from_reader(body.reader()).map_err(new_json_deserialize_error)?;
 
                 let source_path = if meta.mime_type == "application/vnd.google-apps.folder" {
-                    normalize_dir_path(&build_abs_path(&self.core.root, from))
+                    normalize_dir_path(&build_absolute_path(&self.core.root, from))
                 } else {
-                    build_abs_path(&self.core.root, from)
+                    build_absolute_path(&self.core.root, from)
                 };
                 let target_path = if meta.mime_type == "application/vnd.google-apps.folder" {
-                    normalize_dir_path(&build_abs_path(&self.core.root, to))
+                    normalize_dir_path(&build_absolute_path(&self.core.root, to))
                 } else {
-                    build_abs_path(&self.core.root, to)
+                    build_absolute_path(&self.core.root, to)
                 };
                 let is_dir = meta.mime_type == "application/vnd.google-apps.folder";
-                let metadata = if is_dir {
-                    MetadataBuilder::dir()
-                } else {
-                    let size = meta.size.as_deref().ok_or_else(|| {
-                        Error::new(
-                            ErrorKind::Unexpected,
-                            "gdrive move response does not contain file size",
-                        )
-                    })?;
-                    MetadataBuilder::file(size.parse::<u64>().map_err(|e| {
-                        Error::new(ErrorKind::Unexpected, "parse content length").set_source(e)
-                    })?)
-                };
+                let metadata = metadata_from_gdrive_file(&meta)?;
 
                 if is_dir {
                     self.core.invalidate_dir_id(&source_path).await;
@@ -615,9 +663,7 @@ impl Service for GdriveBackend {
                         },
                     )
                     .await;
-                self.core
-                    .record_recent_upsert(&target_path, metadata.build())
-                    .await;
+                self.core.record_recent_upsert(&target_path, metadata).await;
 
                 Ok(RpRename::default())
             }

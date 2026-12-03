@@ -16,43 +16,38 @@
 # under the License.
 
 name: Test Binding Go
-description: 'Test Core with given setup and service'
+description: Test the Go binding against the selected service fixture
 inputs:
   setup:
     description: "The setup action for test"
   service:
     description: "The service to test"
-  feature:
-    description: "The feature to test"
 
 runs:
   using: "composite"
   steps:
-    - name: Setup
+    - name: Prepare fixture action
       shell: bash
       run: |
-        mkdir -p ./dynamic_test_binding_go &&
+        mkdir -p ./dynamic_test_binding_go
         cat <<EOF >./dynamic_test_binding_go/action.yml
         runs:
           using: composite
           steps:
-          - name: Setup Test
-            uses: ./.github/services/${{ inputs.service }}/${{ inputs.setup }}
-          - name: Run Test Binding Go
-            shell: bash
-            run: |
-              if [ "${{ runner.os }}" == "Windows" ]; then
-                # https://github.com/ilammy/msvc-dev-cmd/issues/25
-                rm /usr/bin/link.exe
-              fi
-              cp bindings/go/Makefile .
-              make tests
-              if [ "${{ inputs.setup }}" == "0_silo_s3" ]; then
-                make bench
-              fi
-            env:
-              OPENDAL_TEST: ${{ inputs.service }}
-              CGO_ENABLE: 0
+          - uses: ./.github/services/${{ inputs.service }}/${{ inputs.setup }}
         EOF
-    - name: Run
+    - name: Set up the service fixture
       uses: ./dynamic_test_binding_go
+    - name: Run Go behavior tests
+      shell: bash
+      env:
+        OPENDAL_TEST: ${{ inputs.service }}
+        CGO_ENABLED: "0"
+      run: make -C bindings/go tests
+    - name: Run Silo S3 benchmarks
+      if: inputs.service == 's3' && inputs.setup == '0_silo_s3'
+      shell: bash
+      env:
+        OPENDAL_TEST: ${{ inputs.service }}
+        CGO_ENABLED: "0"
+      run: make -C bindings/go bench

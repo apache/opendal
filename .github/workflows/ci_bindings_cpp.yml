@@ -19,25 +19,27 @@ name: Bindings Cpp CI
 
 on:
   push:
-    branches:
-      - main
     tags:
       - '*'
-    paths: &paths
-      - "bindings/cpp/**"
-      - "core/**"
-      - ".github/actions/setup/**"
-      - ".github/workflows/ci_bindings_cpp.yml"
-      - "examples/cpp/**"
   pull_request:
     branches:
       - main
-    paths: *paths
+    paths:
+      - "core/core/src/types/capability.rs"
+      - "core/core/src/types/error.rs"
+      - "core/core/src/types/metadata.rs"
+      - "core/core/src/types/options.rs"
+      - "dev/src/generate/**"
+      - "bindings/cpp/**"
+      - "examples/cpp/**"
+      - ".github/actions/setup/**"
+      - ".github/workflows/ci_bindings_cpp.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: ci-bindings-cpp-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -51,7 +53,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build valgrind doxygen
+          sudo apt-get install -y ninja-build valgrind doxygen graphviz
 
       - name: Setup Rust toolchain
         uses: ./.github/actions/setup
@@ -65,12 +67,24 @@ jobs:
         working-directory: "bindings/cpp"
         run: cargo clippy -- -D warnings
 
+      - name: Run Rust unit tests
+        working-directory: "bindings/cpp"
+        run: cargo test
+
+      - name: Regenerate code from core
+        run: |
+          cargo run --manifest-path=dev/Cargo.toml -- generate -l cpp
+          cargo fmt --manifest-path bindings/cpp/Cargo.toml --all
+
+      - name: Check diff
+        run: git diff --exit-code
+
       - name: Build Cpp binding && Run tests
         working-directory: "bindings/cpp"
         run: |
           mkdir build
           cd build
-          cmake -GNinja -DOPENDAL_DEV=ON -DFEATURES=opendal/services-memory ..
+          cmake -GNinja -DOPENDAL_DEV=ON ..
           ninja
           ./opendal_cpp_test
 
@@ -79,7 +93,7 @@ jobs:
         run: |
           mkdir build-valgrind
           cd build-valgrind
-          cmake -GNinja -DOPENDAL_ENABLE_TESTING=ON -DFEATURES=opendal/services-memory ..
+          cmake -GNinja -DOPENDAL_ENABLE_TESTING=ON ..
           ninja
           valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --verbose ./opendal_cpp_test
 
@@ -88,7 +102,7 @@ jobs:
         run: |
           mkdir build-async
           cd build-async
-          cmake -GNinja -DOPENDAL_DEV=ON -DOPENDAL_ENABLE_ASYNC=ON -DFEATURES=opendal/services-memory -DCMAKE_CXX_COMPILER=clang++-18 ..
+          cmake -GNinja -DOPENDAL_DEV=ON -DOPENDAL_ENABLE_ASYNC=ON -DCMAKE_CXX_COMPILER=clang++-18 ..
           ninja
           ./opendal_cpp_test
 
@@ -97,7 +111,7 @@ jobs:
         run: |
           mkdir build-valgrind-async
           cd build-valgrind-async
-          cmake -GNinja -DOPENDAL_ENABLE_ASYNC=ON -DFEATURES=opendal/services-memory -DOPENDAL_ENABLE_TESTING=ON -DCMAKE_CXX_COMPILER=clang++-18 ..
+          cmake -GNinja -DOPENDAL_ENABLE_ASYNC=ON -DOPENDAL_ENABLE_TESTING=ON -DCMAKE_CXX_COMPILER=clang++-18 ..
           ninja
           valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --verbose ./opendal_cpp_test
 
@@ -112,3 +126,44 @@ jobs:
       - name: Run getting-started example
         working-directory: "examples/cpp/build"
         run: ./getting-started
+
+      - name: Build Cpp docs
+        working-directory: "bindings/cpp"
+        run: |
+          mkdir -p build-docs
+          cd build-docs
+          cmake -GNinja -DOPENDAL_DOCS_ONLY=ON ..
+          ninja docs
+
+  test-windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        build-type: [Debug, Release]
+    defaults:
+      run:
+        # Git Bash puts its own link.exe ahead of the MSVC linker.
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - uses: ./.github/actions/setup
+
+      - name: Build Cpp binding and run tests
+        working-directory: "bindings/cpp"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S . -B build -GNinja -DCMAKE_CXX_COMPILER=cl "-DCMAKE_BUILD_TYPE=${{ matrix.build-type }}" -DOPENDAL_ENABLE_TESTING=ON
+          cmake --build build
+          .\build\opendal_cpp_test.exe
+
+      - name: Build and run Cpp examples
+        working-directory: "examples/cpp"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S . -B build -GNinja -DCMAKE_CXX_COMPILER=cl "-DCMAKE_BUILD_TYPE=${{ matrix.build-type }}"
+          cmake --build build
+          .\build\basic-example.exe
+          .\build\getting-started.exe

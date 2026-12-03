@@ -1,4 +1,44 @@
+# Unreleased
+
+## Native Alluxio service removal
+
+The `alluxio` scheme, `opendal.services.Scheme.Alluxio`, and
+`opendal.config.AlluxioConfig` have been removed.
+
+Removing `Scheme.Alluxio` shifts the integer values of later members in builds
+that included it. These integers depend on the binding version and enabled
+Cargo features. Replace comparisons to integer literals with named comparisons
+such as `scheme == Scheme.Azblob`. Persist the service name from `scheme.value`,
+such as `"azblob"`.
+
+Before upgrading, use the original binding version and feature set that wrote
+your data to map `int(member)` to `member.value` for each member. Rewrite stored
+integers as service-name strings using that mapping. The upgraded binding
+rejects operator construction for entries that map to `"alluxio"`. For those
+entries, follow the [Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+
 # Upgrade to v0.47
+
+## Checksum mismatch exception
+
+`Operator.write`, `AsyncOperator.write`, and file `close` raise
+`opendal.exceptions.ChecksumMismatch` when OpenDAL reports a checksum mismatch.
+`ChecksumMismatch` inherits from `Unexpected`, so existing `except Unexpected`
+handlers also catch it. If you compare exception types directly, use
+`isinstance(error, Unexpected)` to include the new subtype.
+
+`File.write`, `AsyncFile.write`, and `File.flush` raise an exception that
+inherits from both `ChecksumMismatch` and `OSError`. Existing `except OSError`
+handlers still catch these errors. Use `except ChecksumMismatch` to handle
+checksum mismatches across all these methods.
+
+## Moka and MiniMoka configuration durations
+
+`MokaConfig` and `MiniMokaConfig` accept `datetime.timedelta` or a duration
+string such as `"5s"` for `time_to_live` and `time_to_idle`. Pass these typed
+configs to `Operator.from_config` or `AsyncOperator.from_config`. Existing
+string configuration remains supported; `timedelta` values retain microsecond
+precision when converted to the core configuration map.
 
 ## Breaking change: Hugging Face config requires `repo_type`
 

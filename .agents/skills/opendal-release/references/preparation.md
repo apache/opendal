@@ -36,10 +36,11 @@ PRs or introduce per-PR files.
 The existing version updater applies scoped incompatible increments and public
 dependency propagation while preserving higher configured versions. Review the
 candidate's `.release/plan.json` and Discussion for version and migration evidence.
-Missing associations or malformed declarations fail with a commit or PR reference;
-fix the declaration before preparing another candidate. Do not edit an existing
-RC's plan or retag it. Before enabling the first run, check unreleased breaking PRs
-for missing declarations; published history does not need migration.
+Missing associations without an archived declaration and malformed declarations
+fail with a commit or PR reference. Fix the release metadata before preparing
+another candidate. Do not edit an existing RC's plan or retag it. Before enabling
+the first run, check unreleased breaking PRs for missing declarations; published
+history does not need migration.
 
 ## Bump And Release Notes
 

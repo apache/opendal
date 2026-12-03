@@ -26,6 +26,23 @@ import tempfile
 from pathlib import Path
 
 PLAN_PATH = ".release/plan.json"
+NON_STANDALONE_COMPONENTS = {"bindings/ocaml", "bindings/zig"}
+
+# GitHub no longer returns these associations. The archived records identify
+# the exact main commits and support their compatible release impact.
+ARCHIVED_COMPATIBLE_PULLS = {
+    # Frozen RC plan, ASF merge notification, and main push for #8480.
+    # https://github.com/apache/opendal/blob/bc19f8e435b2eb0ab55b20b54f14bc725c40f220/.release/plan.json
+    # https://lists.apache.org/thread/1vh8sxz9o1rz9k6gv4t3m5vf6c7p5mdm
+    # https://lists.apache.org/thread/19phr0dnm8psrnl0dh7oby5twldw57k9
+    "a003150b7a0f71ba40539eee5f29d2856c84f066": 8480,
+    # ASF PR body, merge notification, main push, and declaration CI for #8521.
+    # https://lists.apache.org/thread/5zl2fg2px19ytrjv60rtt8b78gtd1cl3
+    # https://lists.apache.org/thread/0lo54pxsj2gt7hb6bgj0oonzlboy6jkx
+    # https://lists.apache.org/thread/9bjsq1d99tmz6zvpbk8ycpo0t87lwrpx
+    # https://github.com/apache/opendal/actions/runs/43728726540/job/132856236062
+    "3b18186340324927e8fac7f5f8495297b55ab9ff": 8521,
+}
 
 
 def package_names():
@@ -87,9 +104,10 @@ def breaking_declaration(pull, packages):
             "expected Affected packages: <comma-separated names> followed by Migration: <instructions>"
         )
     affected = [name.strip().strip("`") for name in match[1].split(",")]
-    if not affected or len(affected) != len(set(affected)) or set(affected) - packages:
+    allowed = packages | NON_STANDALONE_COMPONENTS
+    if not affected or len(affected) != len(set(affected)) or set(affected) - allowed:
         raise ValueError(
-            f"invalid affected packages: {match[1]}; allowed: {', '.join(sorted(packages))}"
+            f"invalid affected packages: {match[1]}; allowed: {', '.join(sorted(allowed))}"
         )
     migration = match[2].strip()
     if not re.search(r"[a-zA-Z0-9]", migration) or migration.lower().strip(" .-") in {
@@ -127,9 +145,22 @@ def collect_plan(baseline, source, packages):
     source, commits = source_commits(baseline, source)
     pulls = []
     for sha in commits:
+        associated_pulls = pages(f"repos/{REPO}/commits/{sha}/pulls?per_page=100")
+        if not associated_pulls and sha in ARCHIVED_COMPATIBLE_PULLS:
+            number = ARCHIVED_COMPATIBLE_PULLS[sha]
+            pulls.append(
+                {
+                    "number": number,
+                    "url": f"https://github.com/{REPO}/pull/{number}",
+                    "commit": sha,
+                    "breaking": None,
+                }
+            )
+            continue
+
         matches = [
             pull
-            for pull in pages(f"repos/{REPO}/commits/{sha}/pulls?per_page=100")
+            for pull in associated_pulls
             if pull.get("merged_at")
             and pull["merge_commit_sha"] == sha
             and pull["base"]["ref"] == "main"
@@ -160,18 +191,20 @@ def prepare(baseline, source):
 
     path = Path(PLAN_PATH)
     source = command("git", "rev-parse", f"{source}^{{commit}}")
+    packages = package_names()
     if path.exists():
         plan = json.loads(path.read_text())
         if (plan["baseline"], plan["source"]) != (baseline, source):
-            plan = collect_plan(baseline, source, package_names())
+            plan = collect_plan(baseline, source, packages)
     else:
-        plan = collect_plan(baseline, source, package_names())
+        plan = collect_plan(baseline, source, packages)
     breaking = sorted(
         {
             package
             for pull in plan["pulls"]
             if pull["breaking"]
             for package in pull["breaking"]["packages"]
+            if package in packages
         }
     )
     with tempfile.TemporaryDirectory(prefix="opendal-release-plan-") as directory:
@@ -228,11 +261,17 @@ def render_plan(plan):
             f"| {version['package']} | {version['previous'] or 'New package'} | {version['target']} | {'; '.join(reasons)} |"
         )
     lines += ["", "### Breaking changes and migration", ""]
+    released = {version["package"] for version in plan["versions"]}
     for pull in plan["pulls"]:
         if pull["breaking"]:
-            names = ", ".join(f"`{name}`" for name in pull["breaking"]["packages"])
+            names = []
+            for package in pull["breaking"]["packages"]:
+                name = f"`{package}`"
+                if package not in released:
+                    name += " (no standalone artifact in this release)"
+                names.append(name)
             lines += [
-                f"#### [#{pull['number']}]({pull['url']}) — {names}",
+                f"#### [#{pull['number']}]({pull['url']}) — {', '.join(names)}",
                 "",
                 pull["breaking"]["migration"],
                 "",

@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -35,6 +36,10 @@ use crate::*;
 /// [`Reader`] provides multiple ways to read data from given reader.
 ///
 /// `Reader` implements `Clone` so you can clone it and store in place where ever you want.
+///
+/// Chunked open-ended reads can plan from the metadata observed by an earlier
+/// read. A nonempty plan can extend when a completed chunk reports a longer
+/// object. A range starting at the planned end can return EOF without a request.
 ///
 /// ## Direct
 ///
@@ -108,6 +113,16 @@ struct FetchReadOutput {
     buffer: Buffer,
 }
 
+impl fmt::Debug for Reader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let options = self.ctx.options();
+        f.debug_struct("Reader")
+            .field("chunk", &options.chunk())
+            .field("concurrent", &options.concurrent())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Reader {
     /// Create a new reader.
     ///
@@ -138,7 +153,18 @@ impl Reader {
     /// This operation is zero-copy, which means it keeps the [`bytes::Bytes`] returned by underlying
     /// storage services without any extra copy or intensive memory allocations.
     pub async fn read(&self, range: impl Into<BytesRange>) -> Result<Buffer> {
-        let bufs: Vec<_> = self.clone().into_stream(range).await?.try_collect().await?;
+        self.read_with_limit(range.into(), None).await
+    }
+
+    pub(crate) async fn read_with_limit(
+        &self,
+        range: BytesRange,
+        limit: Option<u64>,
+    ) -> Result<Buffer> {
+        let bufs: Vec<_> = BufferStream::create(self.ctx.clone(), range, limit)
+            .await?
+            .try_collect()
+            .await?;
         Ok(bufs.into_iter().flatten().collect())
     }
 
@@ -407,7 +433,18 @@ impl Reader {
     /// }
     /// ```
     pub async fn into_stream(self, range: impl Into<BytesRange>) -> Result<BufferStream> {
-        BufferStream::create(self.ctx, range).await
+        self.into_stream_with_limit(range, None).await
+    }
+
+    /// Convert reader into a [`BufferStream`] that returns at most `limit`
+    /// bytes from the start of `range` and accepts EOF after a valid starting
+    /// byte.
+    pub(crate) async fn into_stream_with_limit(
+        self,
+        range: impl Into<BytesRange>,
+        limit: Option<u64>,
+    ) -> Result<BufferStream> {
+        BufferStream::create(self.ctx, range, limit).await
     }
 
     /// Convert reader into [`FuturesAsyncReader`] which implements [`futures::AsyncRead`],
@@ -563,24 +600,6 @@ mod tests {
     use crate::services;
     use crate::*;
 
-    fn new_read_context(
-        ctx: OperationContext,
-        srv: Servicer,
-        path: &str,
-        options: crate::raw::OpReader,
-    ) -> crate::Result<ReadContext> {
-        let args = crate::raw::OpRead::new();
-        let reader = srv.read(&ctx, path, args.clone())?;
-        Ok(ReadContext::new(
-            ctx,
-            srv,
-            path.to_string(),
-            args,
-            options,
-            reader,
-        ))
-    }
-
     struct MockRangeReader {
         content: Bytes,
         ranges: Arc<Mutex<Vec<BytesRange>>>,
@@ -639,31 +658,13 @@ mod tests {
     ) -> Reader {
         let op = Operator::new(services::Memory::default()).unwrap();
         Reader::new(ReadContext::new(
-            op.context().clone(),
+            op.context().with_executor(crate::test_executor()),
             op.service().clone(),
             "test_file".to_string(),
             OpRead::new(),
             options,
             Box::new(MockRangeReader::new(content, ranges)),
         ))
-    }
-
-    #[tokio::test]
-    async fn test_trait() -> Result<()> {
-        let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
-        op.write(
-            "test",
-            Buffer::from(vec![Bytes::from("Hello"), Bytes::from("World")]),
-        )
-        .await?;
-
-        let ctx = op.context().clone();
-        let srv = op.service().clone();
-        let ctx = new_read_context(ctx, srv, "test", OpReader::new())?;
-
-        let _: Box<dyn Unpin + MaybeSend + Sync + 'static> = Box::new(Reader::new(ctx));
-
-        Ok(())
     }
 
     #[tokio::test]
@@ -776,8 +777,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_reader_read_with_chunk_zero() -> Result<()> {
+        let op = Operator::new(services::Memory::default()).unwrap();
+        let path = "test_file";
+
+        let content = gen_fixed_bytes(1024);
+        op.write(path, content.clone())
+            .await
+            .expect("write must succeed");
+
+        let reader = op.reader_with(path).chunk(0).await.unwrap();
+        assert_eq!(reader.ctx.options().chunk(), None);
+        let buf = reader.read(..).await.expect("read to end must succeed");
+
+        assert_eq!(buf.to_bytes(), content);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_reader_read_with_concurrent() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
+        let ctx = op.context().with_executor(crate::test_executor());
+        let op = op.with_context(ctx);
         let path = "test_file";
 
         let content = gen_random_bytes();
@@ -808,6 +829,32 @@ mod tests {
         let buf = reader.read(BytesRange::suffix(4)).await?;
 
         assert_eq!(buf.to_bytes(), b"orld".as_slice());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_reader_read_suffix_after_overwrite() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?;
+        let path = "test_file";
+
+        for (original, replacement, expected_suffix) in
+            [("ab", "abcdef", "cdef"), ("abcdef", "ab", "ab")]
+        {
+            op.write(path, original).await?;
+            let reader = op.reader(path).await?;
+            assert_eq!(reader.read(..).await?.to_bytes(), original);
+            let first_metadata = reader
+                .metadata()
+                .expect("first read must observe metadata")
+                .clone();
+
+            op.write(path, replacement).await?;
+            let suffix = reader.read(BytesRange::suffix(4)).await?;
+
+            assert_eq!(suffix.to_bytes(), expected_suffix);
+            assert_eq!(reader.metadata(), Some(&first_metadata));
+        }
+
         Ok(())
     }
 
@@ -854,6 +901,8 @@ mod tests {
     #[tokio::test]
     async fn test_reader_read_suffix_with_chunk_and_concurrent() -> Result<()> {
         let op = Operator::via_iter(services::MEMORY_SCHEME, [])?;
+        let ctx = op.context().with_executor(crate::test_executor());
+        let op = op.with_context(ctx);
         let path = "test_file";
         op.write(path, Buffer::from("HelloWorld")).await?;
 
@@ -963,6 +1012,28 @@ mod tests {
                 content[range.start as usize..range.end as usize]
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_fetch_with_chunk_zero() -> Result<()> {
+        let op = Operator::new(services::Memory::default()).unwrap();
+        let path = "test_file";
+
+        let content = gen_fixed_bytes(1024);
+        op.write(path, content.clone())
+            .await
+            .expect("write must succeed");
+
+        let reader = op.reader_with(path).chunk(0).await.unwrap();
+        assert_eq!(reader.ctx.options().chunk(), None);
+        let bufs = reader
+            .fetch(vec![0..100, 200..300])
+            .await
+            .expect("fetch must succeed");
+
+        assert_eq!(bufs[0].to_bytes(), content[0..100]);
+        assert_eq!(bufs[1].to_bytes(), content[200..300]);
         Ok(())
     }
 

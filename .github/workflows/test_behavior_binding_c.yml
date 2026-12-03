@@ -26,10 +26,23 @@ on:
       cases:
         required: true
         type: string
+      enable_secrets:
+        required: false
+        type: boolean
+        default: false
+      retry_attempts:
+        required: false
+        type: number
+        default: 1
+    secrets:
+      OP_CONNECT_HOST:
+        required: false
+      OP_CONNECT_TOKEN:
+        required: false
 
 concurrency:
-  group: binding_c-${{ inputs.os }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-binding_c-${{ inputs.os }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -39,6 +52,9 @@ jobs:
       fail-fast: false
       matrix:
         cases: ${{ fromJson(inputs.cases) }}
+    env:
+      # The runner uses composite inputs when it evaluates continue-on-error.
+      RETRY_ENABLED: ${{ inputs.retry_attempts > 1 }}
     steps:
       - uses: actions/checkout@v7
       - name: Setup Rust toolchain
@@ -50,6 +66,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup 1Password Connect
+        if: inputs.enable_secrets
         shell: bash
         run: |
           echo "::add-mask::${{ secrets.OP_CONNECT_HOST }}"
@@ -62,11 +79,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config uuid-dev libcurl4-gnutls-dev
 
+      - name: Install B2 response parser for the C behavior test
+        if: matrix.cases.service == 'b2'
+        run: sudo apt-get install -y nlohmann-json3-dev
+
       - name: Build OpenDAL C library
         working-directory: "bindings/c"
-        run: cargo build --features="opendal/${{ matrix.cases.feature }}"
+        run: cargo build --features="opendal/${{ matrix.cases.feature }}${{ matrix.cases.service == 'b2' && ',b2-behavior-diagnostics' || '' }}"
 
       - name: Test Core
+        id: test
+        continue-on-error: ${{ env.RETRY_ENABLED == 'true' }}
+        uses: ./.github/actions/test_behavior_binding_c
+        with:
+          setup: ${{ matrix.cases.setup }}
+          service: ${{ matrix.cases.service }}
+          feature: ${{ matrix.cases.feature }}
+
+      - name: Retry Test Core
+        if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
         uses: ./.github/actions/test_behavior_binding_c
         with:
           setup: ${{ matrix.cases.setup }}

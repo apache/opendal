@@ -246,18 +246,24 @@ a transport or executor explicitly.
   For native TLS, disable the adapter's default features and enable `native-tls`.
   Use `CyperTransport::new()` or `CyperTransport::default()` in place of the
   unit-struct literal.
-- Import `opendal_executor_compio::CompioExecutor` in place of
-  `opendal::executors::CompioExecutor` and remove the `executors-compio` feature
-  from `opendal`.
-- Import `opendal_executor_tokio::TokioExecutor` in place of
-  `opendal::executors::TokioExecutor`. If you depend directly on
-  `opendal-core`, remove its `executors-tokio` feature.
+- Import `opendal_executor_compio::CompioExecutor` from
+  `opendal-executor-compio` in place of `opendal::executors::CompioExecutor`
+  and remove the `executors-compio` feature from `opendal`.
+- Import `opendal_executor_tokio::TokioExecutor` from
+  `opendal-executor-tokio` in place of `opendal::executors::TokioExecutor`
+  or `opendal_core::executors::TokioExecutor`.
+
+In `opendal-core` 0.59.5, `Executor::new()` and `Executor::default()` used
+Tokio automatically when `executors-tokio` was enabled. If you depend
+directly on `opendal-core`, remove that feature, add `opendal-executor-tokio`,
+and configure `TokioExecutor::default()` as described below to keep using
+Tokio for concurrent operations.
 
 Pass a transport to `HttpTransporter::new` or an executor to `Executor::with`
 and set it on the operator's `OperationContext`. To supply a process-wide
-default, disable `auto-register-services` and call
-`HttpTransporter::install_default` or `Executor::install_default` before
-`opendal::install_default()`.
+default, call `HttpTransporter::install_default` or `Executor::install_default`.
+If you use the `opendal` facade, disable `auto-register-services` and install
+your custom default before calling `opendal::install_default()`.
 
 The facade's `executors-tokio` and `http-transport-reqwest*` features select
 its process-wide defaults. If you disable `auto-register-services` or your

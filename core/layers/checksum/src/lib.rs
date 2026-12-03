@@ -24,9 +24,36 @@ mod reader;
 use std::sync::Arc;
 
 use opendal_core::raw::*;
-use opendal_core::{Capability, Error, ErrorKind, OperationContext, Result, WriteChecksumPolicy};
+use opendal_core::{
+    Capability, ChecksumAlgo, Error, ErrorKind, OperationContext, Result, WriteChecksum,
+};
 
 use crate::reader::ChecksumReader;
+
+/// The checksum policy that [`ChecksumLayer`] applies to writes without an explicit checksum.
+///
+/// Convert a policy to [`WriteChecksum`] to apply it to an individual write.
+/// A caller-supplied digest applies to one write through [`WriteChecksum::Expected`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WriteChecksumPolicy {
+    /// Apply [`WriteChecksum::Any`] to writes.
+    Any,
+    /// Apply [`WriteChecksum::Fast`] to writes.
+    Fast,
+    /// Apply [`WriteChecksum::Algo`] with this algorithm to writes.
+    Algo(ChecksumAlgo),
+}
+
+impl From<WriteChecksumPolicy> for WriteChecksum {
+    fn from(policy: WriteChecksumPolicy) -> Self {
+        match policy {
+            WriteChecksumPolicy::Any => Self::Any,
+            WriteChecksumPolicy::Fast => Self::Fast,
+            WriteChecksumPolicy::Algo(algo) => Self::Algo(algo),
+        }
+    }
+}
 
 /// Request native write checksums and verify stored full-object checksums during reads.
 ///

@@ -131,29 +131,30 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             }
         }
         if cap.read_with_version && aws_s3_checksum_fixture(op) {
-            for (name, policy, algo) in [
-                ("fast", WriteChecksumPolicy::Fast, ChecksumAlgo::Crc64Nvme),
+            for (name, intent, algo) in [
+                ("fast", WriteChecksum::Fast, ChecksumAlgo::Crc64Nvme),
                 (
                     "crc32c",
-                    WriteChecksumPolicy::Algo(ChecksumAlgo::Crc32c),
+                    WriteChecksum::Algo(ChecksumAlgo::Crc32c),
                     ChecksumAlgo::Crc32c,
                 ),
                 (
                     "crc64nvme",
-                    WriteChecksumPolicy::Algo(ChecksumAlgo::Crc64Nvme),
+                    WriteChecksum::Algo(ChecksumAlgo::Crc64Nvme),
                     ChecksumAlgo::Crc64Nvme,
                 ),
             ] {
+                let write_intent = intent.clone();
                 tests.push(build_async_trial(
                     &format!("test_s3_write_with_{name}_checksum"),
                     op,
-                    move |op| test_s3_write_with_checksum_intent(op, name, policy, algo),
+                    move |op| test_s3_write_with_checksum_intent(op, name, write_intent, algo),
                 ));
                 if cap.write_can_multi {
                     tests.push(build_async_trial(
                         &format!("test_s3_writer_with_{name}_checksum_multipart"),
                         op,
-                        move |op| test_s3_writer_with_checksum_intent(op, name, policy, algo),
+                        move |op| test_s3_writer_with_checksum_intent(op, name, intent, algo),
                     ));
                 }
             }
@@ -1574,7 +1575,7 @@ pub async fn test_write_with_checksum_mismatch(op: Operator) -> Result<()> {
 async fn test_s3_write_with_checksum_intent(
     op: Operator,
     name: &str,
-    policy: WriteChecksumPolicy,
+    intent: WriteChecksum,
     algo: ChecksumAlgo,
 ) -> Result<()> {
     let path = format!("s3-checksum-{name}-single");
@@ -1582,7 +1583,7 @@ async fn test_s3_write_with_checksum_intent(
     let content = Bytes::from_static(b"123456789");
     let meta = op
         .write_with(&path, content.clone())
-        .checksum(policy)
+        .checksum(intent)
         .await?;
     assert_eq!(meta.checksum(), Some(s3_crc_checksum(algo, &content)));
     let version = meta
@@ -1631,7 +1632,7 @@ pub async fn test_oss_writer_with_fast_checksum(op: Operator) -> Result<()> {
 async fn test_s3_writer_with_checksum_intent(
     op: Operator,
     name: &str,
-    policy: WriteChecksumPolicy,
+    intent: WriteChecksum,
     algo: ChecksumAlgo,
 ) -> Result<()> {
     let path = format!("s3-checksum-{name}-multipart");
@@ -1642,7 +1643,7 @@ async fn test_s3_writer_with_checksum_intent(
         .writer_with(&path)
         .chunk(chunk)
         .concurrent(3)
-        .checksum(policy)
+        .checksum(intent)
         .await?;
     writer.write(content.clone()).await?;
     let meta = writer.close().await?;

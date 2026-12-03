@@ -23,6 +23,7 @@ use opendal_core::raw::*;
 use opendal_core::*;
 use opendal_layer_capability_check::CapabilityCheckLayer;
 use opendal_layer_checksum::ChecksumLayer;
+use opendal_layer_checksum::WriteChecksumPolicy;
 use opendal_layer_retry::RetryLayer;
 
 const SOURCE: &[u8] = b"123456789";

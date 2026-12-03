@@ -222,7 +222,11 @@ fn collect_endpoint(
 }
 
 fn collect_credentials(key_values: &HashMap<String, String>) -> Option<AzureStorageCredential> {
-    if let Some(sas_token) = key_values.get("SharedAccessSignature") {
+    // An empty placeholder such as `SharedAccessSignature=` must not hide the account key.
+    if let Some(sas_token) = key_values
+        .get("SharedAccessSignature")
+        .filter(|token| !token.trim_start_matches('?').is_empty())
+    {
         Some(AzureStorageCredential::SharedAccessSignature(
             sas_token.clone(),
         ))
@@ -403,6 +407,22 @@ mod tests {
                 Some(AzureStorageConfig{
                     sas_token: Some("sas_token".to_string()),
                     account_name: Some("testaccount".to_string()),
+                    ..Default::default()
+                }),
+            ),
+            ("ignores empty sas",
+                (AzureStorageService::Blob, "AccountName=testaccount;AccountKey=testkey;SharedAccessSignature="),
+                Some(AzureStorageConfig{
+                    account_name: Some("testaccount".to_string()),
+                    account_key: Some("testkey".to_string()),
+                    ..Default::default()
+                }),
+            ),
+            ("ignores bare question mark sas",
+                (AzureStorageService::Blob, "AccountName=testaccount;AccountKey=testkey;SharedAccessSignature=?"),
+                Some(AzureStorageConfig{
+                    account_name: Some("testaccount".to_string()),
+                    account_key: Some("testkey".to_string()),
                     ..Default::default()
                 }),
             ),

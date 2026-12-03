@@ -536,7 +536,9 @@ impl AzblobBuilder {
             );
         }
 
-        if let Some(sas_token) = self.config.sas_token.as_deref() {
+        // Empty placeholders, such as `SharedAccessSignature=` in a connection
+        // string, must not shadow the remaining credentials.
+        if let Some(sas_token) = self.config.sas_token.as_deref().filter(|_| has_sas_token) {
             credential_providers =
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
@@ -544,7 +546,7 @@ impl AzblobBuilder {
         let user_delegation_account = account_name.filter(|account| {
             has_explicit_client_secret
                 && !self.config.skip_signature
-                && self.config.sas_token.is_none()
+                && !has_sas_token
                 && self.config.account_key.is_none()
                 && self.credential_providers.is_none()
                 && endpoint_uri.as_ref().is_some_and(|uri| {
@@ -1499,6 +1501,65 @@ mod tests {
                 ))
                 .unwrap())
         }
+    }
+
+    #[tokio::test]
+    async fn placeholder_sas_token_falls_back_to_shared_key() {
+        for sas_token in ["", "?"] {
+            let separate_key = AzblobBuilder {
+                config: AzblobConfig {
+                    container: "test".to_string(),
+                    endpoint: Some("https://account.blob.core.windows.net".to_string()),
+                    account_name: Some("account".to_string()),
+                    account_key: Some("a2V5".to_string()),
+                    sas_token: Some(sas_token.to_string()),
+                    ..Default::default()
+                },
+                credential_providers: None,
+            };
+            let connection_string = AzblobBuilder::from_connection_string(&format!(
+                "AccountName=account;AccountKey=a2V5;BlobEndpoint=https://account.blob.core.windows.net;SharedAccessSignature={sas_token}"
+            ))
+            .unwrap()
+            .container("test");
+
+            for builder in [separate_key, connection_string] {
+                let backend = builder.build_backend().unwrap();
+                let signer = backend.core.signer_with_context(
+                    opendal_core::raw::reqsign_context()
+                        .with_env(reqsign_core::StaticEnv::default()),
+                );
+                let (mut parts, _) =
+                    http::Request::get("https://account.blob.core.windows.net/test/a")
+                        .body(())
+                        .unwrap()
+                        .into_parts();
+                signer.sign(&mut parts, None).await.unwrap();
+
+                assert!(
+                    parts.headers[http::header::AUTHORIZATION]
+                        .to_str()
+                        .unwrap()
+                        .starts_with("SharedKey account:"),
+                    "{sas_token:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn placeholder_sas_token_keeps_user_delegation_presign() {
+        let backend = AzblobBuilder::default()
+            .container("test")
+            .endpoint("https://myaccount.blob.core.windows.net")
+            .client_id("client-123")
+            .client_secret("secret-123")
+            .tenant_id("tenant-123")
+            .sas_token("?")
+            .build_backend()
+            .unwrap();
+
+        assert!(backend.capability().presign_read);
     }
 
     #[tokio::test]

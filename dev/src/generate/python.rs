@@ -1206,6 +1206,19 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 ),
                 "`write()` without `chunk` passes its bytes to the service writer as one\nwrite.",
             ),
+            (
+                concat!(
+                    "a zero duration raises `opendal.exceptions.ConfigInvalid` before the\n",
+                    "writer opens. Durations outside the service's supported range return\n",
+                    "the same error during the write.",
+                ),
+                concat!(
+                    "`write()` and `open()` raise `opendal.exceptions.ConfigInvalid` for a\n",
+                    "zero duration before accessing storage. A duration that the service cannot\n",
+                    "represent raises the same exception during `write()` or when closing a file\n",
+                    "returned by `open()`.",
+                ),
+            ),
         ],
     },
     PyOptions {

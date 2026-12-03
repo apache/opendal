@@ -47,6 +47,22 @@ or exporter built with `metrics` 0.25. For Prometheus, upgrade to
 `metrics-exporter-prometheus` 0.19. Use `PrometheusBuilder::new().install_recorder()`
 when your application renders the metrics itself.
 
+## `ThrottleLayer` read admission
+
+`ThrottleLayer` acquires quota before dispatching each exact range request
+from a chunked read or `Reader::fetch`. An exact request larger than `burst`
+fails with a permanent `ErrorKind::RateLimited` error.
+
+For chunked reads, set `chunk` to at most `burst` bytes or increase `burst`.
+`Reader::fetch` can merge several ranges, including the gaps between them,
+into a single exact request. Set `chunk` on `Operator::reader_with` to split
+merged ranges into requests that fit in the burst.
+
+For sequential reads, omit `chunk` on `Operator::read_with` or use
+`Reader::read` on an unchunked reader. Full and single-range streaming reads
+acquire quota as they deliver bytes and can deliver more than one burst over
+time. The underlying request can start before delivery quota is available.
+
 ## Path normalization
 
 Operation paths preserve leading and trailing whitespace, including paths made

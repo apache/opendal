@@ -7,7 +7,9 @@ Read `op.Info.Hints.Shared` in place of `op.Info.Capability.Shared`.
 remain `ulong?` and preserve their full unsigned range on all targets.
 
 Pass best-effort options such as presentation headers, response overrides,
-and page-size hints directly. Their capability flags have been removed.
+and page-size hints directly. Their capability flags have been removed. A
+write with `UserMetadata`, including an empty dictionary, requires
+`WriteWithUserMetadata`.
 
 ## Operation options
 

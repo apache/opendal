@@ -10,7 +10,8 @@ Read `operator.info.hints.shared` in place of
 Remove `CapabilityCheckLayer` from operator setup. Submit presentation
 headers, response overrides, and list page limits directly through their
 operation options. Services may ignore these options, and their capability
-flags have been removed. The deprecated positional `Capability` constructors
+flags have been removed. A write with `userMetadata`, including an empty map,
+requires `writeWithUserMetadata`. The deprecated positional `Capability` constructors
 ignore their retired flags. Use `Capability.builder()` to construct snapshots.
 
 ## Map-valued `ServiceConfig` fields

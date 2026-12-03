@@ -28,7 +28,7 @@ import lombok.Builder;
 /**
  * Options for write operations.
  *
- * <p>All supplied conditions must hold for the write to commit. Unsupported conditions, {@link #append}, or {@link #expires} fail with {@link OpenDALException.Code#Unsupported}. Unsupported metadata options may be ignored. Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. Invalid {@link #expires} or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. Presigned write requests validate options and capabilities without executing against storage.
+ * <p>All supplied conditions must hold for the write to commit. Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. Services can ignore presentation headers. Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. Invalid {@link #expires} or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. Presigned write requests validate options and capabilities without executing against storage.
  *
  * <p>Optional reference fields default to {@code null}.
  */
@@ -75,6 +75,8 @@ public class WriteOptions {
 
     /**
      * Sets user metadata for this write request.
+     *
+     * <p>Supplying a map, including an empty one, requires {@link Capability#writeWithUserMetadata}. Otherwise the write fails with {@link OpenDALException.Code#Unsupported}.
      *
      * @see Capability#writeWithUserMetadata
      */

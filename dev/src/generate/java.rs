@@ -628,8 +628,8 @@ fn option_class_details(name: &str) -> Vec<String> {
         ],
         "WriteOptions" => vec![concat!(
             "All supplied conditions must hold for the write to commit. ",
-            "Unsupported conditions, {@link #append}, or {@link #expires} fail with {@link OpenDALException.Code#Unsupported}. ",
-            "Unsupported metadata options may be ignored. ",
+            "Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. ",
+            "Services can ignore presentation headers. ",
             "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
             "Invalid {@link #expires} or {@link #ifNotChanged} values fail with ",
             "{@link OpenDALException.Code#ConfigInvalid}. ",
@@ -817,6 +817,10 @@ fn option_field_javadoc(
                 "presigned read requests fails with {@link OpenDALException.Code#ConfigInvalid}."
             ).to_owned(),
         ]),
+        ("WriteOptions", "user_metadata") => details.push(concat!(
+            "Supplying a map, including an empty one, requires {@link Capability#writeWithUserMetadata}. ",
+            "Otherwise the write fails with {@link OpenDALException.Code#Unsupported}."
+        ).to_owned()),
         ("WriteOptions", "expires") => {
             details.extend(paragraphs().nth(1).map(render));
             details.push(concat!(
@@ -1529,8 +1533,8 @@ mod tests {
                         class_doc,
                         &[
                             "for the write to commit",
-                            "Unsupported conditions, {@link #append}, or {@link #expires} fail with {@link OpenDALException.Code#Unsupported}.",
-                            "Unsupported metadata options may be ignored.",
+                            "Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}.",
+                            "Services can ignore presentation headers.",
                             concat!(
                                 "Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. ",
                                 "Invalid {@link #expires} or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. ",
@@ -1767,7 +1771,10 @@ mod tests {
         );
         assert_eq!(
             option_capability_refs(&lines),
-            ["Capability#listWithRecursive", "Capability#listWithVersions"]
+            [
+                "Capability#listWithRecursive",
+                "Capability#listWithVersions"
+            ]
         );
         for field in &metadata_fields {
             assert_eq!(

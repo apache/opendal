@@ -78,6 +78,9 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <summary>
     /// Sets user metadata for this write request.
     /// </summary>
+    /// <remarks>
+    /// Even an empty dictionary requires <see cref="Capability.WriteWithUserMetadata"/>. Without it, the write fails with <see cref="ErrorCode.Unsupported"/>.
+    /// </remarks>
     /// <seealso cref="Capability.WriteWithUserMetadata"/>
     public IReadOnlyDictionary<string, string>? UserMetadata { get; init; }
 

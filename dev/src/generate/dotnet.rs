@@ -240,13 +240,19 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let rendered = env.get_template("capability_rs")?.render(context! {
         fields => Serde(&fields), hints => Serde(&hints),
     })?;
-    write_rendered(&workspace_dir.join("bindings/dotnet/src/capability.rs"), rendered)?;
+    write_rendered(
+        &workspace_dir.join("bindings/dotnet/src/capability.rs"),
+        rendered,
+    )?;
 
     let managed = workspace_dir.join("bindings/dotnet/OpenDAL");
     for (name, fields) in [("Capability", &fields), ("Hints", &hints)] {
         for (template, path) in [
             ("public_cs", managed.join(format!("{name}.cs"))),
-            ("interop_cs", managed.join(format!("Interop/NativeObject/OpenDAL{name}.cs"))),
+            (
+                "interop_cs",
+                managed.join(format!("Interop/NativeObject/OpenDAL{name}.cs")),
+            ),
         ] {
             let rendered = env.get_template(template)?.render(context! {
                 name => name, fields => Serde(fields),
@@ -678,7 +684,14 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
                 ));
             }
             OptionKind::OptionStringMap => {
-                properties.push(property("IReadOnlyDictionary<string, string>?", ""));
+                let mut property = property("IReadOnlyDictionary<string, string>?", "");
+                if options.name == "WriteOptions" && key == "user_metadata" {
+                    property.remarks = Some(concat!(
+                        "Even an empty dictionary requires <see cref=\"Capability.WriteWithUserMetadata\"/>. ",
+                        "Without it, the write fails with <see cref=\"ErrorCode.Unsupported\"/>.",
+                    ));
+                }
+                properties.push(property);
                 parts.push(part(&has_value, "u8", "byte"));
                 parts.push(part(
                     &format!("{key}_keys"),

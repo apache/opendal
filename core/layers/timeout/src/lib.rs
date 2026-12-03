@@ -295,9 +295,8 @@ impl Layer for TimeoutLayer {
     }
 }
 
-#[doc(hidden)]
 #[derive(Debug)]
-pub struct TimeoutService {
+struct TimeoutService {
     inner: Servicer,
     config: TimeoutLayer,
 }
@@ -555,8 +554,7 @@ impl Execute for TimeoutExecutor {
     }
 }
 
-#[doc(hidden)]
-pub struct TimeoutWrapper<R> {
+struct TimeoutWrapper<R> {
     inner: R,
     timeout: Duration,
     executor: Executor,

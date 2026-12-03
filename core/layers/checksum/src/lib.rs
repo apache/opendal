@@ -37,7 +37,7 @@ use crate::reader::ChecksumReader;
 /// when a write policy is configured and the inner service advertises write checksums.
 ///
 /// Read verification is enabled by default. Whole-object reads without a supported
-/// checksum succeed unless [`require_read`](Self::require_read) is enabled. A
+/// checksum succeed unless [`Self::with_require_read`] is enabled. A
 /// mismatch returns a permanent [`ChecksumMismatch`](opendal_core::ErrorKind::ChecksumMismatch).
 /// When the response reports the object length, the layer checks the digest
 /// before delivering the final buffer. If the length is unknown, it checks at
@@ -84,8 +84,8 @@ impl ChecksumLayer {
     /// Set the checksum policy for writes without an explicit checksum.
     ///
     /// Pass `None` to disable injection and the requirement configured by
-    /// [`Self::require_write`].
-    pub fn write(mut self, policy: impl Into<Option<WriteChecksumPolicy>>) -> Self {
+    /// [`Self::with_require_write`].
+    pub fn with_write(mut self, policy: impl Into<Option<WriteChecksumPolicy>>) -> Self {
         self.write = policy.into();
         self
     }
@@ -94,7 +94,7 @@ impl ChecksumLayer {
     ///
     /// When the policy is active, writes using it return
     /// [`Unsupported`](ErrorKind::Unsupported) if the service cannot apply it.
-    pub fn require_write(mut self, required: bool) -> Self {
+    pub fn with_require_write(mut self, required: bool) -> Self {
         self.require_write = required;
         self
     }
@@ -102,8 +102,8 @@ impl ChecksumLayer {
     /// Enable or disable read verification.
     ///
     /// Disabling verification also disables automatic checksum requests and
-    /// the requirement configured by [`Self::require_read`].
-    pub fn verify_read(mut self, enabled: bool) -> Self {
+    /// the requirement configured by [`Self::with_require_read`].
+    pub fn with_verify_read(mut self, enabled: bool) -> Self {
         self.verify_read = enabled;
         self
     }
@@ -112,7 +112,7 @@ impl ChecksumLayer {
     ///
     /// If verification is enabled and the response has no supported checksum,
     /// the read returns [`Unsupported`](opendal_core::ErrorKind::Unsupported).
-    pub fn require_read(mut self, required: bool) -> Self {
+    pub fn with_require_read(mut self, required: bool) -> Self {
         self.require_read = required;
         self
     }

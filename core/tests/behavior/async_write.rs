@@ -280,10 +280,7 @@ pub async fn test_write_with_content_disposition(op: Operator) -> Result<()> {
 /// Accept Content-Encoding and preserve the written bytes.
 pub async fn test_write_with_content_encoding(op: Operator) -> Result<()> {
     let path = TEST_FIXTURE.new_file_path();
-    // A gzip representation of "hello".
-    let content = Buffer::from(Bytes::from_static(&[
-        31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 203, 72, 205, 201, 201, 7, 0, 134, 166, 16, 54, 5, 0, 0, 0,
-    ]));
+    let content = Buffer::from(GZIP_HELLO);
     op.write_with(&path, content.clone())
         .content_encoding("gzip")
         .await?;

@@ -167,26 +167,53 @@ pub async fn test_compose_more_than_provider_request_limit(op: Operator) -> Resu
 pub async fn test_compose_with_content_type(op: Operator) -> Result<()> {
     let source = TEST_FIXTURE.new_file_path();
     let target = TEST_FIXTURE.new_file_path();
-    let contents = Buffer::from("content");
+    let contents = Buffer::from(GZIP_HELLO);
     op.write(&source, contents.clone()).await?;
 
+    let content_type = "text/plain";
+    let cache_control = "private, max-age=137";
+    let content_disposition = r#"attachment; filename="hello.txt""#;
+    let content_encoding = "gzip";
     op.compose_with([source.as_str()], &target)
-        .content_type("text/plain")
+        .content_type(content_type)
+        .cache_control(cache_control)
+        .content_disposition(content_disposition)
+        .content_encoding(content_encoding)
         .await?;
 
     let metadata = stat_and_check_contents(&op, &target, &contents).await?;
-    assert_presentation_header(
-        &metadata,
-        Metadata::content_type,
-        "text/plain",
-        op.info().scheme() == "gcs",
-        async || {
-            let control = TEST_FIXTURE.new_file_path();
-            op.compose([source.as_str()], &control).await?;
-            stat_and_check_contents(&op, &control, &contents).await
-        },
-    )
-    .await
+    let require_content_type = matches!(op.info().scheme(), "gcs" | "memory");
+    let fields = [
+        (
+            Metadata::content_type as fn(&Metadata) -> Option<&str>,
+            content_type,
+            require_content_type,
+        ),
+        (Metadata::cache_control, cache_control, false),
+        (Metadata::content_disposition, content_disposition, false),
+        (Metadata::content_encoding, content_encoding, false),
+    ];
+    let mut control_metadata: Option<Metadata> = None;
+    for (field, requested, require_persistence) in fields {
+        assert_presentation_header(
+            &metadata,
+            field,
+            requested,
+            require_persistence,
+            async || {
+                if let Some(metadata) = &control_metadata {
+                    return Ok(metadata.clone());
+                }
+                let control = TEST_FIXTURE.new_file_path();
+                op.compose([source.as_str()], &control).await?;
+                let metadata = stat_and_check_contents(&op, &control, &contents).await?;
+                control_metadata = Some(metadata.clone());
+                Ok(metadata)
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn test_compose_with_source_version(op: Operator) -> Result<()> {

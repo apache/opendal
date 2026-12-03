@@ -126,11 +126,11 @@ impl Service for TestService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            stat: true,
-            read: true,
-            ..Default::default()
-        }
+        Capability::new().with_stat(true).with_read(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn stat(&self, _: &OperationContext, _: &str, _: OpStat) -> Result<RpStat> {

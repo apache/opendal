@@ -36,13 +36,18 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 /// every core capability field with its core doc comment.
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
-    let fields = capability::parse(&source)?;
+    let manifest = capability::parse_manifest(&source)?;
+    let fields: Vec<_> = manifest
+        .fields
+        .into_iter()
+        .map(capability::CapabilityField::from)
+        .collect();
 
     let mut env = Environment::new();
     env.add_template("capability_rs", include_str!("ruby/capability_rs.j2"))?;
     let rendered = env
         .get_template("capability_rs")?
-        .render(context! { fields => Serde(&fields) })?;
+        .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
 
     let output = workspace_dir.join("bindings/ruby/src/capability.rs");
     fs::write(output, format!("{rendered}\n"))?;

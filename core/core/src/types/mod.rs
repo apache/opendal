@@ -82,6 +82,8 @@ pub use error::Result;
 
 mod capability;
 pub use capability::Capability;
+pub use capability::Hints;
+pub(crate) use capability::{OverrideField, override_field};
 
 mod checksum;
 pub use checksum::Checksum;

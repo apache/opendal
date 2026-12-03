@@ -49,9 +49,6 @@ enum Repr {
     /// `Option<String>` as a C string that the setter copies. Go passes any
     /// supplied string, including an empty one.
     String,
-    /// As for `String`, with Go keeping the argument alive through the
-    /// operation for older development builds of the ABI 1 library.
-    StringKeepAlive,
     /// `Option<Timestamp>` as milliseconds since the Unix epoch. The operation
     /// converts the stored milliseconds and rejects out-of-range values.
     Millis,
@@ -64,8 +61,7 @@ enum Repr {
     /// `BytesRange` through separate bounded and open-ended range setters.
     Range,
     /// `Option<HashMap<String, String>>` as an array of key-value pairs that
-    /// the setter copies. Go skips an empty map and keeps the array and strings
-    /// alive through the operation for older development builds.
+    /// the setter copies. Go skips an empty map.
     MetadataPairs,
 }
 
@@ -75,7 +71,7 @@ impl Repr {
         match self {
             Repr::Bool => OptionKind::Bool,
             Repr::UsizeZeroUnset | Repr::OptionalUsize => OptionKind::OptionUsize,
-            Repr::String | Repr::StringKeepAlive => OptionKind::OptionString,
+            Repr::String => OptionKind::OptionString,
             Repr::Millis => OptionKind::OptionTimestamp,
             Repr::Usize => OptionKind::Usize,
             Repr::OptionalU64 => OptionKind::OptionU64,
@@ -133,24 +129,16 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "StatOptions",
         fields: &[
-            ("version", Repr::StringKeepAlive, "version"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("version", Repr::String, "version"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
-            (
-                "override_content_type",
-                Repr::StringKeepAlive,
-                "contentType",
-            ),
-            (
-                "override_cache_control",
-                Repr::StringKeepAlive,
-                "cacheControl",
-            ),
+            ("override_content_type", Repr::String, "contentType"),
+            ("override_cache_control", Repr::String, "cacheControl"),
             (
                 "override_content_disposition",
-                Repr::StringKeepAlive,
+                Repr::String,
                 "contentDisposition",
             ),
         ],
@@ -161,7 +149,7 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
     OptionsSpec {
         core: "DeleteOptions",
         fields: &[
-            ("version", Repr::StringKeepAlive, "version"),
+            ("version", Repr::String, "version"),
             ("recursive", Repr::Bool, "recursive"),
         ],
         // Core's struct doc is about delete conditions, which C and Go do not
@@ -169,8 +157,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         binding_note: Some(
             "{binding} exposes only `version` and `recursive`, and neither is a condition, \
              so the conditions below cannot be used from {binding} yet. Selecting a version \
-             with `version` fails with [`crate::ErrorKind::Unsupported`] when \
-             [`crate::Capability::delete_with_version`] is false, even if the path is missing.",
+             with `version` fails with [`crate::ErrorKind::Unsupported`] if the operator lacks \
+             [`crate::Capability::delete_with_version`], even if the path is missing.",
         ),
         docs: &[],
         rewrites: &[],
@@ -179,28 +167,20 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "ReadOptions",
         fields: &[
             ("range", Repr::Range, "offset"),
-            ("version", Repr::StringKeepAlive, "version"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("version", Repr::String, "version"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
             ("gap", Repr::OptionalUsize, "gap"),
             ("content_length_hint", Repr::OptionalU64, "length"),
-            (
-                "override_content_type",
-                Repr::StringKeepAlive,
-                "contentType",
-            ),
-            (
-                "override_cache_control",
-                Repr::StringKeepAlive,
-                "cacheControl",
-            ),
+            ("override_content_type", Repr::String, "contentType"),
+            ("override_cache_control", Repr::String, "cacheControl"),
             (
                 "override_content_disposition",
-                Repr::StringKeepAlive,
+                Repr::String,
                 "contentDisposition",
             ),
         ],
@@ -245,20 +225,27 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                      validates",
             },
             Rewrite {
-                core: "and an open-ended or nonempty suffix range first",
-                c: "and an open-ended range, such as no range or one that\n\
-                    `opendal_read_options_set_range_from()` sets, first",
-                go: "and an open-ended range, such as no range or one that\n\
-                     `ReadWithRangeFrom` sets, first",
+                core: "A chunked open-ended or nonempty suffix read can stat the file to learn\n\
+                       its length. The stat carries the requested version and conditions and\n\
+                       requires their corresponding capabilities. A configured\n\
+                       `content_length_hint` supplies the length directly. If a native suffix\n\
+                       read cannot obtain a length, OpenDAL streams the requested suffix in a\n\
+                       single request.",
+                c: "A chunked open-ended read stats the file to learn its length unless\n\
+                    `content_length_hint` is set. The stat carries the requested version and\n\
+                    conditions and requires their corresponding stat capabilities.",
+                go: "A chunked open-ended read stats the file to learn its length unless\n\
+                     `content_length_hint` is set. The stat carries the requested version and\n\
+                     conditions and requires their corresponding stat capabilities.",
             },
         ],
     },
     OptionsSpec {
         core: "ReaderOptions",
         fields: &[
-            ("version", Repr::StringKeepAlive, "version"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("version", Repr::String, "version"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_modified_since", Repr::Millis, "t"),
             ("if_unmodified_since", Repr::Millis, "t"),
             ("content_length_hint", Repr::OptionalU64, "length"),
@@ -316,19 +303,15 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 go: "Without `chunk`, a `Reader` from\n`Operator.Reader` does not read concurrently.",
             },
             Rewrite {
-                core: "A read with a positive `chunk` and an open-ended or suffix range first\n\
-                       stats the file to learn its length, unless `content_length_hint` is set\n\
-                       or an earlier read from this reader observed the length. Unlike with\n\
-                       [`ReadOptions::chunk`], an empty suffix range also stats the file.",
+                core: "Open-ended and suffix ranges have the same length lookup rules as\n\
+                       [`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the\n\
+                       complete length observed by an earlier read from this reader.",
                 c: "`opendal_operator_reader_with()` with a positive `chunk` first stats the file\n\
-                    to learn its length, unless `content_length_hint` is set.",
+                    to learn its length, unless `content_length_hint` is set. The stat carries the\n\
+                    reader's version and conditions and requires their corresponding stat capabilities.",
                 go: "`Operator.Reader` with a positive `chunk` first stats the file to learn its\n\
-                     length, unless `content_length_hint` is set.",
-            },
-            Rewrite {
-                core: "`if_modified_since`; otherwise the read returns",
-                c: "`if_modified_since`; otherwise `opendal_operator_reader_with()` returns",
-                go: "`if_modified_since`; otherwise `Operator.Reader` returns",
+                     length, unless `content_length_hint` is set. The stat carries the\n\
+                     reader's version and conditions and requires their corresponding stat capabilities.",
             },
         ],
     },
@@ -336,16 +319,12 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "WriteOptions",
         fields: &[
             ("append", Repr::Bool, "append"),
-            ("cache_control", Repr::StringKeepAlive, "cacheControl"),
-            ("content_type", Repr::StringKeepAlive, "contentType"),
-            (
-                "content_disposition",
-                Repr::StringKeepAlive,
-                "contentDisposition",
-            ),
-            ("content_encoding", Repr::StringKeepAlive, "contentEncoding"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("if_none_match", Repr::StringKeepAlive, "ifNoneMatch"),
+            ("cache_control", Repr::String, "cacheControl"),
+            ("content_type", Repr::String, "contentType"),
+            ("content_disposition", Repr::String, "contentDisposition"),
+            ("content_encoding", Repr::String, "contentEncoding"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("if_none_match", Repr::String, "ifNoneMatch"),
             ("if_not_exists", Repr::Bool, "ifNotExists"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
@@ -370,6 +349,18 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
                 go: "\n`Operator.Writer` does not access storage, so depending on the service, a\n\
                      check against the stored file fails `Writer.Write` or `Writer.Close` on the\n\
                      returned `Writer`.",
+            },
+            Rewrite {
+                core: "Supplying a map, including an empty one, requires\n\
+                       [`crate::Capability::write_with_user_metadata`]. The write returns\n\
+                       [`crate::ErrorKind::Unsupported`] when the operator lacks this capability.",
+                c: "A non-NULL array with a positive `len` requires\n\
+                    [`crate::Capability::write_with_user_metadata`], even if all pairs are skipped.\n\
+                    The write returns [`crate::ErrorKind::Unsupported`] when the operator lacks\n\
+                    this capability.",
+                go: "A nonempty map requires [`crate::Capability::write_with_user_metadata`].\n\
+                     The write returns [`crate::ErrorKind::Unsupported`] when the operator lacks\n\
+                     this capability.",
             },
             Rewrite {
                 core: "A later stat returns this metadata when the service exposes user metadata.\n\
@@ -397,8 +388,8 @@ const RELEASED_OPTIONS: &[OptionsSpec] = &[
         core: "CopyOptions",
         fields: &[
             ("if_not_exists", Repr::Bool, "ifNotExists"),
-            ("if_match", Repr::StringKeepAlive, "ifMatch"),
-            ("source_version", Repr::StringKeepAlive, "sourceVersion"),
+            ("if_match", Repr::String, "ifMatch"),
+            ("source_version", Repr::String, "sourceVersion"),
             ("source_content_length_hint", Repr::OptionalU64, "length"),
             ("concurrent", Repr::Usize, "concurrent"),
             ("chunk", Repr::OptionalUsize, "chunk"),
@@ -462,16 +453,8 @@ struct OptionsModel {
     go_fn_doc: Vec<String>,
     /// Go private options struct, e.g. `listOptions`.
     go_private: String,
-    /// Whether Go returns the bytes it passed to C so that the caller keeps
-    /// them alive.
-    go_keep_alive: bool,
     /// Lines of the Go private options struct, padded as gofmt aligns them.
     go_struct: Vec<String>,
-    /// Go type of the memory that Go keeps alive: `[][]byte`, or the struct
-    /// that `go_keep_alive_struct` defines for metadata pairs.
-    go_keep_alive_type: String,
-    /// Lines of that struct, padded as gofmt aligns them, or empty.
-    go_keep_alive_struct: Vec<String>,
     fields: Vec<FieldModel>,
 }
 
@@ -755,7 +738,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         let (setter_note, c_param) = match repr {
             Repr::Bool | Repr::OptionalUsize | Repr::OptionalU64 => (None, "The value to set."),
             Repr::UsizeZeroUnset => (None, "The value to set. A value of 0 clears the option."),
-            Repr::String | Repr::StringKeepAlive => (
+            Repr::String => (
                 Some(
                     "The setter copies the string before returning. An empty string is an \
                      explicit value.",
@@ -789,11 +772,15 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::UsizeZeroUnset | Repr::Usize | Repr::OptionalUsize => {
                 Some("A value of 0 leaves it unset.".to_owned())
             }
-            Repr::String | Repr::StringKeepAlive => Some(
+            Repr::String => Some(
                 "An empty string is an explicit value. Omit this option to leave it unset."
                     .to_owned(),
             ),
-            Repr::MetadataPairs => Some("An empty map leaves it unset.".to_owned()),
+            Repr::MetadataPairs => Some(
+                "A nil or empty map leaves metadata unset for this operation. It overrides any \
+                 earlier value of this option."
+                    .to_owned(),
+            ),
             Repr::Millis => Some(format!(
                 "Go passes `{go_param}.UnixMilli()`. A time out of range fails the operation \
                      with an `*Error` whose `Code()` is `CodeConfigInvalid`."
@@ -805,7 +792,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
             Repr::UsizeZeroUnset | Repr::Usize | Repr::OptionalUsize => {
                 ("usize", "uint", "uint", "uint")
             }
-            Repr::String | Repr::StringKeepAlive => ("*const c_char", "string", "*string", ""),
+            Repr::String => ("*const c_char", "string", "*string", ""),
             Repr::Millis => ("i64", "time.Time", "*time.Time", "int64"),
             Repr::OptionalU64 => ("u64", "uint64", "*uint64", "uint64"),
             Repr::MetadataPairs => ("", "map[string]string", "map[string]string", ""),
@@ -896,33 +883,6 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
     }
 
     let go_private = format!("{}Options", super::lower_first(go_prefix));
-    // Older C libraries can borrow both the pair array and its strings.
-    let pairs: Vec<(String, String)> = fields
-        .iter()
-        .filter(|f| f.repr == Repr::MetadataPairs)
-        .map(|f| (f.go_field.clone(), format!("[]{}", f.pair_go_type)))
-        .collect();
-    let (go_keep_alive_type, go_keep_alive_struct) = if pairs.is_empty() {
-        ("[][]byte".to_owned(), Vec::new())
-    } else {
-        let members: Vec<(String, String)> =
-            std::iter::once(("strings".to_owned(), "[][]byte".to_owned()))
-                .chain(pairs)
-                .collect();
-        let width = members
-            .iter()
-            .map(|(name, _)| name.len())
-            .max()
-            .unwrap_or(0);
-        (
-            format!("{go_private}KeepAlive"),
-            members
-                .iter()
-                .map(|(name, ty)| format!("{name:<width$} {ty}"))
-                .collect(),
-        )
-    };
-
     let model = OptionsModel {
         core: spec.core,
         new_doc: vec![
@@ -941,12 +901,7 @@ fn options_model(core: &OptionsStruct, spec: &OptionsSpec, names: &Names) -> Res
         go_prefix,
         go_fn_doc,
         go_private,
-        go_keep_alive: fields
-            .iter()
-            .any(|f| matches!(f.repr, Repr::StringKeepAlive | Repr::MetadataPairs)),
         go_struct,
-        go_keep_alive_type,
-        go_keep_alive_struct,
         fields,
     };
     check_c_comments(&model)?;
@@ -1259,8 +1214,9 @@ fn indent_lists(lines: Vec<String>, lang: Lang) -> Vec<String> {
 ///
 /// - C: a released field, such as `start_after`, `Self::start_after`, or
 ///   `ListOptions::start_after`, is the struct member of the same name,
-///   `Capability::list_with_start_after` is the
-///   `opendal_capability.list_with_start_after` member, and
+///   `Capability::list_with_start_after` is `OPENDAL_CAP_LIST_WITH_START_AFTER`,
+///   a limit such as `Capability::copy_multi_max_size` keeps its
+///   `opendal_capability.copy_multi_max_size` field, and
 ///   `ErrorKind::NotFound` or `NotFound` is the `OPENDAL_NOT_FOUND` code.
 /// - Go: a released field is its option function, such as
 ///   `ListWithStartAfter`, and `Capability::list_with_start_after` is the
@@ -1294,8 +1250,9 @@ fn code_span(code: &str, spec: &OptionsSpec, names: &Names, lang: Lang) -> Optio
     names
         .capabilities
         .iter()
-        .any(|f| f.name == name)
-        .then(|| match lang {
+        .find(|f| f.name == name)
+        .map(|field| match lang {
+            Lang::C if field.is_bool => format!("OPENDAL_CAP_{}", name.to_ascii_uppercase()),
             Lang::C => format!("opendal_capability.{name}"),
             Lang::Go => format!("Capability.{}", super::to_pascal(name)),
         })
@@ -1626,14 +1583,13 @@ mod tests {
             "DeleteOptions" => Some((
                 "C exposes only `version` and `recursive`, and neither is a condition, so \
                  the conditions below cannot be used from C yet. Selecting a version with \
-                 `version` fails with `OPENDAL_UNSUPPORTED` when \
-                 `opendal_capability.delete_with_version` is false, even if the path is \
-                 missing.",
+                 `version` fails with `OPENDAL_UNSUPPORTED` if the operator lacks \
+                 `OPENDAL_CAP_DELETE_WITH_VERSION`, even if the path is missing.",
                 "Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither \
                  is a condition, so the conditions below cannot be used from Go yet. \
                  Selecting a version with `DeleteWithVersion` fails with an `*Error` whose \
-                 `Code()` is `CodeUnsupported` when `Capability.DeleteWithVersion` is \
-                 false, even if the path is missing.",
+                 `Code()` is `CodeUnsupported` if the operator lacks \
+                 `Capability.DeleteWithVersion`, even if the path is missing.",
             )),
             _ => None,
         }
@@ -1765,7 +1721,7 @@ mod tests {
         let lines = [
             "- Pagination: `limit`, `start_after`.",
             "",
-            "Requires [`Capability::list_with_limit`](crate::Capability::list_with_limit).",
+            "Requires [`Capability::list_with_recursive`](crate::Capability::list_with_recursive).",
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
             "Fails with [`crate::ErrorKind::NotFound`] or `ErrorKind::PermissionDenied`.",
             "Also returns `Unsupported`, not `Unsupported_` or `ErrorKind`.",
@@ -1778,8 +1734,8 @@ mod tests {
             [
                 "- Pagination: `limit`, `start_after`.",
                 "",
-                "Requires `opendal_capability.list_with_limit`.",
-                "Requires `opendal_capability.list_with_versions` and `opendal_capability.list_with_deleted`.",
+                "Requires `OPENDAL_CAP_LIST_WITH_RECURSIVE`.",
+                "Requires `OPENDAL_CAP_LIST_WITH_VERSIONS` and `OPENDAL_CAP_LIST_WITH_DELETED`.",
                 "Fails with `OPENDAL_NOT_FOUND` or `OPENDAL_PERMISSION_DENIED`.",
                 "Also returns `OPENDAL_UNSUPPORTED`, not `Unsupported_` or `ErrorKind`.",
                 // C wraps a line that `opendal.h` would show wider than 100
@@ -1794,7 +1750,7 @@ mod tests {
             [
                 "  - Pagination: `ListWithLimit`, `ListWithStartAfter`.",
                 "",
-                "Requires `Capability.ListWithLimit`.",
+                "Requires `Capability.ListWithRecursive`.",
                 "Requires `Capability.ListWithVersions` and `Capability.ListWithDeleted`.",
                 "Fails with an `*Error` whose `Code()` is `CodeNotFound` or an `*Error` whose `Code()` is `CodePermissioDenied`.",
                 "Also returns an `*Error` whose `Code()` is `CodeUnsupported`, not `Unsupported_` or `ErrorKind`.",
@@ -1828,12 +1784,12 @@ mod tests {
         // rustdoc links.
         for expected in [
             "/// - Pagination: `limit`, `start_after`.\n",
-            "    /// Setting this requires `opendal_capability.list_with_start_after`.\n",
+            "    /// Setting this requires `OPENDAL_CAP_LIST_WITH_START_AFTER`.\n",
             "/// The operation fails with `OPENDAL_UNSUPPORTED` when an option\n",
-            "    /// Check `opendal_capability.stat_with_version` before using this\n",
+            "    /// Check `OPENDAL_CAP_STAT_WITH_VERSION` before using this\n",
             "    /// `OPENDAL_CONDITION_NOT_MATCH`; a missing file returns\n",
             "/// See the conditional operation specification\n",
-            "    /// Check `opendal_capability.delete_with_version` before using this\n",
+            "    /// Check `OPENDAL_CAP_DELETE_WITH_VERSION` before using this\n",
             "///   combination of conditions also returns `OPENDAL_UNSUPPORTED`.\n",
             "/// `opendal_operator_reader_with()` checks the options and capabilities without\n",
             "    /// `opendal_operator_reader_with()` with a positive `chunk` first stats the file\n",
@@ -1902,7 +1858,7 @@ mod tests {
                 );
             } else if let Some(member) = code.strip_prefix("opendal_capability.") {
                 assert!(capability_members.iter().any(|m| m == member), "{code}");
-            } else if code.starts_with("OPENDAL_SEEK_") {
+            } else if code.starts_with("OPENDAL_SEEK_") || code.starts_with("OPENDAL_CAP_") {
                 assert!(header.contains(&format!("\n#define {code} ")), "{code}");
             } else if code.starts_with("OPENDAL_") {
                 assert!(codes.iter().any(|c| c == code), "{code}");
@@ -2002,6 +1958,38 @@ mod tests {
     }
 
     #[test]
+    fn test_chunk_docs_describe_conditional_stat() {
+        let (c, go) = render(&core_options());
+        for (prefix, go_prefix, condition) in [
+            ("read", "Read", "the requested version and conditions"),
+            ("reader", "Reader", "the reader's version and conditions"),
+        ] {
+            let setter =
+                format!("    pub unsafe extern \"C\" fn opendal_{prefix}_options_set_chunk(");
+            let option = format!("func {go_prefix}WithChunk(");
+            for (doc, hint) in [
+                (
+                    doc_above(&c, "    ///", &setter),
+                    "content_length_hint".to_string(),
+                ),
+                (
+                    doc_above(&go, "//", &option),
+                    format!("{go_prefix}WithContentLengthHint"),
+                ),
+            ] {
+                let doc = doc.join(" ");
+                assert!(doc.contains(&format!("unless `{hint}` is set")), "{doc}");
+                assert!(doc.contains(condition), "{doc}");
+                assert!(
+                    doc.contains("requires their corresponding stat capabilities"),
+                    "{doc}"
+                );
+                assert!(!doc.contains("suffix range"), "{doc}");
+            }
+        }
+    }
+
+    #[test]
     fn test_copy_length_hint_docs_warn_about_s3_truncation() {
         let (c, go) = render(&core_options());
         let c_doc = doc_above(
@@ -2034,7 +2022,7 @@ mod tests {
                 let go_name = format!("func {prefix}With{}(", super::super::to_pascal(name));
                 let go_option = doc_above(&go, "//", &go_name).join(" ");
                 match repr {
-                    Repr::String | Repr::StringKeepAlive => {
+                    Repr::String => {
                         assert!(
                             setter.contains("copies the string before returning"),
                             "{setter}"
@@ -2051,6 +2039,16 @@ mod tests {
                             "{setter}"
                         );
                         assert!(setter.contains("NULL clears the option"), "{setter}");
+                        assert!(
+                            setter.contains("A non-NULL array with a positive `len` requires `OPENDAL_CAP_WRITE_WITH_USER_METADATA`, even if all pairs are skipped."),
+                            "{setter}"
+                        );
+                        assert!(
+                            go_option.contains(
+                                "A nonempty map requires `Capability.WriteWithUserMetadata`."
+                            ),
+                            "{go_option}"
+                        );
                     }
                     Repr::Millis => {
                         assert!(setter.contains("`OPENDAL_CONFIG_INVALID`"), "{setter}");
@@ -2096,7 +2094,13 @@ mod tests {
             );
         }
         let doc = doc_above(&go, "//", "func WriteWithUserMetadata(").join(" ");
-        assert!(doc.ends_with("An empty map leaves it unset."), "{doc}");
+        assert!(
+            doc.ends_with(
+                "A nil or empty map leaves metadata unset for this operation. It overrides any \
+                 earlier value of this option."
+            ),
+            "{doc}"
+        );
     }
 
     /// A rewrite that no longer matches core's docs fails generation, so it
@@ -2126,13 +2130,14 @@ mod tests {
             .find(|f| f.name == "chunk")
             .unwrap();
         for line in &mut chunk.doc {
-            *line = line.replace("otherwise the read returns", "otherwise it returns");
+            *line = line.replace("the same length lookup rules", "the same stat rules");
         }
         let err = build(&parsed, &names()).err().unwrap().to_string();
-        assert_eq!(
-            err,
-            "core ReaderOptions docs no longer contain ``if_modified_since`; otherwise the read \
-             returns`; review its C and Go rewrite"
+        assert!(
+            err.starts_with(
+                "core ReaderOptions docs no longer contain `Open-ended and suffix ranges"
+            ),
+            "{err}"
         );
 
         let mut parsed = core_options();
@@ -2281,10 +2286,9 @@ mod tests {
         );
     }
 
-    /// The Go error paths return the keep-alive struct's zero value, even
-    /// when some string arguments only need to live through a setter call.
+    /// Free the C handle if any string or metadata pair is invalid.
     #[test]
-    fn test_go_keep_alive_struct_error_paths() {
+    fn test_go_options_free_handle_on_error() {
         let parsed = core_options();
         let core = parsed.iter().find(|o| o.name == "WriteOptions").unwrap();
         let spec = OptionsSpec {
@@ -2301,13 +2305,16 @@ mod tests {
         let go = Environment::new()
             .render_str(include_str!("options_go.j2"), render_context(&[model]))
             .unwrap();
-        let returns: Vec<&str> = go
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.starts_with("return nil, "))
-            .collect();
         assert_eq!(
-            returns, ["return nil, writeOptionsKeepAlive{}, err"; 3],
+            go.matches("cWriteOptionsFree(cOpts)\n\t\t\treturn nil, err")
+                .count(),
+            1,
+            "{go}"
+        );
+        assert_eq!(
+            go.matches("cWriteOptionsFree(cOpts)\n\t\t\t\treturn nil, err")
+                .count(),
+            2,
             "{go}"
         );
     }

@@ -43,13 +43,18 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 /// `generated.d.ts` is derived from this file by `napi build`.
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
-    let fields = capability::parse(&source)?;
+    let manifest = capability::parse_manifest(&source)?;
+    let fields: Vec<_> = manifest
+        .fields
+        .into_iter()
+        .map(CapabilityField::from)
+        .collect();
 
     let mut env = Environment::new();
     env.add_template("capability_rs", include_str!("nodejs/capability_rs.j2"))?;
     let rendered = env
         .get_template("capability_rs")?
-        .render(context! { fields => Serde(&fields) })?;
+        .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
 
     let output = workspace_dir.join("bindings/nodejs/src/capability.rs");
     fs::write(output, format!("{rendered}\n"))?;
@@ -488,6 +493,18 @@ const READ_OPTIONS: JsOptions = JsOptions {
     // expose, and documents `range` in Rust range syntax.
     docs: &[
         (
+            "chunk",
+            &[
+                "Set the chunk size in bytes. An omitted value or `0` reads the range in a single request.",
+                "",
+                "A read with a positive `chunk` and no `size` first stats the file to learn its",
+                "length, unless `contentLengthHint` is set. That stat carries the read's version",
+                "and conditions, and needs their stat capabilities, such as",
+                "`Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support",
+                "fails the read with an error whose message includes `Unsupported`.",
+            ],
+        ),
+        (
             "gap",
             &[
                 "Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.",
@@ -547,10 +564,6 @@ const READ_OPTIONS: JsOptions = JsOptions {
             "",
         ),
         (
-            "and an open-ended or nonempty suffix range first",
-            "and no `size` first",
-        ),
-        (
             ", including for presigned read requests.",
             ". `presignRead(path, expires)` takes no options, so presigned reads cannot request one.",
         ),
@@ -578,16 +591,29 @@ const READER_OPTIONS: JsOptions = JsOptions {
     renamed: &[],
     // Core documents how `Reader::fetch` merges ranges, which JS does not
     // expose.
-    docs: &[(
-        "gap",
-        &[
-            "Readers returned by `reader()` and `readerSync()` read the whole file as one range, so",
-            "`gap`, which merges nearby ranges, has no effect.",
-        ],
-    )],
-    // `reader()` and `readerSync()` read the whole file, without a suffix
-    // range, `content_length_hint`, or `Reader::fetch`, so a positive `chunk`
-    // makes them stat the file before they return.
+    docs: &[
+        (
+            "chunk",
+            &[
+                "Set the chunk size in bytes. An omitted value or `0` reads the file in a single request.",
+                "",
+                "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn",
+                "its length, unless `contentLengthHint` is set. That stat carries the version and",
+                "conditions. Missing stat support for any of them fails reader creation with an",
+                "error whose message includes `Unsupported`. For example, `ifModifiedSince`",
+                "requires `Capability.statWithIfModifiedSince`.",
+            ],
+        ),
+        (
+            "gap",
+            &[
+                "Readers returned by `reader()` and `readerSync()` read the whole file as one range, so",
+                "`gap`, which merges nearby ranges, has no effect.",
+            ],
+        ),
+    ],
+    // These entry points read the whole file. A positive `chunk` without
+    // `contentLengthHint` makes them stat the file before they return.
     rewrites: &[
         (
             concat!(
@@ -608,20 +634,6 @@ const READER_OPTIONS: JsOptions = JsOptions {
                 "positive `chunk` and no `contentLengthHint`, they first stat the file, so\n",
                 "either can fail `reader()` and `readerSync()` instead.",
             ),
-        ),
-        (
-            concat!(
-                "A read with a positive `chunk` and an open-ended or suffix range first\n",
-                "stats the file to learn its length, unless `contentLengthHint` is set\n",
-                "or an earlier read from this reader observed the length. Unlike with\n",
-                "`ReadOptions::chunk`, an empty suffix range also stats the file.",
-            ),
-            "`reader()` and `readerSync()` with a positive `chunk` first stat the file\n\
-             to learn its length, unless `contentLengthHint` is set.",
-        ),
-        (
-            "`ifModifiedSince`; otherwise the read returns",
-            "`ifModifiedSince`; otherwise creating the reader fails with",
         ),
     ],
     path: None,
@@ -675,16 +687,6 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         ),
         (
             concat!(
-                "A later stat returns this metadata when the service exposes user metadata.\n",
-                "`crate::Reader::metadata` may omit it, for example on `fs`.",
-            ),
-            concat!(
-                "A later `stat()` or `statSync()` returns this metadata as `userMetadata`\n",
-                "when the service exposes user metadata.",
-            ),
-        ),
-        (
-            concat!(
                 "`crate::Operator::write_with` and `crate::Operator::write_options`\n",
                 "without `chunk` pass the whole buffer to the service writer as one\n",
                 "write. A service that splits the buffer internally, such as `fs` with\n",
@@ -700,10 +702,6 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
         (
             "`0` has the same behavior as omitting it\n- When chunk size is set:",
             "`0n` has the same behavior as omitting it\n- When chunk size is set:",
-        ),
-        (
-            "A\nsubsequent stat can retrieve the stored value with `Metadata::content_language`.",
-            "A\nsubsequent `stat()` or `statSync()` can retrieve the stored value as\n`contentLanguage`.",
         ),
         (
             "A zero or\nunrepresentable duration produces",
@@ -1247,13 +1245,21 @@ fn js_doc(lines: &[String], options: &JsOptions, capabilities: &[CapabilityField
     let mut doc = String::new();
     let mut first = true;
     for paragraph in lines.split(|line| line.is_empty()) {
-        if paragraph.join(" ") == PERFORMANCE_GUIDE {
+        let text = paragraph.join(" ");
+        if text == PERFORMANCE_GUIDE {
             continue;
         }
         if !first {
             doc.push('\n');
         }
         first = false;
+        if options.name == "WriteOptions" && text.contains("`crate::Reader::metadata`") {
+            doc.push_str(concat!(
+                "A later `stat()` or `statSync()` returns the stored `userMetadata`\n",
+                "when the service exposes it.\n",
+            ));
+            continue;
+        }
         for line in paragraph {
             let line = rewrite_code_spans(&render_crate_reference_links(line), |code| {
                 js_code_span(code, options, capabilities)
@@ -1368,6 +1374,9 @@ fn js_code_span(
         .find(|&&(name, form)| name == field && form != Js::OffsetSize)
     {
         return Some(heck::AsLowerCamelCase(js_name(options, name)).to_string());
+    }
+    if code == "Metadata::content_language" {
+        return Some("Metadata.contentLanguage".to_string());
     }
     let name = code
         .strip_prefix("crate::")
@@ -1728,7 +1737,7 @@ mod tests {
         // Core documents `range` in Rust range syntax, so its JS members
         // cannot fall back to the core doc.
         let undocumented = JsOptions {
-            docs: &READ_OPTIONS.docs[..2],
+            docs: &READ_OPTIONS.docs[..3],
             ..READ_OPTIONS
         };
         let err = render(core_options("ReadOptions"), &undocumented)
@@ -1747,45 +1756,6 @@ mod tests {
             err.contains(
                 "ReadOptions docs no longer contain \
                  `A read with a zero limit or an empty range validates`"
-            ),
-            "{err}"
-        );
-
-        let mut reworded = core_options("ReaderOptions");
-        let chunk = reworded
-            .fields
-            .iter_mut()
-            .find(|f| f.name == "chunk")
-            .unwrap();
-        for line in &mut chunk.doc {
-            *line = line.replace(
-                "otherwise the read returns",
-                "otherwise the read fails with",
-            );
-        }
-        let err = render(reworded, &READER_OPTIONS).unwrap_err().to_string();
-        assert!(
-            err.contains(
-                "ReaderOptions docs no longer contain \
-                 ``ifModifiedSince`; otherwise the read returns`"
-            ),
-            "{err}"
-        );
-
-        let mut reworded = core_options("WriteOptions");
-        let user_metadata = reworded
-            .fields
-            .iter_mut()
-            .find(|f| f.name == "user_metadata")
-            .unwrap();
-        for line in &mut user_metadata.doc {
-            *line = line.replace("A later stat returns", "A later lookup returns");
-        }
-        let err = render(reworded, &WRITE_OPTIONS).unwrap_err().to_string();
-        assert!(
-            err.contains(
-                "WriteOptions docs no longer contain `A later stat returns this metadata when \
-                 the service exposes user metadata."
             ),
             "{err}"
         );
@@ -1865,8 +1835,9 @@ mod tests {
         for expected in [
             "`reader()` and `readerSync()` with a positive `chunk` first stat the file to learn \
              its length, unless `contentLengthHint` is set.",
-            "such as `Capability.statWithIfModifiedSince` for `ifModifiedSince`; otherwise \
-             creating the reader fails with an error whose message includes `Unsupported`.",
+            "Missing stat support for any of them fails reader creation with an error whose \
+             message includes `Unsupported`.",
+            "`ifModifiedSince` requires `Capability.statWithIfModifiedSince`.",
         ] {
             assert!(chunk.contains(expected), "{chunk}");
         }
@@ -1909,14 +1880,32 @@ mod tests {
             ),
             "{struct_text}"
         );
-        // JS readers return no metadata.
         let user_metadata = field_doc(&rendered, "user_metadata").join(" ");
         assert!(
-            user_metadata.ends_with(
-                "A later `stat()` or `statSync()` returns this metadata as `userMetadata` when \
-                 the service exposes user metadata."
-            ),
+            user_metadata.contains("including an empty one"),
             "{user_metadata}"
+        );
+        assert!(
+            user_metadata.contains("`Capability.writeWithUserMetadata`"),
+            "{user_metadata}"
+        );
+        assert!(user_metadata.contains("`Unsupported`"), "{user_metadata}");
+        assert!(
+            user_metadata.contains("`stat()` or `statSync()`"),
+            "{user_metadata}"
+        );
+        assert!(
+            !user_metadata.contains("Reader::metadata"),
+            "{user_metadata}"
+        );
+        let content_language = field_doc(&rendered, "content_language").join(" ");
+        assert!(
+            content_language.contains("`Metadata.contentLanguage`"),
+            "{content_language}"
+        );
+        assert!(
+            content_language.contains("best-effort"),
+            "{content_language}"
         );
         let checksum = field_doc(&rendered, "checksum").join(" ");
         for rust_only in [
@@ -1974,6 +1963,36 @@ mod tests {
     }
 
     #[test]
+    fn test_write_options_docs_survive_metadata_prose_changes() {
+        let mut core = core_options("WriteOptions");
+        let language = core
+            .fields
+            .iter_mut()
+            .find(|field| field.name == "content_language")
+            .unwrap();
+        language.doc = vec![
+            "Apply language tags as presentation metadata.".to_string(),
+            "Read the service's stored value from [`Metadata::content_language`].".to_string(),
+        ];
+        let metadata = core
+            .fields
+            .iter_mut()
+            .find(|field| field.name == "user_metadata")
+            .unwrap();
+        *metadata.doc.last_mut().unwrap() =
+            "[`crate::Reader::metadata`] can leave the field unset.".to_string();
+
+        let rendered = render(core, &WRITE_OPTIONS).unwrap();
+        let language = field_doc(&rendered, "content_language").join(" ");
+        assert!(language.contains("Apply language tags as presentation metadata."));
+        assert!(language.contains("`Metadata.contentLanguage`"));
+        let metadata = field_doc(&rendered, "user_metadata").join(" ");
+        assert!(metadata.contains("including an empty one"));
+        assert!(metadata.contains("`Unsupported`"));
+        assert!(!metadata.contains("Reader::metadata"));
+    }
+
+    #[test]
     fn test_write_options_docs_keep_nested_lists() {
         // Core nests list items under the `concurrent` bullet and others;
         // napi-rs keeps the indentation in `generated.d.ts`.
@@ -2023,8 +2042,8 @@ mod tests {
         for expected in [
             "A read with a positive `chunk` and no `size` first stats the file to learn its \
              length, unless `contentLengthHint` is set.",
-            "such as `Capability.statWithIfModifiedSince` for `ifModifiedSince`; otherwise the read \
-             returns an error whose message includes `Unsupported`.",
+            "`Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support \
+             fails the read with an error whose message includes `Unsupported`.",
         ] {
             assert!(chunk.contains(expected), "{chunk}");
         }
@@ -2554,7 +2573,7 @@ mod tests {
             "Rely on [`crate::layers::SimulateLayer`](crate::layers::SimulateLayer) and [`Self::recursive`].",
             "A [plain](https://opendal.apache.org) link and `code` stay.",
             "Read the [operation contract][crate::docs::specs::conditional_operations].",
-            "and [`Capability::list_with_limit`][crate::Capability::list_with_limit]; [a][b] stays.",
+            "and [`Capability::list_with_start_after`][crate::Capability::list_with_start_after]; [a][b] stays.",
         ]
         .map(String::from);
         assert_eq!(
@@ -2563,7 +2582,7 @@ mod tests {
                 "Rely on `crate::layers::SimulateLayer` and `recursive`.",
                 "A [plain](https://opendal.apache.org) link and `code` stay.",
                 "Read the [operation contract](https://opendal.apache.org/docs/specifications/conditional-operations/).",
-                "and `Capability.listWithLimit`; [a][b] stays.",
+                "and `Capability.listWithStartAfter`; [a][b] stays.",
             ]
         );
     }
@@ -2572,7 +2591,7 @@ mod tests {
     fn test_js_doc_uses_js_names() {
         let lines = [
             "- Pagination: `limit`, `start_after`.",
-            "Requires [`Capability::list_with_limit`](crate::Capability::list_with_limit).",
+            "Requires [`Capability::list_with_start_after`](crate::Capability::list_with_start_after).",
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
             "Unknown `Capability::no_such_flag`, `start_after_key`, `Self::pattern`, and prose start_after stay.",
         ]
@@ -2581,7 +2600,7 @@ mod tests {
             js_doc(&lines, &LIST_OPTIONS, &core_capabilities()),
             [
                 "- Pagination: `limit`, `startAfter`.",
-                "Requires `Capability.listWithLimit`.",
+                "Requires `Capability.listWithStartAfter`.",
                 "Requires `Capability.listWithVersions` and `Capability.listWithDeleted`.",
                 "Unknown `Capability::no_such_flag`, `start_after_key`, `Self::pattern`, and prose start_after stay.",
             ]
@@ -2839,18 +2858,10 @@ mod tests {
                     ("append", "`Capability.writeCanAppend`"),
                     ("chunk", "`Capability.writeMultiMinSize`"),
                     ("chunk", "`Capability.writeMultiMaxSize`"),
-                    ("content_type", "`Capability.writeWithContentType`"),
-                    (
-                        "content_disposition",
-                        "`Capability.writeWithContentDisposition`",
-                    ),
-                    ("cache_control", "`Capability.writeWithCacheControl`"),
-                    ("content_encoding", "`Capability.writeWithContentEncoding`"),
                     ("user_metadata", "`Capability.writeWithUserMetadata`"),
                     ("if_match", "`Capability.writeWithIfMatch`"),
                     ("if_none_match", "`Capability.writeWithIfNoneMatch`"),
                     ("if_not_exists", "`Capability.writeWithIfNotExists`"),
-                    ("content_language", "`Capability.writeWithContentLanguage`"),
                     ("expires", "`Capability.writeWithExpires`"),
                     ("checksum", "`Capability.writeWithChecksum`"),
                 ][..],
@@ -2907,11 +2918,6 @@ mod tests {
                 &LIST_OPTIONS,
                 "glob",
                 "otherwise OpenDAL evaluates patterns client-side.",
-            ),
-            (
-                &WRITE_OPTIONS,
-                "content_language",
-                "retrieve the stored value as `contentLanguage`.",
             ),
             (
                 &WRITE_OPTIONS,
@@ -3080,6 +3086,7 @@ mod tests {
                     continue;
                 }
                 let doc = paragraphs(field_doc(&rendered, member));
+                assert!(!doc.is_empty(), "{name}::{member}");
                 let note = match form {
                     Js::Timestamp => Some(timestamp_note),
                     Js::Count => Some(count_note),
@@ -3095,12 +3102,17 @@ mod tests {
                         "{name}::{member}"
                     );
                 }
+                let detail = format!("Details for {field}.");
+                if matches!((name, field), ("ReadOptions" | "ReaderOptions", "chunk")) {
+                    assert!(!doc.contains(&detail), "{name}::{member}: {doc:?}");
+                    continue;
+                }
                 let tail = if note.is_some() {
                     &doc[doc.len() - 2]
                 } else {
                     doc.last().unwrap()
                 };
-                assert_eq!(*tail, format!("Details for {field}."), "{name}::{member}");
+                assert_eq!(*tail, detail, "{name}::{member}");
             }
 
             for rust in [
@@ -3112,7 +3124,11 @@ mod tests {
                 "Some(",
                 "performance guide",
             ] {
-                assert!(!rendered.contains(rust), "{name} docs contain `{rust}`");
+                assert!(
+                    !rendered.contains(rust),
+                    "{} docs contain `{rust}`",
+                    options.name
+                );
             }
         }
     }

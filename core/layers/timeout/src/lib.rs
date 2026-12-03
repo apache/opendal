@@ -357,6 +357,10 @@ impl Service for TimeoutService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
@@ -620,6 +624,10 @@ impl<R: oio::ReadStream> oio::ReadStream for TimeoutWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TimeoutWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = Self::io_timeout(
             &self.executor,
@@ -751,17 +759,19 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                read: true,
-                write: true,
-                write_can_multi: true,
-                delete: true,
-                list: true,
-                copy: true,
-                compose: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_multi(true)
+                .with_delete(true)
+                .with_list(true)
+                .with_copy(true)
+                .with_compose(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

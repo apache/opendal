@@ -53,10 +53,9 @@ func (op *Operator) PresignRead(ctx context.Context, path string, expire time.Du
 	}
 
 	var cOpts *opendalReadOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseReadOptions(opts...)
-		cOpts, keepAlive, err = newOpendalReadOptions(op.ffi, o)
+		cOpts, err = newOpendalReadOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -65,7 +64,6 @@ func (op *Operator) PresignRead(ctx context.Context, path string, expire time.Du
 	req, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
 		return op.ffi.operatorPresignRead(inner, path, expireSeconds, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
 	return op.buildPresignedRequest(req, err)
 }
 
@@ -85,10 +83,9 @@ func (op *Operator) PresignWrite(ctx context.Context, path string, expire time.D
 	}
 
 	var cOpts *opendalWriteOptions
-	var keepAlive writeOptionsKeepAlive
 	if len(opts) > 0 {
 		o := parseWriteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalWriteOptions(op.ffi, o)
+		cOpts, err = newOpendalWriteOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -97,7 +94,6 @@ func (op *Operator) PresignWrite(ctx context.Context, path string, expire time.D
 	req, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
 		return op.ffi.operatorPresignWrite(inner, path, expireSeconds, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
 	return op.buildPresignedRequest(req, err)
 }
 
@@ -117,10 +113,9 @@ func (op *Operator) PresignDelete(ctx context.Context, path string, expire time.
 	}
 
 	var cOpts *opendalDeleteOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseDeleteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalDeleteOptions(op.ffi, o)
+		cOpts, err = newOpendalDeleteOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +124,6 @@ func (op *Operator) PresignDelete(ctx context.Context, path string, expire time.
 	req, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
 		return op.ffi.operatorPresignDelete(inner, path, expireSeconds, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
 	return op.buildPresignedRequest(req, err)
 }
 
@@ -149,10 +143,9 @@ func (op *Operator) PresignStat(ctx context.Context, path string, expire time.Du
 	}
 
 	var cOpts *opendalStatOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseStatOptions(opts...)
-		cOpts, keepAlive, err = newOpendalStatOptions(op.ffi, o)
+		cOpts, err = newOpendalStatOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +154,6 @@ func (op *Operator) PresignStat(ctx context.Context, path string, expire time.Du
 	req, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalPresignedRequest, error) {
 		return op.ffi.operatorPresignStat(inner, path, expireSeconds, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
 	return op.buildPresignedRequest(req, err)
 }
 

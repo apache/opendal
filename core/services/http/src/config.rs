@@ -230,14 +230,14 @@ mod tests {
 
         let authed = Operator::from_uri("https://alice:secret@example.com/static").unwrap();
         let authed_cap = authed.info().capability();
-        assert!(!authed_cap.presign);
-        assert!(!authed_cap.presign_read);
-        assert!(!authed_cap.presign_stat);
+        assert!(!authed_cap.presign());
+        assert!(!authed_cap.presign_read());
+        assert!(!authed_cap.presign_stat());
 
         let unauthed = Operator::from_uri("https://example.com/static").unwrap();
         let unauthed_cap = unauthed.info().capability();
-        assert!(unauthed_cap.presign);
-        assert!(unauthed_cap.presign_read);
-        assert!(unauthed_cap.presign_stat);
+        assert!(unauthed_cap.presign());
+        assert!(unauthed_cap.presign_read());
+        assert!(unauthed_cap.presign_stat());
     }
 }

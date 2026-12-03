@@ -171,20 +171,21 @@ impl Service for Hf3fsBackend {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            stat: true,
-            read: true,
-            write: true,
-            write_can_empty: true,
-            write_can_multi: true,
-            create_dir: true,
-            list: true,
-            delete: true,
-            delete_with_recursive: true,
-            rename: true,
-            shared: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_create_dir(true)
+            .with_list(true)
+            .with_delete(true)
+            .with_delete_with_recursive(true)
+            .with_rename(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     fn read(&self, _: &OperationContext, path: &str, _: OpRead) -> Result<Self::Reader> {

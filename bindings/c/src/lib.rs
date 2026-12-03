@@ -66,7 +66,7 @@ pub use operator::opendal_operator;
 mod operator_info;
 
 mod capability;
-pub use capability::opendal_capability;
+pub use capability::*;
 
 mod presign;
 pub use presign::opendal_http_header_pair;
@@ -110,7 +110,7 @@ pub use deleter::opendal_deleter;
 /// can report the same version across incompatible changes.
 #[no_mangle]
 pub extern "C" fn opendal_c_abi_version() -> u32 {
-    1
+    2
 }
 
 /// Returns the size in bytes of the library's `opendal_capability` struct.

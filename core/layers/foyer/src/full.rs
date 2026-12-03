@@ -264,6 +264,13 @@ impl FullReader {
 }
 
 impl oio::Read for FullReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner
+            .srv
+            .read(&self.inner.ctx, &self.key.path, self.args.clone())?
+            .check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         match self.read_full_object().await? {
             Some(buffer) => {

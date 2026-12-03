@@ -133,4 +133,10 @@ TEST_F(OpendalMetadataTest, StatReturnsWrittenMetadata)
     opendal_metadata_user_metadata_free(user_metadata);
 
     opendal_metadata_free(meta);
+
+    opendal_bytes read_data = {};
+    ASSERT_EQ(opendal_operator_read(this->p, path, &read_data), nullptr);
+    ASSERT_NE(read_data.data, nullptr);
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(read_data.data), read_data.len), content);
+    opendal_bytes_free(&read_data);
 }

@@ -143,29 +143,17 @@ impl Builder for KoofrBuilder {
         Ok(KoofrBackend {
             core: Arc::new(KoofrCore {
                 info: ServiceInfo::new(KOOFR_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    create_dir: true,
-
-                    read: true,
-                    read_with_suffix: true,
-
-                    write: true,
-                    write_can_empty: true,
-
-                    delete: true,
-
-                    rename: true,
-
-                    copy: true,
-
-                    list: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_create_dir(true)
+                    .with_read(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_delete(true)
+                    .with_rename(true)
+                    .with_copy(true)
+                    .with_list(true),
                 root,
                 endpoint: self.config.endpoint.clone(),
                 email: self.config.email.clone(),
@@ -198,6 +186,10 @@ impl Service for KoofrBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

@@ -156,27 +156,17 @@ impl Service for ImmutableIndexService {
     }
 
     fn capability(&self) -> Capability {
-        let mut capability = self.inner.capability();
+        // The index serves listings with its own set of options.
+        self.inner
+            .capability()
+            .without_list()
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_list_with_start_after(true)
+    }
 
-        // List operations are answered by the index, so all `list_with_*`
-        // options must reflect what the index actually implements instead of
-        // inheriting the inner service's capabilities.
-        capability.list = true;
-        capability.list_with_recursive = true;
-        capability.list_with_start_after = true;
-        // `limit` is a per-request size hint; the index materializes the whole
-        // listing, so it is ignored rather than advertised.
-        capability.list_with_limit = false;
-        // The index only stores paths, so it cannot return versions or
-        // deleted entries.
-        capability.list_with_versions = false;
-        capability.list_with_deleted = false;
-        // `SimulateLayer` may sit below this layer and advertise `list_with_glob`
-        // on its wrapped stack, but this layer answers list calls directly. The
-        // index cannot honor glob patterns.
-        capability.list_with_glob = false;
-
-        capability
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
@@ -329,16 +319,17 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                list: true,
-                list_with_limit: true,
-                list_with_start_after: true,
-                list_with_recursive: true,
-                list_with_versions: true,
-                list_with_deleted: true,
-                list_with_glob: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_list(true)
+                .with_list_with_start_after(true)
+                .with_list_with_recursive(true)
+                .with_list_with_versions(true)
+                .with_list_with_deleted(true)
+                .with_list_with_glob(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -672,13 +663,12 @@ mod tests {
         let op = build_operator(iil);
         let capability = op.info().capability();
 
-        assert!(capability.list);
-        assert!(capability.list_with_recursive);
-        assert!(capability.list_with_start_after);
-        assert!(!capability.list_with_limit);
-        assert!(!capability.list_with_versions);
-        assert!(!capability.list_with_deleted);
-        assert!(!capability.list_with_glob);
+        assert!(capability.list());
+        assert!(capability.list_with_recursive());
+        assert!(capability.list_with_start_after());
+        assert!(!capability.list_with_versions());
+        assert!(!capability.list_with_deleted());
+        assert!(!capability.list_with_glob());
 
         // `versions`, `deleted`, and `glob` must fail fast instead of
         // returning the current entries as if they were versioned, deleted,

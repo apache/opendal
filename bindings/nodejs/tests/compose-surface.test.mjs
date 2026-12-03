@@ -30,10 +30,10 @@ import { declared } from './declarations.mjs'
 // Each `ComposeOptions` member comes with a value of its type and the core
 // option that core checks against a capability, or `null` when it checks none.
 const FROZEN_OPTIONS = [
-  ['cacheControl?: string', 'no-cache', 'cache_control'],
-  ['contentType?: string', 'text/plain', 'content_type'],
-  ['contentDisposition?: string', 'inline', 'content_disposition'],
-  ['contentEncoding?: string', 'gzip', 'content_encoding'],
+  ['cacheControl?: string', 'no-cache', null],
+  ['contentType?: string', 'text/plain', null],
+  ['contentDisposition?: string', 'inline', null],
+  ['contentEncoding?: string', 'gzip', null],
   ['userMetadata?: Record<string, string>', { key: 'value' }, 'user_metadata'],
   ['ifMatch?: string', '"etag"', 'if_match'],
   ['ifNoneMatch?: string', '"etag"', 'if_none_match'],
@@ -86,7 +86,14 @@ describe('compose keeps its surface', () => {
         /^IsADirectory \(permanent\) at compose\b.* destination path is a directory/,
       )
       // The service runs once core accepts the options.
-      await expect(compose(advertised, ['a'], 'to', { concurrent: 4 })).rejects.toThrowError(
+      const bestEffort = {
+        concurrent: 4,
+        cacheControl: 'no-cache',
+        contentType: 'text/plain',
+        contentDisposition: 'inline',
+        contentEncoding: 'gzip',
+      }
+      await expect(compose(advertised, ['a'], 'to', bestEffort)).rejects.toThrowError(
         /^Unsupported \(permanent\) at compose\b.* operation is not supported/,
       )
     })

@@ -245,22 +245,15 @@ pub struct EtcdBackend {
 impl EtcdBackend {
     fn new(core: EtcdCore, root: &str) -> Self {
         let info = ServiceInfo::new(ETCD_SCHEME, root, "etcd");
-        let capability = Capability {
-            create_dir: true,
-            read: true,
-
-            write: true,
-            write_can_empty: true,
-
-            delete: true,
-            stat: true,
-            list: true,
-            list_with_recursive: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_create_dir(true)
+            .with_read(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_stat(true)
+            .with_list(true)
+            .with_list_with_recursive(true);
 
         Self {
             core: Arc::new(core),
@@ -284,6 +277,13 @@ impl Service for EtcdBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+            .with_dir_stat(true)
     }
 
     async fn create_dir(

@@ -73,8 +73,8 @@ response reports the complete object length and the requested size covers
 that length. For example, an HTTP partial-content response can cover the
 entire object.
 
-On services advertising `read_with_checksum`, the layer requests the digest
-for unbounded and nonempty bounded reads from offset zero. Prefix reads and
+The layer requests the digest for unbounded and nonempty bounded reads from
+offset zero. Prefix reads and
 the first request of a chunked read can therefore request the digest. The
 layer preserves the range and any caller-requested checksum hint.
 

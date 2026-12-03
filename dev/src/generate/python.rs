@@ -247,13 +247,18 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 /// The `.pyi` stub is derived from this pyclass by `just stub-gen`.
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
-    let fields = capability::parse(&source)?;
+    let manifest = capability::parse_manifest(&source)?;
+    let fields: Vec<_> = manifest
+        .fields
+        .into_iter()
+        .map(capability::CapabilityField::from)
+        .collect();
 
     let mut env = Environment::new();
     env.add_template("capability_rs", include_str!("python/capability_rs.j2"))?;
     let rendered = env
         .get_template("capability_rs")?
-        .render(context! { fields => Serde(&fields) })?;
+        .render(context! { fields => Serde(&fields), hints => Serde(&manifest.hints) })?;
 
     let output = workspace_dir.join("bindings/python/src/capability.rs");
     fs::write(output, format!("{rendered}\n"))?;
@@ -948,10 +953,22 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             ),
         ],
         unmirrored: &[],
-        // Core documents `range` in Rust range syntax, `gap` for
-        // `Reader::fetch`, which Python does not expose, and `prefetch` for
-        // the Rust `Reader`.
+        // Python reads forward ranges and exposes `gap` and `prefetch` through
+        // `read()` and `open()`.
         docs: &[
+            (
+                "chunk",
+                &[
+                    "Set the chunk size in bytes. An omitted value or `0` reads the range in a single request.",
+                    "",
+                    "A read with a positive `chunk` and no `size` first stats the file to",
+                    "learn its length, unless `content_length_hint` is set. That stat",
+                    "carries the read's version and conditions, so it also needs their",
+                    "stat capabilities, such as `op.capability().stat_with_if_modified_since`",
+                    "for `if_modified_since`. Missing stat support raises",
+                    "`opendal.exceptions.Unsupported`.",
+                ],
+            ),
             (
                 "gap",
                 &[
@@ -1026,10 +1043,6 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "\n\n`crate::Writer::copy_from_options` copies at most the same number of\n\
                  bytes from the start of the selected range.",
                 "",
-            ),
-            (
-                "and an open-ended or nonempty suffix range first",
-                "and no `size` first",
             ),
         ],
     },
@@ -1192,16 +1205,6 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                     "write.",
                 ),
                 "`write()` without `chunk` passes its bytes to the service writer as one\nwrite.",
-            ),
-            (
-                concat!(
-                    "A later stat returns this metadata when the service exposes user metadata.\n",
-                    "`crate::Reader::metadata` may omit it, for example on `fs`.",
-                ),
-                concat!(
-                    "A later `stat()` returns this metadata as `user_metadata` when the\n",
-                    "service exposes user metadata.",
-                ),
             ),
         ],
     },
@@ -1676,7 +1679,7 @@ impl PyNames {
 /// entry per line, adjusted for Python callers.
 ///
 /// - Rustdoc links become plain code spans, because Python documentation
-///   cannot resolve Rust paths: ``[`Capability::list_with_limit`](crate::Capability::list_with_limit)``
+///   cannot resolve Rust paths: ``[`Capability::list_with_start_after`](crate::Capability::list_with_start_after)``
 ///   and ``[`crate::layers::SimulateLayer`]`` keep only their code span.
 ///   A link with plain text to a Rust path, such as
 ///   ``[checksum specification][crate::docs::specs::checksum]``, keeps only
@@ -1721,6 +1724,13 @@ fn py_doc(
         let text = raises(&paragraph.join("\n"));
         let paragraph: Vec<String> = if text.contains(PERFORMANCE_GUIDE) {
             Vec::new()
+        } else if item == "WriteOptions::user_metadata"
+            && text.contains("`crate::Reader::metadata`")
+        {
+            vec![
+                "A later `stat()` returns the stored `user_metadata` when the service exposes it."
+                    .to_string(),
+            ]
         } else if text.contains("`crate::layers::") {
             let text = text.replace('\n', " ");
             let kept: Vec<&str> = sentences(&text)
@@ -3097,18 +3107,18 @@ print(json.dumps(docs))
                  write_multi_min_size write_multi_max_size / "
                     .to_string(),
                 "concurrent:  / ".to_string(),
-                "cache_control: write_with_cache_control / ".to_string(),
-                "content_type: write_with_content_type / ".to_string(),
-                "content_disposition: write_with_content_disposition / ".to_string(),
-                "content_encoding: write_with_content_encoding / ".to_string(),
-                "content_language: write_with_content_language / ".to_string(),
+                "cache_control:  / ".to_string(),
+                "content_type:  / ".to_string(),
+                "content_disposition:  / ".to_string(),
+                "content_encoding:  / ".to_string(),
+                "content_language:  / ".to_string(),
                 format!("if_match: write_with_if_match / {condition}"),
                 format!("if_none_match: write_with_if_none_match / {condition}"),
                 format!("if_version_match: write_with_if_version_match / {condition}"),
                 format!("if_version_not_match: write_with_if_version_not_match / {condition}"),
                 format!("if_not_exists: write_with_if_not_exists / {condition}"),
                 format!("if_not_changed:  / {condition} ConfigInvalid"),
-                "user_metadata: write_with_user_metadata / ".to_string(),
+                "user_metadata: write_with_user_metadata / Unsupported".to_string(),
                 "expires: write_with_expires / Unsupported ConfigInvalid".to_string(),
                 "checksum:  / ".to_string(),
             ]
@@ -3851,8 +3861,7 @@ print(json.dumps(docs))
             ),
             (
                 "user_metadata",
-                "A later `stat()` returns this metadata as `user_metadata` when the service \
-                 exposes user metadata.",
+                "A later `stat()` returns the stored `user_metadata` when the service exposes it.",
             ),
         ] {
             assert!(
@@ -5631,21 +5640,21 @@ print(json.dumps(docs))
             (
                 "ReadOptions",
                 |read| {
-                    let i = position(read, "chunk");
+                    let i = position(read, "concurrent");
                     read.fields[i].doc.clear();
                 },
-                "core ReadOptions::chunk has no doc comment",
+                "core ReadOptions::concurrent has no doc comment",
             ),
             (
                 "ReadOptions",
                 |read| {
-                    let i = position(read, "chunk");
+                    let i = position(read, "concurrent");
                     read.fields[i].doc = vec![
                         "Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)".to_string(),
                         "for more details.".to_string(),
                     ];
                 },
-                "core ReadOptions::chunk has no doc comment that applies to Python",
+                "core ReadOptions::concurrent has no doc comment that applies to Python",
             ),
             (
                 "ReadOptions",
@@ -6245,7 +6254,7 @@ print(json.dumps(docs))
     fn test_py_doc_uses_python_names() {
         let lines = [
             "- Pagination: `limit`, `start_after`.",
-            "Requires [`Capability::list_with_limit`](crate::Capability::list_with_limit).",
+            "Requires [`Capability::list_with_start_after`](crate::Capability::list_with_start_after).",
             "Requires [`crate::Capability::list_with_versions`] and `Capability::list_with_deleted`.",
             "Fails with [`crate::ErrorKind::Unsupported`] or `ErrorKind::ConditionNotMatch`.",
             "Bare `Unsupported` and [`NotFound`] name kinds too.",
@@ -6258,7 +6267,7 @@ print(json.dumps(docs))
             py_doc(&lines, "Test", &py_names(), &[]).unwrap(),
             [
                 "- Pagination: `limit`, `start_after`.",
-                "Requires `op.capability().list_with_limit`.",
+                "Requires `op.capability().list_with_start_after`.",
                 "Requires `op.capability().list_with_versions` and `op.capability().list_with_deleted`.",
                 "Fails with `opendal.exceptions.Unsupported` or `opendal.exceptions.ConditionNotMatch`.",
                 "Bare `opendal.exceptions.Unsupported` and `opendal.exceptions.NotFound` name kinds too.",
@@ -6771,15 +6780,8 @@ print(json.dumps(docs))
              A read with `limit=0` or `size=0` validates \"its\" options,\n\
              then returns empty bytes without accessing storage."
         );
-        assert_eq!(
-            docs["ReadKwargs.chunk"],
-            "Reworded \"chunk\" doc, see the spec.\n\
-             Check `op.capability().stat_with_if_modified_since`.\n\
-             It raises\n\
-             `opendal.exceptions.Unsupported`.\n\
-             `0` equals `None`.\n\
-             A positive `chunk` and no `size` first stat, unless `content_length_hint` is set."
-        );
+        assert!(docs["ReadKwargs.chunk"].contains("unless `content_length_hint` is set"));
+        assert!(!docs["ReadKwargs.chunk"].contains("suffix range"));
         assert_eq!(
             docs["ReadKwargs.limit"],
             "Reworded \"limit\" doc, see the spec.\n\
@@ -6814,18 +6816,22 @@ print(json.dumps(docs))
             if READ_PYTHON_DOCS.iter().any(|&(name, _)| name == field.name) {
                 continue;
             }
+            let doc = &docs[&format!("ReadKwargs.{}", field.name)];
+            assert_eq!(doc, &field.doc.join("\n"));
+            if field.name == "chunk" {
+                assert!(!doc.contains("Reworded \"chunk\" doc"), "{doc}");
+                continue;
+            }
             let core_name = match field.name {
                 "content_type" => "override_content_type",
                 "cache_control" => "override_cache_control",
                 "content_disposition" => "override_content_disposition",
                 name => name,
             };
-            let doc = &docs[&format!("ReadKwargs.{}", field.name)];
             assert!(
                 doc.starts_with(&format!("Reworded \"{core_name}\" doc")),
                 "{doc}"
             );
-            assert_eq!(doc, &field.doc.join("\n"));
         }
     }
 
@@ -6889,7 +6895,8 @@ print(json.dumps(docs))
                     "write.",
                 ],
                 "user_metadata" => &[
-                    "A later stat returns this metadata when the service exposes user metadata.",
+                    "",
+                    "A storage service can return the metadata on stat.",
                     "[`crate::Reader::metadata`] may omit it, for example on `fs`.",
                 ],
                 _ => &[],
@@ -6965,8 +6972,10 @@ print(json.dumps(docs))
             docs["WriteKwargs.user_metadata"],
             "Reworded \"user_metadata\" doc, see the spec.\n\
              Check `op.capability().write_with_user_metadata`.\n\
-             A later `stat()` returns this metadata as `user_metadata` when the\n\
-             service exposes user metadata."
+             It raises\n\
+             `opendal.exceptions.Unsupported`.\n\
+             \n\
+             A later `stat()` returns the stored `user_metadata` when the service exposes it."
         );
         assert_eq!(docs["WriteKwargs.checksum"], WRITE_CHECKSUM_DOC);
         for field in &class.fields {
@@ -7314,7 +7323,7 @@ print(json.dumps(docs))
         // doc name, under the condition `OpenKwargs` states.
         let code = operator.split_whitespace().collect::<Vec<_>>().join(" ");
         let default_chunk = "if matches!(writer_opts.chunk, None | Some(0)) \
-                             && this.info().capability().write_multi_min_size.is_none() \
+                             && this.info().capability().write_multi_min_size().is_none() \
                              { writer_opts.chunk = Some(256 * 1024); }";
         assert_eq!(
             code.matches(default_chunk).count(),
@@ -7476,11 +7485,6 @@ print(json.dumps(docs))
                     "write_multi_min_size",
                     "write_multi_min_size",
                     "write_multi_max_size",
-                    "write_with_cache_control",
-                    "write_with_content_type",
-                    "write_with_content_disposition",
-                    "write_with_content_encoding",
-                    "write_with_content_language",
                     "write_with_if_match",
                     "write_with_if_none_match",
                     "write_with_if_version_match",

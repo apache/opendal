@@ -2818,6 +2818,10 @@ mod tests {
             self.inner.capability()
         }
 
+        fn hints(&self) -> opendal::Hints {
+            self.inner.hints()
+        }
+
         async fn create_dir(
             &self,
             ctx: &opendal::OperationContext,

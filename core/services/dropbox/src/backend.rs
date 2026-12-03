@@ -159,29 +159,17 @@ impl Builder for DropboxBuilder {
         Ok(DropboxBackend {
             core: Arc::new(DropboxCore {
                 info: ServiceInfo::new(DROPBOX_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    read: true,
-                    read_with_suffix: true,
-
-                    write: true,
-
-                    create_dir: true,
-
-                    delete: true,
-
-                    list: true,
-                    list_with_recursive: true,
-
-                    copy: true,
-
-                    rename: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_create_dir(true)
+                    .with_delete(true)
+                    .with_list(true)
+                    .with_list_with_recursive(true)
+                    .with_copy(true)
+                    .with_rename(true),
                 root,
                 session: Mutex::new(session),
             }),
@@ -208,6 +196,10 @@ impl Service for DropboxBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

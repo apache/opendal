@@ -60,8 +60,8 @@ async fn capability_declares_rename_with_if_not_exists() {
         return;
     };
     let cap = op.info().capability();
-    assert!(cap.write_with_if_not_exists);
-    assert!(cap.rename_with_if_not_exists);
+    assert!(cap.write_with_if_not_exists());
+    assert!(cap.rename_with_if_not_exists());
 }
 
 /// T0 / T4: conditional rename against an existing dst → ConditionNotMatch;

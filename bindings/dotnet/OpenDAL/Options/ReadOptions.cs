@@ -120,7 +120,6 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
     /// <summary>
     /// Set <see cref="Chunk"/> for the operation.
     /// </summary>
-    /// <seealso cref="Capability.StatWithIfModifiedSince"/>
     public long? Chunk { get; init; }
 
     /// <summary>

@@ -17,10 +17,12 @@
 
 package opendal
 
+import "unsafe"
+
 // Info returns metadata about the Operator.
 //
 // This method provides access to essential information about the Operator,
-// including its storage scheme, root path, name, and capabilities.
+// including its storage scheme, root path, name, capabilities, and hints.
 //
 // Returns:
 //   - *OperatorInfo: A pointer to an OperatorInfo struct containing the
@@ -34,12 +36,15 @@ func (op *Operator) Info() *OperatorInfo {
 	inner := op.ffi.cOperatorInfoNew(opInner)
 	defer op.ffi.cOperatorInfoFree(inner)
 
-	return &OperatorInfo{
-		scheme:     op.ffi.operatorInfoGetScheme(inner),
-		root:       op.ffi.operatorInfoGetRoot(inner),
-		name:       op.ffi.operatorInfoGetName(inner),
-		capability: &Capability{inner: op.ffi.operatorInfoGetCapability(inner)},
+	info := &OperatorInfo{
+		scheme: op.ffi.operatorInfoGetScheme(inner),
+		root:   op.ffi.operatorInfoGetRoot(inner),
+		name:   op.ffi.operatorInfoGetName(inner),
+		hints:  Hints{bits: op.ffi.cOperatorInfoGetHints(inner)},
 	}
+	capability := &info.capability.inner
+	op.ffi.cOperatorInfoGetCapability(inner, capability, unsafe.Sizeof(*capability))
+	return info
 }
 
 // OperatorInfo provides metadata about an Operator instance.
@@ -51,11 +56,18 @@ type OperatorInfo struct {
 	scheme     string
 	root       string
 	name       string
-	capability *Capability
+	capability Capability
+	hints      Hints
 }
 
+// GetCapability returns the supported operations and limits of the operator.
 func (i *OperatorInfo) GetCapability() *Capability {
-	return i.capability
+	return &i.capability
+}
+
+// GetHints returns behavioral properties of the backend and layer stack.
+func (i *OperatorInfo) GetHints() Hints {
+	return i.hints
 }
 
 func (i *OperatorInfo) GetScheme() string {
@@ -82,12 +94,6 @@ func (c *Capability) StatWithIfmatch() bool {
 // Deprecated: blocking is not a core capability; every operator supports it.
 func (c *Capability) Blocking() bool {
 	return true
-}
-
-func (ffi *bindings) operatorInfoGetCapability(info *opendalOperatorInfo) *opendalCapability {
-	var cap opendalCapability
-	ffi.cOperatorInfoGetCapability(info, &cap)
-	return &cap
 }
 
 func (ffi *bindings) operatorInfoGetScheme(info *opendalOperatorInfo) string {

@@ -178,30 +178,21 @@ impl Builder for GdriveBuilder {
         debug!("backend use root {root}");
 
         let info = ServiceInfo::new(GDRIVE_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-            stat_with_version: true,
-
-            read: true,
-            read_with_version: true,
-            read_with_suffix: true,
-
-            list: true,
-            list_with_recursive: true,
-
-            write: true,
-            write_can_multi: true,
-
-            create_dir: true,
-            delete: true,
-            delete_with_recursive: true,
-            rename: true,
-            copy: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_version(true)
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_read_with_suffix(true)
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_write(true)
+            .with_write_can_multi(true)
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_delete_with_recursive(true)
+            .with_rename(true)
+            .with_copy(true);
 
         let scope = self
             .config
@@ -299,6 +290,10 @@ impl Service for GdriveBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

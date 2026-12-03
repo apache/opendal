@@ -195,12 +195,10 @@ mod tests {
     ) -> (SwiftLister, Arc<ScriptedListTransport>) {
         let core = Arc::new(SwiftCore {
             info: ServiceInfo::new(crate::SWIFT_SCHEME, "/", "container"),
-            capability: Capability {
-                list: true,
-                list_with_recursive: true,
-                list_with_start_after: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_list(true)
+                .with_list_with_recursive(true)
+                .with_list_with_start_after(true),
             root: "/".to_string(),
             endpoint: Some("http://127.0.0.1:8080/v1/AUTH_test".to_string()),
             container: "container".to_string(),

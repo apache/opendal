@@ -17,7 +17,7 @@
 
 from typing import final
 
-__all__ = ["Capability"]
+__all__ = ["Capability", "Hints"]
 
 @final
 class Capability:
@@ -39,18 +39,6 @@ class Capability:
     @property
     def compose(self, /) -> bool:
         """Indicates if the operator supports composing complete source objects."""
-    @property
-    def compose_with_cache_control(self, /) -> bool:
-        """Indicates if Cache-Control can be specified during composition."""
-    @property
-    def compose_with_content_disposition(self, /) -> bool:
-        """Indicates if Content-Disposition can be specified during composition."""
-    @property
-    def compose_with_content_encoding(self, /) -> bool:
-        """Indicates if Content-Encoding can be specified during composition."""
-    @property
-    def compose_with_content_type(self, /) -> bool:
-        """Indicates if Content-Type can be specified during composition."""
     @property
     def compose_with_if_match(self, /) -> bool:
         """Indicates if composition supports a destination ETag match condition."""
@@ -151,9 +139,6 @@ class Capability:
     def list_with_glob(self, /) -> bool:
         """Indicates if listing with a glob pattern is supported by this service stack."""
     @property
-    def list_with_limit(self, /) -> bool:
-        """Indicates if list operations support result limiting."""
-    @property
     def list_with_recursive(self, /) -> bool:
         """Indicates if recursive listing is supported."""
     @property
@@ -164,7 +149,7 @@ class Capability:
         """Indicates if listing with versions included is supported."""
     @property
     def presign(self, /) -> bool:
-        """Indicates if presigned URL generation is supported."""
+        """Indicates if any operation supports presigned URL generation."""
     @property
     def presign_delete(self, /) -> bool:
         """Indicates if presigned URLs for delete operations are supported."""
@@ -180,9 +165,6 @@ class Capability:
     @property
     def read(self, /) -> bool:
         """Indicates if the operator supports read operations."""
-    @property
-    def read_with_checksum(self, /) -> bool:
-        """Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested."""
     @property
     def read_with_if_match(self, /) -> bool:
         """Indicates if conditional read operations using If-Match are supported."""
@@ -201,15 +183,6 @@ class Capability:
     @property
     def read_with_if_version_not_match(self, /) -> bool:
         """Indicates if conditional read operations using version non-match are supported."""
-    @property
-    def read_with_override_cache_control(self, /) -> bool:
-        """Indicates if Cache-Control header override is supported during read operations."""
-    @property
-    def read_with_override_content_disposition(self, /) -> bool:
-        """Indicates if Content-Disposition header override is supported during read operations."""
-    @property
-    def read_with_override_content_type(self, /) -> bool:
-        """Indicates if Content-Type header override is supported during read operations."""
     @property
     def read_with_suffix(self, /) -> bool:
         """Indicates if suffix read operations are supported."""
@@ -232,9 +205,6 @@ class Capability:
     def restore_with_version(self, /) -> bool:
         """Indicates if restoring a specific version is supported."""
     @property
-    def shared(self, /) -> bool:
-        """Indicate if the operator supports shared access."""
-    @property
     def stat(self, /) -> bool:
         """Indicates if the operator supports metadata retrieval operations."""
     @property
@@ -255,15 +225,6 @@ class Capability:
     @property
     def stat_with_if_version_not_match(self, /) -> bool:
         """Indicates if conditional stat operations using version non-match are supported."""
-    @property
-    def stat_with_override_cache_control(self, /) -> bool:
-        """Indicates if Cache-Control header override is supported during stat operations."""
-    @property
-    def stat_with_override_content_disposition(self, /) -> bool:
-        """Indicates if Content-Disposition header override is supported during stat operations."""
-    @property
-    def stat_with_override_content_type(self, /) -> bool:
-        """Indicates if Content-Type header override is supported during stat operations."""
     @property
     def stat_with_version(self, /) -> bool:
         """Indicates if versions stat operations are supported."""
@@ -292,23 +253,8 @@ class Capability:
     def write_total_max_size(self, /) -> int | None:
         """Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit."""
     @property
-    def write_with_cache_control(self, /) -> bool:
-        """Indicates if Cache-Control can be specified during write operations."""
-    @property
     def write_with_checksum(self, /) -> bool:
         """Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O."""
-    @property
-    def write_with_content_disposition(self, /) -> bool:
-        """Indicates if Content-Disposition can be specified during write operations."""
-    @property
-    def write_with_content_encoding(self, /) -> bool:
-        """Indicates if Content-Encoding can be specified during write operations."""
-    @property
-    def write_with_content_language(self, /) -> bool:
-        """Indicates if a write can store Content-Language and a subsequent stat can retrieve it."""
-    @property
-    def write_with_content_type(self, /) -> bool:
-        """Indicates if Content-Type can be specified during write operations."""
     @property
     def write_with_expires(self, /) -> bool:
         """Indicates if writes can set a lifetime for the new file."""
@@ -330,3 +276,17 @@ class Capability:
     @property
     def write_with_user_metadata(self, /) -> bool:
         """Indicates if custom user metadata can be attached during write operations."""
+
+@final
+class Hints:
+    """Storage properties of the composed operator."""
+
+    @property
+    def dir_stat(self, /) -> bool:
+        """Stat resolves existing directories and returns `NotFound` for absent ones."""
+    @property
+    def file_and_dir_coexist(self, /) -> bool:
+        """A file `a` and a directory prefix `a/b` can coexist."""
+    @property
+    def shared(self, /) -> bool:
+        """Independently constructed operators with the same configuration share storage."""

@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.opendal.Metadata;
 import org.apache.opendal.OpenDALException.Code;
 import org.apache.opendal.WriteOptions;
 import org.apache.opendal.test.condition.OpenDALExceptionCondition;
@@ -77,7 +78,7 @@ public class AsyncWriteOptionsTest extends BehaviorTestBase {
 
     @Test
     void testWriteWithCacheControl() {
-        assumeTrue(asyncOp().info.capability.writeWithCacheControl);
+        assumeTrue(asyncOp().info.capability.write && asyncOp().info.capability.stat && asyncOp().info.capability.read);
         final String path = UUID.randomUUID().toString();
         final byte[] content = generateBytes();
         final String cacheControl = "max-age=3600";
@@ -86,8 +87,13 @@ public class AsyncWriteOptionsTest extends BehaviorTestBase {
 
         asyncOp().write(path, content, options).join();
 
-        String actualCacheControl = asyncOp().stat(path).join().getCacheControl();
-        assertThat(actualCacheControl).isEqualTo(cacheControl);
+        Metadata metadata = asyncOp().stat(path).join();
+        assertThat(metadata.isFile()).isTrue();
+        assertThat(asyncOp().read(path).join()).isEqualTo(content);
+        assertThat(metadata.contentLength).isEqualTo(content.length);
+        if ("memory".equals(scheme())) {
+            assertThat(metadata.getCacheControl()).isEqualTo(cacheControl);
+        }
     }
 
     @Test

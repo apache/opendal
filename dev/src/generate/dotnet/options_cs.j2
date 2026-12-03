@@ -33,6 +33,11 @@ public sealed class {{ class.name }} : IOptions<OpenDAL{{ class.name }}>
     /// <summary>
     /// {{ p.summary }}
     /// </summary>
+{%- if p.remarks %}
+    /// <remarks>
+    /// {{ p.remarks }}
+    /// </remarks>
+{%- endif %}
 {%- for cref in p.see_also %}
     /// <seealso cref="{{ cref }}"/>
 {%- endfor %}

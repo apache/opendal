@@ -74,3 +74,13 @@ _, err = w.Close(ctx)
 
 Custom native builds must provide the `opendal_cancel_token_*` and
 `*_with_cancel` symbols. Build from the matching OpenDAL sources.
+
+#### Empty string options
+
+String options such as `WriteWithIfMatch`, `ReadWithVersion`, and
+`WriteWithContentType` now pass `""` as an explicit value. For example,
+`WriteWithIfMatch("")` requests a conditional write. A service without
+conditional writes returns `CodeUnsupported`.
+
+Omit the option to leave it unset. When building an option list dynamically,
+add the option only when the caller supplied a value.

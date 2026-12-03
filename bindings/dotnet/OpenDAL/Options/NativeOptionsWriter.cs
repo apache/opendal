@@ -81,14 +81,10 @@ internal unsafe ref struct NativeOptionsWriter
     public T* ReserveArray<T>(int count) where T : unmanaged => (T*)Allocate(checked(sizeof(T) * count), Alignment);
 
     /// <summary>
-    /// Writes an option string, where null and empty both mean unset.
+    /// Writes a null-terminated UTF-8 string. A null value writes a null
+    /// pointer, and an empty string writes just the terminator.
     /// </summary>
-    public IntPtr String(string? value) => string.IsNullOrEmpty(value) ? IntPtr.Zero : Utf8(value);
-
-    /// <summary>
-    /// Writes a null-terminated UTF-8 string, keeping an empty one.
-    /// </summary>
-    public IntPtr Utf8(string? value)
+    public IntPtr String(string? value)
     {
         if (value is null)
         {
@@ -130,8 +126,8 @@ internal unsafe ref struct NativeOptionsWriter
             }
 
             // Count the strings even when the arrays did not fit.
-            var key = Utf8(entry.Key);
-            var value = Utf8(entry.Value);
+            var key = String(entry.Key);
+            var value = String(entry.Value);
             if (keys is not null && values is not null)
             {
                 keys[index] = key;
@@ -383,7 +379,7 @@ internal sealed class PathOptionsArray<TNative> : IOptions<OpenDALPathOptionsArr
             // Count the strings and options even when the array did not fit.
             var item = new OpenDALPathOptions
             {
-                Path = writer.Utf8(items[index].Path),
+                Path = writer.String(items[index].Path),
                 Options = writer.OptionsPointer(items[index].Options),
             };
             if (native is not null)

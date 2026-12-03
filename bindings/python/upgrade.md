@@ -24,17 +24,18 @@ entries, follow the [Alluxio service migration guidance](https://github.com/apac
 
 ## Checksum mismatch exception
 
-`ChecksumMismatch` now inherits directly from Python's `Exception`. In earlier
-development builds, `except Unexpected` also handled checksum failures. To keep
-one handler for both errors, use `except (ChecksumMismatch, Unexpected)`.
-
-`Operator.write`, `AsyncOperator.write`, and file `close` raise
-`opendal.exceptions.ChecksumMismatch` when OpenDAL reports a checksum mismatch.
-Catch `ChecksumMismatch` directly to handle verification failures.
+`Operator.write`, `AsyncOperator.write`, `File.close`, and `AsyncFile.close`
+raise `opendal.exceptions.ChecksumMismatch` when OpenDAL reports a checksum
+mismatch. `ChecksumMismatch` inherits directly from Python's `Exception`.
 
 `File.write`, `AsyncFile.write`, and `File.flush` raise a subtype of both
-`ChecksumMismatch` and `OSError`. Existing `except OSError` handlers still
-catch those errors.
+`ChecksumMismatch` and `OSError`. Existing `except OSError` handlers still catch
+checksum failures from those three methods. Use `except ChecksumMismatch` to
+handle checksum failures from any of the methods above.
+
+In development builds where `ChecksumMismatch` inherited from `Unexpected`,
+`except Unexpected` also caught checksum failures. To keep one handler for both
+errors, use `except (ChecksumMismatch, Unexpected)`.
 
 ## Moka and MiniMoka configuration durations
 

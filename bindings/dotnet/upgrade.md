@@ -1,5 +1,14 @@
 # Unreleased
 
+## Capabilities and storage hints
+
+Read `op.Info.Hints.Shared` in place of `op.Info.Capability.Shared`.
+`Hints` also reports `FileAndDirCoexist` and `DirStat`. Capability limits
+remain `ulong?` and preserve their full unsigned range on all targets.
+
+Pass best-effort options such as presentation headers, response overrides,
+and page-size hints directly. Their capability flags have been removed.
+
 ## Operation options
 
 `Operator.Copy` and `Operator.CopyAsync` now take an optional `CopyOptions`

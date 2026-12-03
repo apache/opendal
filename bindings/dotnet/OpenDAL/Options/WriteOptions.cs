@@ -41,7 +41,6 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
     /// </remarks>
-    /// <seealso cref="Capability.WriteWithCacheControl"/>
     public string? CacheControl { get; init; }
 
     /// <summary>
@@ -50,7 +49,6 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
     /// </remarks>
-    /// <seealso cref="Capability.WriteWithContentType"/>
     public string? ContentType { get; init; }
 
     /// <summary>
@@ -59,7 +57,6 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
     /// </remarks>
-    /// <seealso cref="Capability.WriteWithContentDisposition"/>
     public string? ContentDisposition { get; init; }
 
     /// <summary>
@@ -68,7 +65,6 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
     /// </remarks>
-    /// <seealso cref="Capability.WriteWithContentEncoding"/>
     public string? ContentEncoding { get; init; }
 
     /// <summary>
@@ -77,7 +73,6 @@ public sealed class WriteOptions : IOptions<OpenDALWriteOptions>
     /// <remarks>
     /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
     /// </remarks>
-    /// <seealso cref="Capability.WriteWithContentLanguage"/>
     public string? ContentLanguage { get; init; }
 
     /// <summary>

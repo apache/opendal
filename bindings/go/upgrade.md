@@ -40,6 +40,15 @@ If you supply a native library, build it from the OpenDAL sources matching
 your Go binding. The binding checks the ABI version, capability layout size,
 and required symbols before using native handles.
 
+#### Native operation options
+
+The C list, stat, delete, read, reader, write, and copy options are now opaque
+handles that own their strings and write metadata. Go callers continue to use
+the existing functional options. Rebuild custom `libopendal_c` from the sources
+matching the Go binding before setting `OPENDAL_C_LIB_PATH`. Older development
+libraries can also report ABI 1 and may borrow setter inputs until the operation
+returns.
+
 #### `context.Context` parameter on I/O operations
 
 All `Operator` I/O methods and non-stdlib handle methods now accept `context.Context` as their first parameter to support cooperative cancellation and deadlines via `opendal_cancel_token`:

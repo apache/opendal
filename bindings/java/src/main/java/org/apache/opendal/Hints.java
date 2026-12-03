@@ -43,4 +43,5 @@ public final class Hints {
      * Stat resolves existing directories and returns `NotFound` for absent ones.
      */
     public final boolean dirStat;
+
 }

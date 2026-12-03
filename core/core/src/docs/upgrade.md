@@ -57,6 +57,18 @@ Operation paths and service roots remove components equal to `.`. For example,
 `./data/./file` addresses `data/file`. Operation paths still use a trailing `/`
 to mark directories.
 
+## Tokio runtime for blocking presign methods
+
+The four Rust methods `blocking::Operator::presign_stat`, `presign_read`,
+`presign_write`, and `presign_delete` now spawn tasks on the captured Tokio
+runtime, like their `_options` variants. The runtime must stay alive and
+advance those tasks while the caller waits.
+
+If your code uses an idle current-thread runtime, create the blocking
+operator with a multi-thread Tokio runtime. To keep using a current-thread
+runtime, drive it with `Runtime::block_on` on a separate thread during the
+blocking call. In async code, use the async `Operator` presign methods.
+
 ## Write checksum intents
 
 Check `Capability::write_with_checksum` to discover native write checksum

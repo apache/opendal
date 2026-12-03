@@ -6870,12 +6870,16 @@ print(json.dumps(docs))
                         _ => format!("Check [`Capability::{name}`](crate::Capability::{name})."),
                     });
                 }
-                // The Python wording of `append` names its exception.
-                if field.name != "append" {
-                    for name in spans(&python.doc, "opendal.exceptions.") {
-                        doc.push("It returns".to_string());
-                        doc.push(format!("[`crate::ErrorKind::{name}`]."));
+                for name in spans(&python.doc, "opendal.exceptions.") {
+                    // The example text below supplies these exception references.
+                    if matches!(
+                        (field.name.as_str(), name),
+                        ("append", _) | ("expires", "ConfigInvalid")
+                    ) {
+                        continue;
                     }
+                    doc.push("It returns".to_string());
+                    doc.push(format!("[`crate::ErrorKind::{name}`]."));
                 }
             }
             let core_text: &[&str] = match field.name.as_str() {
@@ -6893,6 +6897,12 @@ print(json.dumps(docs))
                     "",
                     "A storage service can return the metadata on stat.",
                     "[`crate::Reader::metadata`] may omit it, for example on `fs`.",
+                ],
+                "expires" => &[
+                    "For services that support expiration,",
+                    "a zero duration returns [`crate::ErrorKind::ConfigInvalid`] before the",
+                    "writer opens. Durations outside the service's supported range return",
+                    "the same error during the write.",
                 ],
                 _ => &[],
             };

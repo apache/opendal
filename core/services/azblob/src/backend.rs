@@ -30,7 +30,9 @@ use reqsign_azure_storage::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
 use sha2::Digest;
 use sha2::Sha256;
@@ -79,7 +81,7 @@ impl From<AzureConnectionConfig> for AzblobConfig {
 #[derive(Default)]
 pub struct AzblobBuilder {
     pub(super) config: AzblobConfig,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for AzblobBuilder {
@@ -303,13 +305,17 @@ impl AzblobBuilder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_azure_storage`] so that its types match the ones this
-    /// service is built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    /// The last call wins. The custom provider replaces shared keys, SAS tokens,
+    /// client secrets, and default credential discovery.
+    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_azure_storage`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -548,7 +554,7 @@ impl AzblobBuilder {
                 && !self.config.skip_signature
                 && !has_sas_token
                 && self.config.account_key.is_none()
-                && self.credential_providers.is_none()
+                && self.credential_provider.is_none()
                 && endpoint_uri.as_ref().is_some_and(|uri| {
                     uri.scheme_str() == Some("https")
                         && uri.path() == "/"
@@ -561,11 +567,9 @@ impl AzblobBuilder {
                 })
         });
 
-        if let Some(customized_credential_chain) = self.credential_providers {
-            credential_providers = customized_credential_chain;
-        }
-
-        let credential_provider = Arc::new(credential_providers);
+        let credential_provider = self
+            .credential_provider
+            .unwrap_or_else(|| Arc::new(credential_providers));
         let request_signer = Arc::new(RequestSigner::new().with_service_sas_permissions("racwd"));
 
         // SharedKey Service SAS signing in `reqsign-azure-storage` derives the
@@ -1163,7 +1167,7 @@ mod tests {
             );
         }
 
-        // Custom credential_provider_chain without explicit SharedKey/SAS must not
+        // A custom credential provider without explicit SharedKey/SAS must not
         // advertise presign support because the chain may yield BearerToken credentials.
         let chain = ProvideCredentialChain::new()
             .push(StaticCredentialProvider::new_shared_key("myaccount", &key));
@@ -1171,7 +1175,7 @@ mod tests {
             AzblobBuilder::default()
                 .container("test")
                 .endpoint("https://myaccount.blob.core.windows.net")
-                .credential_provider_chain(chain),
+                .credential_provider(chain),
         )
         .unwrap();
         let custom_cap = custom_op.info().capability();
@@ -1517,7 +1521,7 @@ mod tests {
                     sas_token: Some(sas_token.to_string()),
                     ..Default::default()
                 },
-                credential_providers: None,
+                credential_provider: None,
             };
             let connection_string = AzblobBuilder::from_connection_string(&format!(
                 "AccountName=account;AccountKey=a2V5;BlobEndpoint=https://account.blob.core.windows.net;SharedAccessSignature={sas_token}"

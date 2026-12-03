@@ -155,12 +155,12 @@ impl GdriveBuilder {
         self
     }
 
-    /// Use a custom Google credential provider in place of the configured sources.
+    /// Use a custom Google credential provider or chain in place of the configured sources.
     ///
-    /// The builder ignores explicit token settings when this provider is set.
-    /// The provider must return a credential when an operation needs to sign a
-    /// request. Implement it against [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_google`] to use the same types as this service.
+    /// The last call wins. The selected provider replaces the configured tokens,
+    /// inline credentials, credentials file, and default credential discovery.
+    /// The service returns errors from the selected provider as signing errors.
+    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,

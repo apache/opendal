@@ -120,6 +120,49 @@ provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
 `SimulateLayer::with_list_glob` and installed automatically when the default
 `auto-simulate` feature is enabled).
 
+## Timeout, retry, and AIMD layers
+
+`TimeoutLayer::with_operation_timeout` takes `opendal::layers::TimeoutOperation`.
+Replace `raw::Operation` variants with their `TimeoutOperation` equivalents,
+for example `TimeoutOperation::Write` or `TimeoutOperation::Compose`. Remove
+any overrides for `raw::Operation::Info` since retrieving operator info is
+synchronous and has no deadline.
+
+Use `opendal::layers::RetryOperation` in `RetryBudget::deposit`,
+`try_reserve`, and `release` and when matching `RetryEvent::op`. The variant
+names are the same for operations that `RetryLayer` handles. Include a
+wildcard arm when matching either non-exhaustive enum. If you use split
+crates, import these types from `opendal_layer_timeout` and
+`opendal_layer_retry`, respectively.
+
+Previously, when no `AimdLayerBuilder::with_sleep` hook was configured and
+the context executor supplied no timer, AIMD fell back to Tokio's timer. AIMD
+now uses the context executor for timed admission waits. Remove any calls to
+`with_sleep`. If you used the hook or relied on the Tokio fallback, configure
+a timer-capable executor in the operator's base `OperationContext`. If your
+operator uses the process-wide default, you can instead install a timer-capable
+executor with `Executor::install_default`. The first installation wins.
+
+For a Tokio application, add `opendal-executor-tokio` and use `TokioExecutor`
+inside a Tokio runtime with time enabled. Pass your existing base context to
+retain its transport.
+
+```rust,ignore
+use opendal::{Executor, OperationContext, Operator};
+use opendal_executor_tokio::TokioExecutor;
+
+fn configure_aimd_executor(op: Operator, context: OperationContext) -> Operator {
+    op.with_context(context.with_executor(Executor::with(TokioExecutor::default())))
+}
+```
+
+A custom executor provides timers through `Execute::sleep`. A paced request
+needs a timer only if it reaches the head of its FIFO queue and still has to
+wait for a token or for the cooldown to end. If the executor supplies no timer
+in that case, AIMD returns a non-temporary `ErrorKind::ConfigInvalid` before
+consuming a token or dispatching the request. Requests that can proceed as
+soon as they reach the head, and requests that bypass pacing, need no timer.
+
 ## Shared semaphores for `ConcurrentLimitLayer`
 
 `ConcurrentLimitLayer` now uses asyncband 0.8. If you pass an `Arc<asyncband::semaphore::Semaphore>` to `with_semaphore` or `with_http_semaphore`, update your direct asyncband dependency to `0.8` and enable its `semaphore` feature. Semaphores from asyncband 0.7 no longer implement this version's `ConcurrentLimitSemaphore` trait.
@@ -277,6 +320,19 @@ when you pass a `Meter` to `OtelMetricsLayerBuilder::register` or install the
 global OpenTelemetry tracer and meter providers used by these layers. A `Meter`
 from `opentelemetry` 0.32 no longer satisfies the signature.
 
+## Async backtraces for HTTP response bodies
+
+OpenDAL removes `HttpBody::wrap_stream_next` and the
+`AsyncBacktraceHttpTransport::read_body` frame. Both appeared only in
+development revisions containing [#8614](https://github.com/apache/opendal/pull/8614).
+OpenDAL 0.59.5 and the three 0.59.6 release candidates predate both.
+
+Remove calls to `HttpBody::wrap_stream_next`. `AsyncBacktraceLayer` still frames
+HTTP request dispatch (`HttpTransport::fetch`). While an operation consumes the
+response body, inspect the enclosing service operation or reader frame. If you
+consume `HttpBody` directly and need a dedicated frame, annotate the consuming
+async function with `#[async_backtrace::framed]`.
+
 ## Raw API
 
 ### Path helper names
@@ -360,6 +416,32 @@ finds its settings:
 For `ProxyJump`, passphrase-protected keys, and Windows, read "Differences
 from the OpenSSH client" in the
 [`Sftp` documentation](https://docs.rs/opendal-service-sftp/latest/opendal_service_sftp/struct.Sftp.html).
+
+### Custom credential providers
+
+`credential_provider` replaces `credential_provider_chain` across service
+builders and accepts either a single Reqsign provider or a
+`ProvideCredentialChain`. Use `opendal::reqsign_core` and the service's
+`reqsign_*` re-export under `opendal::services` for matching types.
+
+- On `S3`, `Oss`, `Azblob`, `Azdls`, `Azfile`, and `Swift`, replace
+  `credential_provider_chain(chain)` with `credential_provider(chain)` or
+  pass a single provider directly. Each call replaces any earlier custom
+  provider, and the service uses the last supplied provider or chain in place
+  of its built-in credential sources.
+- On `Gcs` and `GcsGrpc`, replace `credential_provider_chain(chain)` with
+  `credential_provider(chain)`. The old `credential_provider_chain` cleared
+  earlier custom providers. `credential_provider` has always prepended its
+  argument. The service tries custom providers before the configured token,
+  inline credentials, credentials file, and default discovery. A supplied chain
+  keeps its own order. Omit any calls that the old chain setter discarded.
+  For example, migrate
+  `credential_provider(a).credential_provider_chain(c).credential_provider(b)`
+  to `credential_provider(c).credential_provider(b)`. The service tries `b`
+  first, then the providers in `c`, then the configured and default sources.
+- On `Gdrive` and `Seafile`, the last `credential_provider` call supplies
+  the credential source in place of built-in authentication. Direct provider
+  failures surface as signing errors.
 
 ### Redb requires `redb` 5
 

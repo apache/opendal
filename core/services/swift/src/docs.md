@@ -33,7 +33,7 @@ account URL explicitly, or omit it to use the public `object-store` endpoint
 from Keystone's service catalog. OpenDAL loads and refreshes credentials as
 operations need them.
 
-[`Self::credential_provider_chain`] overrides both authentication modes. Add
+[`Self::credential_provider`] overrides both authentication modes. Add
 [`reqsign_openstack_keystone::DefaultCredentialProvider`] to the chain to use
 standard OpenStack environment settings, including `OS_AUTH_TOKEN` and
 `OS_STORAGE_URL`.

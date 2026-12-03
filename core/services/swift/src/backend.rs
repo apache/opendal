@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use http::StatusCode;
 use log::debug;
-use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialDyn;
 use reqsign_openstack_keystone::Credential;
 use reqsign_openstack_keystone::KeystoneCredentialProvider;
@@ -41,10 +41,18 @@ use opendal_core::*;
 /// For more information about swift-compatible services, refer to [Compatible Services](#compatible-services).
 #[doc = include_str!("docs.md")]
 #[doc = include_str!("compatible_services.md")]
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SwiftBuilder {
     pub(super) config: SwiftConfig,
-    pub(super) credential_provider_chain: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
+}
+
+impl Debug for SwiftBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SwiftBuilder")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SwiftBuilder {
@@ -155,13 +163,18 @@ impl SwiftBuilder {
         self
     }
 
-    /// Use a Reqsign credential provider chain in place of the configured
+    /// Use a custom credential provider or chain in place of the configured
     /// token or Keystone identity options.
     ///
-    /// If the endpoint is omitted, the credentials must include a public
-    /// object-store endpoint in their service catalog.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_provider_chain = Some(chain);
+    /// The last call wins. If the endpoint is omitted, the credentials must
+    /// include a public object-store endpoint in their service catalog.
+    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_openstack_keystone`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -229,8 +242,8 @@ impl Builder for SwiftBuilder {
         };
 
         let credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>> =
-            if let Some(chain) = self.credential_provider_chain {
-                Some(Arc::new(chain))
+            if let Some(provider) = self.credential_provider {
+                Some(provider)
             } else if let Some(auth_url) = self.config.auth_url.filter(|url| !url.is_empty()) {
                 let (Some(username), Some(password), Some(project_name)) = (
                     self.config.username.filter(|name| !name.is_empty()),

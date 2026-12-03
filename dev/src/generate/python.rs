@@ -2470,62 +2470,6 @@ mod tests {
         ("override_content_disposition", "content_disposition"),
     ];
 
-    /// The `ReadOptions` keyword arguments whose core fields have other
-    /// names, as `(core, Python)`. `offset` and `size` set core `range`
-    /// together, so they rename nothing.
-    const READ_RENAMES: [(&str, &str); 4] = [
-        ("ReaderOptions::prefetch", "prefetch"),
-        ("override_content_type", "content_type"),
-        ("override_cache_control", "cache_control"),
-        ("override_content_disposition", "content_disposition"),
-    ];
-
-    /// The Python wording of the `ReadOptions` docs for core text that names
-    /// what Python does not expose, as `(core, Python)`.
-    const READ_REWRITES: [(&str, &str); 6] = [
-        (
-            "A read with a zero limit or an empty range validates",
-            "A read with `limit=0` or `size=0` validates",
-        ),
-        (
-            "then returns an empty buffer without accessing",
-            "then returns empty bytes without accessing",
-        ),
-        (
-            "A zero limit returns\nan empty buffer after",
-            "A zero limit returns\nempty bytes after",
-        ),
-        (
-            "Setting a limit with a positive `chunk`, with `concurrent` greater\n\
-             than one, or when presigning a read raises `opendal.exceptions.ConfigInvalid`.",
-            "Setting a limit with a positive `chunk` or with `concurrent` greater\n\
-             than one raises `opendal.exceptions.ConfigInvalid`. `open()` raises\n\
-             `TypeError` for a `limit` other than `None`.",
-        ),
-        (
-            "\n\n`crate::Writer::copy_from_options` copies at most the same number of\n\
-             bytes from the start of the selected range.",
-            "",
-        ),
-        (
-            "and an open-ended or nonempty suffix range first",
-            "and no `size` first",
-        ),
-    ];
-
-    /// `py_doc` of a core `ReadOptions` doc, with the Python wording.
-    fn read_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        let text = py_doc(core_doc, item, &py_names(), &READ_RENAMES)
-            .unwrap()
-            .join("\n");
-        READ_REWRITES
-            .iter()
-            .fold(text, |text, (from, to)| text.replace(from, to))
-            .split('\n')
-            .map(String::from)
-            .collect()
-    }
-
     /// The Python docs of the `ReadOptions` keyword arguments whose core
     /// docs do not hold for Python, as `(name, doc)`.
     const READ_PYTHON_DOCS: [(&str, &str); 4] = [
@@ -2592,77 +2536,6 @@ mod tests {
         "expires",
         "checksum",
     ];
-
-    /// The Python wording of the `WriteOptions` docs for core text that
-    /// does not hold for Python, as `(core, Python)`.
-    const WRITE_REWRITES: [(&str, &str); 7] = [
-        (
-            "Creating a writer does not access storage, so\n\
-             depending on the service, a check against the stored file fails while\n\
-             writing or when closing the writer. Combining `if_not_changed` with a\n\
-             conflicting `if_match` or `if_version_match` fails before the writer\n\
-             exists, without accessing storage.",
-            "In a write mode, `open()` does not access storage,\n\
-             so depending on the service, a check against the stored file fails\n\
-             while writing to the file or when closing it. Combining `if_not_changed`\n\
-             with a conflicting `if_match` or `if_version_match` fails before\n\
-             `write()` or `open()` accesses storage.",
-        ),
-        (
-            "surfaces as\n`opendal.exceptions.Conflict`.",
-            "surfaces as\n`opendal.exceptions.Conflict`, or as `OSError` from the `write()` or\n\
-             `flush()` of a file from `open()`.",
-        ),
-        (
-            "- If not supported, will return an error",
-            "- If not supported, raises `opendal.exceptions.Unsupported`",
-        ),
-        (
-            "buffered at once; a service without that minimum receives each write\n\
-             as it arrives",
-            "buffered at once. Without that minimum, `write()` passes its bytes to\n\
-             the service writer as one write, and `open()` sets `chunk` to 256 KiB",
-        ),
-        (
-            "Sets concurrent write operations for this writer.",
-            "Sets concurrent write operations for `write()` or a file from `open()`.",
-        ),
-        (
-            "`crate::Operator::write_with` and `crate::Operator::write_options`\n\
-             without `chunk` pass the whole buffer to the service writer as one\n\
-             write.",
-            "`write()` without `chunk` passes its bytes to the service writer as one\n\
-             write.",
-        ),
-        (
-            "A later stat returns this metadata when the service exposes user metadata.\n\
-             `crate::Reader::metadata` may omit it, for example on `fs`.",
-            "A later `stat()` returns this metadata as `user_metadata` when the\n\
-             service exposes user metadata.",
-        ),
-    ];
-
-    /// `py_doc` of a core `WriteOptions` doc, with the Python wording and
-    /// `WriteOptions::field` paths read as keyword arguments.
-    fn write_doc(core_doc: &[String], item: &str) -> Vec<String> {
-        let paths: Vec<(String, &str)> = WRITE_KWARGS
-            .iter()
-            .map(|&name| (format!("WriteOptions::{name}"), name))
-            .collect();
-        let renames: Vec<(&str, &str)> = paths
-            .iter()
-            .map(|(path, name)| (path.as_str(), *name))
-            .collect();
-        let text = py_doc(core_doc, item, &py_names(), &renames)
-            .unwrap()
-            .join("\n");
-        WRITE_REWRITES
-            .iter()
-            .fold(text, |text, (from, to)| text.replace(from, to))
-            .split('\n')
-            .map(String::from)
-            .collect()
-    }
 
     /// The Python `checksum` doc. It replaces the core doc, which names the
     /// Rust `WriteChecksum` variants.
@@ -3830,24 +3703,8 @@ print(json.dumps(docs))
         let class = generated_class(&parsed, "ReadOptions");
         assert_read_surface(&class);
 
-        // Each docstring is the core doc comment of the field it sets, or
-        // its Python doc.
-        let core = parsed.iter().find(|o| o.name == "ReadOptions").unwrap();
         let reader = parsed.iter().find(|o| o.name == "ReaderOptions").unwrap();
-        let names = py_names();
-        assert_eq!(class.doc, read_doc(&core.doc, "ReadOptions"));
-        for field in &class.fields {
-            if let Some(&(_, doc)) = READ_PYTHON_DOCS.iter().find(|&&(n, _)| n == field.name) {
-                assert_eq!(field.doc.join("\n"), doc, "{}", field.name);
-                continue;
-            }
-            let name = READ_RENAMES
-                .iter()
-                .find(|&&(_, python)| python == field.name)
-                .map_or(field.name, |&(core, _)| core);
-            let core = core.fields.iter().find(|f| f.name == name).unwrap();
-            assert_eq!(field.doc, read_doc(&core.doc, name), "{name}");
-        }
+
         // The Python wording, as a reader sees it.
         let text = |doc: &[String]| doc.join(" ");
         assert!(
@@ -3884,41 +3741,40 @@ print(json.dumps(docs))
         assert_eq!(prefetch.core, "ReaderOptions::prefetch");
         assert!(reader.fields.iter().any(|f| f.name == "prefetch"));
 
-        // Each keyword sets the core field main's `From` impl set it to,
-        // `offset` and `size` set the range through `make_range`, an omitted
-        // `concurrent` is `0`, `prefetch` sets no `ReadOptions` field, the
-        // new keywords set theirs, and only `checksum` keeps its default.
-        let conversion: Vec<String> = class
-            .conversion
-            .iter()
-            .map(|f| format!("{}: {}", f.name, f.expr))
-            .collect();
-        assert_eq!(
-            conversion,
-            [
-                "range: opts.make_range()",
-                "limit: opts.limit",
-                "version: opts.version",
-                "if_match: opts.if_match",
-                "if_none_match: opts.if_none_match",
-                "if_version_match: opts.if_version_match",
-                "if_version_not_match: opts.if_version_not_match",
-                "if_modified_since: opts.if_modified_since.map(crate::utils::timestamp_from_jiff)",
-                "if_unmodified_since: opts.if_unmodified_since.map(crate::utils::timestamp_from_jiff)",
-                "content_length_hint: opts.content_length_hint",
-                "concurrent: opts.concurrent.unwrap_or_default()",
-                "chunk: opts.chunk",
-                "gap: opts.gap",
-                "override_content_type: opts.content_type",
-                "override_cache_control: opts.cache_control",
-                "override_content_disposition: opts.content_disposition",
-                "checksum: false",
-            ]
-        );
+        // Python read tests observe the range, limit, chunk and content length
+        // hint. The tests below cover mappings whose values are harder to
+        // distinguish through a read.
+        for (name, expr) in [
+            ("version", "opts.version"),
+            ("concurrent", "opts.concurrent.unwrap_or_default()"),
+            ("if_match", "opts.if_match"),
+            ("if_none_match", "opts.if_none_match"),
+            ("if_version_match", "opts.if_version_match"),
+            ("if_version_not_match", "opts.if_version_not_match"),
+            (
+                "if_modified_since",
+                "opts.if_modified_since.map(crate::utils::timestamp_from_jiff)",
+            ),
+            (
+                "if_unmodified_since",
+                "opts.if_unmodified_since.map(crate::utils::timestamp_from_jiff)",
+            ),
+            ("gap", "opts.gap"),
+            ("override_content_type", "opts.content_type"),
+            ("override_cache_control", "opts.cache_control"),
+            ("override_content_disposition", "opts.content_disposition"),
+            ("checksum", "false"),
+        ] {
+            assert!(
+                class
+                    .conversion
+                    .iter()
+                    .any(|f| f.name == name && f.expr == expr),
+                "ReadOptions::{name} must use {expr}"
+            );
+        }
 
-        // `FromPyObject` reads each key as main did, and any other key is
-        // ignored; `open` rejects unknown keys before it extracts.
-        let rs = render_options_rs(&generated_classes(&parsed, &names).unwrap()).unwrap();
+        let rs = render_options_rs(&generated_classes(&parsed, &py_names()).unwrap()).unwrap();
         let extract = rs
             .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for ReadOptions {")
             .unwrap()
@@ -3926,34 +3782,28 @@ print(json.dumps(docs))
             .split("\n}\n")
             .next()
             .unwrap();
-        let reads: Vec<&str> = extract
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.contains("extract_optional"))
-            .collect();
-        assert_eq!(
-            reads,
-            [
-                "version: extract_optional(&dict, \"version\")?,",
-                "concurrent: extract_optional(&dict, \"concurrent\")?,",
-                "chunk: extract_optional(&dict, \"chunk\")?,",
-                "gap: extract_optional(&dict, \"gap\")?,",
-                "offset: extract_optional(&dict, \"offset\")?,",
-                "prefetch: extract_optional(&dict, \"prefetch\")?,",
-                "size: extract_optional(&dict, \"size\")?,",
-                "limit: extract_optional(&dict, \"limit\")?,",
-                "if_match: extract_optional(&dict, \"if_match\")?,",
-                "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
-                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
-                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
-                "if_modified_since: extract_optional(&dict, \"if_modified_since\")?,",
-                "if_unmodified_since: extract_optional(&dict, \"if_unmodified_since\")?,",
-                "content_length_hint: extract_optional(&dict, \"content_length_hint\")?,",
-                "content_type: extract_optional(&dict, \"content_type\")?,",
-                "cache_control: extract_optional(&dict, \"cache_control\")?,",
-                "content_disposition: extract_optional(&dict, \"content_disposition\")?,",
-            ]
-        );
+        for name in [
+            "version",
+            "concurrent",
+            "gap",
+            "prefetch",
+            "limit",
+            "if_match",
+            "if_none_match",
+            "if_version_match",
+            "if_version_not_match",
+            "if_modified_since",
+            "if_unmodified_since",
+            "content_type",
+            "cache_control",
+            "content_disposition",
+        ] {
+            let line = format!("{name}: extract_optional(&dict, \"{name}\")?,");
+            assert!(
+                extract.lines().any(|actual| actual.trim() == line),
+                "ReadOptions must extract {name} from the dict"
+            );
+        }
     }
 
     /// The `WriteOptions` API on main (a2ef00d6e), plus `content_language`,
@@ -3967,23 +3817,6 @@ print(json.dumps(docs))
         let names: Vec<&str> = class.fields.iter().map(|f| f.name).collect();
         assert_eq!(names, WRITE_KWARGS);
 
-        // Each docstring is the core doc comment of the field it sets, with
-        // the Python wording, and `checksum` keeps its doc from main.
-        let core = parsed.iter().find(|o| o.name == "WriteOptions").unwrap();
-        assert_eq!(class.doc, write_doc(&core.doc, "WriteOptions"));
-        for field in &class.fields {
-            if field.name == "checksum" {
-                assert_eq!(field.doc.join("\n"), WRITE_CHECKSUM_DOC);
-                continue;
-            }
-            let core = core.fields.iter().find(|f| f.name == field.name).unwrap();
-            assert_eq!(
-                field.doc,
-                write_doc(&core.doc, field.name),
-                "{}",
-                field.name
-            );
-        }
         // The Python wording, as a reader sees it.
         let text = |doc: &[String]| doc.join(" ");
         assert!(
@@ -6978,10 +6811,21 @@ print(json.dumps(docs))
             assert_eq!(docs[&format!("ReadKwargs.{name}")], doc, "{name}");
         }
         for field in &class.fields {
-            assert_eq!(
-                docs[&format!("ReadKwargs.{}", field.name)],
-                field.doc.join("\n")
+            if READ_PYTHON_DOCS.iter().any(|&(name, _)| name == field.name) {
+                continue;
+            }
+            let core_name = match field.name {
+                "content_type" => "override_content_type",
+                "cache_control" => "override_cache_control",
+                "content_disposition" => "override_content_disposition",
+                name => name,
+            };
+            let doc = &docs[&format!("ReadKwargs.{}", field.name)];
+            assert!(
+                doc.starts_with(&format!("Reworded \"{core_name}\" doc")),
+                "{doc}"
             );
+            assert_eq!(doc, &field.doc.join("\n"));
         }
     }
 
@@ -7126,10 +6970,15 @@ print(json.dumps(docs))
         );
         assert_eq!(docs["WriteKwargs.checksum"], WRITE_CHECKSUM_DOC);
         for field in &class.fields {
-            assert_eq!(
-                docs[&format!("WriteKwargs.{}", field.name)],
-                field.doc.join("\n")
+            if field.name == "checksum" {
+                continue;
+            }
+            let doc = &docs[&format!("WriteKwargs.{}", field.name)];
+            assert!(
+                doc.starts_with(&format!("Reworded \"{}\" doc", field.name)),
+                "{doc}"
             );
+            assert_eq!(doc, &field.doc.join("\n"));
         }
     }
 

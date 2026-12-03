@@ -370,9 +370,9 @@ checksum = "5d2050892d4691cf110586070786712b504985a4d37ed64a9cd8a402718e1706"
 
 [[package]]
 name = "asyncband"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e53c31fb18f42e765610b2146531390e56966f601d8ffca530d292a34fe4218"
+checksum = "5f8bb6c71aaeab1228c642815ce997b9a9a6ae8fe37f774afcf22361acbd349e"
 dependencies = [
  "hashbrown 0.17.2",
 ]
@@ -531,9 +531,9 @@ dependencies = [
 
 [[package]]
 name = "aws-sdk-s3"
-version = "1.162.0"
+version = "1.163.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ffd93a622eaef65d9dee213b1c8afb8b5d999aa2020fe1c9ba6a94ec5e973e4"
+checksum = "e9765cbe48081570df401ebc65cae8a9e32912fac5f4cf3c6bdb2547b8ecb62c"
 dependencies = [
  "arc-swap",
  "aws-credential-types",
@@ -7318,7 +7318,7 @@ name = "opendal-core"
 version = "0.59.5"
 dependencies = [
  "anyhow",
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "base64 0.23.1",
  "bytes",
  "futures",
@@ -7445,7 +7445,7 @@ dependencies = [
 name = "opendal-layer-aimd"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "futures",
  "http 1.5.0",
  "opendal-core",
@@ -7524,7 +7524,7 @@ dependencies = [
 name = "opendal-layer-concurrent-limit"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "futures",
  "http 1.5.0",
  "opendal-core",
@@ -7789,7 +7789,7 @@ dependencies = [
 name = "opendal-service-aliyun-drive"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "http 1.5.0",
  "log",
@@ -7832,7 +7832,7 @@ dependencies = [
 name = "opendal-service-azdls"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "base64 0.23.1",
  "bytes",
  "futures",
@@ -7880,7 +7880,7 @@ dependencies = [
 name = "opendal-service-b2"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "futures",
  "http 1.5.0",
@@ -8012,7 +8012,7 @@ dependencies = [
 name = "opendal-service-dropbox"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "http 1.5.0",
  "opendal-core",
@@ -8028,7 +8028,7 @@ dependencies = [
 name = "opendal-service-etcd"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "etcd-client",
  "opendal-core",
  "serde",
@@ -8050,7 +8050,7 @@ dependencies = [
 name = "opendal-service-foyer"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "foyer",
  "log",
  "opendal",
@@ -8081,7 +8081,7 @@ dependencies = [
 name = "opendal-service-ftp"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "http 1.5.0",
  "log",
@@ -8097,7 +8097,7 @@ name = "opendal-service-gcs"
 version = "0.59.5"
 dependencies = [
  "async-trait",
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "base64 0.23.1",
  "bytes",
  "crc-fast",
@@ -8145,7 +8145,7 @@ dependencies = [
 name = "opendal-service-gdrive"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "futures",
  "http 1.5.0",
@@ -8219,7 +8219,7 @@ dependencies = [
 name = "opendal-service-goosefs"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "goosefs-sdk",
  "log",
@@ -8233,7 +8233,7 @@ dependencies = [
 name = "opendal-service-gridfs"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "futures",
  "mongodb",
  "opendal-core",
@@ -8258,7 +8258,7 @@ dependencies = [
 name = "opendal-service-hdfs-native"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "futures",
  "hadoop-native",
@@ -8273,7 +8273,7 @@ dependencies = [
 name = "opendal-service-hf"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "base64 0.23.1",
  "bytes",
  "futures",
@@ -8349,7 +8349,7 @@ dependencies = [
 name = "opendal-service-koofr"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "http 1.5.0",
  "log",
@@ -8377,7 +8377,7 @@ dependencies = [
 name = "opendal-service-memcached"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "opendal-core",
  "rustls-native-certs",
  "serde",
@@ -8413,7 +8413,7 @@ name = "opendal-service-mongodb"
 version = "0.59.5"
 dependencies = [
  "anyhow",
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "mongodb",
  "opendal-core",
  "serde",
@@ -8424,7 +8424,7 @@ dependencies = [
 name = "opendal-service-monoiofs"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "flume 0.12.0",
  "monoio",
@@ -8439,7 +8439,7 @@ dependencies = [
 name = "opendal-service-mysql"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "opendal-core",
  "serde",
  "sqlx",
@@ -8466,7 +8466,7 @@ dependencies = [
 name = "opendal-service-onedrive"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "futures",
  "http 1.5.0",
@@ -8540,7 +8540,7 @@ dependencies = [
 name = "opendal-service-postgresql"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "opendal-core",
  "serde",
  "sqlx",
@@ -8562,7 +8562,7 @@ dependencies = [
 name = "opendal-service-redis"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "http 1.5.0",
  "opendal-core",
@@ -8625,7 +8625,7 @@ dependencies = [
 name = "opendal-service-seafile"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "futures",
  "http 1.5.0",
@@ -8643,7 +8643,7 @@ name = "opendal-service-sftp"
 version = "0.59.5"
 dependencies = [
  "anyhow",
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "futures",
  "hmac 0.13.0",
  "log",
@@ -8672,7 +8672,7 @@ dependencies = [
 name = "opendal-service-sqlite"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "opendal-core",
  "serde",
  "sqlx",
@@ -8683,7 +8683,7 @@ dependencies = [
 name = "opendal-service-surrealdb"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "opendal-core",
  "serde",
  "surrealdb",
@@ -8717,7 +8717,7 @@ dependencies = [
 name = "opendal-service-tikv"
 version = "0.59.5"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "opendal-core",
  "serde",
  "tikv-client",
@@ -8812,7 +8812,7 @@ name = "opendal-service-webhdfs"
 version = "0.59.5"
 dependencies = [
  "anyhow",
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "futures",
  "http 1.5.0",
@@ -10258,7 +10258,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efc3f8fa0b86464d283337d142bd721706f40a64058c40deb094634405868c14"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "http 1.5.0",
  "jiff 1.0.3",
@@ -10290,7 +10290,7 @@ version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "088172cee5d82bf47ea5b484c80fdb0826a27d434034d43369680235f06b72b6"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "bytes",
  "form_urlencoded",
  "futures",
@@ -10328,7 +10328,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "517ebd7e7b1b2ecaa7fc082e8c6154aa61baafd1b1648964011a3c2557c7aa1a"
 dependencies = [
  "anyhow",
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "base64 0.23.1",
  "bytes",
  "form_urlencoded",
@@ -10395,7 +10395,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d935aaf17bab409aed00d26fc22db7cd6cd9573dc3beb4929a0aaf068176d4d"
 dependencies = [
  "anyhow",
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "base64 0.23.1",
  "bytes",
  "hex",
@@ -10462,7 +10462,7 @@ version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "770d3f8627dfb8a5dc4f46711d48c3fb73fe099e0f48e8652cf450af0e7bf4e0"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "base64 0.23.1",
  "bytes",
  "form_urlencoded",
@@ -10512,7 +10512,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "427d46a092190fdad55876b44f06402e264855c000ae162b50aeda5f49e39d27"
 dependencies = [
- "asyncband 0.8.0",
+ "asyncband 0.8.1",
  "form_urlencoded",
  "http 1.5.0",
  "jiff 1.0.3",

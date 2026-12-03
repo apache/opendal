@@ -76,6 +76,10 @@ impl ChecksumReader {
 }
 
 impl oio::Read for ChecksumReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
         let (response, inner) = self.inner.open_dyn(range).await?;
         if let Some(verifier) = self.verifier(range, &response)? {

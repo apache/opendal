@@ -31,6 +31,18 @@ class CapabilityTest < ActiveSupport::TestCase
     assert capability.read
   end
 
+  test "reports unsigned limits and storage hints" do
+    assert_nil @op.capability.write_multi_max_size
+    assert_kind_of OpenDal::Hints, @op.hints
+    assert_equal false, @op.hints.shared
+    assert_equal @op.hints.dir_stat, @op.info.hints.dir_stat
+    assert_not_respond_to @op.capability, :shared
+
+    s3 = OpenDal::Operator.new("s3", {"bucket" => "test", "region" => "eu-central-1"})
+    assert s3.hints.shared
+    assert_equal 5 << 30, s3.capability.write_multi_max_size
+  end
+
   test "doesn't respond to undefined capability" do
     capability = @op.capability
 

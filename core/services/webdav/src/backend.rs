@@ -215,40 +215,29 @@ impl Builder for WebdavBuilder {
 
         let core = Arc::new(WebdavCore {
             info: ServiceInfo::new(WEBDAV_SCHEME, &root, ""),
-            capability: Capability {
-                stat: true,
-
-                read: true,
-                read_with_suffix: true,
-                read_with_if_match: true,
-                read_with_if_none_match: true,
-                read_with_if_modified_since: true,
-                read_with_if_unmodified_since: true,
-
-                write: true,
-                write_can_empty: true,
-                write_with_if_match: true,
-                write_with_if_none_match: true,
-                write_with_if_not_exists: true,
-                write_with_user_metadata: true,
-
-                create_dir: true,
-                delete: true,
-                delete_with_recursive: true,
-                delete_with_if_match: true,
-
-                copy: true,
-
-                rename: true,
-                rename_with_if_not_exists: true,
-
-                list: true,
-                list_with_recursive: !self.config.disable_depth_infinity,
-
-                shared: true,
-
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_read_with_suffix(true)
+                .with_read_with_if_match(true)
+                .with_read_with_if_none_match(true)
+                .with_read_with_if_modified_since(true)
+                .with_read_with_if_unmodified_since(true)
+                .with_write(true)
+                .with_write_can_empty(true)
+                .with_write_with_if_match(true)
+                .with_write_with_if_none_match(true)
+                .with_write_with_if_not_exists(true)
+                .with_write_with_user_metadata(true)
+                .with_create_dir(true)
+                .with_delete(true)
+                .with_delete_with_recursive(true)
+                .with_delete_with_if_match(true)
+                .with_copy(true)
+                .with_rename(true)
+                .with_rename_with_if_not_exists(true)
+                .with_list(true)
+                .with_list_with_recursive(!self.config.disable_depth_infinity),
             endpoint: endpoint.trim_end_matches('/').to_string(),
             server_path,
             authorization,
@@ -286,6 +275,10 @@ impl Service for WebdavBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -343,7 +336,7 @@ impl Service for WebdavBackend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        if args.recursive() && !self.core.capability.list_with_recursive {
+        if args.recursive() && !self.core.capability.list_with_recursive() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "WebDAV recursive listing with Depth: infinity is disabled",
@@ -540,8 +533,8 @@ mod tests {
             ..Default::default()
         };
 
-        assert!(service.capability().list_with_recursive);
-        assert!(service.capability().delete_with_recursive);
+        assert!(service.capability().list_with_recursive());
+        assert!(service.capability().delete_with_recursive());
         assert!(
             service
                 .list(&OperationContext::default(), "/", args.into())
@@ -562,10 +555,10 @@ mod tests {
             ..Default::default()
         };
 
-        assert!(!service.capability().list_with_recursive);
+        assert!(!service.capability().list_with_recursive());
         // `disable_depth_infinity` only controls recursive `PROPFIND`;
         // collection `DELETE` stays recursive per RFC 4918 §9.6.1.
-        assert!(service.capability().delete_with_recursive);
+        assert!(service.capability().delete_with_recursive());
         let err = service.list(&ctx, "/", args.into()).err().unwrap();
         assert_eq!(err.kind(), ErrorKind::Unsupported);
         assert!(service.list(&ctx, "/", OpList::default()).is_ok());
@@ -575,7 +568,7 @@ mod tests {
     #[tokio::test]
     async fn write_and_explicit_create_dir_respect_disable_create_dir() -> Result<()> {
         let (op, transport) = test_operator(true)?;
-        assert!(op.info().capability().create_dir);
+        assert!(op.info().capability().create_dir());
 
         op.write("nested/dir/dst.txt", "hello").await?;
         assert_eq!(

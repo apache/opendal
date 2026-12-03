@@ -91,7 +91,7 @@ protected:
     }
 };
 
-// Memory lacks opendal_capability.delete_with_version, so a version fails
+// Memory lacks OPENDAL_CAP_DELETE_WITH_VERSION, so a version fails
 // whether or not the file exists, and leaves the file alone.
 TEST_F(OpendalDeleteOptionsMemoryTest, DeleteWithVersion)
 {

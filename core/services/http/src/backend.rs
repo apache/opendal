@@ -153,29 +153,20 @@ impl Builder for HttpBuilder {
         }
 
         let info = ServiceInfo::new(HTTP_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-
-            read: true,
-            read_with_suffix: true,
-
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-
-            presign: auth.is_none(),
-            presign_read: auth.is_none(),
-            presign_stat: auth.is_none(),
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_presign_read(auth.is_none())
+            .with_presign_stat(auth.is_none());
 
         let accessor_info = info;
 
@@ -211,6 +202,10 @@ impl Service for HttpBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true)
     }
 
     async fn create_dir(
@@ -444,9 +439,9 @@ mod tests {
         );
 
         let cap = op.info().capability();
-        assert!(!cap.presign);
-        assert!(!cap.presign_read);
-        assert!(!cap.presign_stat);
+        assert!(!cap.presign());
+        assert!(!cap.presign_read());
+        assert!(!cap.presign_stat());
 
         let presign_err = op
             .presign_read("file.txt", Duration::from_secs(60))

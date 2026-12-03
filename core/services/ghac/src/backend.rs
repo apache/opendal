@@ -154,18 +154,11 @@ impl Builder for GhacBuilder {
 
         let core = GhacCore {
             info: ServiceInfo::new(GHAC_SCHEME, &root, &version),
-            capability: Capability {
-                stat: true,
-
-                read: true,
-
-                write: true,
-                write_can_multi: true,
-
-                shared: true,
-
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_multi(true),
             root,
 
             cache_url,
@@ -216,6 +209,12 @@ impl Service for GhacBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

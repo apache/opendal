@@ -174,7 +174,7 @@ async fn unsupported_checksum_intents_fail_before_io() -> Result<()> {
     }
 
     let op = operator(NoHttp)?;
-    assert!(op.info().capability().write_with_checksum);
+    assert!(op.info().capability().write_with_checksum());
     let expire = Duration::from_secs(60);
     for intent in [
         WriteChecksum::Any,

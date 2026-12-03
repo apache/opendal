@@ -189,7 +189,7 @@ export default function CapabilitiesPage({ data }) {
   return (
     <Layout
       title="Service Capabilities | Services"
-      description="Overview of native operations, conditional capabilities, and size limits declared across every OpenDAL storage service."
+      description="Native operations, options, limits, and storage hints declared by OpenDAL storage services."
     >
       <div className={styles.matrixPage}>
         <Breadcrumb
@@ -202,10 +202,9 @@ export default function CapabilitiesPage({ data }) {
         <header className={styles.header}>
           <h1 className={styles.title}>Service capabilities</h1>
           <p className={styles.subtitle}>
-            {services.length} storage services · {fields.length} native
-            capability fields declared across OpenDAL backends. Select a service
-            for its configuration reference, or select any capability column to
-            filter supporting backends.
+            {services.length} storage services · {fields.length} capability and
+            hint fields. Select a service for its configuration reference or a
+            flag column to filter by that declaration.
           </p>
         </header>
 
@@ -220,12 +219,12 @@ export default function CapabilitiesPage({ data }) {
           />
         </div>
 
-        <div className={styles.legendBar} aria-label="Capability legend">
+        <div className={styles.legendBar} aria-label="Declaration legend">
           <span className={styles.legendItem}>
             <span className={styles.capNative} aria-hidden="true">
               ✓
             </span>
-            <span>Supported natively</span>
+            <span>Declared by the service</span>
           </span>
           <span className={styles.legendItem}>
             <span className={styles.capCondBadge} aria-hidden="true">
@@ -237,14 +236,14 @@ export default function CapabilitiesPage({ data }) {
             <span className={styles.capUnsup} aria-hidden="true">
               —
             </span>
-            <span>Unsupported (or limit not declared)</span>
+            <span>Not declared</span>
           </span>
         </div>
 
         {requiredFields.length > 0 && (
           <div
             className={styles.activeFilters}
-            aria-label="Active capability filters"
+            aria-label="Active declaration filters"
           >
             <span className={styles.activeFiltersLabel}>Requiring:</span>
             {requiredFields.map((name) => (
@@ -253,7 +252,7 @@ export default function CapabilitiesPage({ data }) {
                 type="button"
                 className={styles.filterChip}
                 onClick={() => toggleRequiredField(name)}
-                aria-label={`Remove required capability ${name}`}
+                aria-label={`Remove filter for ${name}`}
               >
                 <code>{name}</code>
                 <span aria-hidden="true">×</span>
@@ -273,7 +272,7 @@ export default function CapabilitiesPage({ data }) {
           items={groups}
           activeId={activeGroup}
           onChange={(g) => selectGroup(g.id)}
-          aria-label="Capability operation groups"
+          aria-label="Capability and hint groups"
           controlsId="capability-matrix-panel"
           id="capability-group-tabs"
         />
@@ -385,7 +384,7 @@ export default function CapabilitiesPage({ data }) {
                             <td key={field.name} className={styles.matrixCell}>
                               <span className={styles.capNative}>
                                 <span aria-hidden="true">✓</span>
-                                <span className={styles.srOnly}>Supported</span>
+                                <span className={styles.srOnly}>Declared</span>
                               </span>
                             </td>
                           );
@@ -442,9 +441,7 @@ export default function CapabilitiesPage({ data }) {
                             <span className={styles.capUnsup}>
                               <span aria-hidden="true">—</span>
                               <span className={styles.srOnly}>
-                                {cell.status === "unset"
-                                  ? "Not declared"
-                                  : "Unsupported"}
+                                Not declared
                               </span>
                             </span>
                           </td>
@@ -570,37 +567,24 @@ export default function CapabilitiesPage({ data }) {
         </div>
 
         <section className={styles.section}>
-          <h2>About service capabilities</h2>
+          <h2>Using service declarations</h2>
           <p className={styles.notesIntro}>
-            This matrix summarizes the native capabilities declared by each
-            storage service implementation in OpenDAL. Keep the following points
-            in mind when choosing a backend or relying on optional operations:
+            Capabilities describe operations, strict options, and limits. Hints
+            describe storage properties such as shared storage and directory
+            stat. The matrix shows the declarations of the services themselves.
           </p>
           <ul className={styles.notesList}>
             <li>
-              <strong>Native declarations vs. client-side fallbacks:</strong>{" "}
-              Columns reflect native backend support. For example,{" "}
-              <code>list_with_recursive</code> indicates native prefix or
-              recursive listing supported by the backend itself (which may still
-              paginate across requests), rather than client-side
-              directory-by-directory traversal. Depending on the operator setup
-              and language binding, OpenDAL can also simulate operations such as
-              suffix byte-range reads, nested directory traversal for recursive
-              listing or deletion, and empty directory markers on top of
-              primitive operations.
+              A configured operator can add capabilities through layers. For
+              example, OpenDAL can walk a directory tree for a recursive
+              listing when the service only lists one directory at a time.
+              Check your binding&apos;s guide for the options and inspection
+              APIs it exposes.
             </li>
             <li>
-              <strong>Language binding surface:</strong> Each binding exposes
-              its own idiomatic API and subset of options and capability checks.
-              Check your language&apos;s guide in the documentation sidebar to
-              confirm which options and inspection APIs are available.
-            </li>
-            <li>
-              <strong>Compatible storage endpoints:</strong> Self-hosted or
-              protocol-compatible servers (such as S3-compatible object stores
-              or WebDAV servers) may support only a subset of the capabilities
-              and limits declared for the protocol. Verify optional conditions
-              and batch or multipart limits against your target endpoint.
+              Protocol-compatible servers may support a subset of the declared
+              features. Verify optional conditions, size limits, and any
+              best-effort options you rely on against your storage endpoint.
             </li>
           </ul>
         </section>

@@ -32,4 +32,12 @@ Capability parse_capability(const ffi::Capability &cap) {
   return capability;
 }
 
+Hints parse_hints(const ffi::Hints &hints) {
+  Hints result;
+{%- for f in hints %}
+  result.{{ f.cpp_name }} = hints.{{ f.cpp_name }};
+{%- endfor %}
+  return result;
+}
+
 }  // namespace opendal::utils

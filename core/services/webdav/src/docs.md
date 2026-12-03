@@ -144,14 +144,13 @@ use opendal_service_webdav::Webdav;
 
 # fn main() -> Result<()> {
 let op = Operator::new(Webdav::default().endpoint("http://localhost:8080"))?
-    .layer(CapabilityOverrideLayer::new(|mut cap| {
-        cap.write_with_if_match = false;
-        cap.write_with_if_none_match = false;
-        cap.write_with_if_not_exists = false;
-        cap.delete_with_if_match = false;
-        cap
+    .layer(CapabilityOverrideLayer::new(|cap| {
+        cap.with_write_with_if_match(false)
+            .with_write_with_if_none_match(false)
+            .with_write_with_if_not_exists(false)
+            .with_delete_with_if_match(false)
     }));
-assert!(!op.info().capability().write_with_if_not_exists);
+assert!(!op.info().capability().write_with_if_not_exists());
 # Ok(())
 # }
 ```

@@ -25,38 +25,24 @@ import java.util.Objects;
 
 public class OperatorOutputStream extends OutputStream {
     private static class Writer extends NativeObject {
-        private enum Disposition {
-            COMMIT,
-            DISCARD,
-            ABORT
-        }
-
         /** Guarded by the owning {@link OperatorOutputStream}. */
-        private Disposition disposition = Disposition.COMMIT;
+        private boolean aborting;
 
         private Writer(long nativeHandle) {
             super(nativeHandle);
         }
 
-        /**
-         * Releases the native writer without committing the object it was writing.
-         */
-        private void discard() {
-            disposition = Disposition.DISCARD;
-            close();
-        }
-
         private void abort() {
-            disposition = Disposition.ABORT;
+            aborting = true;
             close();
         }
 
         @Override
         protected void disposeInternal(long handle) {
-            if (disposition == Disposition.ABORT) {
+            if (aborting) {
                 abortWriter(handle);
             } else {
-                disposeWriter(handle, disposition == Disposition.COMMIT);
+                closeWriter(handle);
             }
         }
     }
@@ -71,12 +57,9 @@ public class OperatorOutputStream extends OutputStream {
     private int offset = 0;
 
     /**
-     * The first write or flush failure, if any, including a failure thrown by a subclass
-     * override of {@link #flush()} while {@link #write} ascends through it.
-     *
-     * <p>OpenDAL publishes an object when the native writer is closed. After a failure the native
-     * writer may hold only a prefix of the content, so {@link #close()} discards the writer instead
-     * of committing a truncated object.
+     * The first write or flush failure, including one thrown by an override of {@link #flush()}
+     * called from {@link #write}. A failed write may leave a prefix in the native writer.
+     * Recording the failure prevents {@link #close()} from committing that prefix.
      */
     private Throwable failure;
 
@@ -175,65 +158,47 @@ public class OperatorOutputStream extends OutputStream {
         writer.abort();
     }
 
+    /**
+     * Flushes the stream and commits the write.
+     * <p>After a recorded write or flush failure, or if the final flush fails, this method
+     * asks the backend to abort the unfinished write. It reports the write or flush failure
+     * and attaches any cleanup failure as a suppressed exception. Cleanup depends on the backend.
+     * If reading the source fails, call {@link #abort()} before closing the stream.
+     */
     @Override
     public synchronized void close() {
         if (writer.isDisposed()) {
             return;
         }
-        // A failure recorded by an earlier write() or flush() is already propagating from
-        // the caller, possibly from the try-with-resources body of this very close() call.
         final Throwable priorFailure = failure;
-        Throwable primary = priorFailure;
+        Throwable writeFailure = priorFailure;
         if (priorFailure == null) {
             try {
                 flush();
+                // A flush override can catch a failure that the stream has already recorded.
+                writeFailure = failure;
             } catch (Throwable t) {
-                primary = t;
+                writeFailure = t;
             }
         }
-        // Release the native writer even when the stream failed, otherwise the handle
-        // leaks and the stream keeps accepting writes. A failed stream is discarded
-        // instead of closed, because closing would commit the bytes that did reach the
-        // native writer, possibly truncated. `primary` also covers first failures that
-        // never reached `writeNative`, such as a subclass override of `flush()` or a JNI
-        // exception that is neither a RuntimeException nor an Error.
-        Throwable secondary = null;
+        if (writeFailure == null) {
+            writer.close();
+            return;
+        }
+
+        Throwable abortFailure = null;
         try {
-            if (primary == null) {
-                writer.close();
-            } else {
-                writer.discard();
-            }
+            writer.abort();
         } catch (Throwable t) {
-            secondary = t;
+            abortFailure = t;
         }
-        if (primary == null) {
-            primary = secondary;
-            secondary = null;
+        // The caller may already be propagating priorFailure. Throw a fresh exception
+        // in that case so try-with-resources can suppress it without self-suppression.
+        final Throwable primary = priorFailure == null ? writeFailure : unrecovered(priorFailure);
+        if (abortFailure != null && abortFailure != primary) {
+            primary.addSuppressed(abortFailure);
         }
-        if (primary == null) {
-            return;
-        }
-        if (priorFailure == null) {
-            // close() is the first caller to observe this failure, so nobody is propagating
-            // it yet. Rethrow it directly instead of wrapping it: the exact OpenDALException,
-            // Error, or RuntimeException subclass carries the most useful context and cannot
-            // trigger self-suppression.
-            if (secondary != null && secondary != primary) {
-                primary.addSuppressed(secondary);
-            }
-            OperatorOutputStream.<RuntimeException>sneakyThrow(primary);
-            return;
-        }
-        // The caller may already be propagating this exact instance, and try-with-resources
-        // suppresses whatever close() throws into it. The JVM rejects self-suppression with
-        // IllegalArgumentException, so raise a fresh exception and attach the discard failure
-        // to that new exception instead of the one already in flight.
-        final Throwable reopened = unrecovered(priorFailure);
-        if (secondary != null && secondary != reopened) {
-            reopened.addSuppressed(secondary);
-        }
-        OperatorOutputStream.<RuntimeException>sneakyThrow(reopened);
+        OperatorOutputStream.<RuntimeException>sneakyThrow(primary);
     }
 
     private void flushBuffer() {
@@ -305,7 +270,7 @@ public class OperatorOutputStream extends OutputStream {
 
     private static native long constructWriter(long op, String path, WriteOptions options);
 
-    private static native void disposeWriter(long writer, boolean commit);
+    private static native void closeWriter(long writer);
 
     private static native void abortWriter(long writer);
 

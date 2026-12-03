@@ -17,10 +17,12 @@
 
 use crate::raw::*;
 use crate::*;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::Capability;
+use crate::Hints;
 
 use crate::Metadata;
 use crate::Operator;
@@ -57,6 +59,10 @@ impl Service for MockService {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+    }
+
     async fn create_dir(
         &self,
         _: &OperationContext,
@@ -88,6 +94,7 @@ impl Service for MockService {
     }
 
     fn write(&self, _ctx: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(MockWriter)
     }
 
@@ -269,11 +276,9 @@ async fn assert_override_rejects(
 #[tokio::test]
 async fn test_stat_honors_capability_override() -> Result<()> {
     assert_override_rejects(
-        Capability {
-            stat: true,
-            stat_with_if_match: true,
-            ..Default::default()
-        },
+        Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true),
         "stat_with_if_match=false",
         async |op| op.stat_with("path").if_match("etag").await.map(drop),
     )
@@ -281,11 +286,9 @@ async fn test_stat_honors_capability_override() -> Result<()> {
 
     let timestamp = Timestamp::from_second(1)?;
     assert_override_rejects(
-        Capability {
-            stat: true,
-            stat_with_if_unmodified_since: true,
-            ..Default::default()
-        },
+        Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_unmodified_since(true),
         "stat_with_if_unmodified_since=false",
         async |op| {
             op.stat_with("path")
@@ -299,12 +302,10 @@ async fn test_stat_honors_capability_override() -> Result<()> {
 
 #[tokio::test]
 async fn test_read_and_reader_honor_capability_override() -> Result<()> {
-    let capability = Capability {
-        read: true,
-        read_with_if_match: true,
-        read_with_version: true,
-        ..Default::default()
-    };
+    let capability = Capability::new()
+        .with_read(true)
+        .with_read_with_if_match(true)
+        .with_read_with_version(true);
     assert_override_rejects(capability, "read_with_if_match=false", async |op| {
         op.read_with("path").if_match("etag").await.map(drop)
     })
@@ -319,11 +320,7 @@ async fn test_read_and_reader_honor_capability_override() -> Result<()> {
 async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<()> {
     let hints = Arc::new(Mutex::new(Vec::new()));
     let op = Operator::new(MockService {
-        capability: Capability {
-            stat: true,
-            read: true,
-            ..Default::default()
-        },
+        capability: Capability::new().with_stat(true).with_read(true),
         checksum_hints: hints.clone(),
         ..Default::default()
     })?;
@@ -358,12 +355,10 @@ async fn test_checksum_metadata_hint_reaches_read_and_stat_services() -> Result<
 
 #[tokio::test]
 async fn test_copy_and_copier_honor_capability_override() -> Result<()> {
-    let capability = Capability {
-        copy: true,
-        copy_with_if_match: true,
-        copy_with_if_not_exists: true,
-        ..Default::default()
-    };
+    let capability = Capability::new()
+        .with_copy(true)
+        .with_copy_with_if_match(true)
+        .with_copy_with_if_not_exists(true);
     assert_override_rejects(capability, "copy_with_if_match=false", async |op| {
         op.copy_with("from", "to").if_match("etag").await.map(drop)
     })
@@ -379,14 +374,12 @@ async fn test_copy_and_copier_honor_capability_override() -> Result<()> {
 
 #[tokio::test]
 async fn test_list_and_lister_honor_capability_override() -> Result<()> {
-    let capability = Capability {
-        list: true,
-        list_with_glob: true,
-        list_with_start_after: true,
-        list_with_versions: true,
-        list_with_deleted: true,
-        ..Default::default()
-    };
+    let capability = Capability::new()
+        .with_list(true)
+        .with_list_with_glob(true)
+        .with_list_with_start_after(true)
+        .with_list_with_versions(true)
+        .with_list_with_deleted(true);
     assert_override_rejects(capability, "list_with_glob=false", async |op| {
         op.list_with("path/").glob("*.jpg").await.map(drop)
     })
@@ -411,11 +404,9 @@ async fn test_list_and_lister_honor_capability_override() -> Result<()> {
 #[tokio::test]
 async fn test_rename_honors_capability_override() -> Result<()> {
     assert_override_rejects(
-        Capability {
-            rename: true,
-            rename_with_if_not_exists: true,
-            ..Default::default()
-        },
+        Capability::new()
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true),
         "rename_with_if_not_exists=false",
         async |op| op.rename_with("from", "to").if_not_exists(true).await,
     )
@@ -425,11 +416,9 @@ async fn test_rename_honors_capability_override() -> Result<()> {
 #[tokio::test]
 async fn test_restore_honors_capability_override() -> Result<()> {
     assert_override_rejects(
-        Capability {
-            restore: true,
-            restore_with_version: true,
-            ..Default::default()
-        },
+        Capability::new()
+            .with_restore(true)
+            .with_restore_with_version(true),
         "restore_with_version=false",
         async |op| op.restore_with("path").version("version").await,
     )
@@ -439,11 +428,9 @@ async fn test_restore_honors_capability_override() -> Result<()> {
 #[tokio::test]
 async fn test_compose_destination_honors_capability_override() -> Result<()> {
     assert_override_rejects(
-        Capability {
-            compose: true,
-            compose_with_if_match: true,
-            ..Default::default()
-        },
+        Capability::new()
+            .with_compose(true)
+            .with_compose_with_if_match(true),
         "compose_with_if_match=false",
         async |op| op.composer_with("to").if_match("etag").await.map(drop),
     )
@@ -454,11 +441,9 @@ async fn test_compose_destination_honors_capability_override() -> Result<()> {
 async fn test_compose_source_honors_capability_override() -> Result<()> {
     let calls = Arc::new(AtomicUsize::new(0));
     let op = Operator::new(MockService {
-        capability: Capability {
-            compose: true,
-            compose_with_source_version: true,
-            ..Default::default()
-        },
+        capability: Capability::new()
+            .with_compose(true)
+            .with_compose_with_source_version(true),
         calls: calls.clone(),
         ..Default::default()
     })?;
@@ -486,73 +471,60 @@ async fn test_compose_source_honors_capability_override() -> Result<()> {
 
 #[tokio::test]
 async fn test_read() {
-    let op = new_test_operator(Capability {
-        read: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(Capability::new().with_read(true));
     let res = op.read_with("path").version("version").await;
     assert!(res.is_err());
     assert_eq!(res.unwrap_err().kind(), ErrorKind::Unsupported);
 
-    let op = new_test_operator(Capability {
-        read: true,
-        read_with_version: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_read(true)
+            .with_read_with_version(true),
+    );
     let res = op.read_with("path").version("version").await;
     assert!(res.is_ok());
 }
 
 #[tokio::test]
 async fn test_stat() {
-    let op = new_test_operator(Capability {
-        stat: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(Capability::new().with_stat(true));
     let res = op.stat_with("path").version("version").await;
     assert!(res.is_err());
     assert_eq!(res.unwrap_err().kind(), ErrorKind::Unsupported);
 
-    let op = new_test_operator(Capability {
-        stat: true,
-        stat_with_version: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_stat(true)
+            .with_stat_with_version(true),
+    );
     let res = op.stat_with("path").version("version").await;
     assert!(res.is_ok());
 }
 
 #[tokio::test]
 async fn test_write_with() {
-    let op = new_test_operator(Capability {
-        write: true,
-        write_with_if_not_exists: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_write(true)
+            .with_write_with_if_not_exists(true),
+    );
     let res = op.write_with("path", "".as_bytes()).append(true).await;
     assert!(res.is_err());
     assert_eq!(res.unwrap_err().kind(), ErrorKind::Unsupported);
 
-    let res = op
-        .write_with("path", "".as_bytes())
-        .if_none_match("etag")
-        .await;
-    assert!(res.is_err());
-    assert_eq!(
-        res.unwrap_err().to_string(),
-        "Unsupported (permanent) at write, context: { service: memory } => The service does not support the operation write with the arguments if_none_match. Please verify if the relevant flags have been enabled, or submit an issue if you believe this is incorrect."
-    );
-
-    // Now try a wildcard if-none-match
-    let res = op
-        .write_with("path", "".as_bytes())
-        .if_none_match("*")
-        .await;
-    assert!(res.is_err());
-    assert_eq!(
-        res.unwrap_err().to_string(),
-        "Unsupported (permanent) at write, context: { hint: use if_not_exists instead, service: memory } => The service does not support the operation write with the arguments if_none_match. Please verify if the relevant flags have been enabled, or submit an issue if you believe this is incorrect."
-    );
+    for etag in ["etag", "*"] {
+        let err = op
+            .write_with("path", "".as_bytes())
+            .if_none_match(etag)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported, "{err:?}");
+        assert!(err.is_permanent(), "{err:?}");
+        let diagnostic = err.to_string();
+        assert!(diagnostic.contains(" at write,"), "{err:?}");
+        assert!(err.message().contains("if_none_match"), "{err:?}");
+        assert_eq!(diagnostic.contains("if_not_exists"), etag == "*", "{err:?}");
+    }
 
     let res = op
         .write_with("path", "".as_bytes())
@@ -560,15 +532,45 @@ async fn test_write_with() {
         .await;
     assert!(res.is_ok());
 
-    let op = new_test_operator(Capability {
-        write: true,
-        write_can_append: true,
-        write_with_if_not_exists: true,
-        write_with_if_none_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_write(true)
+            .with_write_can_append(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_if_none_match(true),
+    );
     let res = op.writer_with("path").append(true).await;
     assert!(res.is_ok());
+}
+
+#[tokio::test]
+async fn test_write_requires_user_metadata_support_before_dispatch() -> Result<()> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let op = Operator::new(MockService {
+        capability: Capability::new().with_write(true),
+        calls: calls.clone(),
+        ..Default::default()
+    })?;
+    for user_metadata in [
+        HashMap::new(),
+        HashMap::from([("owner".into(), "team".into())]),
+    ] {
+        let error = op
+            .writer_with("object")
+            .user_metadata(user_metadata)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(error.to_string().contains("user_metadata"));
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    op.writer_with("object")
+        .content_type("text/plain")
+        .await?
+        .abort()
+        .await?;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    Ok(())
 }
 
 #[tokio::test]
@@ -593,29 +595,23 @@ async fn test_write_with_unsupported_expiration() {
 
 #[tokio::test]
 async fn test_delete() {
-    let op = new_test_operator(Capability {
-        delete: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(Capability::new().with_delete(true));
     let res = op.delete_with("path").version("version").await;
     assert!(res.is_err());
     assert_eq!(res.unwrap_err().kind(), ErrorKind::Unsupported);
 
-    let op = new_test_operator(Capability {
-        delete: true,
-        delete_with_version: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_delete(true)
+            .with_delete_with_version(true),
+    );
     let res = op.delete_with("path").version("version").await;
     assert!(res.is_ok())
 }
 
 #[tokio::test]
 async fn test_list() {
-    let op = new_test_operator(Capability {
-        list: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(Capability::new().with_list(true));
     let err = op.list_with("path/").recursive(true).await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
     assert!(err.message().contains("recursive"));
@@ -644,11 +640,11 @@ async fn test_list() {
             .is_ok()
     );
 
-    let op = new_test_operator(Capability {
-        list: true,
-        list_with_recursive: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_list(true)
+            .with_list_with_recursive(true),
+    );
     let err = op
         .list_with("path/")
         .recursive(true)
@@ -658,14 +654,14 @@ async fn test_list() {
     assert_eq!(err.kind(), ErrorKind::Unsupported);
     assert!(err.message().contains("start_after"));
 
-    let op = new_test_operator(Capability {
-        list: true,
-        list_with_recursive: true,
-        list_with_start_after: true,
-        list_with_versions: true,
-        list_with_deleted: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_list_with_start_after(true)
+            .with_list_with_versions(true)
+            .with_list_with_deleted(true),
+    );
     assert!(op.list_with("path/").recursive(true).await.is_ok());
     assert!(op.list_with("path/").start_after("path/key").await.is_ok());
     assert!(op.list_with("path/").versions(true).await.is_ok());
@@ -675,19 +671,13 @@ async fn test_list() {
 /// `limit` is a backend hint, so it is not gated on a capability.
 #[tokio::test]
 async fn test_list_limit_needs_no_capability() {
-    let op = new_test_operator(Capability {
-        list: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(Capability::new().with_list(true));
     assert!(op.list_with("path/").limit(1).await.is_ok());
 }
 
 #[tokio::test]
 async fn test_compose() {
-    let op = new_test_operator(Capability {
-        compose: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(Capability::new().with_compose(true));
 
     let err = op
         .compose(
@@ -715,12 +705,10 @@ async fn test_compose() {
         .expect_err("source ETag must require a capability");
     assert_eq!(err.kind(), ErrorKind::Unsupported);
 
-    let err = op
-        .compose_with(["from"], "to")
+    op.compose_with(["from"], "to")
         .content_type("text/plain")
         .await
-        .expect_err("destination content type must require a capability");
-    assert_eq!(err.kind(), ErrorKind::Unsupported);
+        .expect("presentation headers are accepted as best-effort options");
 
     let err = op
         .compose(Vec::<String>::new(), "to")
@@ -734,12 +722,11 @@ async fn test_compose() {
         .expect_err("a destination cannot be its own source");
     assert_eq!(err.kind(), ErrorKind::IsSameFile);
 
-    let op = new_test_operator(Capability {
-        compose: true,
-        compose_with_source_version: true,
-        compose_with_content_type: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_compose(true)
+            .with_compose_with_source_version(true),
+    );
     op.compose_with(
         [(
             "from",
@@ -764,11 +751,8 @@ fn test_blocking_compose_forwards_inputs_and_options() {
         .unwrap();
     let op = {
         let _guard = rt.enter();
-        crate::blocking::Operator::new(new_test_operator(Capability {
-            compose: true,
-            ..Default::default()
-        }))
-        .unwrap()
+        crate::blocking::Operator::new(new_test_operator(Capability::new().with_compose(true)))
+            .unwrap()
     };
 
     let metadata = op
@@ -794,25 +778,20 @@ fn test_blocking_compose_forwards_inputs_and_options() {
         .expect_err("source version must require a capability");
     assert_eq!(err.kind(), ErrorKind::Unsupported);
 
-    let err = op
-        .compose_options(
-            ["a"],
-            "to",
-            options::ComposeOptions {
-                content_type: Some("text/plain".to_string()),
-                ..Default::default()
-            },
-        )
-        .expect_err("destination content type must require a capability");
-    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    op.compose_options(
+        ["a"],
+        "to",
+        options::ComposeOptions {
+            content_type: Some("text/plain".to_string()),
+            ..Default::default()
+        },
+    )
+    .expect("presentation headers are accepted as best-effort options");
 }
 
 #[tokio::test]
 async fn test_copy_with_metadata_replacement() {
-    let op = new_test_operator(Capability {
-        copy: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(Capability::new().with_copy(true));
 
     let err = op
         .copy_with("from", "to")
@@ -835,13 +814,13 @@ async fn test_copy_with_metadata_replacement() {
         .expect_err("content language must require a capability");
     assert_eq!(err.kind(), ErrorKind::Unsupported);
 
-    let op = new_test_operator(Capability {
-        copy: true,
-        copy_with_user_metadata: true,
-        copy_with_content_type: true,
-        copy_with_content_language: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_copy(true)
+            .with_copy_with_user_metadata(true)
+            .with_copy_with_content_type(true)
+            .with_copy_with_content_language(true),
+    );
 
     let err = op
         .copy("same", "same")
@@ -863,22 +842,22 @@ async fn test_copy_with_metadata_replacement() {
 
 #[tokio::test]
 async fn test_version_preconditions_are_forwarded() -> Result<()> {
-    let op = new_test_operator(Capability {
-        stat: true,
-        stat_with_version: true,
-        stat_with_if_version_match: true,
-        read: true,
-        read_with_if_version_match: true,
-        write: true,
-        write_with_if_match: true,
-        write_with_if_version_match: true,
-        delete: true,
-        delete_with_if_version_match: true,
-        delete_with_if_version_not_match: true,
-        copy: true,
-        copy_with_if_version_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_stat(true)
+            .with_stat_with_version(true)
+            .with_stat_with_if_version_match(true)
+            .with_read(true)
+            .with_read_with_if_version_match(true)
+            .with_write(true)
+            .with_write_with_if_match(true)
+            .with_write_with_if_version_match(true)
+            .with_delete(true)
+            .with_delete_with_if_version_match(true)
+            .with_delete_with_if_version_not_match(true)
+            .with_copy(true)
+            .with_copy_with_if_version_match(true),
+    );
 
     op.stat_with("path").if_version_match("version").await?;
     op.read_with("path").if_version_match("version").await?;
@@ -910,16 +889,16 @@ async fn test_version_preconditions_are_forwarded() -> Result<()> {
 
 #[tokio::test]
 async fn test_if_not_changed_lowers_before_capability_check() -> Result<()> {
-    let op = new_test_operator(Capability {
-        write: true,
-        write_with_if_match: true,
-        write_with_if_version_match: true,
-        delete: true,
-        delete_with_if_match: true,
-        copy: true,
-        copy_with_if_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_write(true)
+            .with_write_with_if_match(true)
+            .with_write_with_if_version_match(true)
+            .with_delete(true)
+            .with_delete_with_if_match(true)
+            .with_copy(true)
+            .with_copy_with_if_match(true),
+    );
     let metadata = {
         let mut metadata = MetadataBuilder::unknown();
         metadata.etag("etag").version("version");
@@ -971,18 +950,18 @@ async fn test_if_not_changed_lowers_before_capability_check() -> Result<()> {
         .expect_err("different selected etag must fail");
     assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
 
-    let op = new_test_operator(Capability {
-        write: true,
-        write_with_if_match: true,
-        delete: true,
-        delete_with_if_match: true,
-        copy: true,
-        copy_with_if_match: true,
-        compose: true,
-        compose_with_if_match: true,
-        compose_with_source_if_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_write(true)
+            .with_write_with_if_match(true)
+            .with_delete(true)
+            .with_delete_with_if_match(true)
+            .with_copy(true)
+            .with_copy_with_if_match(true)
+            .with_compose(true)
+            .with_compose_with_if_match(true)
+            .with_compose_with_source_if_match(true),
+    );
 
     op.write_with("path", "")
         .if_match("etag")
@@ -1031,13 +1010,13 @@ async fn test_if_not_changed_lowers_before_capability_check() -> Result<()> {
         .expect_err("source metadata without an identity must fail during lowering");
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
-    let op = new_test_operator(Capability {
-        write: true,
-        delete: true,
-        copy: true,
-        compose: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_write(true)
+            .with_delete(true)
+            .with_copy(true)
+            .with_compose(true),
+    );
 
     let err = op
         .write_with("path", "")
@@ -1091,8 +1070,48 @@ async fn test_if_not_changed_lowers_before_capability_check() -> Result<()> {
 }
 
 #[tokio::test]
+async fn presign_capabilities_are_independent_of_direct_operations() -> Result<()> {
+    use std::time::Duration;
+
+    let expire = Duration::from_secs(60);
+    let op = new_test_operator(
+        Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_stat(true)
+            .with_delete(true),
+    );
+    for result in [
+        op.presign_stat("file", expire).await,
+        op.presign_read("file", expire).await,
+        op.presign_write("file", expire).await,
+        op.presign_delete("file", expire).await,
+    ] {
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert!(error.message().contains("operation presign"));
+    }
+
+    let op = new_test_operator(Capability::new().with_presign_read(true));
+    let error = op
+        .presign_read_with("file", expire)
+        .override_content_type("text/plain")
+        .await
+        .unwrap_err();
+    assert_eq!(error.message(), "operation is not supported");
+    let error = op.presign_stat("file", expire).await.unwrap_err();
+    assert!(error.message().contains("operation presign"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_presign_conditions_validate_against_capabilities() {
-    let op = new_test_operator(Capability::default());
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_delete(true),
+    );
 
     let err = op
         .presign_stat_options(
@@ -1137,11 +1156,13 @@ async fn test_presign_conditions_validate_against_capabilities() {
     assert_eq!(err.kind(), ErrorKind::Unsupported);
     assert!(err.to_string().contains("if_none_match"));
 
-    let op = new_test_operator(Capability {
-        stat_with_if_version_match: true,
-        read_with_if_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_stat_with_if_version_match(true)
+            .with_read_with_if_match(true),
+    );
     let err = op
         .presign_stat_options(
             "path",
@@ -1168,10 +1189,11 @@ async fn test_presign_conditions_validate_against_capabilities() {
         .expect_err("mock service rejects presign");
     assert!(err.to_string().contains("operation is not supported"));
 
-    let op = new_test_operator(Capability {
-        write_with_if_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_write(true)
+            .with_write_with_if_match(true),
+    );
     let err = op
         .presign_write_options(
             "path",
@@ -1207,10 +1229,11 @@ async fn test_presign_conditions_validate_against_capabilities() {
         .expect_err("mock service rejects presign");
     assert!(err.to_string().contains("operation is not supported"));
 
-    let op = new_test_operator(Capability {
-        delete_with_if_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_delete(true)
+            .with_delete_with_if_match(true),
+    );
     let err = op
         .presign_delete_options(
             "path",
@@ -1227,19 +1250,16 @@ async fn test_presign_conditions_validate_against_capabilities() {
 
 #[tokio::test]
 async fn test_rename_with_if_not_exists() {
-    let op = new_test_operator(Capability {
-        rename: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(Capability::new().with_rename(true));
     let res = op.rename_with("from", "to").if_not_exists(true).await;
     assert!(res.is_err());
     assert_eq!(res.unwrap_err().kind(), ErrorKind::Unsupported);
 
-    let op = new_test_operator(Capability {
-        rename: true,
-        rename_with_if_not_exists: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true),
+    );
     let res = op.rename_with("from", "to").if_not_exists(true).await;
     assert!(res.is_ok());
 }
@@ -1256,7 +1276,7 @@ async fn test_conditional_write_honors_capability_override() {
             )
             .unwrap(),
         );
-    assert!(!op.info().capability().write_with_if_not_exists);
+    assert!(!op.info().capability().write_with_if_not_exists());
 
     let err = op
         .write_with("new", "data")
@@ -1276,7 +1296,7 @@ async fn test_conditional_write_honors_capability_override() {
 
     // The same conditional write still works without the override.
     let op = Operator::new(crate::services::Memory::default()).unwrap();
-    assert!(op.info().capability().write_with_if_not_exists);
+    assert!(op.info().capability().write_with_if_not_exists());
     op.write_with("new", "data")
         .if_not_exists(true)
         .await
@@ -1293,7 +1313,7 @@ async fn test_conditional_delete_honors_capability_override() {
             crate::layers::CapabilityOverrideLayer::from_overrides("delete_with_recursive=false")
                 .unwrap(),
         );
-    assert!(!op.info().capability().delete_with_recursive);
+    assert!(!op.info().capability().delete_with_recursive());
 
     op.write("dir/file", "data").await.unwrap();
     let err = op
@@ -1329,16 +1349,16 @@ async fn test_conditional_delete_honors_capability_override() {
 async fn test_presign_write_honors_capability_override() {
     // #8640 follow-up: presigned writes must validate against the
     // effective capability, not just the inner service's.
-    let op = new_test_operator(Capability {
-        presign_write: true,
-        write_with_if_match: true,
-        ..Default::default()
-    })
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_write(true)
+            .with_write_with_if_match(true),
+    )
     .layer(
         crate::layers::CapabilityOverrideLayer::from_overrides("write_with_if_match=false")
             .unwrap(),
     );
-    assert!(!op.info().capability().write_with_if_match);
+    assert!(!op.info().capability().write_with_if_match());
 
     let err = op
         .presign_write_options(
@@ -1355,11 +1375,11 @@ async fn test_presign_write_honors_capability_override() {
     assert!(err.to_string().contains("if_match"));
 
     // Without the override, the presign reaches the service.
-    let op = new_test_operator(Capability {
-        presign_write: true,
-        write_with_if_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_write(true)
+            .with_write_with_if_match(true),
+    );
     let err = op
         .presign_write_options(
             "path",
@@ -1378,17 +1398,17 @@ async fn test_presign_write_honors_capability_override() {
 async fn test_presign_delete_honors_capability_override() {
     // #8640 follow-up: presigned deletes and conditional deletes must
     // validate against the effective capability.
-    let op = new_test_operator(Capability {
-        delete: true,
-        presign_delete: true,
-        delete_with_if_match: true,
-        ..Default::default()
-    })
+    let op = new_test_operator(
+        Capability::new()
+            .with_delete(true)
+            .with_presign_delete(true)
+            .with_delete_with_if_match(true),
+    )
     .layer(
         crate::layers::CapabilityOverrideLayer::from_overrides("delete_with_if_match=false")
             .unwrap(),
     );
-    assert!(!op.info().capability().delete_with_if_match);
+    assert!(!op.info().capability().delete_with_if_match());
 
     let err = op
         .presign_delete_options(
@@ -1413,12 +1433,12 @@ async fn test_presign_delete_honors_capability_override() {
     assert!(err.to_string().contains("if_match"));
 
     // Without the override, both reach the service.
-    let op = new_test_operator(Capability {
-        delete: true,
-        presign_delete: true,
-        delete_with_if_match: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_delete(true)
+            .with_presign_delete(true)
+            .with_delete_with_if_match(true),
+    );
     let err = op
         .presign_delete_options(
             "path",
@@ -1439,11 +1459,11 @@ async fn test_presign_stat_and_read_validate_all_options_and_honor_override() {
     let since = Timestamp::from_second(1_700_000_000).unwrap();
 
     // Unsupported options fail fast before reaching the service.
-    let op = new_test_operator(Capability {
-        presign_stat: true,
-        presign_read: true,
-        ..Default::default()
-    });
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_stat(true)
+            .with_presign_read(true),
+    );
     for (name, stat_opts) in [
         (
             "version",
@@ -1564,13 +1584,13 @@ async fn test_presign_stat_and_read_validate_all_options_and_honor_override() {
 
     // CapabilityOverrideLayer disabling stat_with_version / read_with_version
     // rejects presign_stat / presign_read before reaching the service.
-    let op = new_test_operator(Capability {
-        presign_stat: true,
-        presign_read: true,
-        stat_with_version: true,
-        read_with_version: true,
-        ..Default::default()
-    })
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_stat_with_version(true)
+            .with_read_with_version(true),
+    )
     .layer(
         crate::layers::CapabilityOverrideLayer::from_overrides(
             "stat_with_version=false,read_with_version=false",

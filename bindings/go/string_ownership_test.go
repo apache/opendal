@@ -40,7 +40,7 @@ func TestCopyCStringAndFreeNil(t *testing.T) {
 	}
 }
 
-func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
+func TestOperatorInfoSnapshotsAndFreesNativeData(t *testing.T) {
 	var freed []*byte
 	freeCString := func(ptr *byte) {
 		freed = append(freed, ptr)
@@ -50,8 +50,8 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 	rootPtr := mustBytePtrFromString(t, "/tmp/")
 	namePtr := mustBytePtrFromString(t, "namespace")
 	infoInner := &opendalOperatorInfo{}
-	capability := opendalCapability{stat: 1}
 	infoFreed := 0
+	capabilityCalls, hintCalls := 0, 0
 
 	ffi := &bindings{}
 	ffi.cStringFree = freeCString
@@ -79,12 +79,23 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 		assertOperatorInfoPointer(t, infoInner, info)
 		return namePtr
 	}
-	ffi.cOperatorInfoGetCapability = func(info *opendalOperatorInfo, cap *opendalCapability) {
+	ffi.cOperatorInfoGetCapability = func(info *opendalOperatorInfo, cap *opendalCapability, capacity uintptr) uintptr {
 		assertOperatorInfoPointer(t, infoInner, info)
-		if cap == nil {
-			t.Fatal("Info() passed nil capability output pointer")
+		capabilityCalls++
+		if cap == nil || capacity != 72 {
+			t.Fatalf("Info() capability buffer = %p, %d bytes, want non-nil, 72 bytes", cap, capacity)
 		}
-		*cap = capability
+		*cap = opendalCapability{
+			structSize:        72,
+			flags:             [2]uint64{1}, // ABI v2 places stat at bit zero.
+			writeMultiMaxSize: 5 << 30,
+		}
+		return 80 // A library with a larger snapshot can still fill this prefix.
+	}
+	ffi.cOperatorInfoGetHints = func(info *opendalOperatorInfo) uint64 {
+		assertOperatorInfoPointer(t, infoInner, info)
+		hintCalls++
+		return 1 // ABI v2 places shared at bit zero of the separate mask.
 	}
 
 	op := &Operator{
@@ -105,8 +116,14 @@ func TestOperatorInfoCopiesAndFreesOwnedStrings(t *testing.T) {
 	if !info.GetCapability().Stat() {
 		t.Fatal("Info().GetCapability().Stat() = false, want true")
 	}
-	if infoFreed != 1 {
-		t.Fatalf("Info() freed operator info %d times, want 1", infoFreed)
+	if size := info.GetCapability().WriteMultiMaxSize(); size != 5<<30 {
+		t.Fatalf("write multipart limit = %d, want 5 GiB", size)
+	}
+	if !info.GetHints().Shared() || info.GetHints().DirStat() {
+		t.Fatalf("unexpected hints: shared=%v dir_stat=%v", info.GetHints().Shared(), info.GetHints().DirStat())
+	}
+	if capabilityCalls != 1 || hintCalls != 1 || infoFreed != 1 {
+		t.Fatalf("Info() native calls: capability=%d hints=%d free=%d, want one each", capabilityCalls, hintCalls, infoFreed)
 	}
 	assertFreedPointers(t, freed, schemePtr, rootPtr, namePtr)
 }
@@ -669,12 +686,12 @@ func TestPresignWithoutOptionsUsesSimpleSymbols(t *testing.T) {
 	}
 }
 
-func TestPresignReadWithOptionsKeepsStringsUntilCall(t *testing.T) {
+func TestPresignReadWithOptions(t *testing.T) {
 	ffi, reqInner, _ := presignTestBindings(t, "GET", "https://example.com/read")
 	opInner := &opendalOperator{}
 	cOpts := &opendalReadOptions{}
-	var versionPtr *byte
-	var overrideContentTypePtr *byte
+	var version string
+	var overrideContentType string
 	var rangeOffset, rangeLength uint64
 
 	ffi.cReadOptionsNew = func() *opendalReadOptions { return cOpts }
@@ -688,13 +705,13 @@ func TestPresignReadWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	}
 	ffi.cReadOptionsSetVersion = func(opts *opendalReadOptions, value *byte) {
 		assertReadOptionsPointer(t, cOpts, opts)
-		versionPtr = value
+		version = BytePtrToString(value)
 	}
 	ffi.cReadOptionsSetIfMatch = noopReadOptionsSetString
 	ffi.cReadOptionsSetIfNoneMatch = noopReadOptionsSetString
 	ffi.cReadOptionsSetOverrideContentType = func(opts *opendalReadOptions, value *byte) {
 		assertReadOptionsPointer(t, cOpts, opts)
-		overrideContentTypePtr = value
+		overrideContentType = BytePtrToString(value)
 	}
 	ffi.cReadOptionsSetOverrideCacheControl = noopReadOptionsSetString
 	ffi.cReadOptionsSetOverrideContentDisposition = noopReadOptionsSetString
@@ -704,11 +721,11 @@ func TestPresignReadWithOptionsKeepsStringsUntilCall(t *testing.T) {
 		if rangeOffset != 1 || rangeLength != 2 {
 			t.Fatalf("read range = %d, %d, want 1, 2", rangeOffset, rangeLength)
 		}
-		if got := BytePtrToString(versionPtr); got != "v1" {
-			t.Fatalf("read version pointer = %q, want v1", got)
+		if version != "v1" {
+			t.Fatalf("read version = %q, want v1", version)
 		}
-		if got := BytePtrToString(overrideContentTypePtr); got != "text/plain" {
-			t.Fatalf("read override content type pointer = %q, want text/plain", got)
+		if overrideContentType != "text/plain" {
+			t.Fatalf("read override content type = %q, want text/plain", overrideContentType)
 		}
 		*req = reqInner
 		return nil
@@ -725,12 +742,12 @@ func TestPresignReadWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	}
 }
 
-func TestPresignWriteWithOptionsKeepsStringsUntilCall(t *testing.T) {
+func TestPresignWriteWithOptions(t *testing.T) {
 	ffi, reqInner, _ := presignTestBindings(t, "PUT", "https://example.com/write")
 	opInner := &opendalOperator{}
 	cOpts := &opendalWriteOptions{}
-	var contentTypePtr *byte
-	var userMetadata []opendalWriteUserMetadataPair
+	var contentType string
+	var userMetadata map[string]string
 
 	ffi.cWriteOptionsNew = func() *opendalWriteOptions { return cOpts }
 	ffi.cWriteOptionsFree = func(opts *opendalWriteOptions) {
@@ -744,7 +761,7 @@ func TestPresignWriteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	}
 	ffi.cWriteOptionsSetContentType = func(opts *opendalWriteOptions, value *byte) {
 		assertWriteOptionsPointer(t, cOpts, opts)
-		contentTypePtr = value
+		contentType = BytePtrToString(value)
 	}
 	ffi.cWriteOptionsSetCacheControl = noopWriteOptionsSetString
 	ffi.cWriteOptionsSetContentDisposition = noopWriteOptionsSetString
@@ -753,22 +770,22 @@ func TestPresignWriteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	ffi.cWriteOptionsSetIfNoneMatch = noopWriteOptionsSetString
 	ffi.cWriteOptionsSetUserMetadata = func(opts *opendalWriteOptions, pairs *opendalWriteUserMetadataPair, length uint) {
 		assertWriteOptionsPointer(t, cOpts, opts)
-		userMetadata = unsafe.Slice(pairs, length)
+		userMetadata = make(map[string]string, length)
+		for _, pair := range unsafe.Slice(pairs, length) {
+			userMetadata[BytePtrToString(pair.key)] = BytePtrToString(pair.value)
+		}
 	}
 	ffi.cOperatorPresignWrite = func(op *opendalOperator, path *byte, expire uint64, opts *opendalWriteOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		assertWriteOptionsPointer(t, cOpts, opts)
-		if got := BytePtrToString(contentTypePtr); got != "text/plain" {
-			t.Fatalf("write content type pointer = %q, want text/plain", got)
+		if contentType != "text/plain" {
+			t.Fatalf("write content type = %q, want text/plain", contentType)
 		}
 		if len(userMetadata) != 1 {
 			t.Fatalf("write user metadata len = %d, want 1", len(userMetadata))
 		}
-		if got := BytePtrToString(userMetadata[0].key); got != "foo" {
-			t.Fatalf("write user metadata key = %q, want foo", got)
-		}
-		if got := BytePtrToString(userMetadata[0].value); got != "bar" {
-			t.Fatalf("write user metadata value = %q, want bar", got)
+		if got := userMetadata["foo"]; got != "bar" {
+			t.Fatalf("write metadata foo = %q, want bar", got)
 		}
 		*req = reqInner
 		return nil
@@ -784,12 +801,12 @@ func TestPresignWriteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	}
 }
 
-func TestPresignStatWithOptionsKeepsStringsUntilCall(t *testing.T) {
+func TestPresignStatWithOptions(t *testing.T) {
 	ffi, reqInner, _ := presignTestBindings(t, "HEAD", "https://example.com/stat")
 	opInner := &opendalOperator{}
 	cOpts := &opendalStatOptions{}
-	var versionPtr *byte
-	var overrideContentTypePtr *byte
+	var version string
+	var overrideContentType string
 
 	ffi.cStatOptionsNew = func() *opendalStatOptions { return cOpts }
 	ffi.cStatOptionsFree = func(opts *opendalStatOptions) {
@@ -797,24 +814,24 @@ func TestPresignStatWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	}
 	ffi.cStatOptionsSetVersion = func(opts *opendalStatOptions, value *byte) {
 		assertStatOptionsPointer(t, cOpts, opts)
-		versionPtr = value
+		version = BytePtrToString(value)
 	}
 	ffi.cStatOptionsSetIfMatch = noopStatOptionsSetString
 	ffi.cStatOptionsSetIfNoneMatch = noopStatOptionsSetString
 	ffi.cStatOptionsSetOverrideContentType = func(opts *opendalStatOptions, value *byte) {
 		assertStatOptionsPointer(t, cOpts, opts)
-		overrideContentTypePtr = value
+		overrideContentType = BytePtrToString(value)
 	}
 	ffi.cStatOptionsSetOverrideCacheControl = noopStatOptionsSetString
 	ffi.cStatOptionsSetOverrideContentDisposition = noopStatOptionsSetString
 	ffi.cOperatorPresignStat = func(op *opendalOperator, path *byte, expire uint64, opts *opendalStatOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
 		assertStatOptionsPointer(t, cOpts, opts)
-		if got := BytePtrToString(versionPtr); got != "v1" {
-			t.Fatalf("stat version pointer = %q, want v1", got)
+		if version != "v1" {
+			t.Fatalf("stat version = %q, want v1", version)
 		}
-		if got := BytePtrToString(overrideContentTypePtr); got != "text/plain" {
-			t.Fatalf("stat override content type pointer = %q, want text/plain", got)
+		if overrideContentType != "text/plain" {
+			t.Fatalf("stat override content type = %q, want text/plain", overrideContentType)
 		}
 		*req = reqInner
 		return nil
@@ -830,11 +847,11 @@ func TestPresignStatWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	}
 }
 
-func TestPresignDeleteWithOptionsKeepsStringsUntilCall(t *testing.T) {
+func TestPresignDeleteWithOptions(t *testing.T) {
 	ffi, reqInner, _ := presignTestBindings(t, "DELETE", "https://example.com/delete")
 	opInner := &opendalOperator{}
 	cOpts := &opendalDeleteOptions{}
-	var versionPtr *byte
+	var version string
 	var recursive bool
 
 	ffi.cDeleteOptionsNew = func() *opendalDeleteOptions { return cOpts }
@@ -847,7 +864,7 @@ func TestPresignDeleteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 	}
 	ffi.cDeleteOptionsSetVersion = func(opts *opendalDeleteOptions, value *byte) {
 		assertDeleteOptionsPointer(t, cOpts, opts)
-		versionPtr = value
+		version = BytePtrToString(value)
 	}
 	ffi.cOperatorPresignDelete = func(op *opendalOperator, path *byte, expire uint64, opts *opendalDeleteOptions, _ *opendalCancelToken, req **opendalPresignedRequest) *opendalError {
 		assertPresignCall(t, opInner, op, "file.txt", BytePtrToString(path), uint64(60), expire)
@@ -855,8 +872,8 @@ func TestPresignDeleteWithOptionsKeepsStringsUntilCall(t *testing.T) {
 		if !recursive {
 			t.Fatal("delete recursive = false, want true")
 		}
-		if got := BytePtrToString(versionPtr); got != "v1" {
-			t.Fatalf("delete version pointer = %q, want v1", got)
+		if version != "v1" {
+			t.Fatalf("delete version = %q, want v1", version)
 		}
 		*req = reqInner
 		return nil

@@ -85,10 +85,9 @@ async def test_async_compose(async_operator):
     "compose",
     "compose_with_source_version",
     "compose_with_if_version_match",
-    "compose_with_content_type",
     "compose_with_user_metadata",
 )
-def test_sync_compose_options(operator):
+def test_sync_compose_options(service_name, operator):
     prefix = f"test_compose_options_{uuid4()}/"
     a, b, target = f"{prefix}a", f"{prefix}b", f"{prefix}target"
     operator.write(a, b"a")
@@ -103,7 +102,10 @@ def test_sync_compose_options(operator):
         )
         assert operator.read(target) == b"bca"
         stat = operator.stat(target)
-        assert stat.content_type == "text/plain"
+        assert stat.is_file
+        assert stat.content_length == 3
+        if service_name == "gcs":
+            assert stat.content_type == "text/plain"
         assert stat.user_metadata == {"key": "value"}
         assert meta.version == stat.version
 
@@ -130,10 +132,9 @@ def test_sync_compose_options(operator):
     "compose",
     "compose_with_source_version",
     "compose_with_if_version_match",
-    "compose_with_content_type",
     "compose_with_user_metadata",
 )
-async def test_async_compose_options(async_operator):
+async def test_async_compose_options(service_name, async_operator):
     prefix = f"test_async_compose_options_{uuid4()}/"
     a, b, target = f"{prefix}a", f"{prefix}b", f"{prefix}target"
     await async_operator.write(a, b"a")
@@ -148,7 +149,10 @@ async def test_async_compose_options(async_operator):
         )
         assert await async_operator.read(target) == b"bca"
         stat = await async_operator.stat(target)
-        assert stat.content_type == "text/plain"
+        assert stat.is_file
+        assert stat.content_length == 3
+        if service_name == "gcs":
+            assert stat.content_type == "text/plain"
         assert stat.user_metadata == {"key": "value"}
         assert meta.version == stat.version
 

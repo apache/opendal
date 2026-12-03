@@ -593,59 +593,44 @@ impl AzblobBuilder {
             });
 
         let info = ServiceInfo::new(AZBLOB_SCHEME, &root, container);
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-
-            read: true,
-
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_override_content_disposition: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-
-            write: true,
-            write_can_append: true,
-            write_can_empty: true,
-            write_can_multi: true,
-            write_with_cache_control: true,
-            write_with_checksum: azblob_can_checksum,
-            write_with_content_type: true,
-            write_with_if_match: true,
-            write_with_if_not_exists: true,
-            write_with_if_none_match: true,
-            write_with_user_metadata: true,
-
-            delete: true,
-            delete_with_if_match: true,
-            delete_with_if_none_match: true,
-            delete_max_size: Some(AZBLOB_BATCH_LIMIT),
-
-            copy: true,
-            copy_with_if_not_exists: true,
-            copy_with_if_match: true,
-            copy_with_if_none_match: true,
-            copy_can_multi: true,
-            copy_multi_min_size: Some(AZBLOB_COPY_MIN_BLOCK_SIZE),
-            copy_multi_max_size: Some(AZBLOB_COPY_MAX_BLOCK_SIZE),
-
-            list: true,
-            list_with_recursive: true,
-            list_with_deleted: true,
-
-            presign: azblob_can_presign_read,
-            presign_stat: azblob_can_presign,
-            presign_read: azblob_can_presign_read,
-            presign_write: azblob_can_presign,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_read(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_write(true)
+            .with_write_can_append(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_write_with_checksum(azblob_can_checksum)
+            .with_write_with_if_match(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_if_none_match(true)
+            .with_write_with_user_metadata(true)
+            .with_delete(true)
+            .with_delete_with_if_match(true)
+            .with_delete_with_if_none_match(true)
+            .with_delete_max_size(Some(AZBLOB_BATCH_LIMIT as u64))
+            .with_copy(true)
+            .with_copy_with_if_not_exists(true)
+            .with_copy_with_if_match(true)
+            .with_copy_with_if_none_match(true)
+            .with_copy_can_multi(true)
+            .with_copy_multi_min_size(Some(AZBLOB_COPY_MIN_BLOCK_SIZE as u64))
+            .with_copy_multi_max_size(Some(AZBLOB_COPY_MAX_BLOCK_SIZE as u64))
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_list_with_deleted(true)
+            .with_presign_stat(azblob_can_presign)
+            .with_presign_read(azblob_can_presign_read)
+            .with_presign_write(azblob_can_presign);
 
         Ok(AzblobBackend {
             core: Arc::new(AzblobCore {
@@ -691,16 +676,19 @@ impl Service for AzblobBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -733,7 +721,7 @@ impl Service for AzblobBackend {
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         if let Some(checksum) = args.checksum()
-            && (!self.core.capability.write_with_checksum
+            && (!self.core.capability.write_with_checksum()
                 || !matches!(checksum, WriteChecksum::Any | WriteChecksum::Fast))
         {
             return Err(Error::new(
@@ -770,7 +758,7 @@ impl Service for AzblobBackend {
         let output: oio::BatchDeleter<AzblobDeleter> = {
             Ok(oio::BatchDeleter::new(
                 AzblobDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 
@@ -836,7 +824,7 @@ impl Service for AzblobBackend {
         path: &str,
         args: OpPresign,
     ) -> Result<RpPresign> {
-        if !self.core.capability.presign {
+        if !self.core.capability.presign() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "presign is not supported for the current azblob configuration",
@@ -844,13 +832,13 @@ impl Service for AzblobBackend {
         }
 
         let req = match args.operation() {
-            PresignOperation::Stat(v) if self.core.capability.presign_stat => {
+            PresignOperation::Stat(v) if self.core.capability.presign_stat() => {
                 self.core.azblob_head_blob_request(path, v)?
             }
-            PresignOperation::Read(range, v) if self.core.capability.presign_read => {
+            PresignOperation::Read(range, v) if self.core.capability.presign_read() => {
                 self.core.azblob_get_blob_request(path, *range, v)?
             }
-            PresignOperation::Write(v) if self.core.capability.presign_write => {
+            PresignOperation::Write(v) if self.core.capability.presign_write() => {
                 if v.checksum().is_some() {
                     return Err(Error::new(
                         ErrorKind::Unsupported,
@@ -987,7 +975,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                op.info().capability().write_with_checksum,
+                op.info().capability().write_with_checksum(),
                 supported,
                 "{endpoint}"
             );
@@ -1024,11 +1012,11 @@ mod tests {
             .unwrap();
 
             let cap = op.info().capability();
-            assert!(cap.presign);
-            assert!(cap.presign_stat);
-            assert!(cap.presign_read);
-            assert!(cap.presign_write);
-            assert!(!cap.presign_delete);
+            assert!(cap.presign());
+            assert!(cap.presign_stat());
+            assert!(cap.presign_read());
+            assert!(cap.presign_write());
+            assert!(!cap.presign_delete());
 
             let mut requests = vec![
                 op.presign_stat("path/to/file.txt", std::time::Duration::from_secs(120))
@@ -1100,7 +1088,7 @@ mod tests {
                 .account_key(&key),
         )
         .unwrap();
-        assert!(inferred_op.info().capability().presign);
+        assert!(inferred_op.info().capability().presign());
 
         // Path-style endpoints (such as Azurite) must not advertise SharedKey presign
         // and must reject presign calls with Unsupported instead of emitting invalid URLs.
@@ -1127,10 +1115,10 @@ mod tests {
                 .unwrap(),
             ] {
                 let cap = op.info().capability();
-                assert!(!cap.presign);
-                assert!(!cap.presign_stat);
-                assert!(!cap.presign_read);
-                assert!(!cap.presign_write);
+                assert!(!cap.presign());
+                assert!(!cap.presign_stat());
+                assert!(!cap.presign_read());
+                assert!(!cap.presign_write());
                 let err = op
                     .presign_read("path/to/file.txt", std::time::Duration::from_secs(120))
                     .await
@@ -1152,10 +1140,10 @@ mod tests {
             )
             .unwrap();
             let cap = sas_op.info().capability();
-            assert!(cap.presign);
-            assert!(cap.presign_stat);
-            assert!(cap.presign_read);
-            assert!(cap.presign_write);
+            assert!(cap.presign());
+            assert!(cap.presign_stat());
+            assert!(cap.presign_read());
+            assert!(cap.presign_write());
             let req = sas_op
                 .presign_read("path/to/file.txt", std::time::Duration::from_secs(120))
                 .await
@@ -1179,10 +1167,10 @@ mod tests {
         )
         .unwrap();
         let custom_cap = custom_op.info().capability();
-        assert!(!custom_cap.presign);
-        assert!(!custom_cap.presign_stat);
-        assert!(!custom_cap.presign_read);
-        assert!(!custom_cap.presign_write);
+        assert!(!custom_cap.presign());
+        assert!(!custom_cap.presign_stat());
+        assert!(!custom_cap.presign_read());
+        assert!(!custom_cap.presign_write());
         let err = custom_op
             .presign_read("path/to/file.txt", std::time::Duration::from_secs(120))
             .await
@@ -1198,7 +1186,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-            assert!(!op.info().capability().presign);
+            assert!(!op.info().capability().presign());
         }
         let skipped_op = Operator::new(
             AzblobBuilder::default()
@@ -1209,7 +1197,7 @@ mod tests {
                 .skip_signature(),
         )
         .unwrap();
-        assert!(!skipped_op.info().capability().presign);
+        assert!(!skipped_op.info().capability().presign());
     }
 
     #[derive(Clone)]
@@ -1352,11 +1340,11 @@ mod tests {
             OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
         );
         let cap = op.info().capability();
-        assert!(cap.presign);
-        assert!(cap.presign_read);
-        assert!(!cap.presign_stat);
-        assert!(!cap.presign_write);
-        assert!(!cap.presign_delete);
+        assert!(cap.presign());
+        assert!(cap.presign_read());
+        assert!(!cap.presign_stat());
+        assert!(!cap.presign_write());
+        assert!(!cap.presign_delete());
 
         let path = "folder/blob %.txt";
         let expiry = Duration::from_secs(120);
@@ -1565,7 +1553,7 @@ mod tests {
             .build_backend()
             .unwrap();
 
-        assert!(backend.capability().presign_read);
+        assert!(backend.capability().presign_read());
     }
 
     #[tokio::test]
@@ -1580,7 +1568,7 @@ mod tests {
             .build_backend()
             .unwrap();
 
-        assert!(backend.capability().presign_read);
+        assert!(backend.capability().presign_read());
 
         let http = MockTokenHttpSend::default();
         let ctx = opendal_core::raw::reqsign_context()

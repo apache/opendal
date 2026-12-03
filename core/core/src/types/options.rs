@@ -344,13 +344,12 @@ pub struct ReadOptions {
     /// based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
     ///
-    /// A read with a positive `chunk` and an open-ended or nonempty suffix range first
-    /// stats the file to learn its length, unless `content_length_hint` is set.
-    /// That stat carries the read's version and conditions, so each of them
-    /// also needs its stat capability, such as
-    /// [`crate::Capability::stat_with_if_modified_since`] for
-    /// `if_modified_since`; otherwise the read returns
-    /// [`crate::ErrorKind::Unsupported`].
+    /// A chunked open-ended or nonempty suffix read can stat the file to learn
+    /// its length. The stat carries the requested version and conditions and
+    /// requires their corresponding capabilities. A configured
+    /// `content_length_hint` supplies the length directly. If a native suffix
+    /// read cannot obtain a length, OpenDAL streams the requested suffix in a
+    /// single request.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
@@ -515,15 +514,9 @@ pub struct ReaderOptions {
     /// chunk based on their own needs.
     /// `Some(0)` has the same behavior as `None`.
     ///
-    /// A read with a positive `chunk` and an open-ended or suffix range first
-    /// stats the file to learn its length, unless `content_length_hint` is set
-    /// or an earlier read from this reader observed the length. Unlike with
-    /// [`ReadOptions::chunk`], an empty suffix range also stats the file.
-    /// That stat carries the reader's version and conditions, so each of them
-    /// also needs its stat capability, such as
-    /// [`crate::Capability::stat_with_if_modified_since`] for
-    /// `if_modified_since`; otherwise the read returns
-    /// [`crate::ErrorKind::Unsupported`].
+    /// Open-ended and suffix ranges have the same length lookup rules as
+    /// [`ReadOptions::chunk`]. OpenDAL can also plan these ranges from the
+    /// complete length observed by an earlier read from this reader.
     ///
     /// Refer to the [performance guide](https://github.com/apache/opendal/tree/main/core/core/src/docs/performance)
     /// for more details.
@@ -718,10 +711,6 @@ pub struct WriteOptions {
 
     /// Sets Cache-Control header for this write operation.
     ///
-    /// ### Capability
-    ///
-    /// Check [`crate::Capability::write_with_cache_control`] before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Cache-Control as system metadata on the target file
@@ -744,10 +733,6 @@ pub struct WriteOptions {
     pub cache_control: Option<String>,
     /// Sets `Content-Type` header for this write operation.
     ///
-    /// ## Capability
-    ///
-    /// Check [`crate::Capability::write_with_content_type`] before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Content-Type as system metadata on the target file
@@ -757,10 +742,6 @@ pub struct WriteOptions {
     /// This operation allows specifying the media type of the content being written.
     pub content_type: Option<String>,
     /// Sets Content-Disposition header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check [`crate::Capability::write_with_content_disposition`] before using this feature.
     ///
     /// ### Behavior
     ///
@@ -775,10 +756,6 @@ pub struct WriteOptions {
     /// This operation allows controlling how the content should be displayed or downloaded.
     pub content_disposition: Option<String>,
     /// Sets Content-Encoding header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check [`crate::Capability::write_with_content_encoding`] before using this feature.
     ///
     /// ### Behavior
     ///
@@ -796,29 +773,21 @@ pub struct WriteOptions {
     /// Sets Content-Language system metadata on the object being written.
     ///
     /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    /// Check [`crate::Capability::write_with_content_language`] for support. A
-    /// subsequent stat can retrieve the stored value with [`Metadata::content_language`].
-    /// Services without support may ignore this option.
+    /// A subsequent stat can retrieve the stored value with [`Metadata::content_language`].
+    /// Services can ignore this best-effort option.
     pub content_language: Option<String>,
     /// Sets user metadata for this write request.
     ///
     /// ### Capability
     ///
-    /// Check [`crate::Capability::write_with_user_metadata`] before using this feature.
+    /// Supplying a map, including an empty one, requires
+    /// [`crate::Capability::write_with_user_metadata`]. The write returns
+    /// [`crate::ErrorKind::Unsupported`] when the operator lacks this capability.
     ///
-    /// ### Behavior
+    /// Keys and values are strings. Services may limit their sizes or restrict
+    /// which characters keys can contain. Some services, such as `s3`, return
+    /// keys in lowercase.
     ///
-    /// - If supported, the user metadata will be attached to the object during write
-    /// - Accepts key-value pairs where both key and value are strings
-    /// - Some services, such as `s3`, return keys in lowercase
-    /// - Services may have limitations for user metadata, for example:
-    ///   - Key length is typically limited (e.g., 1024 bytes)
-    ///   - Value length is typically limited (e.g., 4096 bytes)
-    ///   - Total metadata size might be limited
-    ///   - Some characters might be forbidden in keys
-    /// - If not supported, the metadata will be ignored
-    ///
-    /// User metadata provides a way to attach custom metadata to objects during write operations.
     /// A later stat returns this metadata when the service exposes user metadata.
     /// [`crate::Reader::metadata`] may omit it, for example on `fs`.
     pub user_metadata: Option<HashMap<String, String>>,

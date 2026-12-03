@@ -57,9 +57,9 @@ void simple_test()
     opendal_operator_info* info = opendal_operator_info_new(config->operator_instance);
     if (info) {
         opendal_capability cap;
-        opendal_operator_info_get_capability(info, &cap);
+        opendal_operator_info_get_capability(info, &cap, sizeof(cap));
 
-        if (cap.write && cap.read) {
+        if (opendal_capability_has(&cap, OPENDAL_CAP_WRITE) && opendal_capability_has(&cap, OPENDAL_CAP_READ)) {
             printf("Testing write/read operations...\n");
 
             const char* test_path = "simple_test.txt";

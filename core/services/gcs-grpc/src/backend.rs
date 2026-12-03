@@ -228,34 +228,27 @@ impl GcsGrpcBuilder {
                 .host()
                 .is_some_and(|host| host.eq_ignore_ascii_case("storage.googleapis.com"))
             && channel_endpoint.uri().port_u16().unwrap_or(443) == 443;
-        let capability = Capability {
-            stat: true,
-            stat_with_version: true,
-            read: true,
-            read_with_version: true,
-            read_with_suffix: true,
-            write: true,
-            write_can_empty: true,
-            write_can_multi: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: true,
-            write_with_cache_control: true,
-            write_with_if_not_exists: true,
-            write_with_user_metadata: true,
-            write_with_checksum: gcs_grpc_can_checksum,
-            delete: true,
-            delete_with_version: true,
-            copy: true,
-            copy_with_if_not_exists: true,
-            copy_with_source_version: true,
-            list: true,
-            list_with_limit: true,
-            list_with_start_after: true,
-            list_with_recursive: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_version(true)
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_read_with_suffix(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_user_metadata(true)
+            .with_write_with_checksum(gcs_grpc_can_checksum)
+            .with_delete(true)
+            .with_delete_with_version(true)
+            .with_copy(true)
+            .with_copy_with_if_not_exists(true)
+            .with_copy_with_source_version(true)
+            .with_list(true)
+            .with_list_with_start_after(true)
+            .with_list_with_recursive(true);
         let bucket = self.config.bucket;
         Ok(GcsGrpcBackend {
             core: Arc::new(GcsGrpcCore {
@@ -333,16 +326,19 @@ impl Service for GcsGrpcBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -604,7 +600,7 @@ mod tests {
                 builder = builder.skip_signature();
             }
             let backend = builder.build_backend().unwrap();
-            assert_eq!(backend.capability().write_with_checksum, expected);
+            assert_eq!(backend.capability().write_with_checksum(), expected);
         }
     }
 

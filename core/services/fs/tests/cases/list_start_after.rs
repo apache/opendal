@@ -92,8 +92,8 @@ async fn test_list_with_start_after() {
     }
 
     let capability = op.info().capability();
-    assert!(capability.list_with_start_after);
-    assert!(capability.list_with_recursive);
+    assert!(capability.list_with_start_after());
+    assert!(capability.list_with_recursive());
 }
 
 #[cfg(unix)]

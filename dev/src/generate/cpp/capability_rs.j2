@@ -28,8 +28,15 @@ pub mod ffi {
 {%- if f.is_bool %}
         {{ f.cpp_name }}: bool,
 {%- else %}
-        {{ f.cpp_name }}: usize,
+        {{ f.cpp_name }}: u64,
 {%- endif %}
+{%- endfor %}
+    }
+
+    /// Storage properties of the composed operator.
+    struct Hints {
+{%- for f in hints %}
+        {{ f.cpp_name }}: bool,
 {%- endfor %}
     }
 }
@@ -39,10 +46,20 @@ impl From<opendal::Capability> for ffi::Capability {
         Self {
 {%- for f in fields %}
 {%- if f.is_bool %}
-            {{ f.cpp_name }}: cap.{{ f.name }},
+            {{ f.cpp_name }}: cap.{{ f.name }}(),
 {%- else %}
-            {{ f.cpp_name }}: cap.{{ f.name }}.unwrap_or(0),
+            {{ f.cpp_name }}: cap.{{ f.name }}().unwrap_or(0),
 {%- endif %}
+{%- endfor %}
+        }
+    }
+}
+
+impl From<opendal::Hints> for ffi::Hints {
+    fn from(hints: opendal::Hints) -> Self {
+        Self {
+{%- for f in hints %}
+            {{ f.cpp_name }}: hints.{{ f.name }}(),
 {%- endfor %}
         }
     }

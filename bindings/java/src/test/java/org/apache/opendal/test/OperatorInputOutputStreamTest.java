@@ -21,9 +21,14 @@ package org.apache.opendal.test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.SequenceInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -284,23 +289,39 @@ public class OperatorInputOutputStreamTest {
         }
     }
 
-    @Test
-    void testOutputStreamCloseReleasesWriterWhenFlushFails() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testOutputStreamCloseReleasesWriterWhenFlushFails(boolean swallowFailure) throws Exception {
         try (final AsyncOperator op =
                         AsyncOperator.of(ServiceConfig.Memory.builder().build());
                 final AsyncOperator throttled = op.layer(new ThrottleLayer(1024, 4));
                 final Operator layeredOp = throttled.blocking()) {
             final String path = "close-flush-failure";
-            final OperatorOutputStream out = layeredOp.createOutputStream(path);
-            // The 8 buffered bytes exceed the throttle burst of 4, so the flush
-            // performed by close() fails with RateLimited.
+            final OpenDALException[] swallowed = new OpenDALException[1];
+            final OperatorOutputStream out = new OperatorOutputStream(
+                    layeredOp, path, WriteOptions.builder().build()) {
+                @Override
+                public synchronized void flush() {
+                    try {
+                        super.flush();
+                    } catch (OpenDALException e) {
+                        if (!swallowFailure) {
+                            throw e;
+                        }
+                        swallowed[0] = e;
+                    }
+                }
+            };
+            // The 8 buffered bytes exceed the throttle burst of 4, so the final flush fails.
             out.write(new byte[8]);
 
-            assertThatThrownBy(out::close)
+            final Throwable closeFailure = catchThrowable(out::close);
+            assertThat(closeFailure)
                     .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.RateLimited))
-                    // close() is the first caller to observe the failed flush, so the
-                    // original exception is rethrown instead of being wrapped.
                     .hasNoCause();
+            if (swallowFailure) {
+                assertThat(closeFailure).isSameAs(swallowed[0]);
+            }
 
             // A failed close must not publish the object, not even an empty one.
             assertNotExist(layeredOp, path);
@@ -334,8 +355,7 @@ public class OperatorInputOutputStreamTest {
             out.write(new byte[8]);
             assertThatThrownBy(out::flush).is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.RateLimited));
 
-            // close() reports the unrecovered failure and discards the writer.
-            // Committing would publish a truncated object.
+            // close() reports the earlier failure and aborts the write.
             assertThatThrownBy(out::close).is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.RateLimited));
             assertNotExist(layeredOp, path);
 
@@ -425,8 +445,7 @@ public class OperatorInputOutputStreamTest {
             // try-with-resources would suppress it into itself and the JVM would replace the
             // failure with IllegalArgumentException: Self-suppression not permitted.
             assertThat(thrown[0]).as("original Error propagates").isSameAs(flushFailure);
-            // The failure was recorded when write() ascended through flush(), so close()
-            // discards without flushing again.
+            // write() recorded the flush failure, so close() skips flushing.
             assertThat(flushes[0]).as("flush() calls").isEqualTo(1);
             assertThat(thrown[0].getSuppressed()).hasSize(1);
             assertThat(thrown[0].getSuppressed()[0])
@@ -478,7 +497,7 @@ public class OperatorInputOutputStreamTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasCause(flushFailure);
 
-            // close() discards without flushing again, even though the override would now succeed.
+            // close() skips flushing, even though the override would now succeed.
             assertThatThrownBy(out::close)
                     .as("close after failure")
                     .isInstanceOf(IllegalStateException.class)
@@ -516,11 +535,180 @@ public class OperatorInputOutputStreamTest {
                     .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.RateLimited))
                     .hasCauseInstanceOf(OpenDALException.class);
 
-            // Committing an empty writer would publish an empty object, so close() discards.
+            // close() aborts the write and leaves the path absent.
             assertThatThrownBy(out::close)
                     .as("close after failure")
                     .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.RateLimited));
             assertNotExist(layeredOp, path);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testOutputStreamCloseAbortsStagedWrite(boolean failDuringClose, @TempDir Path root) throws Exception {
+        final Path staging = Files.createDirectory(root.resolve("staging"));
+        final ServiceConfig.Fs fs = ServiceConfig.Fs.builder()
+                .root(root.toString())
+                .atomicWriteDir(staging.toString())
+                .build();
+        final String path = "target";
+        final byte[] existing = {9};
+        final byte[] prefix = {1, 2, 3, 4};
+        try (final AsyncOperator inner = AsyncOperator.of(fs);
+                final AsyncOperator throttled = inner.layer(new ThrottleLayer(1024, 4));
+                final Operator op = throttled.blocking()) {
+            inner.write(path, existing).join();
+            try (final OperatorOutputStream out = op.createOutputStream(path)) {
+                out.write(prefix);
+                out.flush();
+                // The Fs writer holds back one chunk. A second flush writes the prefix to disk.
+                out.write(new byte[4]);
+                out.flush();
+                try (Stream<Path> files = Files.list(staging)) {
+                    assertThat(files).singleElement().satisfies(file -> assertThat(file)
+                            .hasBinaryContent(prefix));
+                }
+                assertThat(inner.read(path).join()).containsExactly(existing);
+
+                // The second chunk exceeds the burst, so it fails on the next flush.
+                out.write(new byte[8]);
+                final Throwable prior = failDuringClose ? null : catchThrowable(out::flush);
+                if (!failDuringClose) {
+                    assertThat(prior).is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.RateLimited));
+                }
+                final Throwable closeFailure = catchThrowable(out::close);
+                assertThat(closeFailure)
+                        .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.RateLimited))
+                        .hasNoSuppressedExceptions();
+                assertThat(closeFailure.getCause()).isSameAs(prior);
+
+                assertThat(staging).isEmptyDirectory();
+                assertThat(inner.read(path).join()).containsExactly(existing);
+                assertThatThrownBy(() -> out.write(1)).isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(out::flush).isInstanceOf(IllegalStateException.class);
+                out.abort();
+                out.close();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testOutputStreamClosePreservesFailureWhenAbortIsUnsupported(boolean failDuringClose, @TempDir Path root)
+            throws Exception {
+        final ServiceConfig.Fs fs =
+                ServiceConfig.Fs.builder().root(root.toString()).build();
+        final String path = "target";
+        final byte[] prefix = {1, 2, 3, 4};
+        final Error flushFailure = new AssertionError("flush failed");
+        try (final Operator op = Operator.of(fs)) {
+            final OperatorOutputStream out =
+                    new OperatorOutputStream(op, path, 4, WriteOptions.builder().build()) {
+                        private boolean fail = true;
+
+                        @Override
+                        public synchronized void flush() {
+                            if (fail) {
+                                fail = false;
+                                throw flushFailure;
+                            }
+                            super.flush();
+                        }
+                    };
+            assertThatThrownBy(() -> {
+                        try (final OperatorOutputStream stream = out) {
+                            stream.write(prefix);
+                            stream.write(new byte[4]);
+                            stream.write(5);
+                            if (!failDuringClose) {
+                                // Filling the buffer fails in write() before close() is called.
+                                stream.write(new byte[3]);
+                            }
+                        }
+                    })
+                    .isSameAs(flushFailure)
+                    .hasNoCause();
+
+            assertThat(flushFailure.getSuppressed()).hasSize(1);
+            final Throwable suppressed = flushFailure.getSuppressed()[0];
+            final Throwable cleanupFailure;
+            if (failDuringClose) {
+                cleanupFailure = suppressed;
+            } else {
+                assertThat(suppressed).isExactlyInstanceOf(Error.class).hasCauseReference(flushFailure);
+                assertThat(suppressed.getSuppressed()).hasSize(1);
+                cleanupFailure = suppressed.getSuppressed()[0];
+            }
+            assertThat(cleanupFailure).is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.Unsupported));
+            assertThat(op.read(path)).containsExactly(prefix);
+            assertThatThrownBy(() -> out.write(1)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(out::flush).isInstanceOf(IllegalStateException.class);
+            out.abort();
+            out.close();
+        }
+    }
+
+    @Test
+    void testOutputStreamCommitFailureClosesStream(@TempDir Path root) throws Exception {
+        final Path staging = Files.createDirectory(root.resolve("staging"));
+        final ServiceConfig.Fs fs = ServiceConfig.Fs.builder()
+                .root(root.toString())
+                .atomicWriteDir(staging.toString())
+                .build();
+        final String path = "target";
+        final byte[] winner = {9};
+        final WriteOptions options = WriteOptions.builder().ifNotExists(true).build();
+        try (final Operator op = Operator.of(fs);
+                final OperatorOutputStream out = op.createOutputStream(path, options)) {
+            out.write(new byte[] {1, 2, 3, 4});
+            out.flush();
+            assertThat(staging).isNotEmptyDirectory();
+            op.write(path, winner);
+
+            assertThatThrownBy(out::close)
+                    .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConditionNotMatch))
+                    .hasNoCause()
+                    .hasNoSuppressedExceptions();
+            assertThat(staging).isEmptyDirectory();
+            assertThat(op.read(path)).containsExactly(winner);
+            assertThatThrownBy(out::flush).isInstanceOf(IllegalStateException.class);
+            out.abort();
+            out.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testOutputStreamNeedsExplicitAbortWhenSourceFails(boolean abort) throws Exception {
+        final String path = "target";
+        final byte[] prefix = {1, 2, 3, 4};
+        final IOException readFailure = new IOException("source read failed");
+        try (final Operator op = Operator.of(ServiceConfig.Memory.builder().build());
+                final InputStream source = new SequenceInputStream(new ByteArrayInputStream(prefix), new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw readFailure;
+                    }
+                })) {
+            assertThatThrownBy(() -> {
+                        try (final OperatorOutputStream out = op.createOutputStream(path)) {
+                            try {
+                                IOUtils.copy(source, out);
+                            } catch (IOException e) {
+                                if (abort) {
+                                    out.abort();
+                                }
+                                throw e;
+                            }
+                        }
+                    })
+                    .isSameAs(readFailure)
+                    .hasNoSuppressedExceptions();
+            if (abort) {
+                assertNotExist(op, path);
+            } else {
+                assertThat(op.read(path)).containsExactly(prefix);
+            }
         }
     }
 

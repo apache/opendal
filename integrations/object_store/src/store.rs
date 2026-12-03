@@ -494,19 +494,19 @@ impl OpendalStore {
         let stat_options = StatOptions {
             version: options.version.clone(),
             if_match: capability
-                .stat_with_if_match
+                .stat_with_if_match()
                 .then(|| options.if_match.clone())
                 .flatten(),
             if_none_match: capability
-                .stat_with_if_none_match
+                .stat_with_if_none_match()
                 .then(|| options.if_none_match.clone())
                 .flatten(),
             if_modified_since: capability
-                .stat_with_if_modified_since
+                .stat_with_if_modified_since()
                 .then(|| options.if_modified_since.and_then(datetime_to_timestamp))
                 .flatten(),
             if_unmodified_since: capability
-                .stat_with_if_unmodified_since
+                .stat_with_if_unmodified_since()
                 .then(|| options.if_unmodified_since.and_then(datetime_to_timestamp))
                 .flatten(),
             ..Default::default()
@@ -559,19 +559,19 @@ impl OpendalStore {
         let reader_options = ReaderOptions {
             version: options.version.clone(),
             if_match: capability
-                .read_with_if_match
+                .read_with_if_match()
                 .then(|| options.if_match.clone())
                 .flatten(),
             if_none_match: capability
-                .read_with_if_none_match
+                .read_with_if_none_match()
                 .then(|| options.if_none_match.clone())
                 .flatten(),
             if_modified_since: capability
-                .read_with_if_modified_since
+                .read_with_if_modified_since()
                 .then(|| options.if_modified_since.and_then(datetime_to_timestamp))
                 .flatten(),
             if_unmodified_since: capability
-                .read_with_if_unmodified_since
+                .read_with_if_unmodified_since()
                 .then(|| options.if_unmodified_since.and_then(datetime_to_timestamp))
                 .flatten(),
             content_length_hint: Some(meta.size),
@@ -751,8 +751,8 @@ impl ObjectStore for OpendalStore {
                 let mut version = update_version.version;
                 if etag.is_some() && version.is_some() {
                     match (
-                        capability.write_with_if_match,
-                        capability.write_with_if_version_match,
+                        capability.write_with_if_match(),
+                        capability.write_with_if_version_match(),
                     ) {
                         (true, false) => version = None,
                         (false, true) => etag = None,
@@ -1138,9 +1138,9 @@ impl ObjectStore for OpendalStore {
 
         let capability = self.info().capability();
         let (supports_rename, copy_mode) = match options.target_mode {
-            RenameTargetMode::Overwrite => (capability.rename, ObjectStoreCopyMode::Overwrite),
+            RenameTargetMode::Overwrite => (capability.rename(), ObjectStoreCopyMode::Overwrite),
             RenameTargetMode::Create => (
-                capability.rename_with_if_not_exists,
+                capability.rename_with_if_not_exists(),
                 ObjectStoreCopyMode::Create,
             ),
         };
@@ -1553,6 +1553,10 @@ mod tests {
                 self.srv.capability()
             }
 
+            fn hints(&self) -> opendal::Hints {
+                self.srv.hints()
+            }
+
             async fn create_dir(
                 &self,
                 ctx: &opendal::OperationContext,
@@ -1713,6 +1717,10 @@ mod tests {
 
             fn capability(&self) -> opendal::Capability {
                 self.srv.capability()
+            }
+
+            fn hints(&self) -> opendal::Hints {
+                self.srv.hints()
             }
 
             async fn create_dir(
@@ -2266,7 +2274,7 @@ mod tests {
         store.put(&to, target.clone().into()).await?;
 
         let err = store.rename_if_not_exists(&from, &to).await.unwrap_err();
-        let native_create = store.info().capability().rename_with_if_not_exists;
+        let native_create = store.info().capability().rename_with_if_not_exists();
         if native_create {
             assert!(
                 matches!(err, object_store::Error::AlreadyExists { path, .. } if path == to.as_ref())
@@ -2963,6 +2971,10 @@ mod tests {
                 self.srv.capability()
             }
 
+            fn hints(&self) -> opendal::Hints {
+                self.srv.hints()
+            }
+
             async fn create_dir(
                 &self,
                 ctx: &opendal::OperationContext,
@@ -3489,9 +3501,13 @@ mod tests {
 
             fn capability(&self) -> opendal::Capability {
                 let mut cap = self.srv.capability();
-                cap.write_with_if_match = self.write_with_if_match;
-                cap.write_with_if_version_match = self.write_with_if_version_match;
+                cap = cap.with_write_with_if_match(self.write_with_if_match);
+                cap = cap.with_write_with_if_version_match(self.write_with_if_version_match);
                 cap
+            }
+
+            fn hints(&self) -> opendal::Hints {
+                self.srv.hints()
             }
 
             async fn create_dir(

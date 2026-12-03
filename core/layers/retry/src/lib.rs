@@ -617,6 +617,10 @@ impl<I: RetryInterceptor> Service for RetryService<I> {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         self.inner.compose(ctx, to, args)
     }
@@ -765,6 +769,10 @@ impl<R, I> RetryReader<R, I> {
 }
 
 impl<R: oio::Read + 'static, I: RetryInterceptor> oio::Read for RetryReader<R, I> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = self
             .policy
@@ -1433,18 +1441,20 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                read: true,
-                write: true,
-                write_can_multi: true,
-                delete: true,
-                delete_max_size: Some(10),
-                stat: true,
-                list: true,
-                list_with_recursive: true,
-                copy: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_multi(true)
+                .with_delete(true)
+                .with_delete_max_size(Some(10))
+                .with_stat(true)
+                .with_list(true)
+                .with_list_with_recursive(true)
+                .with_copy(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

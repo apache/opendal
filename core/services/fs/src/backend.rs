@@ -154,39 +154,27 @@ impl Builder for FsBuilder {
         Ok(FsBackend {
             core: Arc::new(FsCore {
                 info: ServiceInfo::new(FS_SCHEME, root.to_string_lossy(), ""),
-                capability: Capability {
-                    stat: true,
-
-                    read: true,
-                    read_with_if_modified_since: true,
-                    read_with_if_unmodified_since: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_can_append: !direct_io,
-                    write_can_multi: true,
-                    write_with_if_not_exists: true,
-                    #[cfg(unix)]
-                    write_with_user_metadata: true,
-
-                    create_dir: true,
-                    delete: true,
-                    delete_with_recursive: true,
-
-                    list: true,
-                    list_with_recursive: true,
-                    list_with_start_after: true,
-                    list_with_glob: true,
-
-                    copy: true,
-                    rename: true,
-                    #[cfg(target_os = "linux")]
-                    rename_with_if_not_exists: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_if_modified_since(true)
+                    .with_read_with_if_unmodified_since(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_append(!direct_io)
+                    .with_write_can_multi(true)
+                    .with_write_with_if_not_exists(true)
+                    .with_write_with_user_metadata(cfg!(unix))
+                    .with_create_dir(true)
+                    .with_delete(true)
+                    .with_delete_with_recursive(true)
+                    .with_list(true)
+                    .with_list_with_recursive(true)
+                    .with_list_with_start_after(true)
+                    .with_list_with_glob(true)
+                    .with_copy(true)
+                    .with_rename(true)
+                    .with_rename_with_if_not_exists(cfg!(target_os = "linux")),
                 root,
                 atomic_write_dir,
                 direct_io,
@@ -216,6 +204,10 @@ impl Service for FsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

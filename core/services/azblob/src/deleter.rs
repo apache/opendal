@@ -307,10 +307,7 @@ mod tests {
 
     fn op_delete_if_match(etag: &str) -> OpDelete {
         OpDelete::from_options(
-            &Capability {
-                delete_with_if_match: true,
-                ..Default::default()
-            },
+            &Capability::new().with_delete_with_if_match(true),
             options::DeleteOptions {
                 if_match: Some(etag.to_string()),
                 ..Default::default()

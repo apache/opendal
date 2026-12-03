@@ -244,10 +244,14 @@ mod tests {
         }
 
         fn capability(&self) -> core::Capability {
-            let mut cap = self.inner.capability();
-            cap.write = true;
-            cap.write_can_multi = true;
-            cap
+            self.inner
+                .capability()
+                .with_write(true)
+                .with_write_can_multi(true)
+        }
+
+        fn hints(&self) -> core::Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(

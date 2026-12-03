@@ -35,15 +35,28 @@ pub struct CapabilityField {
     pub doc: String,
 }
 
+impl From<ManifestEntry> for CapabilityField {
+    fn from(entry: ManifestEntry) -> Self {
+        Self {
+            name: entry.name,
+            is_bool: !matches!(entry.kind, ManifestKind::Limit { .. }),
+            doc: entry.doc,
+        }
+    }
+}
+
 pub struct CapabilityManifest {
     pub fields: Vec<ManifestEntry>,
     pub hints: Vec<ManifestEntry>,
 }
 
+#[derive(Serialize)]
 pub struct ManifestEntry {
     pub name: String,
     pub doc: String,
+    #[serde(skip)]
     pub domain: String,
+    #[serde(skip)]
     pub kind: ManifestKind,
 }
 
@@ -57,11 +70,7 @@ pub fn parse(path: &Path) -> Result<Vec<CapabilityField>> {
     Ok(parse_manifest(path)?
         .fields
         .into_iter()
-        .map(|field| CapabilityField {
-            name: field.name,
-            is_bool: !matches!(field.kind, ManifestKind::Limit { .. }),
-            doc: field.doc,
-        })
+        .map(CapabilityField::from)
         .collect())
 }
 

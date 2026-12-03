@@ -16,7 +16,6 @@
 // under the License.
 
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -644,22 +643,26 @@ pub async fn test_list_root_with_recursive(op: Operator) -> Result<()> {
     if !op.info().capability().create_dir() {
         return Ok(());
     }
-    if skip_cos_create_dir_list_check(&op) {
-        return Ok(());
-    }
-
     op.create_dir("/").await?;
 
-    let w = op.lister_with("").recursive(true).await?;
-    let actual = w
-        .try_collect::<Vec<_>>()
-        .await?
-        .into_iter()
-        .map(|v| v.path().to_string())
-        .collect::<HashSet<_>>();
+    let (file, content, _) = TEST_FIXTURE.new_file_with_range(
+        format!("root-list-{}", uuid::Uuid::new_v4()),
+        1..2,
+    );
+    op.write(&file, content).await?;
 
-    assert!(actual.contains("/"), "empty root should return itself");
-    assert!(!actual.contains(""), "empty root should not return empty");
+    let mut lister = op.lister_with("").recursive(true).await?;
+    let mut found_file = false;
+    while let Some(entry) = lister.try_next().await? {
+        assert!(!entry.path().is_empty(), "entry path must be normalized");
+        if entry.path() == "/" {
+            assert!(entry.metadata().is_dir());
+        } else if entry.path() == file {
+            assert!(entry.metadata().is_file());
+            found_file = true;
+        }
+    }
+    assert!(found_file, "recursive root listing should include {file}");
     Ok(())
 }
 

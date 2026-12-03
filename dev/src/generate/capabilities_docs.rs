@@ -993,7 +993,23 @@ mod tests {
                 "{scheme}"
             );
         }
-        assert!(!s3.native.contains_key("create_dir"));
+        assert_eq!(
+            s3.native.get("create_dir"),
+            Some(&NativeBoolDoc::Supported(true))
+        );
+        assert_eq!(
+            s3.native.get("file_and_dir_coexist"),
+            Some(&NativeBoolDoc::Conditional(
+                "General-purpose S3 buckets".to_string()
+            ))
+        );
+        for scheme in ["minio", "seaweedfs"] {
+            let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
+            assert!(
+                !preset.native.contains_key("file_and_dir_coexist"),
+                "{scheme}"
+            );
+        }
         assert_eq!(
             s3.limits.get("write_multi_min_size"),
             Some(&LimitValueDoc {
@@ -1016,6 +1032,15 @@ mod tests {
             s3.limits.get("delete_max_size").map(|l| l.display.as_str()),
             Some("1,000")
         );
+
+        let ipmfs = out.services.iter().find(|s| s.scheme == "ipmfs").unwrap();
+        for flag in ["create_dir", "dir_stat"] {
+            assert_eq!(
+                ipmfs.native.get(flag),
+                Some(&NativeBoolDoc::Supported(true))
+            );
+        }
+        assert!(!ipmfs.native.contains_key("file_and_dir_coexist"));
 
         let fs_srv = out.services.iter().find(|s| s.scheme == "fs").unwrap();
         assert_eq!(

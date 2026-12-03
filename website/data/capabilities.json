@@ -2250,6 +2250,7 @@
       "name": "ipmfs",
       "scheme": "ipmfs",
       "native": {
+        "create_dir": true,
         "delete": true,
         "dir_stat": true,
         "list": true,

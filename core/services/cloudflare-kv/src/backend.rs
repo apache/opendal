@@ -206,7 +206,7 @@ impl Service for CloudflareKvBackend {
         path: &str,
         _args: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        if path == "/" {
+        if path == "/" || path.is_empty() {
             return Ok(RpCreateDir::default());
         }
 
@@ -639,6 +639,10 @@ mod tests {
         let mut backend = test_backend();
         let core = Arc::get_mut(&mut backend.core).unwrap();
         core.info = core.info.with_root("/root/");
+        for root in ["", "/"] {
+            backend.create_dir(&ctx, root, OpCreateDir::new()).await?;
+        }
+        assert!(requests.lock().unwrap().is_empty());
         let op = Operator::from_parts(ctx, Arc::new(backend));
 
         assert!(op.stat("a").await?.is_file());

@@ -128,6 +128,7 @@ impl Builder for IpmfsBuilder {
 
         let info = ServiceInfo::new(IPMFS_SCHEME, &root, "");
         let capability = Capability::new()
+            .with_create_dir(true)
             .with_stat(true)
             .with_read(true)
             .with_write(true)

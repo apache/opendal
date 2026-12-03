@@ -38,7 +38,6 @@ use jni::sys::jlong;
 use opendal::Operator;
 use opendal::blocking;
 use opendal::layers::CacheLayer;
-use opendal::layers::CapabilityCheckLayer;
 use opendal::layers::CapabilityOverrideLayer;
 use opendal::layers::ChaosLayer;
 use opendal::layers::ConcurrentLimitLayer;
@@ -146,19 +145,6 @@ pub extern "system" fn Java_org_apache_opendal_layer_CacheLayer_disposeLayer<'lo
     env.with_env(|_| -> Result<()> {
         drop(unsafe { Box::from_raw(layer) });
         Ok(())
-    })
-    .resolve::<ThrowException>()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_apache_opendal_layer_CapabilityCheckLayer_doLayer<'local>(
-    mut env: EnvUnowned<'local>,
-    _: JClass<'local>,
-    op: *mut Operator,
-) -> jlong {
-    env.with_env(|_| -> Result<jlong> {
-        let op = unsafe { &*op };
-        Ok(Box::into_raw(Box::new(op.clone().layer(CapabilityCheckLayer::new()))) as jlong)
     })
     .resolve::<ThrowException>()
 }

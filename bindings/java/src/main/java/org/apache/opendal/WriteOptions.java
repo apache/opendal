@@ -37,29 +37,21 @@ public class WriteOptions {
 
     /**
      * Sets {@code Content-Type} header for this write operation.
-     *
-     * @see Capability#writeWithContentType
      */
     public final String contentType;
 
     /**
      * Sets Content-Disposition header for this write request.
-     *
-     * @see Capability#writeWithContentDisposition
      */
     public final String contentDisposition;
 
     /**
      * Sets Cache-Control header for this write operation.
-     *
-     * @see Capability#writeWithCacheControl
      */
     public final String cacheControl;
 
     /**
      * Sets Content-Encoding header for this write request.
-     *
-     * @see Capability#writeWithContentEncoding
      */
     public final String contentEncoding;
 
@@ -126,9 +118,7 @@ public class WriteOptions {
     /**
      * Sets Content-Language system metadata on the object being written.
      *
-     * <p>Use a language tag or a comma-separated list of tags, such as {@code fr-CA, en}. Check {@link Capability#writeWithContentLanguage} for support. A subsequent stat can retrieve the stored value with {@link Metadata#contentLanguage}. Services without support may ignore this option.
-     *
-     * @see Capability#writeWithContentLanguage
+     * <p>Use a language tag or a comma-separated list of tags, such as {@code fr-CA, en}. A subsequent stat can retrieve the stored value with {@link Metadata#contentLanguage}. Services can ignore this best-effort option.
      */
     public final String contentLanguage;
 

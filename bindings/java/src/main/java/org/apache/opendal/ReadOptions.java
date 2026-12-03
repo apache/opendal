@@ -140,8 +140,6 @@ public class ReadOptions {
      * Target size of each internal range request in bytes.
      *
      * <p>The default of {@code -1L} keeps unchunked streaming. Positive values enable chunked reads and must fit the native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}.
-     *
-     * @see Capability#statWithIfModifiedSince
      */
     @Builder.Default
     public final long chunk = -1L;

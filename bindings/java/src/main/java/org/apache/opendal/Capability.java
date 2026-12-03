@@ -29,7 +29,8 @@ import lombok.Data;
 /**
  * Capability defines the supported operations and their constraints for a storage Operator.
  *
- * <p>Size limit fields ({@code long}) are set to {@code -1L} when the operator does not define a limit.
+ * <p>Size limit fields ({@code long}) use {@code -1L} when unset. Values above
+ * {@link Long#MAX_VALUE} are reported as {@code Long.MAX_VALUE}.
  */
 @Data
 @Builder(toBuilder = true)
@@ -72,21 +73,6 @@ public class Capability {
     public final boolean statWithIfUnmodifiedSince;
 
     /**
-     * Indicates if Cache-Control header override is supported during stat operations.
-     */
-    public final boolean statWithOverrideCacheControl;
-
-    /**
-     * Indicates if Content-Disposition header override is supported during stat operations.
-     */
-    public final boolean statWithOverrideContentDisposition;
-
-    /**
-     * Indicates if Content-Type header override is supported during stat operations.
-     */
-    public final boolean statWithOverrideContentType;
-
-    /**
      * Indicates if versions stat operations are supported.
      */
     public final boolean statWithVersion;
@@ -127,21 +113,6 @@ public class Capability {
     public final boolean readWithIfUnmodifiedSince;
 
     /**
-     * Indicates if Cache-Control header override is supported during read operations.
-     */
-    public final boolean readWithOverrideCacheControl;
-
-    /**
-     * Indicates if Content-Disposition header override is supported during read operations.
-     */
-    public final boolean readWithOverrideContentDisposition;
-
-    /**
-     * Indicates if Content-Type header override is supported during read operations.
-     */
-    public final boolean readWithOverrideContentType;
-
-    /**
      * Indicates if versions read operations are supported.
      */
     public final boolean readWithVersion;
@@ -150,11 +121,6 @@ public class Capability {
      * Indicates if suffix read operations are supported.
      */
     public final boolean readWithSuffix;
-
-    /**
-     * Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested.
-     */
-    public final boolean readWithChecksum;
 
     /**
      * Indicates if the operator supports write operations.
@@ -180,31 +146,6 @@ public class Capability {
      * Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability.
      */
     public final boolean writeCanCopyFrom;
-
-    /**
-     * Indicates if Content-Type can be specified during write operations.
-     */
-    public final boolean writeWithContentType;
-
-    /**
-     * Indicates if Content-Disposition can be specified during write operations.
-     */
-    public final boolean writeWithContentDisposition;
-
-    /**
-     * Indicates if Content-Encoding can be specified during write operations.
-     */
-    public final boolean writeWithContentEncoding;
-
-    /**
-     * Indicates if a write can store Content-Language and a subsequent stat can retrieve it.
-     */
-    public final boolean writeWithContentLanguage;
-
-    /**
-     * Indicates if Cache-Control can be specified during write operations.
-     */
-    public final boolean writeWithCacheControl;
 
     /**
      * Indicates if conditional write operations using If-Match are supported.
@@ -247,24 +188,19 @@ public class Capability {
     public final boolean writeWithChecksum;
 
     /**
-     * Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
-     */
-    public final long writeMultiMaxSize;
-
-    /**
      * Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part.
      */
     public final long writeMultiMinSize;
 
     /**
+     * Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
+     */
+    public final long writeMultiMaxSize;
+
+    /**
      * Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit.
      */
     public final long writeTotalMaxSize;
-
-    /**
-     * Indicates if directory creation is supported.
-     */
-    public final boolean createDir;
 
     /**
      * Indicates if delete operations are supported.
@@ -362,39 +298,19 @@ public class Capability {
     public final boolean copyCanMulti;
 
     /**
-     * Maximum size supported for segmented copy tasks.
-     */
-    public final long copyMultiMaxSize;
-
-    /**
      * Minimum size required for segmented copy tasks.
      */
     public final long copyMultiMinSize;
 
     /**
+     * Maximum size supported for segmented copy tasks.
+     */
+    public final long copyMultiMaxSize;
+
+    /**
      * Indicates if the operator supports composing complete source objects.
      */
     public final boolean compose;
-
-    /**
-     * Indicates if Content-Type can be specified during composition.
-     */
-    public final boolean composeWithContentType;
-
-    /**
-     * Indicates if Content-Disposition can be specified during composition.
-     */
-    public final boolean composeWithContentDisposition;
-
-    /**
-     * Indicates if Content-Encoding can be specified during composition.
-     */
-    public final boolean composeWithContentEncoding;
-
-    /**
-     * Indicates if Cache-Control can be specified during composition.
-     */
-    public final boolean composeWithCacheControl;
 
     /**
      * Indicates if custom user metadata can be attached during composition.
@@ -467,11 +383,6 @@ public class Capability {
     public final boolean list;
 
     /**
-     * Indicates if list operations support result limiting.
-     */
-    public final boolean listWithLimit;
-
-    /**
      * Indicates if list operations support continuation from a specific point.
      */
     public final boolean listWithStartAfter;
@@ -497,11 +408,6 @@ public class Capability {
     public final boolean listWithGlob;
 
     /**
-     * Indicates if presigned URL generation is supported.
-     */
-    public final boolean presign;
-
-    /**
      * Indicates if presigned URLs for read operations are supported.
      */
     public final boolean presignRead;
@@ -522,24 +428,30 @@ public class Capability {
     public final boolean presignDelete;
 
     /**
-     * Indicate if the operator supports shared access.
+     * Indicates if directory creation is supported.
      */
-    public final boolean shared;
+    public final boolean createDir;
+
+    /**
+     * Indicates if any operation supports presigned URL generation.
+     */
+    public final boolean presign;
 
     /**
      * Builder for {@link Capability}. Size limit fields default to {@code -1L}.
      */
     public static class CapabilityBuilder {
-        private long writeMultiMaxSize = -1;
         private long writeMultiMinSize = -1;
+        private long writeMultiMaxSize = -1;
         private long writeTotalMaxSize = -1;
         private long deleteMaxSize = -1;
-        private long copyMultiMaxSize = -1;
         private long copyMultiMinSize = -1;
+        private long copyMultiMaxSize = -1;
     }
 
     /**
      * Creates capabilities with the read version and timestamp flags set to false.
+     * The retired presentation header, list limit, and shared parameters are ignored.
      *
      * @deprecated Use {@code Capability.builder()} instead.
      */
@@ -637,6 +549,7 @@ public class Capability {
 
     /**
      * Creates capabilities with the legacy 46-parameter signature.
+     * The retired presentation header, list limit, and shared parameters are ignored.
      *
      * @deprecated Use {@code Capability.builder()} instead.
      */
@@ -695,9 +608,6 @@ public class Capability {
         this.statWithIfVersionNotMatch = statWithIfVersionNotMatch;
         this.statWithIfModifiedSince = statWithIfModifiedSince;
         this.statWithIfUnmodifiedSince = statWithIfUnmodifiedSince;
-        this.statWithOverrideCacheControl = false;
-        this.statWithOverrideContentDisposition = false;
-        this.statWithOverrideContentType = false;
         this.statWithVersion = statWithVersion;
         this.read = read;
         this.readWithIfMatch = readWithIfMatch;
@@ -706,22 +616,13 @@ public class Capability {
         this.readWithIfVersionNotMatch = readWithIfVersionNotMatch;
         this.readWithIfModifiedSince = readWithIfModifiedSince;
         this.readWithIfUnmodifiedSince = readWithIfUnmodifiedSince;
-        this.readWithOverrideCacheControl = readWithOverrideCacheControl;
-        this.readWithOverrideContentDisposition = readWithOverrideContentDisposition;
-        this.readWithOverrideContentType = readWithOverrideContentType;
         this.readWithVersion = readWithVersion;
         this.readWithSuffix = false;
-        this.readWithChecksum = false;
         this.write = write;
         this.writeCanMulti = writeCanMulti;
         this.writeCanEmpty = false;
         this.writeCanAppend = writeCanAppend;
         this.writeCanCopyFrom = false;
-        this.writeWithContentType = writeWithContentType;
-        this.writeWithContentDisposition = writeWithContentDisposition;
-        this.writeWithContentEncoding = false;
-        this.writeWithContentLanguage = false;
-        this.writeWithCacheControl = writeWithCacheControl;
         this.writeWithIfMatch = writeWithIfMatch;
         this.writeWithIfNoneMatch = writeWithIfNoneMatch;
         this.writeWithIfVersionMatch = false;
@@ -730,10 +631,9 @@ public class Capability {
         this.writeWithUserMetadata = writeWithUserMetadata;
         this.writeWithExpires = false;
         this.writeWithChecksum = false;
-        this.writeMultiMaxSize = writeMultiMaxSize;
         this.writeMultiMinSize = writeMultiMinSize;
+        this.writeMultiMaxSize = writeMultiMaxSize;
         this.writeTotalMaxSize = -1L;
-        this.createDir = createDir;
         this.delete = delete;
         this.deleteWithVersion = false;
         this.deleteWithRecursive = false;
@@ -753,13 +653,9 @@ public class Capability {
         this.copyWithContentType = false;
         this.copyWithContentLanguage = false;
         this.copyCanMulti = false;
-        this.copyMultiMaxSize = -1L;
         this.copyMultiMinSize = -1L;
+        this.copyMultiMaxSize = -1L;
         this.compose = false;
-        this.composeWithContentType = false;
-        this.composeWithContentDisposition = false;
-        this.composeWithContentEncoding = false;
-        this.composeWithCacheControl = false;
         this.composeWithUserMetadata = false;
         this.composeWithIfMatch = false;
         this.composeWithIfNoneMatch = false;
@@ -774,17 +670,16 @@ public class Capability {
         this.rename = rename;
         this.renameWithIfNotExists = false;
         this.list = list;
-        this.listWithLimit = listWithLimit;
         this.listWithStartAfter = listWithStartAfter;
         this.listWithRecursive = listWithRecursive;
         this.listWithVersions = listWithVersions;
         this.listWithDeleted = listWithDeleted;
         this.listWithGlob = false;
-        this.presign = presign;
         this.presignRead = presignRead;
         this.presignStat = presignStat;
         this.presignWrite = presignWrite;
         this.presignDelete = false;
-        this.shared = shared;
+        this.createDir = createDir;
+        this.presign = presign;
     }
 }

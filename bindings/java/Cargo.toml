@@ -45,7 +45,6 @@ opendal = { version = ">=0", path = "../../core", default-features = false, feat
 
   # enabled layers
   "layers-cache",
-  "layers-capability-check",
   "layers-chaos",
   "layers-concurrent-limit",
   "layers-hedge",

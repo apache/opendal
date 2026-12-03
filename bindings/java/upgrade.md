@@ -1,5 +1,18 @@
 # Unreleased
 
+## Capabilities, storage hints, and best-effort options
+
+Read `operator.info.hints.shared` in place of
+`operator.info.capability.shared`. The `Hints` snapshot also reports
+`fileAndDirCoexist` and `dirStat`. Capability limits use `long` with
+`-1L` for an unset limit and `Long.MAX_VALUE` for larger unsigned values.
+
+Remove `CapabilityCheckLayer` from operator setup. Submit presentation
+headers, response overrides, and list page limits directly through their
+operation options. Services may ignore these options, and their capability
+flags have been removed. The deprecated positional `Capability` constructors
+ignore their retired flags. Use `Capability.builder()` to construct snapshots.
+
 ## Map-valued `ServiceConfig` fields
 
 `ServiceConfig.configMap()` now passes `ServiceConfig.S3.assumeRoleSessionTags` and

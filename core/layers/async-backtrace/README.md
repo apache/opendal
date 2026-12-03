@@ -1,8 +1,9 @@
 # Apache OpenDAL™ Async Backtrace Layer
 
 `opendal-layer-async-backtrace` records logical stack traces with `async-backtrace`
-for service operations, HTTP requests and response body reads, and tasks submitted
-through the OpenDAL executor.
+for service and reader operations, HTTP request dispatch, and tasks submitted
+through the OpenDAL executor. When a service or reader operation waits on a
+response body, inspect the frame for that operation.
 
 ## Use through `opendal`
 

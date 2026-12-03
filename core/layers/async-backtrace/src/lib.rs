@@ -28,9 +28,10 @@ use opendal_core::*;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-/// `AsyncBacktraceLayer` records efficient logical stack traces for asynchronous
-/// service operations, HTTP requests and response body reads, and tasks
-/// submitted through the OpenDAL executor.
+/// `AsyncBacktraceLayer` records logical stack traces for asynchronous
+/// service and reader operations, HTTP request dispatch, and tasks submitted
+/// through the OpenDAL executor. Inspect the enclosing service or reader frame
+/// when that operation is waiting on a response body.
 ///
 /// # Async Backtrace
 ///
@@ -85,18 +86,7 @@ struct AsyncBacktraceHttpTransport {
 impl HttpTransport for AsyncBacktraceHttpTransport {
     #[async_backtrace::framed]
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
-        let response = self.inner.fetch(req).await?;
-        // A suspended frame belongs to the read future, which can be dropped
-        // while the response body is still in use.
-        Ok(response.map(|body| body.wrap_stream_next(Self::read_body)))
-    }
-}
-
-impl AsyncBacktraceHttpTransport {
-    fn read_body(
-        next: BoxedFuture<'_, Option<Result<Buffer>>>,
-    ) -> BoxedFuture<'_, Option<Result<Buffer>>> {
-        Box::pin(async_backtrace::frame!(next))
+        self.inner.fetch(req).await
     }
 }
 

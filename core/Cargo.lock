@@ -7407,6 +7407,7 @@ dependencies = [
  "futures",
  "http 1.5.0",
  "opendal-core",
+ "opendal-service-http",
 ]
 
 [[package]]

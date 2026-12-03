@@ -7849,6 +7849,7 @@ version = "0.59.5"
 dependencies = [
  "bytes",
  "form_urlencoded",
+ "futures",
  "hex",
  "http 1.5.0",
  "md-5",

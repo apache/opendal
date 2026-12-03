@@ -110,6 +110,31 @@ fn s3_uri_components_take_precedence_with_http_options_and_layers() -> Result<()
     Ok(())
 }
 
+#[cfg(feature = "services-baidu-netdisk")]
+#[test]
+fn baidu_netdisk_uri_requires_empty_authority() -> Result<()> {
+    opendal::init_default_registry();
+
+    let root = "/apps/MyApp/data";
+    let token = ("access_token", "test-token");
+    let options = [token, ("root", root)];
+    let from_path = Operator::from_uri(("baidu-netdisk:///apps/MyApp/data", [token]))?;
+    assert_eq!(from_path.info().root(), "/apps/MyApp/data/");
+    let from_options = Operator::from_uri(("baidu-netdisk", options))?;
+    assert_eq!(from_options.info().root(), "/apps/MyApp/data/");
+
+    for uri in [
+        "baidu-netdisk://ignored/apps/MyApp/data",
+        "baidu-netdisk://localhost:8080/apps/MyApp/data",
+        "baidu-netdisk://ignored",
+    ] {
+        let err = Operator::from_uri((uri, options)).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{uri}: {err}");
+        assert!(err.message().contains("authority"), "{uri}: {err}");
+    }
+    Ok(())
+}
+
 #[cfg(any(
     feature = "http-transport-reqwest-native-tls",
     feature = "http-transport-reqwest-rustls"

@@ -37,8 +37,6 @@ const MAX_CACHE_DURATION: Duration = Duration::from_secs(1_000 * 365 * 24 * 3600
 #[derive(Debug, Default)]
 pub struct MiniMokaBuilder {
     pub(super) config: MiniMokaConfig,
-    pub(super) time_to_live: Option<Duration>,
-    pub(super) time_to_idle: Option<Duration>,
 }
 
 impl MiniMokaBuilder {
@@ -62,7 +60,7 @@ impl MiniMokaBuilder {
     /// Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live)
     pub fn time_to_live(mut self, v: Duration) -> Self {
         if !v.is_zero() {
-            self.time_to_live = Some(v);
+            self.config.time_to_live = Some(v);
         }
         self
     }
@@ -72,7 +70,7 @@ impl MiniMokaBuilder {
     /// Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle)
     pub fn time_to_idle(mut self, v: Duration) -> Self {
         if !v.is_zero() {
-            self.time_to_idle = Some(v);
+            self.config.time_to_idle = Some(v);
         }
         self
     }
@@ -104,15 +102,7 @@ impl Builder for MiniMokaBuilder {
         if let Some(v) = self.config.max_capacity {
             builder = builder.max_capacity(v);
         }
-        let time_to_live = match self.time_to_live {
-            Some(value) => Some(value),
-            None => self
-                .config
-                .time_to_live
-                .map(signed_duration_to_duration)
-                .transpose()?,
-        };
-        if let Some(duration) = time_to_live {
+        if let Some(duration) = self.config.time_to_live {
             if duration > MAX_CACHE_DURATION {
                 return Err(Error::new(
                     ErrorKind::ConfigInvalid,
@@ -122,15 +112,7 @@ impl Builder for MiniMokaBuilder {
             }
             builder = builder.time_to_live(duration);
         }
-        let time_to_idle = match self.time_to_idle {
-            Some(value) => Some(value),
-            None => self
-                .config
-                .time_to_idle
-                .map(signed_duration_to_duration)
-                .transpose()?,
-        };
-        if let Some(duration) = time_to_idle {
+        if let Some(duration) = self.config.time_to_idle {
             if duration > MAX_CACHE_DURATION {
                 return Err(Error::new(
                     ErrorKind::ConfigInvalid,
@@ -158,15 +140,32 @@ mod tests {
     use opendal_core::raw::oio::{List as _, Write as _};
 
     #[test]
-    fn builder_preserves_subsecond_durations() {
+    fn zero_setters_keep_subsecond_durations() {
         let time_to_live = Duration::new(1, 500_000_001);
         let time_to_idle = Duration::from_millis(750);
         let builder = MiniMokaBuilder::default()
             .time_to_live(time_to_live)
-            .time_to_idle(time_to_idle);
+            .time_to_idle(time_to_idle)
+            .time_to_live(Duration::ZERO)
+            .time_to_idle(Duration::ZERO);
 
-        assert_eq!(builder.time_to_live, Some(time_to_live));
-        assert_eq!(builder.time_to_idle, Some(time_to_idle));
+        assert_eq!(builder.config.time_to_live, Some(time_to_live));
+        assert_eq!(builder.config.time_to_idle, Some(time_to_idle));
+    }
+
+    #[tokio::test]
+    async fn explicit_zero_config_expires_entries_immediately() -> Result<()> {
+        for key in ["time_to_live", "time_to_idle"] {
+            let config = MiniMokaConfig::from_iter([(key.to_string(), "0s".to_string())])?;
+            let op = Operator::from_config(config)?;
+            op.write("file", "data").await?;
+            let error = op
+                .stat("file")
+                .await
+                .expect_err("entry must expire immediately");
+            assert_eq!(error.kind(), ErrorKind::NotFound, "{key}");
+        }
+        Ok(())
     }
 
     /// Write a file through the raw service so tests exercise `Service::list`
@@ -365,11 +364,20 @@ mod tests {
 
         let over_secs = format!("{}s", MAX_CACHE_DURATION.as_secs() + 1);
         for key in ["time_to_live", "time_to_idle"] {
-            let err = MiniMokaConfig::from_iter([(key.to_string(), over_secs.clone())])?
+            let config = MiniMokaConfig::from_iter([(key.to_string(), over_secs.clone())])?;
+            let err = config
+                .clone()
                 .into_builder()
                 .build()
                 .expect_err("config duration > 1000 years must fail");
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+            assert!(err.to_string().contains(key));
+
+            let _ = config
+                .into_builder()
+                .time_to_live(MAX_CACHE_DURATION)
+                .time_to_idle(MAX_CACHE_DURATION)
+                .build()?;
         }
 
         Ok(())

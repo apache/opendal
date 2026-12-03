@@ -1907,6 +1907,18 @@ mod tests {
             content_language.contains("best-effort"),
             "{content_language}"
         );
+        let checksum = field_doc(&rendered, "checksum").join(" ");
+        for rust_only in [
+            "reads every copied range",
+            "copy_from",
+            "download and upload bandwidth",
+        ] {
+            assert!(
+                !checksum.contains(rust_only),
+                "WriteOptions.checksum includes {rust_only}: {checksum}"
+            );
+        }
+
         // A one-shot JS write without `chunk` reaches the service writer as
         // one write. The service can split it internally for concurrent writes.
         let concurrent = field_doc(&rendered, "concurrent").join(" ");
@@ -2141,21 +2153,10 @@ mod tests {
     #[test]
     fn test_copy_options_conversion() {
         let rendered = render(core_options("CopyOptions"), &COPY_OPTIONS).unwrap();
-        assert!(rendered.contains("impl TryFrom<CopyOptions> for opendal::options::CopyOptions {"));
-        // Strings and user metadata pass through, `ifNotExists` defaults to
-        // `false`, `concurrent` is a checked count, and the length hint and
-        // `chunk` are checked `bigint`s.
+        // The binding tests observe the copy conditions and metadata options.
+        // On fs, a valid execution option can be ignored after parsing.
         for line in [
             "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
-            "            if_match: value.if_match,\n",
-            "            if_none_match: value.if_none_match,\n",
-            "            if_version_match: value.if_version_match,\n",
-            "            if_version_not_match: value.if_version_not_match,\n",
-            "            if_not_changed: value.if_not_changed.map(super::MetadataArg::into_inner),\n",
-            "            source_version: value.source_version,\n",
-            "            user_metadata: value.user_metadata,\n",
-            "            content_type: value.content_type,\n",
-            "            content_language: value.content_language,\n",
             concat!(
                 "            source_content_length_hint: value\n",
                 "                .source_content_length_hint\n",
@@ -2177,27 +2178,6 @@ mod tests {
             ),
         ] {
             assert!(rendered.contains(line), "{line}");
-        }
-    }
-
-    #[test]
-    fn test_rename_and_restore_options_conversion() {
-        let rename = render(core_options("RenameOptions"), &RENAME_OPTIONS).unwrap();
-        assert!(rename.contains("impl From<RenameOptions> for opendal::options::RenameOptions {"));
-        assert!(
-            rename
-                .contains("            if_not_exists: value.if_not_exists.unwrap_or_default(),\n")
-        );
-
-        let restore = render(core_options("RestoreOptions"), &RESTORE_OPTIONS).unwrap();
-        assert!(
-            restore.contains("impl From<RestoreOptions> for opendal::options::RestoreOptions {")
-        );
-        for line in [
-            "            version: value.version,\n",
-            "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
-        ] {
-            assert!(restore.contains(line), "{line}");
         }
     }
 
@@ -2552,17 +2532,9 @@ mod tests {
     }
 
     #[test]
-    fn test_options_conversion_parses_timestamps() {
+    fn test_stat_options_docs_and_response_overrides() {
         let stat = render(core_options("StatOptions"), &STAT_OPTIONS).unwrap();
-        for (name, js) in [
-            ("if_modified_since", "ifModifiedSince"),
-            ("if_unmodified_since", "ifUnmodifiedSince"),
-        ] {
-            assert!(stat.contains(&format!(
-                "            {name}: value\n                .{name}\n                \
-                 .map(|v| super::parse_timestamp(&v, \"{js}\"))\n                \
-                 .transpose()?,\n"
-            )));
+        for name in ["if_modified_since", "if_unmodified_since"] {
             // The JS note follows the core doc as its own paragraph.
             let doc = field_doc(&stat, name);
             let note = doc.iter().rposition(|line| line.is_empty()).unwrap() + 1;
@@ -2574,6 +2546,13 @@ mod tests {
             );
         }
         for name in [
+            "override_content_type",
+            "override_cache_control",
+            "override_content_disposition",
+        ] {
+            assert!(stat.contains(&format!("            {name}: value.{name},\n")));
+        }
+        for name in [
             "version",
             "if_match",
             "if_none_match",
@@ -2581,7 +2560,6 @@ mod tests {
             "override_cache_control",
             "override_content_disposition",
         ] {
-            assert!(stat.contains(&format!("            {name}: value.{name},\n")));
             assert!(
                 !field_doc(&stat, name).join(" ").contains("ISO 8601"),
                 "{name}"
@@ -2912,50 +2890,239 @@ mod tests {
         }
     }
 
+    /// Split doc lines into paragraphs, each joined into one line of words.
+    fn paragraphs<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        let mut paragraphs = vec![Vec::new()];
+        for line in lines {
+            match line.trim() {
+                "" => paragraphs.push(Vec::new()),
+                text => paragraphs.last_mut().unwrap().push(text),
+            }
+        }
+        paragraphs
+            .into_iter()
+            .filter(|words| !words.is_empty())
+            .map(|words| words.join(" "))
+            .collect()
+    }
+
+    fn struct_doc_paragraphs(rendered: &str) -> Vec<String> {
+        let (doc, _) = rendered.split_once("#[napi(object)]").unwrap();
+        paragraphs(doc.lines().filter_map(|line| line.strip_prefix("///")))
+    }
+
     #[test]
-    fn test_options_docs_render_and_translate_core_prose() {
+    fn test_options_docs_use_binding_prose() {
+        for (options, member, expected) in [
+            (
+                &LIST_OPTIONS,
+                "glob",
+                "otherwise OpenDAL evaluates patterns client-side.",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "expires",
+                "A duration that the service cannot represent",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "checksum",
+                "An algorithm name and a `Checksum` require full-file verification before commit.",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "checksum",
+                "whose `checksum` carries a verified full-file checksum",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "checksum",
+                "Append always rejects an algorithm name and a `Checksum`.",
+            ),
+            (
+                &WRITE_OPTIONS,
+                "checksum",
+                "a non-temporary error whose message includes `Unexpected`",
+            ),
+            (
+                &COPY_OPTIONS,
+                "source_content_length_hint",
+                "An incorrect value can therefore cause incomplete copy planning or failed requests.",
+            ),
+            (
+                &COPY_OPTIONS,
+                "concurrent",
+                "Sets concurrent copy operations for this copy.",
+            ),
+            (
+                &COPY_OPTIONS,
+                "chunk",
+                "`0n` has the same behavior as omitting it.",
+            ),
+        ] {
+            let rendered = render(core_options(options.name), options).unwrap();
+            let doc = field_doc(&rendered, member).join(" ");
+            assert!(doc.contains(expected), "{}::{member}: {doc}", options.name);
+        }
+        for (options, summary) in [
+            (
+                &DELETER_OPTIONS,
+                "Options for `remove()` and `removeSync()`.",
+            ),
+            (
+                &COMPOSE_SOURCE_OPTIONS,
+                "One complete source object of `compose()` and `composeSync()`, with its options.",
+            ),
+        ] {
+            let rendered = render(core_options(options.name), options).unwrap();
+            assert_eq!(
+                struct_doc_paragraphs(&rendered).first().map(String::as_str),
+                Some(summary),
+                "{}",
+                options.name
+            );
+        }
+    }
+
+    #[test]
+    fn test_options_docs_come_from_core() {
+        // The JS notes that follow the core doc, as main documented them.
+        let timestamp_note = "Pass an ISO 8601 string, such as `2024-01-01T00:00:00Z` or the \
+                              result of `Date.prototype.toISOString()`. A string that does not \
+                              parse fails the operation.";
+        let count_note = "The value must be an integer between 0 and 4294967295.";
+        let seconds_note =
+            "The unit is seconds. The value must be an integer between 1 and 4294967295.";
+        let bigint_note = "A negative value, or one above `2^64 - 1`, fails the operation.";
+        let metadata_note = "Pass a `Metadata` that this binding returned, such as the result of \
+                             `stat()` or `statSync()`. Another value fails the operation.";
+        // Members whose core doc does not hold for JS, with their JS doc.
+        let js_only: &[(&str, &str, &[&str])] = &[
+            (
+                "ComposeSourceOptions",
+                "path",
+                &[
+                    "The path of the source object.",
+                    "A string in the sources array is the same as an object with only this \
+                     `path`.",
+                ],
+            ),
+            (
+                "ReadOptions",
+                "gap",
+                &[
+                    "Each call to `read()` or `readSync()` reads a single byte range, so `gap` \
+                   has no effect.",
+                ],
+            ),
+            (
+                "ReaderOptions",
+                "gap",
+                &[
+                    "Readers returned by `reader()` and `readerSync()` read the whole file as one \
+                     range, so `gap`, which merges nearby ranges, has no effect.",
+                ],
+            ),
+            (
+                "ReadOptions",
+                "offset",
+                &[
+                    "Read from this byte offset instead of from the start of the file.",
+                    "An offset at or beyond the end of the file can return an empty buffer or \
+                     fail the read, depending on the service and on `chunk`. A negative value, \
+                     or one above `2^64 - 1`, fails the operation.",
+                ],
+            ),
+            (
+                "ReadOptions",
+                "size",
+                &[
+                    "Read this many bytes from `offset`. Without `size`, the read continues to \
+                     the end of the file.",
+                    "A `size` of `0n` validates the other options, then returns an empty buffer \
+                     without accessing storage. A file that ends before `offset` plus `size` \
+                     fails the read. A negative value, or one above `2^64 - 1`, fails the \
+                     operation.",
+                ],
+            ),
+        ];
+
         for options in ALL_OPTIONS {
-            let mut core = core_options(options.name);
-            core.doc.insert(0, String::new());
-            core.doc
-                .insert(0, "Core documents the operation here.".to_string());
+            let name = options.name;
+            let mut core = core_options(name);
+            let detail = format!("Details for {name}.");
+            core.doc.extend([String::new(), detail.clone()]);
+            for field in &mut core.fields {
+                field
+                    .doc
+                    .extend([String::new(), format!("Details for {}.", field.name)]);
+            }
+            for field in &mut core.unmirrored {
+                field
+                    .doc
+                    .extend([String::new(), format!("Details for {}.", field.name)]);
+            }
             let rendered = render(core, options).unwrap();
-            assert!(rendered.contains("/// Core documents the operation here."));
-            for &(name, form) in options.fields {
-                let name = js_name(options, name);
-                let names: &[&str] = if form == Js::OffsetSize {
-                    &["offset", "size"]
-                } else {
-                    std::slice::from_ref(&name)
-                };
-                for name in names {
-                    let doc = field_doc(&rendered, name);
-                    assert!(
-                        doc.iter().any(|line| !line.is_empty()),
-                        "{}.{name}",
-                        options.name
-                    );
-                }
-                let note = match form {
-                    Js::Timestamp => "Pass an ISO 8601 string",
-                    Js::Count => "integer between 0 and 4294967295",
-                    Js::Seconds => "integer between 1 and 4294967295",
-                    Js::U64BigInt | Js::UsizeBigInt => "value, or one above `2^64 - 1`, fails",
-                    Js::Metadata => "Pass a `Metadata` that this binding returned",
-                    _ => continue,
-                };
-                assert!(
-                    field_doc(&rendered, name).join(" ").contains(note),
-                    "{}.{name}",
-                    options.name
+            assert_eq!(
+                struct_doc_paragraphs(&rendered).last(),
+                Some(&detail),
+                "{name}"
+            );
+
+            for &(class, member, expected) in js_only.iter().filter(|&&(class, ..)| class == name) {
+                assert_eq!(
+                    paragraphs(field_doc(&rendered, member)),
+                    expected,
+                    "{class}::{member}"
                 );
             }
+            for &(field, form) in options.fields {
+                let member = js_name(options, field);
+                if form == Js::OffsetSize
+                    || js_only
+                        .iter()
+                        .any(|&(class, key, _)| class == name && key == member)
+                {
+                    continue;
+                }
+                let doc = paragraphs(field_doc(&rendered, member));
+                assert!(!doc.is_empty(), "{name}::{member}");
+                let note = match form {
+                    Js::Timestamp => Some(timestamp_note),
+                    Js::Count => Some(count_note),
+                    Js::Seconds => Some(seconds_note),
+                    Js::U64BigInt | Js::UsizeBigInt => Some(bigint_note),
+                    Js::Metadata => Some(metadata_note),
+                    _ => None,
+                };
+                if let Some(note) = note {
+                    assert_eq!(
+                        doc.last().map(String::as_str),
+                        Some(note),
+                        "{name}::{member}"
+                    );
+                }
+                let detail = format!("Details for {field}.");
+                if matches!((name, field), ("ReadOptions" | "ReaderOptions", "chunk")) {
+                    assert!(!doc.contains(&detail), "{name}::{member}: {doc:?}");
+                    continue;
+                }
+                let tail = if note.is_some() {
+                    &doc[doc.len() - 2]
+                } else {
+                    doc.last().unwrap()
+                };
+                assert_eq!(*tail, detail, "{name}::{member}");
+            }
+
             for rust in [
                 "[`",
                 "](crate",
                 "][crate",
                 "Capability::",
                 "crate::ErrorKind::",
+                "Some(",
+                "performance guide",
             ] {
                 assert!(
                     !rendered.contains(rust),

@@ -403,10 +403,15 @@ impl AzblobBuilder {
         let account_name = self
             .config
             .account_name
-            .clone()
-            .or_else(|| azure_account_name_from_endpoint(endpoint.as_str()));
+            .filter(|name| !name.is_empty())
+            .or_else(|| azure_account_name_from_endpoint(&endpoint));
+        let account_key = self
+            .config
+            .account_key
+            .as_deref()
+            .filter(|key| !key.is_empty());
 
-        if let Some(v) = &self.config.account_key {
+        if let Some(v) = account_key {
             // Validate that account_key can be decoded as base64
             if let Err(e) = BASE64_STANDARD.decode(v) {
                 return Err(Error::new(
@@ -518,12 +523,7 @@ impl AzblobBuilder {
             )
         };
 
-        let has_shared_key = account_name.as_deref().is_some_and(|v| !v.is_empty())
-            && self
-                .config
-                .account_key
-                .as_deref()
-                .is_some_and(|v| !v.is_empty());
+        let has_shared_key = account_name.is_some() && account_key.is_some();
         let has_sas_token = self
             .config
             .sas_token
@@ -534,9 +534,7 @@ impl AzblobBuilder {
             uri.authority().is_none() || !uri.path().trim_matches('/').is_empty()
         });
 
-        if let (Some(account_name), Some(account_key)) =
-            (account_name.as_deref(), self.config.account_key.as_deref())
-        {
+        if let (Some(account_name), Some(account_key)) = (account_name.as_deref(), account_key) {
             credential_providers = credential_providers.push_front(
                 StaticCredentialProvider::new_shared_key(account_name, account_key),
             );
@@ -553,7 +551,7 @@ impl AzblobBuilder {
             has_explicit_client_secret
                 && !self.config.skip_signature
                 && !has_sas_token
-                && self.config.account_key.is_none()
+                && account_key.is_none()
                 && self.credential_provider.is_none()
                 && endpoint_uri.as_ref().is_some_and(|uri| {
                     uri.scheme_str() == Some("https")
@@ -1498,8 +1496,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn placeholder_sas_token_falls_back_to_shared_key() {
-        for sas_token in ["", "?"] {
+    async fn sas_token_precedes_shared_key_only_when_present() {
+        for sas_token in ["", "?", "?sv=dummy&sig=dummy"] {
             let separate_key = AzblobBuilder {
                 config: AzblobConfig {
                     container: "test".to_string(),
@@ -1530,15 +1528,109 @@ mod tests {
                         .into_parts();
                 signer.sign(&mut parts, None).await.unwrap();
 
-                assert!(
-                    parts.headers[http::header::AUTHORIZATION]
-                        .to_str()
-                        .unwrap()
-                        .starts_with("SharedKey account:"),
-                    "{sas_token:?}"
-                );
+                if sas_token.len() > 1 {
+                    assert_eq!(parts.uri.query(), Some("sv=dummy&sig=dummy"));
+                    assert!(!parts.headers.contains_key(http::header::AUTHORIZATION));
+                } else {
+                    assert!(
+                        parts.headers[http::header::AUTHORIZATION]
+                            .to_str()
+                            .unwrap()
+                            .starts_with("SharedKey account:"),
+                        "{sas_token:?}"
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn invalid_nonempty_account_key_is_rejected_at_build() {
+        let error = Operator::new(
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+                .account_key("*invalid*"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[tokio::test]
+    async fn empty_account_fields_follow_builder_credential_selection() -> Result<()> {
+        const ENDPOINT: &str = "https://account.blob.core.windows.net";
+        let mut mismatches = Vec::new();
+        for (name, key, expected) in [
+            ("", "a2V5", "SharedKey account:"),
+            ("account", "", "Bearer azblob-bearer-token"),
+        ] {
+            let config = AzblobConfig {
+                container: "test".to_owned(),
+                endpoint: Some(ENDPOINT.to_owned()),
+                account_name: Some(name.to_owned()),
+                account_key: Some(key.to_owned()),
+                ..Default::default()
+            };
+            let options = [
+                ("container", "test"),
+                ("endpoint", ENDPOINT),
+                ("account_name", name),
+                ("account_key", key),
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()));
+            let uri = OperatorUri::new("azblob://test", options.clone())?;
+            let connection = format!("AccountName={name};AccountKey={key};BlobEndpoint={ENDPOINT}");
+            let builders = [
+                (
+                    "builder",
+                    AzblobBuilder::default()
+                        .container("test")
+                        .endpoint(ENDPOINT)
+                        .account_name(name)
+                        .account_key(key),
+                ),
+                ("config", config.into_builder()),
+                ("map", AzblobConfig::from_iter(options)?.into_builder()),
+                ("uri", AzblobConfig::from_uri(&uri)?.into_builder()),
+                (
+                    "connection string",
+                    AzblobBuilder::from_connection_string(&connection)?.container("test"),
+                ),
+            ];
+            for (entry, builder) in builders {
+                let backend = builder
+                    .tenant_id("tenant-123")
+                    .client_id("client-123")
+                    .client_secret("dummy-client-secret")
+                    .build_backend()?;
+                let capability = backend.capability();
+                let signer = backend.core.signer_with_context(
+                    opendal_core::raw::reqsign_context()
+                        .with_env(reqsign_core::StaticEnv::default())
+                        .with_http_send(MockTokenHttpSend::default()),
+                );
+                let (mut parts, ()) = http::Request::get(format!("{ENDPOINT}/test/a"))
+                    .body(())
+                    .unwrap()
+                    .into_parts();
+                let signed = signer.sign(&mut parts, None).await;
+                if signed.is_err()
+                    || !parts
+                        .headers
+                        .get(http::header::AUTHORIZATION)
+                        .is_some_and(|header| header.to_str().unwrap().starts_with(expected))
+                    || !capability.presign_read()
+                    || capability.presign_write() != !key.is_empty()
+                {
+                    mismatches.push((entry, expected, signed.err().map(|error| error.kind())));
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "credential selection mismatch: {mismatches:?}"
+        );
+        Ok(())
     }
 
     #[test]

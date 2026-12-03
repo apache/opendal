@@ -143,6 +143,13 @@ caches. To share resident entries across operators with the same root, pass
 clones of the same live `HybridCache` to their builders. Foyer allows a file
 and a child key to coexist and reports `dir_stat()` as false in both modes.
 
+## Deprecation of `OperatorFactory`
+
+OpenDAL 0.60.0 deprecates the `OperatorFactory` type alias in both `opendal`
+and `opendal-core`. Replace `opendal::OperatorFactory` or
+`opendal_core::OperatorFactory` with `fn(&OperatorUri) -> Result<Operator>`
+and import `OperatorUri`, `Result`, and `Operator` from the same crate.
+
 ## Minimum supported Rust version
 
 OpenDAL now requires Rust 1.95 or later (up from 1.91).

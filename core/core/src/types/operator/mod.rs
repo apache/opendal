@@ -29,7 +29,9 @@ pub use info::OperatorInfo;
 pub mod operator_futures;
 
 mod registry;
-pub use registry::{OperatorFactory, OperatorRegistry};
+#[allow(deprecated)]
+pub use registry::OperatorFactory;
+pub use registry::OperatorRegistry;
 
 mod uri;
 pub use uri::{IntoOperatorUri, OperatorUri};

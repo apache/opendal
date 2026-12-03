@@ -30,7 +30,7 @@ pub struct LakefsS3Config {
     /// <!-- @group General -->
     /// <!-- @required true -->
     /// <!-- @example dev/data -->
-    pub root: Option<String>,
+    pub root: String,
     /// lakeFS repository name as exposed by the S3 Gateway.
     ///
     /// <!-- @group General -->
@@ -74,7 +74,7 @@ pub struct LakefsS3Config {
 
 impl LakefsS3Config {
     fn connection(&self) -> Result<Connection> {
-        let root = opendal_core::raw::normalize_root(self.root.as_deref().unwrap_or_default());
+        let root = opendal_core::raw::normalize_root(&self.root);
         let reference = root
             .trim_start_matches('/')
             .split('/')
@@ -102,9 +102,9 @@ preset::provider_preset! {
     required {
         bucket: "Set the lakeFS repository name.",
         endpoint: "Set the HTTP(S) base endpoint.",
+        root: "Set the S3 key prefix starting with a branch or reference.",
     }
     optional {
-        root: "Set the S3 key prefix starting with a branch or reference.",
         region: "Set the signing region.",
         access_key_id: "Set the access key ID.",
         secret_access_key: "Set the secret access key.",

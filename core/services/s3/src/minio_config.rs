@@ -45,7 +45,7 @@ pub struct MinioConfig {
     /// <!-- @group General -->
     /// <!-- @example my-bucket -->
     pub bucket: String,
-    /// MinIO endpoint.
+    /// HTTP(S) base URL of the MinIO server.
     ///
     /// This field is required because MinIO deployments do not share a
     /// universal endpoint.
@@ -54,7 +54,7 @@ pub struct MinioConfig {
     /// <!-- @example http://127.0.0.1:9000 -->
     /// <!-- @minimal true -->
     /// <!-- @required true -->
-    pub endpoint: Option<String>,
+    pub endpoint: String,
     /// Signing region.
     ///
     /// The default is `auto`. Set this field when the deployment requires a
@@ -63,6 +63,11 @@ pub struct MinioConfig {
     /// <!-- @group General -->
     /// <!-- @default auto -->
     pub region: Option<String>,
+    /// Use virtual-hosted-style addressing with a DNS endpoint configured in `MINIO_DOMAIN`.
+    ///
+    /// <!-- @group General -->
+    /// <!-- @default false -->
+    pub enable_virtual_host_style: Option<bool>,
     /// Access key ID.
     ///
     /// Set this field together with `secret_access_key`.
@@ -102,9 +107,6 @@ impl Debug for MinioConfig {
         f.debug_struct("MinioConfig")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("endpoint", &self.endpoint)
-            .field("region", &self.region)
-            .field("skip_signature", &self.skip_signature)
             .finish_non_exhaustive()
     }
 }
@@ -132,7 +134,7 @@ mod tests {
     #[test]
     fn from_uri_extracts_bucket_root_and_options() {
         let uri = OperatorUri::new(
-            "minio://example-bucket/path/to/root?endpoint=http%3A%2F%2F127.0.0.1%3A9000",
+            "minio://example-bucket/path/to/root?endpoint=http%3A%2F%2Fminio.example.test%3A9000&enable_virtual_host_style=true",
             iter::empty(),
         )
         .unwrap();
@@ -140,7 +142,8 @@ mod tests {
 
         assert_eq!(config.bucket, "example-bucket");
         assert_eq!(config.root.as_deref(), Some("path/to/root"));
-        assert_eq!(config.endpoint.as_deref(), Some("http://127.0.0.1:9000"));
+        assert_eq!(config.endpoint, "http://minio.example.test:9000");
+        assert_eq!(config.enable_virtual_host_style, Some(true));
     }
 
     #[test]
@@ -151,9 +154,10 @@ mod tests {
     }
 
     #[test]
-    fn debug_redacts_credentials() {
+    fn debug_redacts_credentials_and_endpoint() {
         let config = MinioConfig {
             bucket: "bucket".to_string(),
+            endpoint: "https://private-endpoint.example.test?token=endpoint-token".to_owned(),
             access_key_id: Some("access-value".to_string()),
             secret_access_key: Some("secret-value".to_string()),
             session_token: Some("token-value".to_string()),
@@ -164,5 +168,7 @@ mod tests {
         assert!(!output.contains("access-value"));
         assert!(!output.contains("secret-value"));
         assert!(!output.contains("token-value"));
+        assert!(!output.contains("private-endpoint"));
+        assert!(!output.contains("endpoint-token"));
     }
 }

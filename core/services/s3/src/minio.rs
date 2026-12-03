@@ -20,11 +20,8 @@ use std::fmt::Debug;
 use opendal_core::Builder;
 use opendal_core::Result;
 use opendal_core::raw::Service;
-use reqsign_aws_v4::Credential;
-use reqsign_core::ProvideCredentialChain;
 
 use crate::MINIO_SCHEME;
-use crate::backend::S3Builder;
 use crate::config::S3Config;
 use crate::minio_config::MinioConfig;
 use crate::preset;
@@ -65,15 +62,25 @@ impl MinioBuilder {
         self
     }
 
-    /// Set the MinIO endpoint.
+    /// Set the HTTP(S) base endpoint.
     pub fn endpoint(mut self, endpoint: &str) -> Self {
-        self.config.endpoint = Some(endpoint.to_string());
+        self.config.endpoint = endpoint.to_owned();
         self
     }
 
     /// Set the signing region.
     pub fn region(mut self, region: &str) -> Self {
         self.config.region = Some(region.to_string());
+        self
+    }
+
+    /// Set whether to use virtual-hosted-style addressing.
+    ///
+    /// The default is `false` (path-style addressing). Set this to `true`
+    /// when MinIO is configured with `MINIO_DOMAIN` and bucket hostnames
+    /// resolve to the server.
+    pub fn enable_virtual_host_style(mut self, value: bool) -> Self {
+        self.config.enable_virtual_host_style = Some(value);
         self
     }
 
@@ -108,13 +115,18 @@ impl MinioBuilder {
         self.config.skip_signature = true;
         self
     }
+}
 
-    fn into_s3_config(self) -> Result<(S3Config, ProvideCredentialChain<Credential>)> {
+impl Builder for MinioBuilder {
+    type Config = MinioConfig;
+
+    fn build(self) -> Result<impl Service> {
         let MinioConfig {
             root,
             bucket,
             endpoint,
             region,
+            enable_virtual_host_style,
             access_key_id,
             secret_access_key,
             session_token,
@@ -123,19 +135,12 @@ impl MinioBuilder {
         } = self.config;
 
         preset::validate_required(&bucket, MINIO_SCHEME, "bucket must not be empty")?;
-        preset::validate_optional(
-            endpoint.as_deref(),
-            MINIO_SCHEME,
-            "endpoint must not be empty when set",
-        )?;
+        preset::validate_required(&endpoint, MINIO_SCHEME, "endpoint is required for MinIO")?;
         preset::validate_optional(
             region.as_deref(),
             MINIO_SCHEME,
             "region must not be empty when set",
         )?;
-
-        let endpoint = endpoint
-            .ok_or_else(|| preset::config_error(MINIO_SCHEME, "endpoint is required for MinIO"))?;
 
         if skip_signature
             && (access_key_id.is_some() || secret_access_key.is_some() || session_token.is_some())
@@ -149,29 +154,19 @@ impl MinioBuilder {
         let config = S3Config {
             root,
             bucket,
-            endpoint: Some(endpoint),
-            region: Some(region.unwrap_or_else(|| "auto".to_string())),
             access_key_id,
             secret_access_key,
             session_token,
             disable_config_load,
-            disable_ec2_metadata: true,
             skip_signature,
             ..Default::default()
         };
-        let credential_providers = preset::credential_chain(&config, MINIO_SCHEME)?;
-
-        Ok((config, credential_providers))
-    }
-}
-
-impl Builder for MinioBuilder {
-    type Config = MinioConfig;
-
-    fn build(self) -> Result<impl Service> {
-        let (config, credential_providers) = self.into_s3_config()?;
-        S3Builder::from_provider_config(config, credential_providers)
-            .build_with_scheme(MINIO_SCHEME)
+        let connection = preset::Connection {
+            endpoint,
+            region: region.unwrap_or_else(|| "auto".to_owned()),
+            virtual_host_style: enable_virtual_host_style.unwrap_or(false),
+        };
+        connection.build(config, MINIO_SCHEME)
     }
 }
 
@@ -182,62 +177,42 @@ mod tests {
 
     use super::*;
 
-    fn build_config(builder: MinioBuilder) -> S3Config {
-        builder.into_s3_config().unwrap().0
-    }
-
-    #[test]
-    fn defaults_region_to_auto() {
-        let config = build_config(
-            MinioBuilder::default()
-                .bucket("bucket")
-                .endpoint("http://127.0.0.1:9000"),
-        );
-        assert_eq!(config.region.as_deref(), Some("auto"));
-    }
-
-    #[test]
-    fn accepts_explicit_region() {
-        let config = build_config(
-            MinioBuilder::default()
-                .bucket("bucket")
-                .endpoint("http://127.0.0.1:9000")
-                .region("us-east-1"),
-        );
-        assert_eq!(config.region.as_deref(), Some("us-east-1"));
-    }
-
     #[test]
     fn requires_endpoint() {
-        let err = MinioBuilder::default()
-            .bucket("bucket")
-            .into_s3_config()
-            .unwrap_err();
+        let err = Operator::new(MinioBuilder::default().bucket("bucket")).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains("endpoint is required for MinIO"));
     }
 
     #[test]
     fn rejects_incomplete_credentials() {
-        let err = MinioBuilder::default()
-            .bucket("bucket")
-            .endpoint("http://127.0.0.1:9000")
-            .session_token("token")
-            .into_s3_config()
-            .unwrap_err();
+        let err = Operator::new(
+            MinioBuilder::default()
+                .bucket("bucket")
+                .endpoint("http://127.0.0.1:9000")
+                .session_token("token"),
+        )
+        .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains("session_token requires both"));
     }
 
     #[test]
     fn rejects_credentials_in_anonymous_mode() {
-        let err = MinioBuilder::default()
-            .bucket("bucket")
-            .endpoint("http://127.0.0.1:9000")
-            .access_key_id("access")
-            .secret_access_key("secret")
-            .skip_signature()
-            .into_s3_config()
-            .unwrap_err();
+        let err = Operator::new(
+            MinioBuilder::default()
+                .bucket("bucket")
+                .endpoint("http://127.0.0.1:9000")
+                .access_key_id("access")
+                .secret_access_key("secret")
+                .skip_signature(),
+        )
+        .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(
+            err.to_string()
+                .contains("skip_signature cannot be combined with direct credentials")
+        );
     }
 
     #[test]

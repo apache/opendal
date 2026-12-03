@@ -401,6 +401,21 @@ separately when constructing a `MultipartCopier`.
 
 ## Services
 
+### MinIO, R2, and lakeFS S3 presets
+
+`MinioConfig::endpoint` and `LakefsS3Config::root` now use `String` fields.
+Assign the string directly in place of `Some(value)`. The lakeFS root starts
+with a branch or reference, such as `dev/data`.
+
+For explicit MinIO and R2 endpoints, use an HTTP(S) base URL, such as
+`http://minio.example.com:9000` or `https://gateway.example.com/s3`. Keep the
+bucket in the `bucket` field. The endpoint accepts a port and a base path. Move
+credentials into the credential settings and omit query strings and fragments.
+
+MinIO defaults to path-style addressing. To use a DNS endpoint configured with
+`MINIO_DOMAIN`, call `Minio::enable_virtual_host_style(true)` or set
+`enable_virtual_host_style=true` in URI or map configuration.
+
 ### 3FS conditional writes
 
 `Hf3fs` no longer advertises `Capability::write_with_if_not_exists`. Earlier

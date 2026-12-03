@@ -6,7 +6,7 @@ credential settings. Use [`crate::S3`] when an application needs the complete
 S3 configuration surface. Applications that use the `opendal` facade enable
 the `services-minio` feature.
 
-Every MinIO deployment must provide an `endpoint`. The signing `region`
+Every MinIO deployment must provide an HTTP(S) base `endpoint`. The signing `region`
 defaults to `auto`; set it explicitly when the deployment requires a configured
 region.
 
@@ -15,6 +15,15 @@ variables, or static credentials in the shared AWS credential files. It does
 not use AWS SSO, web identity, credential processes, ECS, EC2 metadata, or
 AssumeRole. Call [`MinioBuilder::skip_signature`] for a deployment that accepts
 anonymous requests.
+
+## Bucket addressing
+
+MinIO uses path-style addressing by default. For a server configured with
+`MINIO_DOMAIN=minio.example.com`, set the endpoint to `https://minio.example.com`
+and call [`MinioBuilder::enable_virtual_host_style`] with `true`. With URI or
+map configuration, set `enable_virtual_host_style=true`. DNS must route bucket
+hostnames such as `data.minio.example.com` to MinIO. For HTTPS, the server
+certificate must cover those hostnames.
 
 ## Conditional copy
 

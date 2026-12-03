@@ -7429,6 +7429,7 @@ dependencies = [
  "http 1.5.0",
  "opendal-core",
  "opendal-executor-tokio",
+ "opendal-layer-checksum",
  "opendal-service-fs",
  "opendal-service-http",
  "sha2 0.11.2",
@@ -7464,6 +7465,7 @@ dependencies = [
  "opendal-layer-capability-check",
  "opendal-layer-retry",
  "opendal-layer-route",
+ "sha1 0.11.0",
  "sha2 0.11.2",
  "tokio",
 ]

@@ -414,11 +414,20 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(any(feature = "services-redis", feature = "services-redis-native-tls"))]
     opendal_service_redis::register_redis_service(registry);
 
+    #[cfg(feature = "layers-aimd")]
+    opendal_layer_aimd::register_aimd_layer(registry);
+
     #[cfg(feature = "layers-chaos")]
     opendal_layer_chaos::register_chaos_layer(registry);
 
+    #[cfg(feature = "layers-checksum")]
+    opendal_layer_checksum::register_checksum_layer(registry);
+
     #[cfg(feature = "layers-concurrent-limit")]
     opendal_layer_concurrent_limit::register_concurrent_limit_layer(registry);
+
+    #[cfg(feature = "layers-hedge")]
+    opendal_layer_hedge::register_hedge_layer(registry);
 
     #[cfg(feature = "layers-logging")]
     opendal_layer_logging::register_logging_layer(registry);
@@ -428,6 +437,12 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "layers-retry")]
     opendal_layer_retry::register_retry_layer(registry);
+
+    #[cfg(feature = "layers-sanity-check")]
+    opendal_layer_sanity_check::register_sanity_check_layer(registry);
+
+    #[cfg(feature = "layers-tail-cut")]
+    opendal_layer_tail_cut::register_tail_cut_layer(registry);
 
     #[cfg(feature = "layers-throttle")]
     opendal_layer_throttle::register_throttle_layer(registry);

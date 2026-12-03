@@ -56,6 +56,19 @@ use crate::reader::ChecksumReader;
 /// individual operators so each route can opt in according to its own support.
 /// Outside a cache layer, verification uses the checksum on the response the
 /// cache returns. Inside a cache layer, verification applies to origin reads.
+///
+/// # Operator configuration
+///
+/// With `layers=checksum`, set options under `layer.checksum.*`.
+///
+/// - `write` defaults to `fast` and accepts `none`, `any`, `fast`,
+///   `crc32c`, `crc64nvme`, `crc64ecma`, `md5`, `sha1`, and `sha256`.
+///   `none` disables the write policy and its requirement.
+/// - `require_write` defaults to `false`.
+/// - `verify_read` defaults to `true`. Disabling it also disables the read requirement.
+/// - `require_read` defaults to `false`.
+///
+/// Booleans accept `true`, `false`, `on`, and `off`, ignoring ASCII case.
 #[derive(Clone, Debug)]
 pub struct ChecksumLayer {
     write: Option<WriteChecksumPolicy>,
@@ -116,6 +129,57 @@ impl ChecksumLayer {
         self.require_read = required;
         self
     }
+}
+
+/// Register the `checksum` layer with an operator registry.
+///
+/// See [`ChecksumLayer`] for supported configuration options.
+pub fn register_checksum_layer(registry: &opendal_core::OperatorRegistry) {
+    registry.register_layer("checksum", |options| {
+        let mut layer = ChecksumLayer::new();
+        if let Some(value) = options.get("write") {
+            use opendal_core::ChecksumAlgo;
+
+            layer.write = match value.as_str() {
+                "none" => None,
+                "any" => Some(WriteChecksumPolicy::Any),
+                "fast" => Some(WriteChecksumPolicy::Fast),
+                "crc32c" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc32c)),
+                "crc64nvme" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc64Nvme)),
+                "crc64ecma" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc64Ecma)),
+                "md5" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Md5)),
+                "sha1" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Sha1)),
+                "sha256" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Sha256)),
+                _ => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "unknown write checksum policy",
+                    )
+                    .with_context("option", "write"));
+                }
+            };
+        }
+        for (option, enabled) in [
+            ("require_write", &mut layer.require_write),
+            ("verify_read", &mut layer.verify_read),
+            ("require_read", &mut layer.require_read),
+        ] {
+            if let Some(value) = options.get(option) {
+                *enabled = match value.to_ascii_lowercase().as_str() {
+                    "true" | "on" => true,
+                    "false" | "off" => false,
+                    _ => {
+                        return Err(Error::new(
+                            ErrorKind::ConfigInvalid,
+                            "expected true, false, on, or off",
+                        )
+                        .with_context("option", option));
+                    }
+                };
+            }
+        }
+        Ok(layer)
+    });
 }
 
 impl Layer for ChecksumLayer {

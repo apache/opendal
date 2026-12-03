@@ -483,7 +483,15 @@ class LifecycleTests(unittest.TestCase):
                         "packages": ["bindings/zig"],
                         "migration": "Update Zig imports.\n\nThen rebuild the application.",
                     },
-                }
+                },
+                {
+                    "number": 8,
+                    "url": "https://github.com/apache/opendal/pull/8",
+                    "breaking": {
+                        "packages": ["bindings/ocaml"],
+                        "migration": "Include the generated Metadata module in wrappers.",
+                    },
+                },
             ],
         }
         content = {"content": base64.b64encode(json.dumps(plan).encode()).decode()}
@@ -523,6 +531,10 @@ class LifecycleTests(unittest.TestCase):
             notes = github.call_args.args[1]["body"]
             self.assertIn("`bindings/zig` (no standalone artifact in this release)", notes)
             self.assertIn("Update Zig imports.\n\nThen rebuild the application.", notes)
+            self.assertIn(
+                "`bindings/ocaml` (no standalone artifact in this release)", notes
+            )
+            self.assertIn("Include the generated Metadata module in wrappers.", notes)
             self.assertIn("| core | 0.59.2 | 0.59.3 | Weekly patch |", notes)
             payload = http.call_args.args[1]
             self.assertEqual(payload["version"], self.candidate.rc)

@@ -37,8 +37,8 @@ Affected packages: core, bindings/java
 Migration:
 - Replace `old_api()` with `new_api()`.
 
-Use package names from dev/src/release/package.rs. You can also list bindings/zig
-for migration notes.
+Use package names from dev/src/release/package.rs. You can also list
+bindings/ocaml and bindings/zig for migration notes.
 Include bindings affected by behavior changes even when their source files are
 unchanged. Explain how users can migrate or which alternatives are available.
 -->

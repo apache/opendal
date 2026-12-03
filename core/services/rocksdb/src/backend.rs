@@ -297,11 +297,7 @@ mod tests {
                 op.list("/").await?,
                 op.list_with("/").recursive(true).await?,
             ] {
-                let actual: Vec<_> = entries
-                    .iter()
-                    .map(|e| (e.path(), e.metadata().mode()))
-                    .collect();
-                assert_eq!(actual, vec![("/", EntryMode::DIR)], "root {root}");
+                assert!(entries.is_empty(), "root {root}");
             }
         }
         Ok(())

@@ -96,7 +96,7 @@ impl Buckets {
                 let mut state = budget.state.lock().expect("AIMD state poisoned");
                 state.refill(&budget.config, now);
                 state.tokens = state.tokens.min(1.0);
-                state.refill_from = deadline;
+                state.refill = Refill::PausedUntil(deadline);
             }
             *cooldown_until = Some(deadline);
         }
@@ -127,10 +127,16 @@ pub(crate) struct Bucket {
 struct State {
     rate: f64,
     tokens: f64,
-    refill_from: Instant,
+    refill: Refill,
     window_start: Instant,
     active: bool,
     throttled: bool,
+}
+
+#[derive(Debug)]
+enum Refill {
+    Running(Instant),
+    PausedUntil(Instant),
 }
 
 pub(crate) enum Feedback {
@@ -140,19 +146,27 @@ pub(crate) enum Feedback {
 
 impl State {
     fn refill(&mut self, config: &AimdConfig, now: Instant) {
-        // The refill origin is in the future while a cooldown is in effect.
-        if now > self.refill_from {
-            self.tokens = (self.tokens
-                + now.duration_since(self.refill_from).as_secs_f64() * self.rate)
-                .min(f64::from(config.burst));
-            self.refill_from = now;
-        }
+        let since = match self.refill {
+            Refill::Running(since) if now > since => since,
+            Refill::PausedUntil(deadline) if now >= deadline => {
+                // Use the rate at the deadline even if the first poll is late.
+                self.advance_window(config, deadline);
+                deadline
+            }
+            Refill::Running(_) | Refill::PausedUntil(_) => return,
+        };
+        self.tokens = (self.tokens + now.duration_since(since).as_secs_f64() * self.rate)
+            .min(f64::from(config.burst));
+        self.refill = Refill::Running(now);
     }
 
     fn advance(&mut self, config: &AimdConfig, now: Instant) {
-        // Settle elapsed time at the old rate before adjusting it.
+        // Settle elapsed time before adjusting the rate for the current window.
         self.refill(config, now);
+        self.advance_window(config, now);
+    }
 
+    fn advance_window(&mut self, config: &AimdConfig, now: Instant) {
         if now.duration_since(self.window_start) >= config.window {
             if self.throttled {
                 self.rate = (self.rate * config.decrease_factor).max(config.min_rate);
@@ -186,7 +200,7 @@ impl Bucket {
             state: Mutex::new(State {
                 rate: initial_rate,
                 tokens: f64::from(config.burst),
-                refill_from: now,
+                refill: Refill::Running(now),
                 window_start: now,
                 active: false,
                 throttled: false,

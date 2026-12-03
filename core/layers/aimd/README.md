@@ -87,10 +87,10 @@ one existing token and stops refilling during the pause. A later deadline can
 extend the pause. AIMD returns each response as soon as it arrives and lets
 already admitted requests finish.
 
-Each category refills at its own rate once the cooldown ends. Waiters use a
-FIFO queue within each category, and cancelling a waiter removes its queue
-position without spending a token. Buckets start full, and only a request
-admitted to the next transport consumes a token.
+Each category applies feedback due by the deadline before refilling at its
+own rate. Waiters use a FIFO queue within each category, and cancelling a
+waiter removes its queue position without spending a token. Buckets start
+full, and only a request admitted to the next transport consumes a token.
 
 A request needs a timer only if it reaches the head of its budget's FIFO queue
 and still has to wait for a token or for the cooldown to end. The wait runs

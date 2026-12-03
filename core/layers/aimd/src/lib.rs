@@ -51,9 +51,9 @@ pub use config::AimdLayerBuilder;
 /// throttled. A throttled window multiplies the rate by `decrease_factor` once,
 /// even if the budget sees several throttle signals and successful responses
 /// in that window. Otherwise, a window with other marked HTTP responses adds
-/// `additive_increment`. Empty windows leave the rate unchanged. Rate changes
-/// apply at the next admission or feedback event after the window elapses.
-/// Rates remain between `min_rate` and `max_rate`.
+/// `additive_increment`. Empty windows leave the rate unchanged. The layer
+/// evaluates elapsed windows at admission and feedback events and when
+/// refilling after cooldown. Rates remain between `min_rate` and `max_rate`.
 ///
 /// HTTP feedback follows the request's operation marker, even when an inner
 /// layer retries or consumes an error. Service and I/O wrappers observe
@@ -77,9 +77,9 @@ pub use config::AimdLayerBuilder;
 /// admissions to all four budgets until the deadline. The response is returned
 /// immediately, and requests already admitted may finish. Each budget retains
 /// at most one existing token and stops refilling until the shared deadline.
-/// A later deadline extends the pause. After the pause, each budget refills
-/// at its own rate and admits requests in FIFO order. Cancelling a queued
-/// request leaves its token unspent.
+/// A later deadline extends the pause. Each budget applies feedback due by
+/// the deadline before refilling at its own rate. Requests resume in FIFO
+/// order, and cancelling a queued request leaves its token unspent.
 ///
 /// One layer represents one shared quota. Clones share the four budgets and
 /// the pause across operators and context replacement. Build separate layers

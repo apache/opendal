@@ -757,3 +757,54 @@ async fn http_429_decreases_the_rate_even_when_an_inner_retry_succeeds() {
         "one decrease for both signals"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn late_first_poll_uses_the_same_post_cooldown_rate_as_a_waiting_request() {
+    let early_wire = ControlledTransport::default();
+    let late_wire = ControlledTransport::default();
+    let make_layer = || AimdLayer::builder().initial_rate(8.0).build().unwrap();
+    let early = early_wire.with_layer(make_layer());
+    let late = late_wire.with_layer(make_layer());
+    for (wire, transport) in [(&early_wire, &early), (&late_wire, &late)] {
+        wire.respond(
+            "/trigger",
+            retry_response(StatusCode::TOO_MANY_REQUESTS, "3", "throttled"),
+        );
+        transport
+            .fetch(request("/trigger", Operation::Read))
+            .await
+            .unwrap();
+    }
+
+    let mut early_first = Box::pin(early.fetch(request("/first", Operation::Read)));
+    assert!(poll!(&mut early_first).is_pending());
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert!(matches!(poll!(&mut early_first), Poll::Ready(Ok(_))));
+
+    tokio::time::advance(Duration::from_millis(126)).await;
+    let mut early_next = Box::pin(early.fetch(request("/next", Operation::Read)));
+    assert!(poll!(&mut early_next).is_pending());
+    assert_eq!(*early_wire.calls.lock().unwrap(), ["/trigger", "/first"]);
+
+    let mut late_first = Box::pin(late.fetch(request("/first", Operation::Read)));
+    let mut late_next = Box::pin(late.fetch(request("/next", Operation::Read)));
+    assert!(matches!(poll!(&mut late_first), Poll::Ready(Ok(_))));
+    let late_next_poll = poll!(&mut late_next);
+    assert_eq!(
+        *late_wire.calls.lock().unwrap(),
+        ["/trigger", "/first"],
+        "the 4 req/s budget needs 250 ms to earn its second token after cooldown"
+    );
+    assert!(late_next_poll.is_pending());
+
+    tokio::time::advance(Duration::from_millis(123)).await;
+    assert!(poll!(&mut early_next).is_pending());
+    assert!(poll!(&mut late_next).is_pending());
+
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(matches!(poll!(&mut early_next), Poll::Ready(Ok(_))));
+    assert!(matches!(poll!(&mut late_next), Poll::Ready(Ok(_))));
+    for wire in [&early_wire, &late_wire] {
+        assert_eq!(*wire.calls.lock().unwrap(), ["/trigger", "/first", "/next"]);
+    }
+}

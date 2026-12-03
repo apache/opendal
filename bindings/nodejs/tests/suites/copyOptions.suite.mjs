@@ -22,52 +22,52 @@ import { test, describe, expect, assert } from 'vitest'
 
 import { generateBytes } from '../utils.mjs'
 
-/**
- * @param {import("../../index").Operator} op
- */
-export function run(op) {
-  const capability = op.capability()
+export function run(capability, { mode, bind, expectError }) {
+  const copy = bind('copy')
+  const read = bind('read')
+  const stat = bind('stat')
+  const write = bind('write')
   const fresh = () => `random_file_${randomUUID()}`
 
   describe.runIf(capability.read && capability.write && capability.stat && capability.copy)(
-    'async copy options',
+    `${mode} copy options`,
     () => {
       test.runIf(capability.copyWithIfNotExists)('copy with if not exists', async () => {
         const [source, target] = [fresh(), fresh()]
         const content = generateBytes()
-        await op.write(source, content)
+        await write(source, content)
 
-        await op.copy(source, target, { ifNotExists: true })
-        assert.equal(Buffer.compare(await op.read(target), content), 0)
+        await copy(source, target, { ifNotExists: true })
+        assert.equal(Buffer.compare(await read(target), content), 0)
 
         const existing = generateBytes()
-        await op.write(target, existing)
-        await expect(op.copy(source, target, { ifNotExists: true })).rejects.toThrowError('ConditionNotMatch')
-        assert.equal(Buffer.compare(await op.read(target), existing), 0)
+        await write(target, existing)
+        await expectError(() => copy(source, target, { ifNotExists: true })).toThrowError('ConditionNotMatch')
+        assert.equal(Buffer.compare(await read(target), existing), 0)
       })
 
       test.runIf(capability.copyWithIfMatch)('copy with if match', async () => {
         const [source, target] = [fresh(), fresh()]
         const content = generateBytes()
-        await op.write(source, content)
-        await op.write(target, generateBytes())
-        const meta = await op.stat(target)
+        await write(source, content)
+        await write(target, generateBytes())
+        const meta = await stat(target)
 
-        await expect(op.copy(source, target, { ifMatch: '"invalid_etag"' })).rejects.toThrowError('ConditionNotMatch')
-        await op.copy(source, target, { ifMatch: meta.etag })
-        assert.equal(Buffer.compare(await op.read(target), content), 0)
+        await expectError(() => copy(source, target, { ifMatch: '"invalid_etag"' })).toThrowError('ConditionNotMatch')
+        await copy(source, target, { ifMatch: meta.etag })
+        assert.equal(Buffer.compare(await read(target), content), 0)
       })
 
       test.runIf(capability.copyWithIfNoneMatch)('copy with if none match', async () => {
         const [source, target] = [fresh(), fresh()]
         const content = generateBytes()
-        await op.write(source, content)
-        await op.write(target, generateBytes())
-        const meta = await op.stat(target)
+        await write(source, content)
+        await write(target, generateBytes())
+        const meta = await stat(target)
 
-        await expect(op.copy(source, target, { ifNoneMatch: meta.etag })).rejects.toThrowError('ConditionNotMatch')
-        await op.copy(source, target, { ifNoneMatch: '"invalid_etag"' })
-        assert.equal(Buffer.compare(await op.read(target), content), 0)
+        await expectError(() => copy(source, target, { ifNoneMatch: meta.etag })).toThrowError('ConditionNotMatch')
+        await copy(source, target, { ifNoneMatch: '"invalid_etag"' })
+        assert.equal(Buffer.compare(await read(target), content), 0)
       })
 
       test.runIf(capability.copyWithIfVersionMatch && capability.copyWithIfVersionNotMatch)(
@@ -75,21 +75,21 @@ export function run(op) {
         async () => {
           const [source, target] = [fresh(), fresh()]
           const content = generateBytes()
-          await op.write(source, content)
-          await op.write(target, generateBytes())
-          const stale = (await op.stat(target)).version
+          await write(source, content)
+          await write(target, generateBytes())
+          const stale = (await stat(target)).version
           expect(stale).toBeTypeOf('string')
-          await op.write(target, generateBytes())
-          const current = (await op.stat(target)).version
+          await write(target, generateBytes())
+          const current = (await stat(target)).version
           expect(current).toBeTypeOf('string')
 
-          await expect(op.copy(source, target, { ifVersionMatch: stale })).rejects.toThrowError('ConditionNotMatch')
-          await expect(op.copy(source, target, { ifVersionNotMatch: current })).rejects.toThrowError(
+          await expectError(() => copy(source, target, { ifVersionMatch: stale })).toThrowError('ConditionNotMatch')
+          await expectError(() => copy(source, target, { ifVersionNotMatch: current })).toThrowError(
             'ConditionNotMatch',
           )
-          await op.copy(source, target, { ifVersionMatch: current })
-          assert.equal(Buffer.compare(await op.read(target), content), 0)
-          await op.copy(source, target, { ifVersionNotMatch: stale })
+          await copy(source, target, { ifVersionMatch: current })
+          assert.equal(Buffer.compare(await read(target), content), 0)
+          await copy(source, target, { ifVersionNotMatch: stale })
         },
       )
 
@@ -98,42 +98,42 @@ export function run(op) {
         async () => {
           const [source, target] = [fresh(), fresh()]
           const content = generateBytes()
-          await op.write(source, content)
-          await op.write(target, generateBytes())
-          const stale = await op.stat(target)
-          await op.write(target, generateBytes())
-          const current = await op.stat(target)
+          await write(source, content)
+          await write(target, generateBytes())
+          const stale = await stat(target)
+          await write(target, generateBytes())
+          const current = await stat(target)
 
-          await expect(op.copy(source, target, { ifNotChanged: stale })).rejects.toThrowError('ConditionNotMatch')
-          await op.copy(source, target, { ifNotChanged: current })
-          assert.equal(Buffer.compare(await op.read(target), content), 0)
+          await expectError(() => copy(source, target, { ifNotChanged: stale })).toThrowError('ConditionNotMatch')
+          await copy(source, target, { ifNotChanged: current })
+          assert.equal(Buffer.compare(await read(target), content), 0)
         },
       )
 
       test.runIf(capability.copyWithSourceVersion)('copy with source version', async () => {
         const [source, target] = [fresh(), fresh()]
         const content = generateBytes()
-        await op.write(source, content)
-        const version = (await op.stat(source)).version
+        await write(source, content)
+        const version = (await stat(source)).version
         expect(version).toBeTypeOf('string')
-        await op.write(source, generateBytes())
+        await write(source, generateBytes())
 
-        await op.copy(source, target, { sourceVersion: version })
-        assert.equal(Buffer.compare(await op.read(target), content), 0)
+        await copy(source, target, { sourceVersion: version })
+        assert.equal(Buffer.compare(await read(target), content), 0)
       })
 
       test.runIf(
         capability.copyWithUserMetadata && capability.copyWithContentType && capability.copyWithContentLanguage,
       )('copy with metadata replaces the destination metadata', async () => {
         const [source, target] = [fresh(), fresh()]
-        await op.write(source, generateBytes(), { contentType: 'text/plain', userMetadata: { source: 'yes' } })
+        await write(source, generateBytes(), { contentType: 'text/plain', userMetadata: { source: 'yes' } })
 
-        await op.copy(source, target, {
+        await copy(source, target, {
           contentType: 'application/json',
           contentLanguage: 'fr-CA',
           userMetadata: { target: 'yes' },
         })
-        const meta = await op.stat(target)
+        const meta = await stat(target)
         assert.equal(meta.contentType, 'application/json')
         assert.equal(meta.contentLanguage, 'fr-CA')
         assert.deepEqual(meta.userMetadata, { target: 'yes' })

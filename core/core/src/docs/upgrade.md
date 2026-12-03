@@ -328,17 +328,21 @@ Reqwest is enabled.
 
 ## Reqwest Rustls feature alias removal
 
-Update the Cargo features on your `opendal` dependency to replace the removed
-aliases.
+In the published `opendal` 0.59.5, `reqwest-rustls-tls` enabled both
+`http-transport-reqwest` and `http-transport-reqwest-rustls`.
+`reqwest-rustls-no-provider-tls` enabled both `http-transport-reqwest` and
+`http-transport-reqwest-rustls-no-provider`. Both aliases enabled Reqwest's
+bundled `aws-lc-rs` provider even with `default-features = false` on `opendal`.
 
-- Replace `reqwest-rustls-no-provider-tls` with
-  `http-transport-reqwest-rustls-no-provider` and supply a Rustls crypto
-  provider in your application. Set `default-features = false` on `opendal`
-  and ensure no dependency enables Reqwest's `rustls` feature.
-- Replace `reqwest-rustls-tls` with `http-transport-reqwest`. The old alias
-  enabled both `http-transport-reqwest` and `http-transport-reqwest-rustls`.
-  The former already enables the latter and selects the bundled `aws-lc-rs`
-  provider.
+Replace either alias with `http-transport-reqwest` to keep the bundled provider.
+This feature already enables `http-transport-reqwest-rustls`.
+
+To switch to an application-supplied Rustls provider, enable
+`http-transport-reqwest-rustls-no-provider` with `default-features = false` on
+`opendal`. Cargo features are additive, so ensure no dependency enables
+Reqwest's `rustls` feature. Install your provider with
+`rustls::crypto::CryptoProvider::install_default` before constructing a
+Reqwest client.
 
 ## `PrometheusClientLayer` uses `prometheus-client` 0.26
 

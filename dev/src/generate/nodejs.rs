@@ -1918,6 +1918,18 @@ mod tests {
             ),
             "{user_metadata}"
         );
+        let checksum = field_doc(&rendered, "checksum").join(" ");
+        for rust_only in [
+            "reads every copied range",
+            "copy_from",
+            "download and upload bandwidth",
+        ] {
+            assert!(
+                !checksum.contains(rust_only),
+                "WriteOptions.checksum includes {rust_only}: {checksum}"
+            );
+        }
+
         // A one-shot JS write without `chunk` reaches the service writer as
         // one write. The service can split it internally for concurrent writes.
         let concurrent = field_doc(&rendered, "concurrent").join(" ");

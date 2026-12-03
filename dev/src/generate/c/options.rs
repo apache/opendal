@@ -2002,6 +2002,27 @@ mod tests {
     }
 
     #[test]
+    fn test_copy_length_hint_docs_warn_about_s3_truncation() {
+        let (c, go) = render(&core_options());
+        let c_doc = doc_above(
+            &c,
+            "    ///",
+            "    pub unsafe extern \"C\" fn opendal_copy_options_set_source_content_length_hint(",
+        );
+        let go_doc = doc_above(&go, "//", "func CopyWithSourceContentLengthHint(");
+        let warning = "With a hint below the source length, the multipart copy can succeed with \
+                       only that many bytes at the destination.";
+        for (binding, doc) in [("C", c_doc), ("Go", go_doc)] {
+            let doc = paragraphs(doc);
+            assert!(
+                doc.iter()
+                    .any(|p| p.contains("on `s3`") && p.contains(warning)),
+                "{binding} copy length hint docs lack the S3 truncation warning ({doc:?})"
+            );
+        }
+    }
+
+    #[test]
     fn test_setter_docs_state_input_lifetimes() {
         let (c, go) = render(&core_options());
         for spec in RELEASED_OPTIONS {

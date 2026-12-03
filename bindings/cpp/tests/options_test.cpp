@@ -501,6 +501,7 @@ TEST(OptionsTest, ReadRangeKeepsPublicLayout) {
   EXPECT_EQ(&end, &range.end);
 
   const auto full = Range::Full();
+  EXPECT_EQ(full.type, Type::FULL);
   EXPECT_EQ(full.start, std::uint64_t{0});
   EXPECT_EQ(full.end, std::uint64_t{0});
   EXPECT_EQ(Range::Offset(7).end, std::uint64_t{0});

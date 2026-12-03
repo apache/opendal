@@ -780,21 +780,14 @@ pub struct WriteOptions {
     ///
     /// ### Capability
     ///
-    /// Check [`crate::Capability::write_with_user_metadata`] before using this feature.
+    /// Supplying a map, including an empty one, requires
+    /// [`crate::Capability::write_with_user_metadata`]. The write returns
+    /// [`crate::ErrorKind::Unsupported`] when the operator lacks this capability.
     ///
-    /// ### Behavior
+    /// Keys and values are strings. Services may limit their sizes or restrict
+    /// which characters keys can contain. Some services, such as `s3`, return
+    /// keys in lowercase.
     ///
-    /// - If supported, the user metadata will be attached to the object during write
-    /// - Accepts key-value pairs where both key and value are strings
-    /// - Some services, such as `s3`, return keys in lowercase
-    /// - Services may have limitations for user metadata, for example:
-    ///   - Key length is typically limited (e.g., 1024 bytes)
-    ///   - Value length is typically limited (e.g., 4096 bytes)
-    ///   - Total metadata size might be limited
-    ///   - Some characters might be forbidden in keys
-    /// - If not supported, the metadata will be ignored
-    ///
-    /// User metadata provides a way to attach custom metadata to objects during write operations.
     /// A later stat returns this metadata when the service exposes user metadata.
     /// [`crate::Reader::metadata`] may omit it, for example on `fs`.
     pub user_metadata: Option<HashMap<String, String>>,

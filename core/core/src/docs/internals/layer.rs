@@ -55,8 +55,8 @@
 //!
 //! The wrapper overrides only the operations it owns and forwards the rest to
 //! the inner service. It must also return capabilities and hints that describe
-//! the wrapped stack. Forward [`Service::hints`] for properties the layer
-//! preserves. Clear entire operation domains with the corresponding
+//! the wrapped stack. Forward [`Service::hints`][crate::raw::Service::hints]
+//! for properties the layer preserves. Clear entire operation domains with the corresponding
 //! `Capability::without_*` method when the layer removes an operation.
 //! The wrapper keeps its own operation body
 //! types concrete until OpenDAL erases it back into a [`Servicer`].

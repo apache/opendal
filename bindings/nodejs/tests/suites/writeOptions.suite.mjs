@@ -24,31 +24,34 @@ import { test, describe, expect, assert } from 'vitest'
 import { EntryMode, Metadata } from '../../index.mjs'
 import { CHECK_DIGESTS, CHECK_INPUT, generateBytes, generateFixedBytes } from '../utils.mjs'
 
-/**
- * @param {import("../../index").Operator} op
- */
-export function run(op, scheme) {
-  const capability = op.capability()
+export function run(capability, { mode, bind, expectError }, scheme) {
+  const del = bind('delete')
+  const exists = bind('exists')
+  const list = bind('list')
+  const read = bind('read')
+  const stat = bind('stat')
+  const write = bind('write')
+  const openWriter = bind('writer')
   // Core checks named algorithms and multipart `'any'` writes on these schemes only.
   const s3Checksums = scheme === 's3' || scheme === 'seaweedfs'
   // The pinned MinIO fixture lacks CRC64NVME, which `'any'` selects.
   const minioWithoutCrc64nvme = scheme === 'minio' && process.env.OPENDAL_TEST_MINIO_WITHOUT_CRC64NVME === 'true'
 
-  describe.runIf(capability.read && capability.write && capability.stat)('async writeOptions test', () => {
+  describe.runIf(capability.read && capability.write && capability.stat)(`${mode} writeOptions test`, () => {
     test.runIf(capability.writeCanMulti)('write with concurrent', async () => {
       const size = 3 * 1024 * 1024
       const filename = `random_file_${randomUUID()}`
       const content = generateFixedBytes(size)
 
-      await op.write(filename, content, {
+      await write(filename, content, {
         concurrent: 2,
         chunk: BigInt(1024 * 1024),
       })
 
-      const bs = await op.read(filename)
+      const bs = await read(filename)
       assert.equal(Buffer.compare(bs, content), 0)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeWithIfNotExists)('write with if not exists', async () => {
@@ -56,14 +59,14 @@ export function run(op, scheme) {
       const filename = `random_file_${randomUUID()}`
       const content = generateFixedBytes(size)
 
-      const meta = await op.write(filename, content, {
+      const meta = await write(filename, content, {
         ifNotExists: true,
       })
       assert.instanceOf(meta, Metadata)
 
-      await expect(op.write(filename, content, { ifNotExists: true })).rejects.toThrowError('ConditionNotMatch')
+      await expectError(() => write(filename, content, { ifNotExists: true })).toThrowError('ConditionNotMatch')
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeWithCacheControl)('write with cache control', async () => {
@@ -71,15 +74,15 @@ export function run(op, scheme) {
       const content = generateBytes()
 
       const target_cache_control = 'no-cache, no-store, max-age=300'
-      await op.write(filename, content, {
+      await write(filename, content, {
         cacheControl: target_cache_control,
       })
 
-      const meta = await op.stat(filename)
+      const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       expect(meta.cacheControl).toBe(target_cache_control)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeWithContentType)('write with content type', async () => {
@@ -87,15 +90,15 @@ export function run(op, scheme) {
       const content = generateBytes()
 
       const target_content_type = 'application/json'
-      await op.write(filename, content, {
+      await write(filename, content, {
         contentType: target_content_type,
       })
 
-      const meta = await op.stat(filename)
+      const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       expect(meta.contentLength).toBe(BigInt(content.length))
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeWithContentDisposition)('write with content disposition', async () => {
@@ -103,16 +106,16 @@ export function run(op, scheme) {
       const content = generateBytes()
 
       const target_content_disposition = 'attachment; filename="filename.jpg"'
-      await op.write(filename, content, {
+      await write(filename, content, {
         contentDisposition: target_content_disposition,
       })
 
-      const meta = await op.stat(filename)
+      const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       expect(meta.contentDisposition).toBe(target_content_disposition)
       expect(meta.contentLength).toBe(BigInt(content.length))
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeWithContentEncoding)('write with content encoding', async () => {
@@ -120,15 +123,15 @@ export function run(op, scheme) {
       const content = generateBytes()
 
       const target_content_encoding = 'gzip'
-      await op.write(filename, content, {
+      await write(filename, content, {
         contentEncoding: target_content_encoding,
       })
 
-      const meta = await op.stat(filename)
+      const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       expect(meta.contentEncoding).toBe(target_content_encoding)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeWithUserMetadata)('write with user metadata', async () => {
@@ -138,15 +141,15 @@ export function run(op, scheme) {
       const target_user_metadata = {
         location: 'everywhere',
       }
-      await op.write(filename, content, {
+      await write(filename, content, {
         userMetadata: target_user_metadata,
       })
 
-      const meta = await op.stat(filename)
+      const meta = await stat(filename)
       expect(meta.mode).toBe(EntryMode.FILE)
       expect(meta.userMetadata).toStrictEqual(target_user_metadata)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeWithExpires)('write with expires', async () => {
@@ -154,10 +157,10 @@ export function run(op, scheme) {
 
       // `expires` is in seconds, so the file outlives 500 ms and expires
       // within a few seconds.
-      await op.write(filename, generateBytes(), { expires: 3 })
+      await write(filename, generateBytes(), { expires: 3 })
       await setTimeout(500)
-      expect(await op.exists(filename)).toBe(true)
-      await expect.poll(() => op.exists(filename), { timeout: 5000, interval: 100 }).toBe(false)
+      expect(await exists(filename)).toBe(true)
+      await expect.poll(() => exists(filename), { timeout: 5000, interval: 100 }).toBe(false)
     })
 
     test.runIf(capability.writeWithIfMatch)('write with if match', async () => {
@@ -166,33 +169,33 @@ export function run(op, scheme) {
       const contentA = generateBytes()
       const contentB = generateBytes()
 
-      await op.write(filenameA, contentA)
-      await op.write(filenameB, contentB)
+      await write(filenameA, contentA)
+      await write(filenameB, contentB)
 
-      const metaA = await op.stat(filenameA)
+      const metaA = await stat(filenameA)
       const etagA = metaA.etag
-      const metaB = await op.stat(filenameB)
+      const metaB = await stat(filenameB)
       const etagB = metaB.etag
 
-      const meta = await op.write(filenameA, contentA, { ifMatch: etagA })
+      const meta = await write(filenameA, contentA, { ifMatch: etagA })
       assert.instanceOf(meta, Metadata)
 
-      await expect(op.write(filenameA, contentA, { ifMatch: etagB })).rejects.toThrowError('ConditionNotMatch')
+      await expectError(() => write(filenameA, contentA, { ifMatch: etagB })).toThrowError('ConditionNotMatch')
 
-      await op.delete(filenameA)
-      await op.delete(filenameB)
+      await del(filenameA)
+      await del(filenameB)
     })
 
     test.runIf(capability.writeWithIfNoneMatch)('write with if none match', async () => {
       const filename = `random_file_${randomUUID()}`
       const content = generateBytes()
 
-      await op.write(filename, content)
-      const meta = await op.stat(filename)
+      await write(filename, content)
+      const meta = await stat(filename)
 
-      await expect(op.write(filename, content, { ifNoneMatch: meta.etag })).rejects.toThrowError('ConditionNotMatch')
+      await expectError(() => write(filename, content, { ifNoneMatch: meta.etag })).toThrowError('ConditionNotMatch')
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeCanAppend)('write with append', async () => {
@@ -200,19 +203,19 @@ export function run(op, scheme) {
       const contentOne = generateBytes()
       const contentTwo = generateBytes()
 
-      await op.write(filename, contentOne, { append: true })
-      const meta = await op.stat(filename)
+      await write(filename, contentOne, { append: true })
+      const meta = await stat(filename)
 
       expect(meta.contentLength).toBe(BigInt(contentOne.length))
 
-      await op.write(filename, contentTwo, { append: true })
+      await write(filename, contentTwo, { append: true })
 
-      const ds = await op.read(filename)
+      const ds = await read(filename)
       expect(contentOne.length + contentTwo.length).toBe(ds.length)
       expect(contentOne.length).toEqual(ds.subarray(0, contentOne.length).length)
       expect(contentTwo.length).toEqual(ds.subarray(contentOne.length).length)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeCanAppend)('write with append returns metadata', async () => {
@@ -220,38 +223,38 @@ export function run(op, scheme) {
       const contentOne = generateBytes()
       const contentTwo = generateBytes()
 
-      await op.write(filename, contentOne, { append: true })
-      const meta = await op.write(filename, contentTwo, { append: true })
-      const statMeta = await op.stat(filename)
+      await write(filename, contentOne, { append: true })
+      const meta = await write(filename, contentTwo, { append: true })
+      const statMeta = await stat(filename)
       expect(meta).toStrictEqual(statMeta)
 
-      await op.delete(filename)
+      await del(filename)
     })
 
     test.runIf(capability.writeWithIfVersionMatch && capability.writeWithIfVersionNotMatch)(
       'write with version conditions',
       async () => {
         const filename = `random_file_${randomUUID()}`
-        await op.write(filename, generateBytes())
-        const stale = (await op.stat(filename)).version
+        await write(filename, generateBytes())
+        const stale = (await stat(filename)).version
         expect(stale).toBeTypeOf('string')
-        await op.write(filename, generateBytes())
-        const current = (await op.stat(filename)).version
+        await write(filename, generateBytes())
+        const current = (await stat(filename)).version
         expect(current).toBeTypeOf('string')
 
-        await expect(op.write(filename, generateBytes(), { ifVersionMatch: stale })).rejects.toThrowError(
+        await expectError(() => write(filename, generateBytes(), { ifVersionMatch: stale })).toThrowError(
           'ConditionNotMatch',
         )
-        await expect(op.write(filename, generateBytes(), { ifVersionNotMatch: current })).rejects.toThrowError(
+        await expectError(() => write(filename, generateBytes(), { ifVersionNotMatch: current })).toThrowError(
           'ConditionNotMatch',
         )
-        await op.write(filename, generateBytes(), { ifVersionNotMatch: stale })
-        const latest = (await op.stat(filename)).version
+        await write(filename, generateBytes(), { ifVersionNotMatch: stale })
+        const latest = (await stat(filename)).version
         const content = generateBytes()
-        await op.write(filename, content, { ifVersionMatch: latest })
-        assert.equal(Buffer.compare(await op.read(filename), content), 0)
+        await write(filename, content, { ifVersionMatch: latest })
+        assert.equal(Buffer.compare(await read(filename), content), 0)
 
-        await op.delete(filename)
+        await del(filename)
       },
     )
 
@@ -259,37 +262,44 @@ export function run(op, scheme) {
       'write with if not changed',
       async () => {
         const filename = `random_file_${randomUUID()}`
-        await op.write(filename, generateBytes())
-        const stale = await op.stat(filename)
-        await op.write(filename, generateBytes())
-        const current = await op.stat(filename)
+        await write(filename, generateBytes())
+        const stale = await stat(filename)
+        await write(filename, generateBytes())
+        const current = await stat(filename)
 
-        await expect(op.write(filename, generateBytes(), { ifNotChanged: stale })).rejects.toThrowError(
+        await expectError(() => write(filename, generateBytes(), { ifNotChanged: stale })).toThrowError(
           'ConditionNotMatch',
         )
         const content = generateBytes()
-        await op.write(filename, content, { ifNotChanged: current })
-        assert.equal(Buffer.compare(await op.read(filename), content), 0)
+        await write(filename, content, { ifNotChanged: current })
+        assert.equal(Buffer.compare(await read(filename), content), 0)
 
-        await op.delete(filename)
+        await del(filename)
       },
     )
   })
 
   describe.runIf(capability.read && capability.write && capability.writeWithChecksum)(
-    'async write checksum test',
+    `${mode} write checksum test`,
     () => {
       const versions = async (path) =>
         capability.listWithVersions
-          ? (await op.list(path, { versions: true }))
+          ? (await list(path, { versions: true }))
               .filter((entry) => entry.path() === path)
               .map((entry) => entry.metadata().version)
           : []
-      const writeWithWriter = async (path, content, options) => {
-        const writer = await op.writer(path, options)
-        await writer.write(content)
-        await writer.close()
-      }
+      const writeWithWriter =
+        mode === 'sync'
+          ? (path, content, options) => {
+              const writer = openWriter(path, options)
+              writer.write(content)
+              writer.close()
+            }
+          : async (path, content, options) => {
+              const writer = await openWriter(path, options)
+              await writer.write(content)
+              await writer.close()
+            }
 
       test.runIf(s3Checksums)('write verifies an expected checksum before commit', async () => {
         const path = `random_file_${randomUUID()}`
@@ -298,7 +308,7 @@ export function run(op, scheme) {
           const checksum = { algorithm, value: Buffer.from(digest, 'hex') }
           let written
           try {
-            written = await op.write(path, CHECK_INPUT, { checksum })
+            written = await write(path, CHECK_INPUT, { checksum })
           } catch (error) {
             // The service does not verify this algorithm.
             expect(error.message).toMatch(/^Unsupported /)
@@ -312,17 +322,17 @@ export function run(op, scheme) {
           const wrong = Buffer.from(digest, 'hex')
           wrong[0] ^= 0xff
           const options = { checksum: { algorithm, value: wrong } }
-          await expect(op.write(path, 'tampered', options)).rejects.toThrowError(/^ChecksumMismatch /)
-          await expect(writeWithWriter(path, 'tampered', options)).rejects.toThrowError(/^ChecksumMismatch /)
-          expect((await op.read(path)).toString()).toBe(CHECK_INPUT)
+          await expectError(() => write(path, 'tampered', options)).toThrowError(/^ChecksumMismatch /)
+          await expectError(() => writeWithWriter(path, 'tampered', options)).toThrowError(/^ChecksumMismatch /)
+          expect((await read(path)).toString()).toBe(CHECK_INPUT)
           expect(await versions(path)).toEqual(before)
           if (written.version !== null) {
-            expect((await op.stat(path)).version).toBe(written.version)
+            expect((await stat(path)).version).toBe(written.version)
           }
         }
         expect(verified).toBeGreaterThan(0)
 
-        await op.delete(path)
+        await del(path)
       })
 
       test.runIf(s3Checksums)('write returns the digest of the named algorithm', async () => {
@@ -331,7 +341,7 @@ export function run(op, scheme) {
         for (const [algorithm, digest] of Object.entries(CHECK_DIGESTS)) {
           let written
           try {
-            written = await op.write(path, CHECK_INPUT, { checksum: algorithm })
+            written = await write(path, CHECK_INPUT, { checksum: algorithm })
           } catch (error) {
             expect(error.message).toMatch(/^Unsupported /)
             continue
@@ -341,27 +351,27 @@ export function run(op, scheme) {
         }
         expect(verified).toBeGreaterThan(0)
 
-        await op.delete(path)
+        await del(path)
       })
 
       test.runIf(!minioWithoutCrc64nvme)('write with any checksum', async () => {
         const path = `random_file_${randomUUID()}`
-        await op.write(path, CHECK_INPUT, { checksum: 'any' })
-        expect((await op.read(path)).toString()).toBe(CHECK_INPUT)
+        await write(path, CHECK_INPUT, { checksum: 'any' })
+        expect((await read(path)).toString()).toBe(CHECK_INPUT)
         await writeWithWriter(path, 'OpenDAL', { checksum: 'any' })
-        expect((await op.read(path)).toString()).toBe('OpenDAL')
+        expect((await read(path)).toString()).toBe('OpenDAL')
 
-        await op.delete(path)
+        await del(path)
       })
 
       test.runIf(s3Checksums && capability.writeCanMulti)('write parts with any checksum', async () => {
         const path = `random_file_${randomUUID()}`
         const part = capability.writeMultiMinSize ?? 5n * 1024n * 1024n
         const content = generateFixedBytes(Number(part) * 2 + 1)
-        await op.write(path, content, { checksum: 'any', chunk: part })
-        assert.equal(Buffer.compare(await op.read(path), content), 0)
+        await write(path, content, { checksum: 'any', chunk: part })
+        assert.equal(Buffer.compare(await read(path), content), 0)
 
-        await op.delete(path)
+        await del(path)
       })
     },
   )

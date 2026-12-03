@@ -17,13 +17,14 @@
  * under the License.
  */
 
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { assert, describe, expect, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
+import { declared } from './declarations.mjs'
 
 // `RenameOptions` and the rename methods as `generated.d.ts` declares them.
 // Callers pass these options as object literals or implement the interface
@@ -40,16 +41,6 @@ const RENAMES = [
   ['rename', (op, from, to, options) => op.rename(from, to, options)],
   ['renameSync', async (op, from, to, options) => op.renameSync(from, to, options)],
 ]
-
-function declared(kind, name) {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(new RegExp(`^export ${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, 'm'))
-  assert.ok(body, `generated.d.ts declares ${kind} ${name}`)
-  return body[1]
-    .split('\n')
-    .filter((line) => /^ {2}\w/.test(line))
-    .map((line) => line.trim())
-}
 
 describe('RenameOptions keeps its surface', () => {
   // Memory cannot rename, so these tests rename on `fs`. It supports

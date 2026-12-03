@@ -1408,7 +1408,7 @@ mod tests {
         let mut meta = HashMap::new();
         meta.insert("k".to_string(), "v".to_string());
         let (args, _) = OpWrite::from_options(
-            &Capability::default(),
+            &Capability::new().with_write_with_user_metadata(true),
             options::WriteOptions {
                 content_type: Some("application/json".to_owned()),
                 user_metadata: Some(meta),

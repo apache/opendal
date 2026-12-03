@@ -232,8 +232,27 @@ impl Service for RemoteStorageBackend {
 
         // A folder exists while it contains at least one document, and an
         // empty or missing folder lists no items.
-        if path.ends_with('/') {
-            let desc = self.core.list_folder(ctx, Operation::Stat, path).await?;
+        if let Some(document) = path.strip_suffix('/') {
+            let desc = match self.core.list_folder(ctx, Operation::Stat, path).await {
+                Ok(desc) => desc,
+                Err(err) => {
+                    // Some servers return a conflict for a folder request on a document.
+                    if err.kind() == ErrorKind::Conflict
+                        && self
+                            .core
+                            .head(ctx, document)
+                            .await
+                            .is_ok_and(|resp| resp.status() == StatusCode::OK)
+                    {
+                        return Err(Error::new(
+                            ErrorKind::NotFound,
+                            "remoteStorage path is a document",
+                        )
+                        .set_source(err));
+                    }
+                    return Err(err);
+                }
+            };
             return if desc.items.is_empty() {
                 Err(Error::new(
                     ErrorKind::NotFound,

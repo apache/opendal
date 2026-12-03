@@ -181,23 +181,23 @@ impl Service for ObservedService {
 
     fn capability(&self) -> Capability {
         let mut capability = self.inner.capability();
-        if self.probe.version.is_some() {
-            capability.read_with_if_match = true;
-            capability.read_with_override_content_type = true;
-        }
-        if self.probe.checksums.is_some() {
-            capability.read_with_checksum = true;
-            capability.read_with_if_match = true;
+        if self.probe.version.is_some() || self.probe.checksums.is_some() {
+            capability = capability.with_read_with_if_match(true);
         }
         if self.probe.expose_version {
-            capability.read_with_version = true;
-            capability.stat_with_version = true;
+            capability = capability.with_read_with_version(true);
+            capability = capability.with_stat_with_version(true);
         }
         if self.faults() & READ_ONLY != 0 {
-            capability.write = false;
+            capability = capability.with_write(false);
         }
-        capability.write_total_max_size = self.probe.max_write_size;
+        capability =
+            capability.with_write_total_max_size(self.probe.max_write_size.map(|size| size as u64));
         capability
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -523,6 +523,7 @@ async fn chunk_size_controls_range_alignment_and_cache_keys() -> Result<()> {
 
     for (limit, sizes, expected_size) in [
         (None, &[0][..], DEFAULT_SIZE),
+        (Some(0), &[0][..], DEFAULT_SIZE),
         (None, &[3, 0][..], DEFAULT_SIZE),
         (None, &[3][..], 3),
         (Some(D1_MAX_WRITE_SIZE), &[][..], D1_MAX_WRITE_SIZE),
@@ -569,19 +570,6 @@ async fn chunk_size_controls_range_alignment_and_cache_keys() -> Result<()> {
             );
         }
     }
-    Ok(())
-}
-
-#[test]
-fn chunk_size_rejects_a_zero_cache_write_limit() -> Result<()> {
-    let cache = memory()?.layer(Probe {
-        max_write_size: Some(0),
-        ..Probe::default()
-    });
-    assert_eq!(
-        CacheLayer::new(cache).unwrap_err().kind(),
-        ErrorKind::ConfigInvalid
-    );
     Ok(())
 }
 
@@ -759,6 +747,33 @@ fn opt_in_checksum_probe() -> (Probe, Arc<ChecksumProbe>) {
         ..Probe::verifiable()
     };
     (probe, checksums)
+}
+
+#[tokio::test]
+async fn automatic_checksum_hint_preserves_a_fresh_cache_hit() -> Result<()> {
+    let root = tempfile::tempdir().unwrap();
+    let origin =
+        Operator::new(opendal_service_fs::Fs::default().root(root.path().to_str().unwrap()))?;
+    origin.write("object", "cached bytes").await?;
+    assert_eq!(origin.stat("object").await?.checksum(), None);
+
+    let reader = origin
+        .clone()
+        .layer(CacheLayer::new(memory()?)?.with_ttl(Duration::MAX))
+        .layer(ChecksumLayer::new());
+    assert_eq!(reader.read("object").await?.to_bytes(), "cached bytes");
+    origin.delete("object").await?;
+    assert_eq!(reader.read("object").await?.to_bytes(), "cached bytes");
+    assert_eq!(
+        reader
+            .read_with("object")
+            .checksum(true)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound,
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -1149,6 +1164,10 @@ async fn buffered_deleter_invalidates_again_on_close() -> Result<()> {
             self.inner.capability()
         }
 
+        fn hints(&self) -> Hints {
+            self.inner.hints()
+        }
+
         async fn create_dir(
             &self,
             ctx: &OperationContext,
@@ -1438,6 +1457,10 @@ async fn discover_retries_condition_not_match_and_does_not_cache_on_stat_error()
         fn capability(&self) -> Capability {
             self.inner.capability()
         }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
+        }
         async fn create_dir(
             &self,
             ctx: &OperationContext,
@@ -1556,6 +1579,10 @@ async fn discover_retries_condition_not_match_and_does_not_cache_on_stat_error()
         }
         fn capability(&self) -> Capability {
             self.inner.capability()
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
         async fn create_dir(
             &self,
@@ -1906,13 +1933,17 @@ async fn mutation_invalidation_covers_copy_from_compose_restore_and_versioned_de
         }
         fn capability(&self) -> Capability {
             let mut cap = self.inner.capability();
-            cap.compose = true;
-            cap.restore = true;
-            cap.restore_with_version = true;
-            cap.read_with_version = true;
-            cap.delete_with_version = true;
-            cap.write_can_copy_from = true;
+            cap = cap.with_compose(true);
+            cap = cap.with_restore(true);
+            cap = cap.with_restore_with_version(true);
+            cap = cap.with_read_with_version(true);
+            cap = cap.with_delete_with_version(true);
+            cap = cap.with_write_can_copy_from(true);
             cap
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
         async fn create_dir(
             &self,
@@ -2317,6 +2348,10 @@ async fn partial_chunk_miss_reuses_cached_trailing_chunks_without_rereading() ->
         fn capability(&self) -> Capability {
             self.inner.capability()
         }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
+        }
         async fn create_dir(
             &self,
             ctx: &OperationContext,
@@ -2592,8 +2627,12 @@ async fn copier_next_invalidates_cache_before_close_and_blocks_inflight_publish(
 
             fn capability(&self) -> Capability {
                 let mut cap = self.inner.capability();
-                cap.copy = true;
+                cap = cap.with_copy(true);
                 cap
+            }
+
+            fn hints(&self) -> Hints {
+                self.inner.hints()
             }
 
             async fn create_dir(
@@ -2789,9 +2828,13 @@ async fn writer_pre_close_write_invalidates_cache_and_blocks_inflight_publish() 
 
             fn capability(&self) -> Capability {
                 let mut cap = self.inner.capability();
-                cap.write = true;
-                cap.write_can_multi = true;
+                cap = cap.with_write(true);
+                cap = cap.with_write_can_multi(true);
                 cap
+            }
+
+            fn hints(&self) -> Hints {
+                self.inner.hints()
             }
 
             async fn create_dir(

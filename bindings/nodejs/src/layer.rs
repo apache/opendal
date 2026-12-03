@@ -49,7 +49,7 @@ impl NodeLayer for opendal::layers::CapabilityOverrideLayer {
 
 /// Capability override layer
 ///
-/// Override the full capability exposed by an operator.
+/// Override the capabilities and storage hints exposed by an operator.
 #[napi]
 pub struct CapabilityOverrideLayer {
     overrides: String,

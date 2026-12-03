@@ -180,8 +180,7 @@ impl Operator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(not(feature = "auto-simulate"))]
-    use crate::layers::SimulateLayer;
+    use crate::layers::{CapabilityOverrideLayer, SimulateLayer};
     use crate::services;
 
     #[test]
@@ -198,43 +197,85 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_dir_follows_auto_simulate_feature() -> Result<()> {
+    async fn automatic_simulation_provides_directory_stat_and_listing() -> Result<()> {
         let op = Operator::new(DirectoryMarkerService)?;
+        let simulate = cfg!(feature = "auto-simulate");
 
-        assert_eq!(
-            op.info().capability().create_dir,
-            cfg!(feature = "auto-simulate")
-        );
-        assert_eq!(
-            op.info().capability().list_with_recursive,
-            cfg!(feature = "auto-simulate")
-        );
-        assert_eq!(
-            op.info().capability().list_with_glob,
-            cfg!(feature = "auto-simulate")
-        );
-        let result = op.create_dir("dir/").await;
-        if cfg!(feature = "auto-simulate") {
-            result?;
+        assert_eq!(op.info().hints().dir_stat(), simulate);
+        assert_eq!(op.info().capability().list_with_recursive(), simulate);
+        assert_eq!(op.info().capability().list_with_glob(), simulate);
+        assert!(!op.info().capability().create_dir());
+        for path in ["/", "dir/"] {
+            assert_eq!(
+                op.create_dir(path).await.unwrap_err().kind(),
+                ErrorKind::Unsupported
+            );
+        }
+        let result = op.stat("implicit/").await;
+        if simulate {
+            assert!(result?.is_dir());
         } else {
-            assert_eq!(result.unwrap_err().kind(), ErrorKind::Unsupported);
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::NotFound);
         }
         Ok(())
     }
 
-    #[cfg(not(feature = "auto-simulate"))]
     #[tokio::test]
-    async fn explicit_simulate_layer_enables_create_dir() -> Result<()> {
-        let op = Operator::new(DirectoryMarkerService)?.layer(SimulateLayer::default());
+    async fn explicit_directory_stat_simulation_uses_inner_properties() -> Result<()> {
+        let base = Operator::from_parts(
+            OperationContext::default(),
+            Arc::new(DirectoryMarkerService),
+        );
+        let simulated = base.clone().layer(SimulateLayer::default());
+        let stacked = simulated.clone().layer(SimulateLayer::default());
+        for op in [simulated, stacked] {
+            assert!(op.info().hints().dir_stat());
+            assert!(op.stat("implicit/").await?.is_dir());
+            assert_eq!(
+                op.stat("missing/").await.unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
+        }
 
-        assert!(op.info().capability().create_dir);
-        op.create_dir("dir/").await
+        for op in [
+            base.clone()
+                .layer(SimulateLayer::default().with_stat_dir(false)),
+            base.clone()
+                .layer(CapabilityOverrideLayer::new(Capability::without_stat))
+                .layer(SimulateLayer::default()),
+            base.clone()
+                .layer(CapabilityOverrideLayer::new(Capability::without_list))
+                .layer(SimulateLayer::default()),
+        ] {
+            assert!(!op.info().hints().dir_stat());
+            assert_eq!(
+                op.stat("implicit/").await.unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
+        }
+
+        let native = base
+            .layer(
+                CapabilityOverrideLayer::new(|capability| capability)
+                    .with_hints(|hints| hints.with_dir_stat(true)),
+            )
+            .layer(SimulateLayer::default());
+        assert!(native.info().hints().dir_stat());
+        assert_eq!(native.stat("dir/").await?.etag(), Some(MARKER_ETAG));
+        assert_eq!(
+            native.stat("file/").await.unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        Ok(())
     }
 
-    #[cfg(feature = "auto-simulate")]
     #[tokio::test]
     async fn conditional_stat_checks_exact_directory_marker() -> Result<()> {
-        let op = Operator::new(DirectoryMarkerService)?;
+        let op = Operator::from_parts(
+            OperationContext::default(),
+            Arc::new(DirectoryMarkerService),
+        )
+        .layer(SimulateLayer::default());
 
         assert!(op.stat("/").await?.is_dir());
         let error = op.stat_with("/").if_match(MARKER_ETAG).await.unwrap_err();
@@ -288,14 +329,16 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                stat_with_if_match: true,
-                list: true,
-                write: true,
-                write_can_empty: true,
-                ..Capability::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_stat_with_if_match(true)
+                .with_list(true)
+                .with_write(true)
+                .with_write_can_empty(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -308,6 +351,9 @@ mod tests {
         }
 
         async fn stat(&self, _: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
+            if path == "file/" {
+                return Ok(RpStat::new(MetadataBuilder::file(1).build()));
+            }
             if path != "dir/" {
                 return Err(Error::new(ErrorKind::NotFound, "marker is missing"));
             }
@@ -338,7 +384,9 @@ mod tests {
             Service::delete(&(), ctx)
         }
 
-        fn list(&self, _: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
+        fn list(&self, _: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+            assert_eq!(args.limit(), Some(1));
+            assert!(!args.recursive());
             let entry = match path {
                 "dir/" => Some(oio::Entry::new(path, MetadataBuilder::dir().build())),
                 "implicit/" => Some(oio::Entry::new(

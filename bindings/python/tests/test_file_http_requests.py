@@ -515,26 +515,27 @@ async def test_file_write_and_flush_preserve_checksum_mismatch(
 
 
 @pytest.mark.asyncio
-async def test_read_range_with_prefetch(request_server):
+@pytest.mark.parametrize("prefetch", [False, True], ids=["plain", "prefetch"])
+@pytest.mark.parametrize("blocking", [True, False], ids=["sync", "async"])
+async def test_read_range_uses_chunk_size(request_server, prefetch, blocking):
     endpoint, state = request_server
     state._reset()
-    operator = opendal.Operator("http", endpoint=endpoint, root="/")
-    async_operator = opendal.AsyncOperator("http", endpoint=endpoint, root="/")
+    options: ReadKwargs = {"offset": 2, "size": 5, "chunk": 2, "concurrent": 2}
+    if prefetch:
+        options["prefetch"] = 1
 
-    assert (
-        operator.read("file", offset=2, size=5, chunk=2, concurrent=2, prefetch=1)
-        == b"lloWo"
-    )
-    assert (
-        await async_operator.read(
-            "file", offset=2, size=5, chunk=2, concurrent=2, prefetch=1
-        )
-        == b"lloWo"
-    )
+    if blocking:
+        operator = opendal.Operator("http", endpoint=endpoint, root="/")
+        data = operator.read("file", **options)
+    else:
+        async_operator = opendal.AsyncOperator("http", endpoint=endpoint, root="/")
+        data = await async_operator.read("file", **options)
+
+    assert data == b"lloWo"
     assert Counter(state._reads()) == {
-        ("/file", "bytes=2-3"): 2,
-        ("/file", "bytes=4-5"): 2,
-        ("/file", "bytes=6-6"): 2,
+        ("/file", "bytes=2-3"): 1,
+        ("/file", "bytes=4-5"): 1,
+        ("/file", "bytes=6-6"): 1,
     }
 
 

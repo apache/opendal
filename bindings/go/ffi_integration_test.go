@@ -106,6 +106,34 @@ func TestLiveCDeleterStopsAtFirstError(t *testing.T) {
 	}
 }
 
+func TestLiveCS3Capability(t *testing.T) {
+	requireLocalCLibrary(t)
+	op, err := NewOperator("s3", OperatorOptions{"bucket": "opendal-capability-test", "region": "us-east-1"})
+	var native *Error
+	if errors.As(err, &native) && native.Code() == CodeUnsupported {
+		t.Skip("libopendal_c was built without the S3 service")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+
+	info := op.Info()
+	cap := info.GetCapability()
+	if !cap.Presign() || !cap.PresignRead() || !cap.PresignDelete() {
+		t.Fatalf("S3 presign flags: presign=%v read=%v delete=%v", cap.Presign(), cap.PresignRead(), cap.PresignDelete())
+	}
+	if !info.GetHints().Shared() {
+		t.Fatal("S3 should report shared backing storage")
+	}
+	if size := cap.WriteMultiMaxSize(); size != 5<<30 {
+		t.Fatalf("S3 write multipart limit = %d, want 5 GiB", size)
+	}
+	if size := cap.CopyMultiMaxSize(); size != 5<<30 {
+		t.Fatalf("S3 copy multipart limit = %d, want 5 GiB", size)
+	}
+}
+
 func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 	ctx := context.Background()
 	requireLocalCLibrary(t)
@@ -143,6 +171,10 @@ func TestLiveCLibraryEndToEndAndNoLibffi(t *testing.T) {
 	if !cap.Stat() || !cap.Read() || !cap.Write() || !cap.WriteCanEmpty() || !cap.List() {
 		t.Fatalf("unexpected memory capability: stat=%v read=%v write=%v writeCanEmpty=%v list=%v",
 			cap.Stat(), cap.Read(), cap.Write(), cap.WriteCanEmpty(), cap.List())
+	}
+
+	if info.GetHints().Shared() {
+		t.Fatal("memory should report isolated backing storage")
 	}
 
 	// 4. Write, Read (non-empty, empty, range, not-found error), Stat, IsExist.

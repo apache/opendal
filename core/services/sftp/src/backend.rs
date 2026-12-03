@@ -229,27 +229,17 @@ impl Builder for SftpBuilder {
         let connect_timeout = resolve_timeout(self.config.connect_timeout);
 
         let info = ServiceInfo::new(SFTP_SCHEME, root.as_str(), "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-
-            write: true,
-            write_can_multi: true,
-            write_with_if_not_exists: true,
-
-            create_dir: true,
-            delete: true,
-
-            list: true,
-
-            copy: true,
-            rename: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_write_can_multi(true)
+            .with_write_with_if_not_exists(true)
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_copy(true)
+            .with_rename(true);
 
         let core = Arc::new(SftpCore::new(
             info,
@@ -290,6 +280,10 @@ impl Service for SftpBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

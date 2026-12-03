@@ -24,7 +24,7 @@ use jni::jni_sig;
 use jni::jni_str;
 use jni::objects::JObject;
 use jni::objects::JValue;
-use opendal::Capability;
+use opendal::{Capability, Hints};
 
 pub(crate) fn make_capability<'a>(env: &mut Env<'a>, cap: Capability) -> Result<JObject<'a>> {
     let capability = env.new_object(
@@ -35,12 +35,25 @@ pub(crate) fn make_capability<'a>(env: &mut Env<'a>, cap: Capability) -> Result<
         &[
 {%- for f in fields %}
 {%- if f.is_bool %}
-            JValue::Bool(cap.{{ f.name }}),
+            JValue::Bool(cap.{{ f.name }}()),
 {%- else %}
-            JValue::Long(convert::usize_to_jlong(cap.{{ f.name }})),
+            JValue::Long(convert::limit_to_jlong(cap.{{ f.name }}())),
 {%- endif %}
 {%- endfor %}
         ],
     )?;
     Ok(capability)
+}
+
+pub(crate) fn make_hints<'a>(env: &mut Env<'a>, hints: Hints) -> Result<JObject<'a>> {
+    let hints = env.new_object(
+        jni_str!("org/apache/opendal/Hints"),
+        jni_sig!("({{ hints_jni_sig }})V"),
+        &[
+{%- for f in hints %}
+            JValue::Bool(hints.{{ f.name }}()),
+{%- endfor %}
+        ],
+    )?;
+    Ok(hints)
 }

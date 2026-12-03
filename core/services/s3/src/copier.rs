@@ -41,7 +41,7 @@ pub fn new_s3_copier(
     args: OpCopy,
 ) -> Result<S3Copiers> {
     let capability = core.capability;
-    let max_part_size = capability.copy_multi_max_size.ok_or_else(|| {
+    let max_part_size = capability.copy_multi_max_size().ok_or_else(|| {
         Error::new(
             ErrorKind::Unexpected,
             "multipart copy requires copy_multi_max_size capability",
@@ -50,19 +50,16 @@ pub fn new_s3_copier(
 
     let (copy_once_threshold, part_size) = match args.chunk() {
         Some(chunk) => {
-            let min_part_size = capability.copy_multi_min_size.ok_or_else(|| {
+            let min_part_size = capability.copy_multi_min_size().ok_or_else(|| {
                 Error::new(
                     ErrorKind::Unexpected,
                     "multipart copy requires copy_multi_min_size capability",
                 )
             })?;
-            let part_size = chunk.clamp(min_part_size, max_part_size) as u64;
+            let part_size = (chunk as u64).clamp(min_part_size, max_part_size);
             (part_size.saturating_sub(1), part_size)
         }
-        None => {
-            let part_size = max_part_size as u64;
-            (part_size, part_size)
-        }
+        None => (max_part_size, max_part_size),
     };
     let source_content_length_hint = args.source_content_length_hint();
     let concurrent = args.concurrent();

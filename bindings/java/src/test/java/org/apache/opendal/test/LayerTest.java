@@ -41,8 +41,6 @@ import org.apache.opendal.OpenDALException;
 import org.apache.opendal.Operator;
 import org.apache.opendal.ServiceConfig;
 import org.apache.opendal.WriteOptions;
-import org.apache.opendal.layer.CapabilityCheckLayer;
-import org.apache.opendal.layer.CapabilityOverrideLayer;
 import org.apache.opendal.layer.ChaosLayer;
 import org.apache.opendal.layer.ConcurrentLimitLayer;
 import org.apache.opendal.layer.HedgeLayer;
@@ -162,21 +160,15 @@ public class LayerTest {
     }
 
     @Test
-    void testCapabilityCheckLayerRejectsUnsupportedWriteContentType() {
+    void testMimeGuessLayerPreservesExplicitWriteContentType() {
         @Cleanup
         final AsyncOperator op = AsyncOperator.of(ServiceConfig.Memory.builder().build());
-        @Cleanup
-        final AsyncOperator overriddenOp = op.layer(new CapabilityOverrideLayer("write_with_content_type=false"));
-        @Cleanup final AsyncOperator layeredOp = overriddenOp.layer(new CapabilityCheckLayer());
+        @Cleanup final AsyncOperator layeredOp = op.layer(new MimeGuessLayer());
 
         final WriteOptions options =
-                WriteOptions.builder().contentType("text/plain").build();
-        assertThatThrownBy(() -> layeredOp.write("file.txt", "hello", options).join())
-                .is(OpenDALExceptionCondition.ofAsync(OpenDALException.Code.Unsupported))
-                .hasMessageContaining("content_type");
-
-        layeredOp.write("file.txt", "hello").join();
-        assertThat(op.stat("file.txt").join().contentLength).isEqualTo(5);
+                WriteOptions.builder().contentType("application/json").build();
+        layeredOp.write("file.txt", "hello", options).join();
+        assertThat(op.stat("file.txt").join().contentType).isEqualTo("application/json");
     }
 
     @Test

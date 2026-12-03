@@ -56,6 +56,11 @@ See the [User Guide](https://opendal.apache.org/docs/bindings/zig) for more. If 
 already use the binding, see the [Zig migration notes](../../core/core/src/docs/upgrade.md#zig-binding)
 and the [C binding ABI migration](../c/upgrade.md#opendal_capability-abi-change).
 
+With the ABI 2 header and library, query operation flags with
+`info.capability().has(opendal.c.OPENDAL_CAP_READ)`. The six size limits are
+`u64` fields on `info.capability().snapshot` and are zero when unset. Query
+behavioral hints with `info.hints().has(opendal.c.OPENDAL_HINT_SHARED)`.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, build steps, and how to run

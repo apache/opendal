@@ -38,8 +38,8 @@ use opendal_core::*;
 /// data between two routed services. A batched delete routes each path
 /// independently.
 ///
-/// [`OperatorInfo::capability`] describes the wrapped operator. The
-/// read-checksum hint is advertised only if all route targets also support it.
+/// [`OperatorInfo::capability`] and [`OperatorInfo::hints`] describe the wrapped
+/// operator. Each routed operation also checks its selected target.
 ///
 /// # Example
 ///
@@ -196,28 +196,14 @@ impl Service for RouteService {
     }
 
     fn capability(&self) -> Capability {
-        let mut capability = self.inner.capability();
-        capability.read_with_checksum = capability.read_with_checksum
-            && self
-                .router
-                .targets
-                .iter()
-                .all(|target| target.srv.capability().read_with_checksum);
-        capability.write_can_copy_from = false;
-        capability.compose = false;
-        capability.compose_with_content_type = false;
-        capability.compose_with_content_disposition = false;
-        capability.compose_with_content_encoding = false;
-        capability.compose_with_cache_control = false;
-        capability.compose_with_user_metadata = false;
-        capability.compose_with_if_match = false;
-        capability.compose_with_if_none_match = false;
-        capability.compose_with_if_version_match = false;
-        capability.compose_with_if_version_not_match = false;
-        capability.compose_with_if_not_exists = false;
-        capability.compose_with_source_version = false;
-        capability.compose_with_source_if_match = false;
-        capability
+        self.inner
+            .capability()
+            .with_write_can_copy_from(false)
+            .without_compose()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -236,9 +222,17 @@ impl Service for RouteService {
         match self.select(path) {
             RouteSelected::Default(srv) => srv.read(ctx, path, args),
             RouteSelected::Target(target) => {
-                args.check(&target.srv.capability())
-                    .map_err(|err| err.with_context("service", target.srv.info().scheme()))?;
-                target.srv.read(&target.ctx, path, args)
+                let capability = target.srv.capability();
+                let scheme = target.srv.info().scheme();
+                args.check(&capability)
+                    .map_err(|err| err.with_context("service", scheme))?;
+                let inner = target.srv.read(&target.ctx, path, args.clone())?;
+                Ok(Box::new(RouteReader {
+                    inner,
+                    capability,
+                    args,
+                    scheme,
+                }))
             }
         }
     }
@@ -348,6 +342,36 @@ impl Service for RouteService {
                 target.srv.presign(&target.ctx, path, args).await
             }
         }
+    }
+}
+
+struct RouteReader {
+    inner: oio::Reader,
+    capability: Capability,
+    args: OpRead,
+    scheme: &'static str,
+}
+
+impl oio::Read for RouteReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.args
+            .check_range(&self.capability, range)
+            .map_err(|err| err.with_context("service", self.scheme))?;
+        self.inner.check_range_dyn(range)
+    }
+
+    async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+        self.check_range(range)?;
+        self.inner
+            .open_dyn(self.args.resolve_range_with_hint(range))
+            .await
+    }
+
+    async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
+        self.check_range(range)?;
+        self.inner
+            .read_dyn(self.args.resolve_range_with_hint(range))
+            .await
     }
 }
 
@@ -537,13 +561,15 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                write: true,
-                copy: true,
-                rename: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_write(true)
+                .with_copy(true)
+                .with_rename(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -753,7 +779,7 @@ mod tests {
     }
 
     impl Service for CapMockService {
-        type Reader = ();
+        type Reader = oio::StreamReader<CapMockReader>;
         type Writer = ();
         type Lister = ();
         type Deleter = CapMockDeleter;
@@ -766,6 +792,10 @@ mod tests {
 
         fn capability(&self) -> Capability {
             self.capability
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -784,8 +814,9 @@ mod tests {
         }
 
         fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
+            Ok(oio::StreamReader::new(CapMockReader {
+                calls: self.calls.clone(),
+            }))
         }
 
         fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
@@ -828,6 +859,19 @@ mod tests {
         async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Err(Error::new(ErrorKind::Unexpected, "mock presign reached"))
+        }
+    }
+
+    struct CapMockReader {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl oio::StreamRead for CapMockReader {
+        async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let data = Buffer::from("0123456789");
+            let range = range.to_content_range(data.len())?;
+            Ok((RpRead::default(), Box::new(data.slice(range))))
         }
     }
 
@@ -879,46 +923,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn routed_suffix_checks_target_before_stat_or_open() -> Result<()> {
+        let read = Capability::new().with_read(true);
+        let native = read.with_read_with_suffix(true);
+        let (default, default_calls) = build_cap_operator("default", native.with_stat(true));
+        let (blocked, blocked_calls) = build_cap_operator("blocked", read.with_stat(true));
+        let (suffix, suffix_calls) = build_cap_operator("native", native);
+        let op = default.layer(
+            RouteLayer::builder()
+                .route("blocked/**", blocked)
+                .route("native/**", suffix)
+                .build()?,
+        );
+        let range = BytesRange::suffix(4);
+        for path in ["blocked/file", "native/file"] {
+            let read = op.read_with(path).range(range).chunk(2).await;
+            let reader = op.reader_with(path).chunk(2).await?;
+            let stream = reader.read(range).await;
+            let futures = reader.into_futures_async_read(range).await;
+            if path.starts_with("blocked/") {
+                assert_eq!(read.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(stream.unwrap_err().kind(), ErrorKind::Unsupported);
+                assert_eq!(futures.unwrap_err().kind(), ErrorKind::Unsupported);
+            } else {
+                assert_eq!(read?.to_bytes(), "6789");
+                assert_eq!(stream?.to_bytes(), "6789");
+                assert_eq!(
+                    futures?.read_to_end_buffer().await.unwrap().to_bytes(),
+                    "6789"
+                );
+            }
+        }
+        use std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(default_calls.load(SeqCst), 0);
+        assert_eq!(blocked_calls.load(SeqCst), 0);
+        assert_eq!(suffix_calls.load(SeqCst), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_route_revalidates_target_capabilities() -> Result<()> {
-        let full_cap = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            read: true,
-            read_with_version: true,
-            write: true,
-            write_with_if_not_exists: true,
-            delete: true,
-            delete_with_version: true,
-            delete_with_if_match: true,
-            list: true,
-            list_with_start_after: true,
-            copy: true,
-            copy_with_if_not_exists: true,
-            copy_with_content_type: true,
-            rename: true,
-            rename_with_if_not_exists: true,
-            restore: true,
-            restore_with_version: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-            presign_delete: true,
-            ..Default::default()
-        };
-        let minimal_cap = Capability {
-            stat: true,
-            read: true,
-            write: true,
-            delete: true,
-            list: true,
-            copy: true,
-            rename: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-            presign_delete: true,
-            ..Default::default()
-        };
+        let full_cap = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_write(true)
+            .with_write_with_if_not_exists(true)
+            .with_delete(true)
+            .with_delete_with_version(true)
+            .with_delete_with_if_match(true)
+            .with_list(true)
+            .with_list_with_start_after(true)
+            .with_copy(true)
+            .with_copy_with_if_not_exists(true)
+            .with_copy_with_content_type(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true)
+            .with_restore(true)
+            .with_restore_with_version(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true)
+            .with_presign_delete(true);
+        let minimal_cap = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_copy(true)
+            .with_rename(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true)
+            .with_presign_delete(true);
 
         let (default_op, default_calls) = build_cap_operator("default", full_cap);
         let (limited_op, limited_calls) = build_cap_operator("limited", minimal_cap);
@@ -1099,7 +1178,14 @@ mod tests {
 
         // Supported options on `capable/**` succeed through `RouteService`.
         routed.stat_with("capable/a").if_match("etag").await?;
-        let _ = routed.reader_with("capable/a").version("v1").await?;
+        assert_eq!(
+            routed
+                .read_with("capable/a")
+                .version("v1")
+                .await?
+                .to_bytes(),
+            "0123456789"
+        );
         let _ = routed.writer_with("capable/a").if_not_exists(true).await?;
         routed
             .copy_with("capable/a", "capable/b")

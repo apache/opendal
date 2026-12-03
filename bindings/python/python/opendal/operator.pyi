@@ -22,7 +22,7 @@ from typing import Any, SupportsIndex, final
 
 from typing_extensions import Unpack
 
-from .capability import Capability
+from .capability import Capability, Hints
 from .config import ContextConfig, LayerConfig, ServiceConfig
 from .file import AsyncFile, File
 from .layers import Layer
@@ -443,6 +443,8 @@ class AsyncOperator:
                 f"s3://bucket/path?{query}"
             )
         """
+    def hints(self, /) -> Hints:
+        """Get the storage properties of the composed operator."""
     def layer(self, /, layer: Layer) -> AsyncOperator:
         """
         Add a new layer to the operator.
@@ -1068,6 +1070,8 @@ class AsyncOperator:
             `Metadata` from `stat()` or `list()` recorded.
         user_metadata : dict, optional
             The user metadata to set on the file.
+            Supplying a dictionary, including an empty one, requires
+            `op.capability().write_with_user_metadata`.
         expires : datetime.timedelta, optional
             How long the file lives after the write commits. It overrides the
             service's default TTL.
@@ -1091,9 +1095,9 @@ class AsyncOperator:
             If `if_match`, `if_none_match`, `if_version_match`,
             `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
         Unsupported
-            If the service does not support `append`, `expires`, a requested
-            condition, or the requested checksum. Append writes cannot request an
-            algorithm name or a tuple.
+            If the service does not support `append`, `expires`, `user_metadata`,
+            a requested condition, or the requested checksum. Append writes
+            cannot request an algorithm name or a tuple.
         ChecksumMismatch
             If the checksum fails verification.
 
@@ -1571,6 +1575,8 @@ class Operator:
             query = urlencode({"region": "us-east-1"})
             op = opendal.Operator.from_uri(f"s3://bucket/path?{query}")
         """
+    def hints(self, /) -> Hints:
+        """Get the storage properties of the composed operator."""
     def layer(self, /, layer: Layer) -> Operator:
         """
         Add a new layer to this operator.
@@ -2181,6 +2187,8 @@ class Operator:
             `Metadata` from `stat()` or `list()` recorded.
         user_metadata : dict, optional
             The user metadata to set on the file.
+            Supplying a dictionary, including an empty one, requires
+            `op.capability().write_with_user_metadata`.
         expires : datetime.timedelta, optional
             How long the file lives after the write commits. It overrides the
             service's default TTL.
@@ -2204,9 +2212,9 @@ class Operator:
             If `if_match`, `if_none_match`, `if_version_match`,
             `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
         Unsupported
-            If the service does not support `append`, `expires`, a requested
-            condition, or the requested checksum. Append writes cannot request an
-            algorithm name or a tuple.
+            If the service does not support `append`, `expires`, `user_metadata`,
+            a requested condition, or the requested checksum. Append writes
+            cannot request an algorithm name or a tuple.
         ChecksumMismatch
             If the checksum fails verification.
         """

@@ -236,6 +236,10 @@ impl Service for FastraceService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         let span = Span::enter_with_local_parent(Operation::Compose.into_static());
         let _guard = span.set_local_parent();
@@ -376,6 +380,10 @@ impl<R: oio::ReadStream> oio::ReadStream for FastraceWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for FastraceWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     fn open(
         &self,
         range: BytesRange,

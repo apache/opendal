@@ -31,11 +31,8 @@ use opendal_core::*;
 
 // Upload Part Copy accepts 1 MiB through 5 GiB, except for the final part.
 // https://www.tencentcloud.com/document/product/436/8287
-pub(crate) const COS_COPY_MIN_PART_SIZE: usize = 1024 * 1024;
-#[cfg(target_pointer_width = "64")]
-pub(crate) const COS_COPY_MAX_PART_SIZE: usize = 5 * 1024 * 1024 * 1024;
-#[cfg(not(target_pointer_width = "64"))]
-pub(crate) const COS_COPY_MAX_PART_SIZE: usize = usize::MAX;
+pub(crate) const COS_COPY_MIN_PART_SIZE: u64 = 1024 * 1024;
+pub(crate) const COS_COPY_MAX_PART_SIZE: u64 = 5 * 1024 * 1024 * 1024;
 const COS_MAX_COPY_PARTS: u64 = 10_000;
 
 pub type CosCopiers = oio::MultipartCopier<CosCopier>;
@@ -65,8 +62,9 @@ impl CosCopier {
     ) -> CosCopiers {
         let part_size = args
             .chunk()
+            .map(|chunk| chunk as u64)
             .unwrap_or(COS_COPY_MAX_PART_SIZE)
-            .clamp(COS_COPY_MIN_PART_SIZE, COS_COPY_MAX_PART_SIZE) as u64;
+            .clamp(COS_COPY_MIN_PART_SIZE, COS_COPY_MAX_PART_SIZE);
         let copy_once_threshold = if args.if_not_exists() {
             // Keep the existing conditional CopyObject path.
             u64::MAX
@@ -371,7 +369,7 @@ mod tests {
             from: "source".to_owned(),
             to: "target".to_owned(),
             args: OpCopy::default(),
-            part_size: COS_COPY_MIN_PART_SIZE as u64,
+            part_size: COS_COPY_MIN_PART_SIZE,
             source: OnceLock::new(),
         };
         let parts = [oio::MultipartPart {

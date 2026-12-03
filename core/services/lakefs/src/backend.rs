@@ -155,21 +155,16 @@ impl Builder for LakefsBuilder {
         Ok(LakefsBackend {
             core: Arc::new(LakefsCore {
                 info: ServiceInfo::new(LAKEFS_SCHEME, "", ""),
-                capability: Capability {
-                    stat: true,
-
-                    list: true,
-
-                    read: true,
-                    read_with_if_match: true,
-                    read_with_if_none_match: true,
-                    read_with_suffix: true,
-                    write: true,
-                    delete: true,
-                    copy: true,
-                    shared: true,
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_list(true)
+                    .with_read(true)
+                    .with_read_with_if_match(true)
+                    .with_read_with_if_none_match(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_delete(true)
+                    .with_copy(true),
                 endpoint,
                 repository,
                 branch,
@@ -201,6 +196,12 @@ impl Service for LakefsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

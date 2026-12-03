@@ -50,6 +50,11 @@ on:
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_nodejs.yml"
   workflow_call:
+    inputs:
+      skip_regeneration:
+        description: "The caller checks generated code separately"
+        type: boolean
+        default: false
   workflow_dispatch:
 
 concurrency:
@@ -89,6 +94,7 @@ jobs:
         run: pnpm exec prettier --check .
 
       - name: Regenerate code from core
+        if: github.event_name != 'pull_request' && !inputs.skip_regeneration
         working-directory: .
         run: |
           cargo run --manifest-path=dev/Cargo.toml -- generate -l nodejs

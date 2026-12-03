@@ -18,6 +18,9 @@
  */
 
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -38,27 +41,21 @@ TEST(CapabilityTest, PositionalInitializerKeepsHistoricalOrder) {
   EXPECT_FALSE(caps.stat_with_if_version_match);
 }
 
-constexpr std::size_t kFrozenMembers = 98;
+constexpr std::size_t kFrozenMembers = 80;
 
 // Reads every public member of `opendal::Capability` in its released
 // declaration order. New members are only appended after these.
-std::vector<std::size_t> FrozenMembers(const opendal::Capability& c) {
+std::vector<std::uint64_t> FrozenMembers(const opendal::Capability& c) {
   return {c.stat,
           c.stat_with_if_match,
           c.stat_with_if_none_match,
           c.read,
           c.read_with_if_match,
           c.read_with_if_none_match,
-          c.read_with_override_cache_control,
-          c.read_with_override_content_disposition,
-          c.read_with_override_content_type,
           c.write,
           c.write_can_multi,
           c.write_can_empty,
           c.write_can_append,
-          c.write_with_content_type,
-          c.write_with_content_disposition,
-          c.write_with_cache_control,
           c.write_multi_max_size,
           c.write_multi_min_size,
           c.write_total_max_size,
@@ -67,21 +64,16 @@ std::vector<std::size_t> FrozenMembers(const opendal::Capability& c) {
           c.copy,
           c.rename,
           c.list,
-          c.list_with_limit,
           c.list_with_start_after,
           c.list_with_recursive,
           c.presign,
           c.presign_read,
           c.presign_stat,
           c.presign_write,
-          c.shared,
           c.stat_with_if_version_match,
           c.stat_with_if_version_not_match,
           c.stat_with_if_modified_since,
           c.stat_with_if_unmodified_since,
-          c.stat_with_override_cache_control,
-          c.stat_with_override_content_disposition,
-          c.stat_with_override_content_type,
           c.stat_with_version,
           c.read_with_if_version_match,
           c.read_with_if_version_not_match,
@@ -89,10 +81,7 @@ std::vector<std::size_t> FrozenMembers(const opendal::Capability& c) {
           c.read_with_if_unmodified_since,
           c.read_with_version,
           c.read_with_suffix,
-          c.read_with_checksum,
           c.write_can_copy_from,
-          c.write_with_content_encoding,
-          c.write_with_content_language,
           c.write_with_if_match,
           c.write_with_if_none_match,
           c.write_with_if_version_match,
@@ -121,10 +110,6 @@ std::vector<std::size_t> FrozenMembers(const opendal::Capability& c) {
           c.copy_multi_max_size,
           c.copy_multi_min_size,
           c.compose,
-          c.compose_with_content_type,
-          c.compose_with_content_disposition,
-          c.compose_with_content_encoding,
-          c.compose_with_cache_control,
           c.compose_with_user_metadata,
           c.compose_with_if_match,
           c.compose_with_if_none_match,
@@ -152,7 +137,7 @@ opendal::Capability OnlyTrueAt(std::size_t pos, std::index_sequence<I...>) {
 
 TEST(CapabilityTest, PositionalInitializerSetsEachFrozenMember) {
   for (std::size_t pos = 0; pos < kFrozenMembers; ++pos) {
-    std::vector<std::size_t> expected(kFrozenMembers, 0);
+    std::vector<std::uint64_t> expected(kFrozenMembers, 0);
     expected[pos] = 1;
     EXPECT_EQ(FrozenMembers(
                   OnlyTrueAt(pos, std::make_index_sequence<kFrozenMembers>())),
@@ -161,18 +146,44 @@ TEST(CapabilityTest, PositionalInitializerSetsEachFrozenMember) {
   }
 }
 
-TEST(CapabilityTest, PositionalInitializerReachesHistoricalLimits) {
-  // stat .. write_with_cache_control are the first 16 members, followed by
-  // write_multi_max_size, write_multi_min_size, and write_total_max_size.
-  opendal::Capability caps{false, false, false, false, false, false, false,
-                           false, false, true,  false, false, false, false,
-                           false, false, 1,     2,     3,     true};
+TEST(CapabilityTest, PositionalInitializerReachesLimits) {
+  // The first ten members are booleans, followed by three write size limits.
+  opendal::Capability caps{false,
+                           false,
+                           false,
+                           false,
+                           false,
+                           false,
+                           true,
+                           false,
+                           false,
+                           false,
+                           std::uint64_t{1} << 40,
+                           2,
+                           3,
+                           true};
   EXPECT_TRUE(caps.write);
-  EXPECT_EQ(caps.write_multi_max_size, std::size_t{1});
-  EXPECT_EQ(caps.write_multi_min_size, std::size_t{2});
-  EXPECT_EQ(caps.write_total_max_size, std::size_t{3});
+  EXPECT_EQ(caps.write_multi_max_size, std::uint64_t{1} << 40);
+  EXPECT_EQ(caps.write_multi_min_size, std::uint64_t{2});
+  EXPECT_EQ(caps.write_total_max_size, std::uint64_t{3});
   EXPECT_TRUE(caps.create_dir);
 }
+
+static_assert(
+    std::is_same_v<decltype(opendal::Capability::write_multi_max_size),
+                   std::uint64_t>);
+static_assert(
+    std::is_same_v<decltype(opendal::Capability::write_multi_min_size),
+                   std::uint64_t>);
+static_assert(
+    std::is_same_v<decltype(opendal::Capability::write_total_max_size),
+                   std::uint64_t>);
+static_assert(std::is_same_v<decltype(opendal::Capability::copy_multi_max_size),
+                             std::uint64_t>);
+static_assert(std::is_same_v<decltype(opendal::Capability::copy_multi_min_size),
+                             std::uint64_t>);
+static_assert(std::is_same_v<decltype(opendal::Capability::delete_max_size),
+                             std::uint64_t>);
 
 TEST(CapabilityTest, OperatorReportsCapability) {
   opendal::Operator op("memory");
@@ -180,6 +191,15 @@ TEST(CapabilityTest, OperatorReportsCapability) {
   EXPECT_TRUE(caps.read);
   EXPECT_TRUE(caps.write);
   EXPECT_TRUE(caps.delete_feature);
+  EXPECT_EQ(caps.write_multi_max_size, 0);
+  EXPECT_FALSE(caps.presign);
+  EXPECT_FALSE(op.GetHints().shared);
+}
+
+TEST(CapabilityTest, FilesystemReportsSharedStorage) {
+  opendal::Operator op(
+      "fs", {{"root", std::filesystem::temp_directory_path().string()}});
+  EXPECT_TRUE(op.GetHints().shared);
 }
 
 }  // namespace

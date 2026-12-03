@@ -711,7 +711,7 @@ impl Operator {
             // Keep small writes coalesced without the std::io adapter when
             // neither the caller nor the service supplies a nonzero chunk size.
             if matches!(writer_opts.chunk, None | Some(0))
-                && this.info().capability().write_multi_min_size.is_none()
+                && this.info().capability().write_multi_min_size().is_none()
             {
                 writer_opts.chunk = Some(256 * 1024);
             }
@@ -913,6 +913,8 @@ impl Operator {
     ///     `Metadata` from `stat()` or `list()` recorded.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
+    ///     Supplying a dictionary, including an empty one, requires
+    ///     `op.capability().write_with_user_metadata`.
     /// expires : datetime.timedelta, optional
     ///     How long the file lives after the write commits. It overrides the
     ///     service's default TTL.
@@ -936,9 +938,9 @@ impl Operator {
     ///     If `if_match`, `if_none_match`, `if_version_match`,
     ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
-    ///     If the service does not support `append`, `expires`, a requested
-    ///     condition, or the requested checksum. Append writes cannot request an
-    ///     algorithm name or a tuple.
+    ///     If the service does not support `append`, `expires`, `user_metadata`,
+    ///     a requested condition, or the requested checksum. Append writes
+    ///     cannot request an algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     #[allow(clippy::too_many_arguments)]
@@ -2027,6 +2029,11 @@ impl Operator {
         Ok(capability::Capability::new(self.core.info().capability()))
     }
 
+    /// Get the storage properties of the composed operator.
+    pub fn hints(&self) -> Hints {
+        Hints::new(self.core.info().hints())
+    }
+
     /// Check if the operator is able to work correctly.
     ///
     /// Raises
@@ -2368,7 +2375,7 @@ impl AsyncOperator {
                 // Keep small writes coalesced when neither the caller nor the
                 // service supplies a chunk size. The core treats zero as unset.
                 if matches!(writer_opts.chunk, None | Some(0))
-                    && this.info().capability().write_multi_min_size.is_none()
+                    && this.info().capability().write_multi_min_size().is_none()
                 {
                     writer_opts.chunk = Some(256 * 1024);
                 }
@@ -2566,6 +2573,8 @@ impl AsyncOperator {
     ///     `Metadata` from `stat()` or `list()` recorded.
     /// user_metadata : dict, optional
     ///     The user metadata to set on the file.
+    ///     Supplying a dictionary, including an empty one, requires
+    ///     `op.capability().write_with_user_metadata`.
     /// expires : datetime.timedelta, optional
     ///     How long the file lives after the write commits. It overrides the
     ///     service's default TTL.
@@ -2589,9 +2598,9 @@ impl AsyncOperator {
     ///     If `if_match`, `if_none_match`, `if_version_match`,
     ///     `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
     /// Unsupported
-    ///     If the service does not support `append`, `expires`, a requested
-    ///     condition, or the requested checksum. Append writes cannot request an
-    ///     algorithm name or a tuple.
+    ///     If the service does not support `append`, `expires`, `user_metadata`,
+    ///     a requested condition, or the requested checksum. Append writes
+    ///     cannot request an algorithm name or a tuple.
     /// ChecksumMismatch
     ///     If the checksum fails verification.
     ///
@@ -3692,6 +3701,11 @@ impl AsyncOperator {
     ///     The capability of the operator.
     pub fn capability(&self) -> PyResult<Capability> {
         Ok(capability::Capability::new(self.core.info().capability()))
+    }
+
+    /// Get the storage properties of the composed operator.
+    pub fn hints(&self) -> Hints {
+        Hints::new(self.core.info().hints())
     }
 
     /// Create a new blocking `Operator` from this async operator.

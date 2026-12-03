@@ -29,7 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testsPresign(cap *opendal.Capability) []behaviorTest {
+func testsPresign(cap *opendal.Capability, scheme string) []behaviorTest {
 	if !cap.Presign() {
 		return nil
 	}
@@ -44,7 +44,8 @@ func testsPresign(cap *opendal.Capability) []behaviorTest {
 	}
 	if cap.PresignStat() && cap.Write() {
 		tests = append(tests, testPresignStat)
-		if isCapEnabled(cap.StatWithOverrideContentType, "stat_with_override_content_type") {
+		// These fixtures support returning the override in the signed response.
+		if scheme == "s3" || scheme == "b2" {
 			tests = append(tests, testPresignStatWithOverrideContentType)
 		}
 	}

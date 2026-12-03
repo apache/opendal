@@ -22,27 +22,26 @@ import { test, describe, expect, assert } from 'vitest'
 
 import { generateBytes } from '../utils.mjs'
 
-/**
- * @param {import("../../index").Operator} op
- */
-export function run(op) {
-  const capability = op.capability()
+export function run(capability, { mode, bind, expectError }) {
+  const read = bind('read')
+  const rename = bind('rename')
+  const write = bind('write')
   const fresh = () => `random_file_${randomUUID()}`
 
-  describe.runIf(capability.read && capability.write && capability.rename)('async rename options', () => {
+  describe.runIf(capability.read && capability.write && capability.rename)(`${mode} rename options`, () => {
     test.runIf(capability.renameWithIfNotExists)('rename with if not exists', async () => {
       const [source, target] = [fresh(), fresh()]
       const content = generateBytes()
       const existing = generateBytes()
-      await op.write(source, content)
-      await op.write(target, existing)
+      await write(source, content)
+      await write(target, existing)
 
-      await expect(op.rename(source, target, { ifNotExists: true })).rejects.toThrowError('ConditionNotMatch')
-      assert.equal(Buffer.compare(await op.read(target), existing), 0)
+      await expectError(() => rename(source, target, { ifNotExists: true })).toThrowError('ConditionNotMatch')
+      assert.equal(Buffer.compare(await read(target), existing), 0)
 
       const free = fresh()
-      await op.rename(source, free, { ifNotExists: true })
-      assert.equal(Buffer.compare(await op.read(free), content), 0)
+      await rename(source, free, { ifNotExists: true })
+      assert.equal(Buffer.compare(await read(free), content), 0)
     })
   })
 }

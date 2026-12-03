@@ -82,17 +82,19 @@ fn make_operator_info<'a>(env: &mut Env<'a>, info: OperatorInfo) -> Result<JObje
     let root = env.new_string(info.root())?;
     let name = env.new_string(info.name())?;
     let capability_obj = capability::make_capability(env, info.capability())?;
+    let hints_obj = capability::make_hints(env, info.hints())?;
 
     let result = env.new_object(
         jni_str!("org/apache/opendal/OperatorInfo"),
         jni_sig!(
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lorg/apache/opendal/Capability;)V"
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lorg/apache/opendal/Capability;Lorg/apache/opendal/Hints;)V"
         ),
         &[
             JValue::Object(&scheme),
             JValue::Object(&root),
             JValue::Object(&name),
             JValue::Object(&capability_obj),
+            JValue::Object(&hints_obj),
         ],
     )?;
     Ok(result)

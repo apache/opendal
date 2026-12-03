@@ -54,10 +54,7 @@ pub(super) fn test_writer(
     path: &str,
     checksum: Option<WriteChecksum>,
 ) -> GcsGrpcWriter {
-    let capability = Capability {
-        write_with_checksum: true,
-        ..Capability::default()
-    };
+    let capability = Capability::new().with_write_with_checksum(true);
     let args = match checksum {
         Some(intent) => OpWrite::default()
             .with_checksum(intent, &capability)

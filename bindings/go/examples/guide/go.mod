@@ -23,7 +23,7 @@ require github.com/apache/opendal/bindings/go v0.1.16
 
 require (
 	github.com/ebitengine/purego v0.11.3 // indirect
-	github.com/klauspost/compress v1.19.2 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
 

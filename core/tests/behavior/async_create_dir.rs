@@ -22,7 +22,7 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.create_dir && cap.stat {
+    if cap.create_dir() && cap.stat() {
         tests.extend(async_trials!(op, test_create_dir))
     }
 }

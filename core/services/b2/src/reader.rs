@@ -254,12 +254,11 @@ mod tests {
     fn operator(transport: Transport) -> Operator {
         let mut core = test_core("/root/");
         let capability = &mut Arc::get_mut(&mut core).unwrap().capability;
-        capability.read = true;
-        capability.read_with_version = true;
-        capability.read_with_suffix = true;
-        capability.read_with_override_content_type = true;
-        capability.presign = true;
-        capability.presign_read = true;
+        *capability = capability
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_read_with_suffix(true)
+            .with_presign_read(true);
         let context = OperationContext::new().with_http_transport(HttpTransporter::new(transport));
         Operator::from_parts(context, Arc::new(B2Backend { core }))
     }

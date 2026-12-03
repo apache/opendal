@@ -237,23 +237,22 @@ describe('numeric options', () => {
   })
 
   describe('write', () => {
+    const invalidConcurrent = 'concurrent must be an integer between 0 and 4294967295'
     for (const value of invalidCounts) {
       it(`write rejects concurrent ${value}`, async () => {
-        await expect(op.write(path, 'hello', { concurrent: value })).rejects.toThrowError(
-          'concurrent must be an integer',
-        )
+        await expect(op.write(path, 'hello', { concurrent: value })).rejects.toThrowError(invalidConcurrent)
       })
 
       it(`writeSync rejects concurrent ${value}`, () => {
-        expect(() => op.writeSync(path, 'hello', { concurrent: value })).toThrowError('concurrent must be an integer')
+        expect(() => op.writeSync(path, 'hello', { concurrent: value })).toThrowError(invalidConcurrent)
       })
 
       it(`writer rejects concurrent ${value}`, async () => {
-        await expect(op.writer(path, { concurrent: value })).rejects.toThrowError('concurrent must be an integer')
+        await expect(op.writer(path, { concurrent: value })).rejects.toThrowError(invalidConcurrent)
       })
 
       it(`writerSync rejects concurrent ${value}`, () => {
-        expect(() => op.writerSync(path, { concurrent: value })).toThrowError('concurrent must be an integer')
+        expect(() => op.writerSync(path, { concurrent: value })).toThrowError(invalidConcurrent)
       })
     }
 

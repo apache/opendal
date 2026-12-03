@@ -72,7 +72,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Ruby and install dependencies
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true
@@ -108,15 +108,13 @@ jobs:
 
       - name: Setup 1Password Connect
         if: inputs.enable_secrets
-        shell: bash
-        run: |
-          echo "::add-mask::${{ secrets.OP_CONNECT_HOST }}"
-          echo "::add-mask::${{ secrets.OP_CONNECT_TOKEN }}"
-          echo "OP_CONNECT_HOST=${{ secrets.OP_CONNECT_HOST }}" >> "$GITHUB_ENV"
-          echo "OP_CONNECT_TOKEN=${{ secrets.OP_CONNECT_TOKEN }}" >> "$GITHUB_ENV"
+        uses: ./.github/actions/setup-1password-connect
+        with:
+          host: ${{ secrets.OP_CONNECT_HOST }}
+          token: ${{ secrets.OP_CONNECT_TOKEN }}
 
       - name: Setup Ruby and install dependencies
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           bundler-cache: true
           working-directory: bindings/ruby # must repeat because GitHub Actions will not use defaults.run
@@ -125,7 +123,7 @@ jobs:
         id: test
         continue-on-error: ${{ env.RETRY_ENABLED == 'true' }}
         uses: ./.github/actions/test_behavior_binding_ruby
-        with:
+        with: &test-inputs
           setup: ${{ matrix.cases.setup }}
           service: ${{ matrix.cases.service }}
           feature: ${{ matrix.cases.feature }}
@@ -133,7 +131,4 @@ jobs:
       - name: Retry Test service
         if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
         uses: ./.github/actions/test_behavior_binding_ruby
-        with:
-          setup: ${{ matrix.cases.setup }}
-          service: ${{ matrix.cases.service }}
-          feature: ${{ matrix.cases.feature }}
+        with: *test-inputs

@@ -135,10 +135,17 @@ wildcard arm when matching either non-exhaustive enum. If you use split
 crates, import these types from `opendal_layer_timeout` and
 `opendal_layer_retry`, respectively.
 
-Remove calls to `AimdLayerBuilder::with_sleep` and configure a timer-capable
-executor in the operator's base `OperationContext`. For a Tokio application,
-add `opendal-executor-tokio` and use `TokioExecutor` inside a Tokio runtime with
-time enabled. Pass your existing base context to retain its transport.
+Previously, when no `AimdLayerBuilder::with_sleep` hook was configured and
+the context executor supplied no timer, AIMD fell back to Tokio's timer. AIMD
+now uses the context executor for admission waits. Remove any calls to
+`with_sleep`. If you used the hook or relied on the Tokio fallback, configure
+a timer-capable executor in the operator's base `OperationContext`. If your
+operator uses the process-wide default, you can instead install a timer-capable
+executor with `Executor::install_default`. The first installation wins.
+
+For a Tokio application, add `opendal-executor-tokio` and use `TokioExecutor`
+inside a Tokio runtime with time enabled. Pass your existing base context to
+retain its transport.
 
 ```rust,ignore
 use opendal::{Executor, OperationContext, Operator};

@@ -104,6 +104,7 @@ class ImpactTests(unittest.TestCase):
             for pull, error in (
                 (self.pull(), None),
                 (self.pull(declaration.format("bindings/zig"), True), None),
+                (self.pull(declaration.format("bindings/ocaml"), True), None),
                 (self.pull(declaration.format("bindings/go"), True), None),
                 (
                     self.pull(declaration.format("bindings/unknown"), True),
@@ -155,6 +156,63 @@ class ImpactTests(unittest.TestCase):
         ):
             impact.collect_plan("v0.59.1", sha, impact.package_names())
 
+    def test_collection_recovers_the_two_archived_compatible_pulls(self):
+        for sha, number in (
+            ("a003150b7a0f71ba40539eee5f29d2856c84f066", 8480),
+            ("3b18186340324927e8fac7f5f8495297b55ab9ff", 8521),
+        ):
+            with (
+                self.subTest(number=number),
+                patch.object(impact, "source_commits", return_value=(sha, [sha])),
+                patch.object(release, "pages", return_value=[]),
+            ):
+                plan = impact.collect_plan("v0.59.5", sha, impact.package_names())
+                self.assertEqual(
+                    plan["pulls"],
+                    [
+                        {
+                            "number": number,
+                            "url": f"https://github.com/apache/opendal/pull/{number}",
+                            "commit": sha,
+                            "breaking": None,
+                        }
+                    ],
+                )
+
+    def test_collection_checks_live_associations_for_archived_commit(self):
+        sha = "a003150b7a0f71ba40539eee5f29d2856c84f066"
+        migration = "Use the replacement."
+        pull = self.pull(
+            f"# Breaking changes\nAffected packages: core\nMigration:\n{migration}",
+            True,
+        ) | {
+            "number": 8480,
+            "html_url": "https://github.com/apache/opendal/pull/8480",
+            "merged_at": "now",
+            "merge_commit_sha": sha,
+            "base": {"ref": "main", "repo": {"full_name": release.REPO}},
+        }
+        with (
+            patch.object(impact, "source_commits", return_value=(sha, [sha])),
+            patch.object(release, "pages", return_value=[pull]) as pages,
+        ):
+            packages = impact.package_names()
+            plan = impact.collect_plan("v0.59.5", sha, packages)
+            self.assertEqual(
+                plan["pulls"][0]["breaking"],
+                {"packages": ["core"], "migration": migration},
+            )
+            for associations, error in (
+                ([pull | {"body": ""}], "PR #8480: breaking-changes requires"),
+                ([pull, pull | {"number": 1}], "found 2"),
+                ([pull | {"merge_commit_sha": "b" * 40}], "found 0"),
+            ):
+                with self.subTest(associations=associations), self.assertRaisesRegex(
+                    ValueError, error
+                ):
+                    pages.return_value = associations
+                    impact.collect_plan("v0.59.5", sha, packages)
+
     def test_release_range_starts_at_published_source_despite_squashed_sync(self):
         with tempfile.TemporaryDirectory() as directory:
 
@@ -205,11 +263,13 @@ class ImpactTests(unittest.TestCase):
             '- Update imports.\n\n```zig\nconst od = @import("opendal");\n```'
         )
         go_migration = '- Update constructors.\n\n```go\nop, err := NewOperator("memory", nil)\n```'
+        ocaml_migration = "Include `Opendal.Operator.Metadata` in wrappers."
         for affected, migration, breaking_args in (
             ("bindings/zig", zig_migration, []),
+            ("bindings/ocaml", ocaml_migration, []),
             ("bindings/go", go_migration, ["--breaking", "bindings/go"]),
             (
-                "bindings/go, bindings/zig, bindings/python",
+                "bindings/go, bindings/ocaml, bindings/zig, bindings/python",
                 go_migration,
                 ["--breaking", "bindings/go", "--breaking", "bindings/python"],
             ),
@@ -337,7 +397,12 @@ class ImpactTests(unittest.TestCase):
                     "number": 12,
                     "url": "https://github.com/apache/opendal/pull/12",
                     "breaking": {
-                        "packages": ["bindings/go", "bindings/zig", "core"],
+                        "packages": [
+                            "bindings/go",
+                            "bindings/ocaml",
+                            "bindings/zig",
+                            "core",
+                        ],
                         "migration": 'Use `NewOperator("memory", nil)` for Go.',
                     },
                 }
@@ -362,7 +427,7 @@ class ImpactTests(unittest.TestCase):
             body = discussion.call_args.args[1]
             self.assertIn("0.60.0", body)
             self.assertIn('Use `NewOperator("memory", nil)` for Go.', body)
-            components = ("bindings/go", "bindings/zig")
+            components = ("bindings/go", "bindings/ocaml", "bindings/zig")
             affected = ", ".join(
                 f"`{component}` (no standalone artifact in this release)"
                 for component in components

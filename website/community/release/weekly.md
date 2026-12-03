@@ -53,8 +53,10 @@ candidate unchanged; preparing another RC can collect corrected PR declarations.
 The next weekly range starts at the published plan's source SHA, independently of
 whether the version-sync PR has merged. For older releases without a plan, it
 starts at the merge base of the final tag and cutoff. Draft and prerelease GitHub
-Releases do not advance the baseline. Missing PR associations or malformed breaking
-declarations stop preparation with the affected commit or PR identified.
+Releases do not advance the baseline. Preparation stops on missing or ambiguous
+PR associations and malformed breaking declarations. For two historical merge
+commits, preparation uses archived declarations when GitHub returns no associated
+PRs. The exact commits and supporting records are in `scripts/release_impact.py`.
 
 ## Declaring breaking changes
 
@@ -71,10 +73,12 @@ Migration:
 ```
 
 Use comma-separated package names from `dev/src/release/package.rs`. You can also
-declare `bindings/zig` for migration instructions. It has no standalone source
-archive, so a Zig-only declaration keeps the normal patch policy. The first Go
-release in ATR uses the configured Go version `0.2.0`. Subsequent Go versions
-follow the same patch and breaking increments as the other release packages.
+declare `bindings/ocaml` and `bindings/zig` for migration instructions in the
+candidate discussion and final release notes. These bindings have no standalone
+source archives. A declaration limited to these bindings keeps the normal patch
+policy for released packages. The first Go release in ATR uses the configured
+Go version `0.2.0`. Subsequent Go versions follow the same patch and breaking
+increments as the other release packages.
 
 Include bindings whose public behavior changes even when their source files do
 not. Explain the migration or the available alternatives for removed

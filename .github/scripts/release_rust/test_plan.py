@@ -136,9 +136,11 @@ class ReleaseRustPlanTest(unittest.TestCase):
         self.assertLess(
             result.index("core/core"), result.index("core/http-transports/cyper")
         )
-        self.assertLess(result.index("core/executors/compio"), result.index("core"))
+        self.assertLess(
+            result.index("core/core"), result.index("core/http-transports/reqwest")
+        )
         self.assertLess(result.index("core/executors/tokio"), result.index("core"))
-        self.assertLess(result.index("core/http-transports/cyper"), result.index("core"))
+        self.assertLess(result.index("core/http-transports/reqwest"), result.index("core"))
         self.assertLess(result.index("core/core"), result.index("core/layers/cache"))
         self.assertLess(result.index("core/layers/cache"), result.index("core"))
         self.assertLess(result.index("core/testkit"), result.index("core"))

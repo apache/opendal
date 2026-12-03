@@ -18,80 +18,18 @@
  */
 
 #include "gtest/gtest.h"
-#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <type_traits>
 #include <unistd.h>
-#include <utility>
 
 extern "C" {
 #include "opendal.h"
 }
 
-// opendal_copy_options as released before options.rs was generated from
-// core. Its members are C ABI, so the generator must keep their order, types,
-// and offsets, and these functions with these exact prototypes.
 #define ASSERT_SIGNATURE(fn, type) \
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
-#define ASSERT_MEMBER_TYPE(member, type)                                             \
-    static_assert(std::is_same<decltype(opendal_copy_options::member), type>::value, \
-        "opendal_copy_options." #member " changed its type")
-
-ASSERT_MEMBER_TYPE(if_not_exists, bool);
-ASSERT_MEMBER_TYPE(if_match, const char*);
-ASSERT_MEMBER_TYPE(source_version, const char*);
-ASSERT_MEMBER_TYPE(has_source_content_length_hint, bool);
-ASSERT_MEMBER_TYPE(source_content_length_hint, uint64_t);
-ASSERT_MEMBER_TYPE(concurrent, uintptr_t);
-ASSERT_MEMBER_TYPE(has_chunk, bool);
-ASSERT_MEMBER_TYPE(chunk, uintptr_t);
-
-namespace {
-
-// Converts to any member type, so brace initialization with N of these
-// compiles only when the aggregate has at least N members.
-struct any_member {
-    template <typename T>
-    operator T() const;
-};
-
-template <typename T, typename... Args>
-auto brace_initializable(int) -> decltype(void(T { std::declval<Args>()... }), std::true_type {});
-template <typename T, typename... Args>
-std::false_type brace_initializable(...);
-
-template <std::size_t>
-using member_of = any_member;
-
-template <typename T, std::size_t... I>
-constexpr bool initializable_with(std::index_sequence<I...>)
-{
-    return decltype(brace_initializable<T, member_of<I>...>(0))::value;
-}
-
-} // namespace
-
-// Exactly the eight members above: a ninth member fails here.
-static_assert(initializable_with<opendal_copy_options>(std::make_index_sequence<8>()),
-    "opendal_copy_options lost a member");
-static_assert(!initializable_with<opendal_copy_options>(std::make_index_sequence<9>()),
-    "opendal_copy_options gained a member");
-
-#if UINTPTR_MAX == UINT64_MAX
-static_assert(sizeof(opendal_copy_options) == 64, "opendal_copy_options changed its size");
-static_assert(offsetof(opendal_copy_options, if_not_exists) == 0, "if_not_exists moved");
-static_assert(offsetof(opendal_copy_options, if_match) == 8, "if_match moved");
-static_assert(offsetof(opendal_copy_options, source_version) == 16, "source_version moved");
-static_assert(offsetof(opendal_copy_options, has_source_content_length_hint) == 24,
-    "has_source_content_length_hint moved");
-static_assert(offsetof(opendal_copy_options, source_content_length_hint) == 32,
-    "source_content_length_hint moved");
-static_assert(offsetof(opendal_copy_options, concurrent) == 40, "concurrent moved");
-static_assert(offsetof(opendal_copy_options, has_chunk) == 48, "has_chunk moved");
-static_assert(offsetof(opendal_copy_options, chunk) == 56, "chunk moved");
-#endif
 
 ASSERT_SIGNATURE(opendal_copy_options_new, struct opendal_copy_options* (*)(void));
 ASSERT_SIGNATURE(opendal_copy_options_free, void (*)(struct opendal_copy_options*));
@@ -121,53 +59,13 @@ ASSERT_SIGNATURE(opendal_operator_copier_with_cancel,
         const struct opendal_copy_options*, const struct opendal_cancel_token*,
         struct opendal_copier**));
 
-// The setters store the caller's pointers, and the hint and chunk setters
-// also set their `has_*` member.
-TEST(OpendalCopyOptionsTest, SettersStoreValues)
+TEST(OpendalCopyOptionsTest, NullPointerGuards)
 {
-    // Stack strings: freeing one of them fails under AddressSanitizer.
-    char if_match[] = "\"m\"";
-    char source_version[] = "v1";
-
     opendal_copy_options_set_if_not_exists(nullptr, true);
-    opendal_copy_options_set_if_match(nullptr, if_match);
+    opendal_copy_options_set_if_match(nullptr, "value");
     opendal_copy_options_set_source_content_length_hint(nullptr, 1);
     opendal_copy_options_set_chunk(nullptr, 1);
     opendal_copy_options_free(nullptr);
-
-    opendal_copy_options* opts = opendal_copy_options_new();
-    ASSERT_NE(opts, nullptr);
-    EXPECT_FALSE(opts->if_not_exists);
-    EXPECT_EQ(opts->if_match, nullptr);
-    EXPECT_EQ(opts->source_version, nullptr);
-    EXPECT_FALSE(opts->has_source_content_length_hint);
-    EXPECT_EQ(opts->source_content_length_hint, 0u);
-    EXPECT_EQ(opts->concurrent, 0u);
-    EXPECT_FALSE(opts->has_chunk);
-    EXPECT_EQ(opts->chunk, 0u);
-
-    opendal_copy_options_set_if_not_exists(opts, true);
-    opendal_copy_options_set_if_match(opts, if_match);
-    opendal_copy_options_set_source_version(opts, source_version);
-    opendal_copy_options_set_source_content_length_hint(opts, 0);
-    opendal_copy_options_set_concurrent(opts, 5);
-    opendal_copy_options_set_chunk(opts, 0);
-
-    EXPECT_TRUE(opts->if_not_exists);
-    EXPECT_EQ(opts->if_match, if_match);
-    EXPECT_EQ(opts->source_version, source_version);
-    EXPECT_TRUE(opts->has_source_content_length_hint);
-    EXPECT_EQ(opts->source_content_length_hint, 0u);
-    EXPECT_EQ(opts->concurrent, 5u);
-    EXPECT_TRUE(opts->has_chunk);
-    EXPECT_EQ(opts->chunk, 0u);
-
-    opendal_copy_options_set_if_match(opts, nullptr);
-    opendal_copy_options_set_source_version(opts, nullptr);
-    EXPECT_EQ(opts->if_match, nullptr);
-    EXPECT_EQ(opts->source_version, nullptr);
-
-    opendal_copy_options_free(opts);
 }
 
 // Memory has no copy, so these tests copy on `fs`, which advertises copy
@@ -267,14 +165,10 @@ TEST_F(OpendalCopyOptionsFsTest, ExecutionOptionsCopy)
     EXPECT_EQ(read("copied"), "0123456789");
     EXPECT_EQ(copier("file", "stepped", opts), "create ok, next ok");
     EXPECT_EQ(read("stepped"), "0123456789");
-    opendal_copy_options_free(opts);
-
-    // Stack options work as heap options do, and copy over an existing file.
-    opendal_copy_options stack = {};
-    stack.has_chunk = true;
-    stack.chunk = 3;
-    EXPECT_EQ(copy_with("file", "copied", &stack), "ok");
+    // Reuse the handle to overwrite the destination.
+    EXPECT_EQ(copy_with("file", "copied", opts), "ok");
     EXPECT_EQ(read("copied"), "0123456789");
+    opendal_copy_options_free(opts);
 }
 
 // `fs` advertises none of if_not_exists, if_match, and source_version, so
@@ -299,10 +193,6 @@ TEST_F(OpendalCopyOptionsFsTest, UnsupportedOptionsFailFirst)
         opendal_copy_options_free(opts);
     }
     EXPECT_EQ(read("dest"), error(OPENDAL_NOT_FOUND));
-
-    opendal_copy_options stack = {};
-    stack.if_not_exists = true;
-    EXPECT_EQ(copy_with("file", "dest", &stack), error(OPENDAL_UNSUPPORTED));
 }
 
 // Without a condition, a missing source fails the copy with

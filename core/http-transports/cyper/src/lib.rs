@@ -55,12 +55,14 @@ thread_local! {
 /// starts a request owns its response stream and must keep running while the
 /// response is consumed. The returned body can be read or dropped from any thread.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CyperTransport;
+pub struct CyperTransport {
+    _private: (),
+}
 
 impl CyperTransport {
     /// Create a Cyper transport.
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 

@@ -66,6 +66,35 @@ caller-provided storage, so a caller built with an older header may allocate
 too little space. C and Zig consumers must keep `opendal.h` and `libopendal_c`
 on the same version in every upgrade.
 
+## Opaque operation options
+
+The list, stat, delete, read, reader, write, and copy option types are now
+opaque. Replace stack allocation, struct literals, and field assignments
+with calls to `*_new`, `*_set_*`, and `*_free` functions. Pass `NULL`
+when an operation should use its defaults. Allocate a fresh handle to reset
+an optional scalar that has no clear setter.
+
+```diff
+-opendal_read_options opts = {0};
+-opts.offset = 10;
+-opts.has_length = true;
+-opts.length = 20;
+-opendal_error *error = opendal_operator_read_with(op, path, &opts, &data);
++opendal_read_options *opts = opendal_read_options_new();
++opendal_read_options_set_range(opts, 10, 20);
++opendal_error *error = opendal_operator_read_with(op, path, opts, &data);
++opendal_read_options_free(opts);
+```
+
+String and write metadata setters copy their inputs before returning.
+Changing an input buffer later leaves the option value unchanged. Call the
+setter again to replace it. Pass `NULL` to a string setter to clear that
+option or `""` to set it to an empty string.
+
+Update native callers and any FFI declarations that expose the old structs,
+including callers through Zig's C imports. Rebuild with a matching header and
+native library. Earlier development libraries may also report ABI version 1.
+
 # Upgrade to v0.45
 
 Change to use `Cmake` to build the C binding.

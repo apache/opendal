@@ -52,8 +52,6 @@ use opendal_core::*;
 #[derive(Debug, Default)]
 pub struct SftpBuilder {
     pub(super) config: SftpConfig,
-    pub(super) acquire_timeout: Option<Duration>,
-    pub(super) connect_timeout: Option<Duration>,
 }
 
 impl SftpBuilder {
@@ -63,7 +61,7 @@ impl SftpBuilder {
     /// and pooled connection health checks. Defaults to 10 seconds. A zero duration
     /// disables the pool wait limit.
     pub fn acquire_timeout(mut self, timeout: Duration) -> Self {
-        self.acquire_timeout = Some(timeout);
+        self.config.acquire_timeout = Some(timeout);
         self
     }
 
@@ -73,7 +71,7 @@ impl SftpBuilder {
     /// authentication, SFTP subsystem initialization, and root directory initialization.
     /// Defaults to 10 seconds. A zero duration disables these limits.
     pub fn connect_timeout(mut self, timeout: Duration) -> Self {
-        self.connect_timeout = Some(timeout);
+        self.config.connect_timeout = Some(timeout);
         self
     }
 
@@ -223,28 +221,12 @@ impl Builder for SftpBuilder {
             None => KnownHostsStrategy::Strict,
         };
 
-        const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
-        let resolve_timeout = |override_value, configured: Option<SignedDuration>, key| {
-            let timeout = match override_value {
-                Some(timeout) => timeout,
-                None => configured
-                    .map(signed_duration_to_duration)
-                    .transpose()
-                    .map_err(|err| err.with_context("config", key))?
-                    .unwrap_or(DEFAULT_TIMEOUT),
-            };
-            Ok::<_, Error>((!timeout.is_zero()).then_some(timeout))
+        let resolve_timeout = |configured: Option<Duration>| {
+            let timeout = configured.unwrap_or(Duration::from_secs(10));
+            (!timeout.is_zero()).then_some(timeout)
         };
-        let acquire_timeout = resolve_timeout(
-            self.acquire_timeout,
-            self.config.acquire_timeout,
-            "acquire_timeout",
-        )?;
-        let connect_timeout = resolve_timeout(
-            self.connect_timeout,
-            self.config.connect_timeout,
-            "connect_timeout",
-        )?;
+        let acquire_timeout = resolve_timeout(self.config.acquire_timeout);
+        let connect_timeout = resolve_timeout(self.config.connect_timeout);
 
         let info = ServiceInfo::new(SFTP_SCHEME, root.as_str(), "");
         let capability = Capability {

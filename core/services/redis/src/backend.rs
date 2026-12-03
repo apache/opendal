@@ -46,7 +46,6 @@ const DEFAULT_REDIS_PORT: u16 = 6379;
 #[derive(Debug, Default)]
 pub struct RedisBuilder {
     pub(super) config: RedisConfig,
-    pub(super) default_ttl: Option<Duration>,
 }
 
 impl RedisBuilder {
@@ -123,7 +122,7 @@ impl RedisBuilder {
     /// Positive durations are rounded up to whole milliseconds and sent via
     /// `SET ... PX`. An explicit duration must be positive.
     pub fn default_ttl(mut self, ttl: Duration) -> Self {
-        self.default_ttl = Some(ttl);
+        self.config.default_ttl = Some(ttl);
         self
     }
 
@@ -181,14 +180,7 @@ impl Builder for RedisBuilder {
             .with_context("service", REDIS_SCHEME));
         }
 
-        let default_ttl = match self.default_ttl {
-            Some(ttl) => Some(ttl),
-            None => self
-                .config
-                .default_ttl
-                .map(signed_duration_to_duration)
-                .transpose()?,
-        };
+        let default_ttl = self.config.default_ttl;
         let root = normalize_root(
             self.config
                 .root
@@ -517,6 +509,23 @@ impl Service for RedisBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn zero_setter_overrides_the_configured_default_ttl() -> Result<()> {
+        let config = RedisConfig::from_iter(
+            [("endpoint", "redis://127.0.0.1:0"), ("default_ttl", "5s")]
+                .map(|(key, value)| (key.to_string(), value.to_string())),
+        )?;
+        let op = Operator::new(config.into_builder().default_ttl(Duration::ZERO))?;
+
+        let error = op
+            .write("file", "data")
+            .await
+            .expect_err("Redis requires a positive TTL");
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+        assert!(error.to_string().contains("expires must be positive"));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn list_capabilities_depend_on_connection_mode() -> Result<()> {

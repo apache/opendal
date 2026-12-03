@@ -16,6 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::time::Duration;
 
 use opendal_core::raw::*;
 use serde::Deserialize;
@@ -34,7 +35,8 @@ pub struct CloudflareKvConfig {
     /// The namespace ID. Used as URI path parameter.
     pub namespace_id: Option<String>,
     /// The default ttl for write operations.
-    pub default_ttl: Option<SignedDuration>,
+    #[serde(default, with = "serde_option_duration")]
+    pub default_ttl: Option<Duration>,
 
     /// Root within this backend.
     pub root: Option<String>,
@@ -94,10 +96,7 @@ impl opendal_core::Configurator for CloudflareKvConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        CloudflareKvBuilder {
-            config: self,
-            default_ttl: None,
-        }
+        CloudflareKvBuilder { config: self }
     }
 }
 
@@ -134,6 +133,70 @@ mod tests {
         let cfg = CloudflareKvConfig::from_iter([("default_ttl".to_string(), "PT1M".to_string())])
             .unwrap();
 
-        assert_eq!(cfg.default_ttl, Some(SignedDuration::from_mins(1)));
+        assert_eq!(cfg.default_ttl, Some(Duration::from_secs(60)));
+        let unset =
+            CloudflareKvConfig::from_iter([("default_ttl".to_string(), String::new())]).unwrap();
+        assert_eq!(unset.default_ttl, None);
+    }
+
+    #[test]
+    fn json_duration_keeps_optional_string_format() {
+        use serde_json::json;
+
+        for (input, duration, output) in [
+            (r#"{}"#, None, None),
+            (r#"{"default_ttl":null}"#, None, None),
+            (
+                r#"{"default_ttl":"0s"}"#,
+                Some(Duration::ZERO),
+                Some("PT0S"),
+            ),
+            (
+                r#"{"default_ttl":"1500ms"}"#,
+                Some(Duration::from_millis(1500)),
+                Some("PT1.5S"),
+            ),
+            (
+                r#"{"default_ttl":"PT1.500000001S"}"#,
+                Some(Duration::new(1, 500_000_001)),
+                Some("PT1.500000001S"),
+            ),
+            (
+                r#"{"default_ttl":"PT18446744073709551615.999999999S"}"#,
+                Some(Duration::MAX),
+                Some("PT5124095576030431H15.999999999S"),
+            ),
+        ] {
+            let config: CloudflareKvConfig = serde_json::from_str(input).unwrap();
+            assert_eq!(config.default_ttl, duration, "{input}");
+            let serialized = serde_json::to_value(&config).unwrap();
+            assert_eq!(
+                serialized.get("default_ttl"),
+                Some(&json!(output)),
+                "{input}"
+            );
+            let decoded: CloudflareKvConfig = serde_json::from_value(serialized).unwrap();
+            assert_eq!(decoded.default_ttl, duration, "{input}");
+        }
+    }
+
+    #[test]
+    fn json_duration_rejects_negative_and_out_of_range_values() {
+        use serde_json::json;
+
+        for value in [
+            "-1ns",
+            "-0s",
+            "-PT0S",
+            "0s ago",
+            "PT0.0000000001S",
+            "PT18446744073709551616S",
+        ] {
+            assert!(
+                serde_json::from_value::<CloudflareKvConfig>(json!({"default_ttl": value}))
+                    .is_err(),
+                "{value}"
+            );
+        }
     }
 }

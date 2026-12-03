@@ -37,7 +37,6 @@ use super::writer::CloudflareWriter;
 #[derive(Default)]
 pub struct CloudflareKvBuilder {
     pub(super) config: CloudflareKvConfig,
-    pub(super) default_ttl: Option<Duration>,
 }
 
 impl Debug for CloudflareKvBuilder {
@@ -77,7 +76,7 @@ impl CloudflareKvBuilder {
     ///
     /// If set, we will specify `EX` for write operations.
     pub fn default_ttl(mut self, ttl: Duration) -> Self {
-        self.default_ttl = Some(ttl);
+        self.config.default_ttl = Some(ttl);
         self
     }
 
@@ -97,14 +96,6 @@ impl Builder for CloudflareKvBuilder {
     type Config = CloudflareKvConfig;
 
     fn build(self) -> Result<impl Service> {
-        let default_ttl = match self.default_ttl {
-            Some(ttl) => Some(ttl),
-            None => self
-                .config
-                .default_ttl
-                .map(signed_duration_to_duration)
-                .transpose()?,
-        };
         let Some(api_token) = self.config.api_token else {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
@@ -133,7 +124,7 @@ impl Builder for CloudflareKvBuilder {
         };
 
         // Validate default TTL is at least 60 seconds if specified
-        if let Some(ttl) = default_ttl
+        if let Some(ttl) = self.config.default_ttl
             && ttl < Duration::from_secs(60)
         {
             return Err(Error::new(
@@ -155,7 +146,7 @@ impl Builder for CloudflareKvBuilder {
                 signer: CloudflareKvCore::new_signer(api_token),
                 account_id,
                 namespace_id,
-                expiration_ttl: default_ttl,
+                expiration_ttl: self.config.default_ttl,
                 info: ServiceInfo::new(CLOUDFLARE_KV_SCHEME, &root, ""),
                 capability: Capability {
                     create_dir: true,
@@ -561,6 +552,42 @@ mod tests {
                 capability: Capability::default(),
             }),
         }
+    }
+
+    #[test]
+    fn build_validates_the_effective_default_ttl() -> Result<()> {
+        let config = CloudflareKvConfig::from_iter(
+            [
+                ("api_token", "test-token"),
+                ("account_id", "acc123"),
+                ("namespace_id", "ns456"),
+                ("default_ttl", "59s"),
+            ]
+            .map(|(key, value)| (key.to_string(), value.to_string())),
+        )?;
+
+        let error = config
+            .clone()
+            .into_builder()
+            .build()
+            .expect_err("TTL below 60s");
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+        assert!(error.to_string().contains("at least 60 seconds"));
+        let _ = config
+            .clone()
+            .into_builder()
+            .default_ttl(Duration::from_secs(60))
+            .build()?;
+
+        let error = config
+            .into_builder()
+            .default_ttl(Duration::from_secs(60))
+            .default_ttl(Duration::ZERO)
+            .build()
+            .expect_err("explicit zero TTL");
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+        assert!(error.to_string().contains("at least 60 seconds"));
+        Ok(())
     }
 
     #[test]

@@ -16,6 +16,7 @@
 // under the License.
 
 use std::fmt::Debug;
+use std::time::Duration;
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -67,7 +68,8 @@ pub struct RedisConfig {
     /// default is db 0
     pub db: i64,
     /// The default ttl for put operations.
-    pub default_ttl: Option<SignedDuration>,
+    #[serde(default, with = "serde_option_duration")]
+    pub default_ttl: Option<Duration>,
 }
 
 impl Debug for RedisConfig {
@@ -138,10 +140,7 @@ impl Configurator for RedisConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        RedisBuilder {
-            config: self,
-            default_ttl: None,
-        }
+        RedisBuilder { config: self }
     }
 }
 
@@ -233,7 +232,7 @@ mod tests {
     fn from_iter_parses_default_ttl() -> Result<()> {
         let cfg = RedisConfig::from_iter([("default_ttl".to_string(), "5s".to_string())])?;
 
-        assert_eq!(cfg.default_ttl, Some(SignedDuration::from_secs(5)));
+        assert_eq!(cfg.default_ttl, Some(Duration::from_secs(5)));
         Ok(())
     }
 

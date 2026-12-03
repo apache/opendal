@@ -1,5 +1,32 @@
 # Unreleased
 
+## Output parameters replace result structs
+
+Functions that returned an `opendal_result_*` struct now return an
+`opendal_error *` and write the result to caller-provided storage. A `NULL`
+return value indicates success. Free any non-`NULL` error with
+`opendal_error_free`.
+
+```diff
+-opendal_result_read result = opendal_operator_read(op, path);
+-if (result.error != NULL) {
+-    opendal_error_free(result.error);
++opendal_bytes data;
++opendal_error *error = opendal_operator_read(op, path, &data);
++if (error != NULL) {
++    opendal_error_free(error);
+ } else {
+-    opendal_bytes_free(&result.data);
++    opendal_bytes_free(&data);
+ }
+```
+
+For a handle result, pass the address of a pointer of the corresponding type.
+For example, `opendal_operator_stat` takes an `opendal_metadata **` output.
+See [Output parameters](README.md#output-parameters) for output storage and
+ownership rules. Update FFI declarations and rebuild callers with `opendal.h`
+and `libopendal_c` from the same OpenDAL version.
+
 ## `opendal_capability` ABI change
 
 `opendal_capability` now exposes every core capability. The 57 fields

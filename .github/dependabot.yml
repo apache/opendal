@@ -237,7 +237,7 @@ updates:
 
   # Swift binding
   - package-ecosystem: "swift"
-    directory: "/bindings/swift"
+    directory: "/bindings/swift/OpenDAL"
     open-pull-requests-limit: 1
     schedule:
       interval: "quarterly"

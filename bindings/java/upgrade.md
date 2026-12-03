@@ -50,6 +50,17 @@ When recompiling `route(pattern, null)`, cast the null to the intended type,
 for example `route(pattern, (AsyncOperator) null)`. The selected overload
 throws `NullPointerException`.
 
+## Invalid list and write option bounds
+
+Invalid values for `ListOptions.limit`, `WriteOptions.concurrent`, and
+`WriteOptions.chunk` now report `OpenDALException.Code.ConfigInvalid`. Update
+handlers that check for `Unexpected` for these options. Catch these exceptions
+around the operation call. Async list, write, and presigned write calls throw
+these exceptions before returning a future.
+
+Leave `limit` and `chunk` unset or use `-1L` to select the default. Leave
+`concurrent` unset for the default of `1` or supply a positive value.
+
 # Upgrade to v0.50
 
 ## Breaking change

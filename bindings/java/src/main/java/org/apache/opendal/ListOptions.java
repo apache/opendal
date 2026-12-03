@@ -43,7 +43,7 @@ public class ListOptions {
     /**
      * Maximum results per request (backend hint) to control memory and throttling.
      *
-     * <p>Services may ignore this pagination hint. The default of {@code -1L} leaves the limit unset. Positive values must fit the native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#Unexpected}.
+     * <p>Services may ignore this pagination hint. The default of {@code -1L} leaves the limit unset. Positive values must fit the native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}.
      */
     @Builder.Default
     public final long limit = -1L;

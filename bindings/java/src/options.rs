@@ -44,7 +44,7 @@ pub(crate) fn make_list_options(
     options: &JObject,
 ) -> Result<opendal::options::ListOptions> {
     Ok(opendal::options::ListOptions {
-        limit: convert::read_jlong_field_to_usize(env, options, "limit", ErrorKind::Unexpected)?,
+        limit: convert::read_jlong_field_to_usize(env, options, "limit", ErrorKind::ConfigInvalid)?,
         start_after: convert::read_string_field(env, options, "startAfter")?,
         recursive: convert::read_bool_field(env, options, "recursive").unwrap_or_default(),
         versions: convert::read_bool_field(env, options, "versions").unwrap_or_default(),
@@ -169,7 +169,7 @@ pub(crate) fn make_write_options(
     options: &JObject,
 ) -> Result<opendal::options::WriteOptions> {
     let concurrent =
-        convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::Unexpected)?;
+        convert::read_positive_jint_to_usize(env, options, "concurrent", ErrorKind::ConfigInvalid)?;
     Ok(opendal::options::WriteOptions {
         append: convert::read_bool_field(env, options, "append").unwrap_or_default(),
         cache_control: convert::read_string_field(env, options, "cacheControl")?,
@@ -186,7 +186,7 @@ pub(crate) fn make_write_options(
         if_not_exists: convert::read_bool_field(env, options, "ifNotExists").unwrap_or_default(),
         if_not_changed: convert::read_metadata_condition_field(env, options, "ifNotChanged")?,
         concurrent,
-        chunk: convert::read_jlong_field_to_usize(env, options, "chunk", ErrorKind::Unexpected)?,
+        chunk: convert::read_jlong_field_to_usize(env, options, "chunk", ErrorKind::ConfigInvalid)?,
         ..Default::default()
     })
 }

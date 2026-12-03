@@ -880,18 +880,18 @@ fn option_field_javadoc(
             "Services may ignore this pagination hint. ",
             "The default of {@code -1L} leaves the limit unset. Positive values must fit the ",
             "native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, ",
-            "and values that do not fit fail with {@link OpenDALException.Code#Unexpected}."
+            "and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}."
         ).to_owned()),
         ("WriteOptions", "concurrent") => details.push(concat!(
             "Defaults to {@code 1}. Values less than or equal to {@code 0}, or too large for the ",
             "native platform's unsigned pointer-sized integer, fail with ",
-            "{@link OpenDALException.Code#Unexpected}."
+            "{@link OpenDALException.Code#ConfigInvalid}."
         ).to_owned()),
         ("WriteOptions", "chunk") => details.push(concat!(
             "The default of {@code -1L} uses the service's default chunk size. ",
             "Positive values set the chunk size in bytes and must fit the native platform's ",
             "unsigned pointer-sized integer. {@code 0L}, other negative values, and values that ",
-            "do not fit fail with {@link OpenDALException.Code#Unexpected}."
+            "do not fit fail with {@link OpenDALException.Code#ConfigInvalid}."
         ).to_owned()),
         _ => {}
     }
@@ -923,7 +923,7 @@ fn option_rs_expr(options: &str, field: &OptionField) -> String {
         OptionKind::Bool => ("read_bool_field", "?"),
         OptionKind::OptionUsize if matches!(options, "ListOptions" | "WriteOptions") => {
             return format!(
-                "convert::read_jlong_field_to_usize(env, options, \"{camel}\", ErrorKind::Unexpected)?"
+                "convert::read_jlong_field_to_usize(env, options, \"{camel}\", ErrorKind::ConfigInvalid)?"
             );
         }
         OptionKind::OptionMetadata if options == "WriteOptions" => {
@@ -1384,7 +1384,7 @@ mod tests {
                             "Services may ignore this pagination hint.",
                             "{@code -1L} leaves the limit unset",
                             "native platform's unsigned pointer-sized integer",
-                            "{@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#Unexpected}",
+                            "{@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}",
                         ],
                     );
                     assert_field(
@@ -1552,7 +1552,7 @@ mod tests {
                         "concurrent",
                         &[
                             "Defaults to {@code 1}. Values less than or equal to {@code 0}",
-                            "native platform's unsigned pointer-sized integer, fail with {@link OpenDALException.Code#Unexpected}",
+                            "native platform's unsigned pointer-sized integer, fail with {@link OpenDALException.Code#ConfigInvalid}",
                         ],
                     );
                     assert_field(
@@ -1561,7 +1561,7 @@ mod tests {
                             "{@code -1L} uses the service's default chunk size",
                             "Positive values set the chunk size in bytes",
                             "unsigned pointer-sized integer",
-                            "{@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#Unexpected}",
+                            "{@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}",
                         ],
                     );
                     assert_field(

@@ -82,7 +82,9 @@ _, err = w.Close(ctx)
 ```
 
 Custom native builds must provide the `opendal_cancel_token_*` and
-`*_with_cancel` symbols. Build from the matching OpenDAL sources.
+`*_with_cancel` symbols. The Go binding requires
+`opendal_writer_abort_with_cancel` at load time. Rebuild the native library
+from the matching OpenDAL sources before using it with this binding.
 
 #### Empty string options
 

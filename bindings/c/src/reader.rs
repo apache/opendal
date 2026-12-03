@@ -38,8 +38,9 @@ struct ReaderInner {
 
 impl Drop for ReaderInner {
     fn drop(&mut self) {
-        if let Some(v) = self.reader.take() {
-            self.handle.block_on(async move { drop(v) });
+        if let Some(reader) = self.reader.take() {
+            let _guard = self.handle.enter();
+            drop(reader);
         }
     }
 }

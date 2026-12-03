@@ -27,7 +27,7 @@ import (
 	"unicode/utf8"
 )
 
-// ErrWriterClosed reports that a Writer is used after Close released it.
+// ErrWriterClosed reports that a Writer is used after Close or Abort released it.
 var ErrWriterClosed = errors.New("opendal: writer is closed")
 
 // Write writes the given bytes to the specified path and returns the metadata
@@ -141,7 +141,8 @@ func (op *Operator) CreateDir(ctx context.Context, path string) error {
 // Writer returns a new Writer for the specified path.
 //
 // Writer is a wrapper around the C-binding function `opendal_operator_writer_with_cancel`.
-// It provides a way to obtain a writer for writing data to the storage system.
+// Call [Writer.Close] to commit the write or [Writer.Abort] to discard buffered
+// data and request cleanup on the backend.
 //
 // # Parameters
 //
@@ -293,6 +294,30 @@ func (w *Writer) Close(ctx context.Context) (*Metadata, error) {
 		return nil, err
 	}
 	return newMetadata(w.ffi, meta), nil
+}
+
+// Abort discards buffered data, asks the backend to clean up the unfinished
+// write, and releases the Writer. Already visible data may remain.
+//
+// Abort releases the Writer even if cleanup fails or ctx is canceled. Pass
+// a context that is still active when cleaning up after a canceled write.
+// Later calls to Abort, Close, Write, WriteContext, and ReadFrom return
+// ErrWriterClosed.
+func (w *Writer) Abort(ctx context.Context) error {
+	if w == nil {
+		return ErrWriterClosed
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.inner == nil {
+		return ErrWriterClosed
+	}
+	inner := w.inner
+	w.inner = nil
+	defer w.ffi.cWriterFree(inner)
+	return withCancelToken(w.ffi, ctx, func(token *opendalCancelToken) error {
+		return parseError(w.ffi, w.ffi.cWriterAbort(inner, token))
+	})
 }
 
 var _ io.Writer = (*Writer)(nil)

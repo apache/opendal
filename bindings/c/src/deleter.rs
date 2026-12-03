@@ -30,8 +30,9 @@ struct DeleterInner {
 
 impl Drop for DeleterInner {
     fn drop(&mut self) {
-        if let Some(v) = self.deleter.take() {
-            self.handle.block_on(async move { drop(v) });
+        if let Some(deleter) = self.deleter.take() {
+            let _guard = self.handle.enter();
+            drop(deleter);
         }
     }
 }

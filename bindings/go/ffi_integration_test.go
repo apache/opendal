@@ -76,6 +76,51 @@ func findLocalCLibrary(t *testing.T) string {
 	return ""
 }
 
+func TestLiveCWriterAbortRemovesStagedWrite(t *testing.T) {
+	ctx := context.Background()
+	requireLocalCLibrary(t)
+	root := t.TempDir()
+	staging := t.TempDir()
+	const path = "target.txt"
+	committed := []byte("previous contents")
+	if err := os.WriteFile(filepath.Join(root, path), committed, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	op, err := NewOperator("fs", OperatorOptions{"root": root, "atomic_write_dir": staging})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	w, err := op.Writer(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Abort(ctx)
+	if _, err := w.Write([]byte("unfinished")); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 1 {
+		t.Fatalf("staging entries before Abort = %v, %v, want one file", entries, err)
+	}
+
+	if err := w.Abort(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Close(ctx); !errors.Is(err, ErrWriterClosed) {
+		t.Fatalf("Close after Abort = %v, want ErrWriterClosed", err)
+	}
+	if err := w.Abort(ctx); !errors.Is(err, ErrWriterClosed) {
+		t.Fatalf("second Abort = %v, want ErrWriterClosed", err)
+	}
+	if entries, err := os.ReadDir(staging); err != nil || len(entries) != 0 {
+		t.Fatalf("staging entries after Abort = %v, %v, want empty", entries, err)
+	}
+	if got, err := op.Read(ctx, path); err != nil || !bytes.Equal(got, committed) {
+		t.Fatalf("Read after Abort = %q, %v, want %q", got, err, committed)
+	}
+}
+
 func TestLiveCDeleterStopsAtFirstError(t *testing.T) {
 	ctx := context.Background()
 	requireLocalCLibrary(t)

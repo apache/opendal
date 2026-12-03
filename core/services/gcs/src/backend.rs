@@ -153,31 +153,20 @@ impl GcsBuilder {
         self
     }
 
-    /// Specify a customized credential provider used by this service.
+    /// Prepend a custom credential provider or chain to the credential search order.
     ///
-    /// This provider will be pushed to the front of credential chain.
+    /// Each call puts its provider or chain ahead of earlier calls. Providers in
+    /// a supplied chain retain their order. After the custom providers, the
+    /// service tries the configured token, inline credentials, credentials file,
+    /// and default credential discovery in that order.
     ///
-    /// Implement the provider against [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_google`] so that its types match the ones this service is
-    /// built with.
+    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
     ) -> Self {
         let chain = self.credential_provider_chain.unwrap_or_default();
         self.credential_provider_chain = Some(chain.push_front(provider));
-        self
-    }
-
-    /// Specify a customized credential provider chain used by this service.
-    ///
-    /// This chain will be pushed to the front of default chain.
-    ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_google`] so that its types match the ones this service is
-    /// built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_provider_chain = Some(chain);
         self
     }
 
@@ -740,6 +729,62 @@ mod tests {
                 .status(http::StatusCode::OK)
                 .body(Bytes::from_static(response_body.as_bytes()))
                 .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_providers_precede_configured_and_default_credentials() {
+        let configured = || {
+            GcsBuilder::default()
+                .bucket("example-bucket")
+                .disable_config_load()
+                .token("configured-token".to_string())
+        };
+        let chain = ProvideCredentialChain::new()
+            .push(TokenCredentialProvider::new("first-in-chain"))
+            .push(TokenCredentialProvider::new("second-in-chain"));
+
+        for (builder, expected) in [
+            (
+                configured()
+                    .credential_provider(TokenCredentialProvider::new("earlier-token"))
+                    .credential_provider(chain),
+                "Bearer first-in-chain",
+            ),
+            (
+                configured()
+                    .credential_provider(TokenCredentialProvider::new("earlier-token"))
+                    .credential_provider(ProvideCredentialChain::new()),
+                "Bearer earlier-token",
+            ),
+            (
+                configured().credential_provider(ProvideCredentialChain::new()),
+                "Bearer configured-token",
+            ),
+            (
+                GcsBuilder::default()
+                    .bucket("example-bucket")
+                    .disable_config_load()
+                    .credential_provider(ProvideCredentialChain::new()),
+                "Bearer vm-token",
+            ),
+        ] {
+            let backend = builder.build_backend().unwrap();
+            let ctx = opendal_core::raw::reqsign_context()
+                .with_env(StaticEnv::default())
+                .with_http_send(MockHttpSend::default());
+            let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
+                .body(())
+                .unwrap()
+                .into_parts();
+            backend
+                .core
+                .signer_with_context(ctx)
+                .sign(&mut parts, None)
+                .await
+                .unwrap();
+
+            assert_eq!(parts.headers[AUTHORIZATION], expected);
         }
     }
 

@@ -457,7 +457,7 @@ mod tests {
                 .container("test")
                 .endpoint("https://account1.blob.core.windows.net")
                 .account_key(&BASE64_STANDARD.encode([42; 64]))
-                .credential_provider_chain(
+                .credential_provider(
                     ProvideCredentialChain::new().push(UnexpectedCredentialRequest),
                 ),
         )

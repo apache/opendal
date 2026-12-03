@@ -107,10 +107,12 @@ impl SeafileBuilder {
         self
     }
 
-    /// Use a Reqsign credential provider in place of the built-in account login.
+    /// Use a custom credential provider or chain in place of the built-in account login.
     ///
-    /// The provider must supply an account token that can list the configured
-    /// library. The endpoint and repository name are still required. Username
+    /// The last call wins. The selected provider must supply an account token
+    /// that can list the configured library. The service returns errors from
+    /// the selected provider as signing errors. The endpoint and repository
+    /// name are still required. Username
     /// and password are ignored when a provider is set.
     ///
     /// Use [`crate::reqsign_seafile::StaticCredentialProvider`] to supply an

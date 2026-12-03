@@ -417,6 +417,32 @@ For `ProxyJump`, passphrase-protected keys, and Windows, read "Differences
 from the OpenSSH client" in the
 [`Sftp` documentation](https://docs.rs/opendal-service-sftp/latest/opendal_service_sftp/struct.Sftp.html).
 
+### Custom credential providers
+
+`credential_provider` replaces `credential_provider_chain` across service
+builders and accepts either a single Reqsign provider or a
+`ProvideCredentialChain`. Use `opendal::reqsign_core` and the service's
+`reqsign_*` re-export under `opendal::services` for matching types.
+
+- On `S3`, `Oss`, `Azblob`, `Azdls`, `Azfile`, and `Swift`, replace
+  `credential_provider_chain(chain)` with `credential_provider(chain)` or
+  pass a single provider directly. Each call replaces any earlier custom
+  provider, and the service uses the last supplied provider or chain in place
+  of its built-in credential sources.
+- On `Gcs` and `GcsGrpc`, replace `credential_provider_chain(chain)` with
+  `credential_provider(chain)`. The old `credential_provider_chain` cleared
+  earlier custom providers. `credential_provider` has always prepended its
+  argument. The service tries custom providers before the configured token,
+  inline credentials, credentials file, and default discovery. A supplied chain
+  keeps its own order. Omit any calls that the old chain setter discarded.
+  For example, migrate
+  `credential_provider(a).credential_provider_chain(c).credential_provider(b)`
+  to `credential_provider(c).credential_provider(b)`. The service tries `b`
+  first, then the providers in `c`, then the configured and default sources.
+- On `Gdrive` and `Seafile`, the last `credential_provider` call supplies
+  the credential source in place of built-in authentication. Direct provider
+  failures surface as signing errors.
+
 ### Redb requires `redb` 5
 
 `RedbBuilder::database` takes an `Arc<redb::Database>`, so the `redb` version OpenDAL builds

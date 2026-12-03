@@ -28,7 +28,9 @@ use reqsign_azure_storage::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
 
 use super::AZDLS_SCHEME;
@@ -70,7 +72,7 @@ impl From<AzureConnectionConfig> for AzdlsConfig {
 #[derive(Default)]
 pub struct AzdlsBuilder {
     pub(super) config: AzdlsConfig,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for AzdlsBuilder {
@@ -189,13 +191,17 @@ impl AzdlsBuilder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_azure_storage`] so that its types match the ones this
-    /// service is built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    /// The last call wins. The custom provider replaces shared keys, SAS tokens,
+    /// client secrets, and default credential discovery.
+    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_azure_storage`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -352,12 +358,10 @@ impl AzdlsBuilder {
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
 
-        if let Some(customized_credential_chain) = self.credential_providers {
-            credential_providers = customized_credential_chain;
-        }
-
         let sign_ctx = ctx;
-        let credential_provider = Arc::new(credential_providers);
+        let credential_provider = self
+            .credential_provider
+            .unwrap_or_else(|| Arc::new(credential_providers));
         let request_signer = Arc::new(RequestSigner::new());
 
         let info = ServiceInfo::new(AZDLS_SCHEME, &root, filesystem);
@@ -772,7 +776,7 @@ mod tests {
                     sas_token: Some(sas_token.to_string()),
                     ..Default::default()
                 },
-                credential_providers: None,
+                credential_provider: None,
             };
             let connection_string = AzdlsBuilder::from_connection_string(&format!(
                 "AccountName=account;AccountKey=a2V5;EndpointSuffix=core.windows.net;SharedAccessSignature={sas_token}"

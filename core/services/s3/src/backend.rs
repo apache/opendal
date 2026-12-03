@@ -38,6 +38,7 @@ use reqsign_aws_v4::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
 use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
@@ -81,7 +82,7 @@ const DEFAULT_BATCH_MAX_OPERATIONS: usize = 1000;
 #[derive(Default)]
 pub struct S3Builder {
     pub(super) config: S3Config,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for S3Builder {
@@ -167,7 +168,7 @@ impl S3Builder {
     /// files, SSO, and external process credentials.
     ///
     /// This setting has no effect when [`Self::disable_config_load`] is set or
-    /// when [`Self::credential_provider_chain`] replaces the default chain.
+    /// when [`Self::credential_provider`] replaces the default chain.
     pub fn profile(mut self, profile: &str) -> Self {
         if !profile.is_empty() {
             self.config.profile = Some(profile.to_string())
@@ -577,13 +578,17 @@ impl S3Builder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_aws_v4`] so that its types match the ones this service is
-    /// built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    /// The last call wins. The custom provider replaces explicit access keys,
+    /// default credential discovery, and the configured AssumeRole provider.
+    /// S3 Express uses the selected credentials to create a session.
+    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_aws_v4`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -980,8 +985,9 @@ impl S3Builder {
     ) -> Self {
         Self {
             config,
-            credential_providers: Some(credential_providers),
+            credential_provider: None,
         }
+        .credential_provider(credential_providers)
     }
 
     pub(crate) fn build_with_scheme(self, scheme: &'static str) -> Result<S3Backend> {
@@ -1009,7 +1015,7 @@ impl S3Builder {
 
         let S3Builder {
             mut config,
-            credential_providers,
+            credential_provider,
         } = self;
 
         #[allow(deprecated)]
@@ -1210,8 +1216,8 @@ impl S3Builder {
         let (base_provider, assume_role): (
             Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
             Option<S3AssumeRoleConfig>,
-        ) = if let Some(chain) = credential_providers {
-            (Arc::new(chain), None)
+        ) = if let Some(provider) = credential_provider {
+            (provider, None)
         } else {
             let assume_role = config.role_arn.map(|role_arn| S3AssumeRoleConfig {
                 role_arn,
@@ -3877,7 +3883,11 @@ mod tests {
                 .access_key_id("test-access-key")
                 .secret_access_key("test-secret-key")
                 .role_arn("arn:aws:iam::000000000000:role/example")
-                .credential_provider_chain(chain),
+                .credential_provider(StaticCredentialProvider::new(
+                    "previous-access-key",
+                    "previous-secret-key",
+                ))
+                .credential_provider(chain),
         )
         .unwrap();
 
@@ -3960,7 +3970,7 @@ mod tests {
                 .region("us-west-2")
                 .disable_config_load()
                 .disable_ec2_metadata()
-                .credential_provider_chain(chain),
+                .credential_provider(chain),
         )
         .unwrap()
         .with_context(OperationContext::new().with_http_transport(t1));

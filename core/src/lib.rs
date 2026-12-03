@@ -556,7 +556,7 @@ pub mod services {
     pub use opendal_service_postgresql::*;
     #[cfg(feature = "services-redb")]
     pub use opendal_service_redb::*;
-    #[cfg(feature = "services-redis")]
+    #[cfg(any(feature = "services-redis", feature = "services-redis-native-tls"))]
     pub use opendal_service_redis::*;
     #[cfg(feature = "services-remotestorage")]
     pub use opendal_service_remotestorage::*;

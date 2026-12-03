@@ -39,7 +39,7 @@ static OPERATOR: LazyLock<Operator> = LazyLock::new(|| {
 });
 
 fuzz_target!(|input: FuzzWriterInput| {
-    let _ = logforth::starter_log::stderr().try_apply();
+    let _ = logforth::starter_log::stderr().try_install();
 
     let op = OPERATOR.clone();
     if !op.info().capability().write_can_multi {

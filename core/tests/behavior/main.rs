@@ -39,9 +39,6 @@ use std::future::Future;
 use libtest_mimic::Arguments;
 use libtest_mimic::Failed;
 use libtest_mimic::Trial;
-use logforth::append::Testing;
-use logforth::filter::rustlog::RustLogFilterBuilder;
-use logforth::layout::TextLayout;
 use opendal::raw::MaybeSend;
 use opendal::tests::TEST_RUNTIME;
 use opendal::tests::init_test_service;
@@ -106,12 +103,7 @@ fn main() -> anyhow::Result<()> {
 
     // Don't init logging while building operator which may break cargo
     // nextest output
-    let _ = logforth::starter_log::builder()
-        .dispatch(|d| {
-            d.filter(RustLogFilterBuilder::from_default_env().build())
-                .append(Testing::default().with_layout(TextLayout::default()))
-        })
-        .try_apply();
+    let _ = logforth::starter_log::testing().try_install();
 
     let conclusion = libtest_mimic::run(&args, tests);
 

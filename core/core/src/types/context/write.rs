@@ -657,9 +657,6 @@ mod tests {
     use bytes::BufMut;
     use bytes::Bytes;
     use log::debug;
-    use logforth::append::Testing;
-    use logforth::filter::rustlog::RustLogFilterBuilder;
-    use logforth::layout::TextLayout;
     use pretty_assertions::assert_eq;
     use rand::{Rng, RngExt, rng};
     use sha2::Digest;
@@ -2223,12 +2220,7 @@ mod tests {
     }
 
     fn setup() {
-        let _ = logforth::starter_log::builder()
-            .dispatch(|d| {
-                d.filter(RustLogFilterBuilder::from_default_env().build())
-                    .append(Testing::default().with_layout(TextLayout::default()))
-            })
-            .try_apply();
+        let _ = logforth::starter_log::testing().try_install();
     }
 
     #[tokio::test]

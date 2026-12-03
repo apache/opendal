@@ -309,9 +309,6 @@ mod tests {
     use super::*;
     use futures::TryStreamExt;
     use log::debug;
-    use logforth::append::Testing;
-    use logforth::filter::rustlog::RustLogFilterBuilder;
-    use logforth::layout::TextLayout;
 
     #[derive(Debug)]
     struct MockService;
@@ -421,12 +418,7 @@ mod tests {
     }
 
     fn setup() {
-        let _ = logforth::starter_log::builder()
-            .dispatch(|d| {
-                d.filter(RustLogFilterBuilder::from_default_env().build())
-                    .append(Testing::default().with_layout(TextLayout::default()))
-            })
-            .try_apply();
+        let _ = logforth::starter_log::testing().try_install();
     }
 
     #[tokio::test]

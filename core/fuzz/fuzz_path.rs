@@ -55,7 +55,7 @@ async fn fuzz_path(op: Operator, input: FuzzInput) {
 }
 
 fuzz_target!(|input: FuzzInput| {
-    let _ = logforth::starter_log::stderr().try_apply();
+    let _ = logforth::starter_log::stderr().try_install();
 
     let op = OPERATOR.clone();
     TEST_RUNTIME.block_on(async {

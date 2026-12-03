@@ -1796,8 +1796,13 @@ mod tests {
         assert!(op.list("/").await.unwrap().is_empty());
 
         for i in 0..64 {
-            let res = op.read(&key(i)).await;
-            assert!(res.is_err(), "should fail to read deleted file");
+            let path = key(i);
+            let err = op.read(&path).await.unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::NotFound,
+                "reading deleted {path}: {err:?}"
+            );
         }
     }
 

@@ -40,10 +40,8 @@ impl GitLister {
                 let walk = GlobWalk::new(path, GlobPattern::new(glob)?);
                 Ok(Self::Glob(GlobLister {
                     core,
-                    walk: Some(walk),
-                    task: None,
+                    state: GlobState::Idle(walk),
                     entries: Vec::new().into_iter(),
-                    error: None,
                 }))
             }
             None => Ok(Self::Dir(DirLister {
@@ -115,12 +113,17 @@ type GlobBatch = (GlobWalk, Vec<(String, GitEntry)>, Result<()>);
 /// Walks the Git trees that can contain matches of a glob pattern.
 pub struct GlobLister {
     core: Arc<GitCore>,
-    /// `None` while a batch runs or after the walk ends.
-    walk: Option<GlobWalk>,
-    /// Kept across cancelled `next` calls so a batch is never lost.
-    task: Option<JoinHandle<GlobBatch>>,
+    state: GlobState,
     entries: std::vec::IntoIter<(String, GitEntry)>,
-    error: Option<Error>,
+}
+
+enum GlobState {
+    Idle(GlobWalk),
+    /// Kept across cancelled `next` calls so a batch is never lost.
+    Running(JoinHandle<GlobBatch>),
+    /// Returned after the entries of the failed batch.
+    Failed(Error),
+    Done,
 }
 
 impl GlobLister {
@@ -129,29 +132,34 @@ impl GlobLister {
             if let Some((path, entry)) = self.entries.next() {
                 return Ok(Some(to_oio_entry(&path, &entry)));
             }
-            if let Some(err) = self.error.take() {
-                return Err(err);
-            }
-            if self.task.is_none() {
-                let Some(mut walk) = self.walk.take().filter(|walk| !walk.is_done()) else {
-                    return Ok(None);
-                };
-                let core = self.core.clone();
-                self.task = Some(tokio::task::spawn_blocking(move || {
-                    let mut entries = Vec::new();
-                    let result = core.glob_batch_blocking(&mut walk, &mut entries);
-                    (walk, entries, result)
-                }));
-            }
-            let task = self.task.as_mut().expect("glob batch task exists");
+            let GlobState::Running(task) = &mut self.state else {
+                match std::mem::replace(&mut self.state, GlobState::Done) {
+                    GlobState::Idle(mut walk) if !walk.is_done() => {
+                        let core = self.core.clone();
+                        self.state = GlobState::Running(tokio::task::spawn_blocking(move || {
+                            let mut entries = Vec::new();
+                            let result = core.glob_batch_blocking(&mut walk, &mut entries);
+                            (walk, entries, result)
+                        }));
+                        continue;
+                    }
+                    GlobState::Failed(err) => return Err(err),
+                    _ => return Ok(None),
+                }
+            };
             let batch = task.await;
-            self.task = None;
-            let (walk, entries, result) = batch.map_err(join_error)?;
+            let (walk, entries, result) = match batch {
+                Ok(batch) => batch,
+                Err(err) => {
+                    self.state = GlobState::Done;
+                    return Err(join_error(err));
+                }
+            };
             self.entries = entries.into_iter();
-            match result {
-                Ok(()) => self.walk = Some(walk),
-                Err(err) => self.error = Some(err),
-            }
+            self.state = match result {
+                Ok(()) => GlobState::Idle(walk),
+                Err(err) => GlobState::Failed(err),
+            };
         }
     }
 }

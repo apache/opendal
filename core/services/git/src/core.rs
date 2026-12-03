@@ -363,7 +363,7 @@ impl GitCore {
         Ok(entries)
     }
 
-    /// Continue a glob listing until `entries` holds a batch or the walk ends.
+    /// Continue a glob listing for one batch of visited children or until the walk ends.
     ///
     /// Entries pushed before an error stay in `entries`.
     pub(super) fn glob_batch_blocking(
@@ -383,7 +383,9 @@ impl GitCore {
             }
         }
 
-        while entries.len() < GLOB_BATCH_SIZE {
+        // Also bound visited children so sparse matches stream and a dropped lister stops soon.
+        let mut visited = 0;
+        while entries.len() < GLOB_BATCH_SIZE && visited < GLOB_BATCH_SIZE {
             let Some(frame) = walk.frames.last_mut() else {
                 break;
             };
@@ -391,6 +393,7 @@ impl GitCore {
                 walk.frames.pop();
                 continue;
             };
+            visited += 1;
             let is_dir = child.mode.is_tree();
             let mut path = format!("{}{}", frame.path, child.name);
             if is_dir {

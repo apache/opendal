@@ -620,6 +620,10 @@ mod tests {
             .resolve_lfs(resolve_lfs)
             .build()
             .unwrap();
+        let capability = Capability {
+            list_with_glob: false,
+            ..native.capability()
+        };
         let native = Operator::from_parts(OperationContext::default(), Arc::new(native))
             .layer(SimulateLayer::default().with_list_glob(false));
 
@@ -634,13 +638,7 @@ mod tests {
                 resolve_lfs,
             )),
             info: ServiceInfo::new(GIT_SCHEME, &root, ""),
-            capability: Capability {
-                stat: true,
-                read: true,
-                list: true,
-                shared: true,
-                ..Default::default()
-            },
+            capability,
         };
         let simulated = Operator::from_parts(OperationContext::default(), Arc::new(simulated))
             .layer(SimulateLayer::default());
@@ -809,6 +807,29 @@ mod tests {
                     (pointer.len() as u64, Some(pointer_oid.as_str()))
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn native_glob_reports_missing_reference() {
+        let (_temp, dir) = init_repo();
+        std::fs::write(dir.join("plain.txt"), b"hello").unwrap();
+        commit_all(&dir, "initial");
+        let service = GitBuilder::default()
+            .repository(&file_url(&dir))
+            .reference(&"0".repeat(40))
+            .build()
+            .unwrap();
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(service));
+
+        assert_eq!(op.list("/").await.unwrap_err().kind(), ErrorKind::NotFound);
+        for glob in ["*", "sub/*"] {
+            let (listed, error) = glob_list(&op, "/", glob, false).await;
+            assert_eq!(
+                (listed, error),
+                (vec![], Some(ErrorKind::NotFound)),
+                "{glob:?}"
+            );
         }
     }
 

@@ -765,19 +765,15 @@ mod tests {
         });
 
         let mut reader = std::ptr::null_mut();
-        let reader_opts = crate::options::opendal_reader_options {
-            has_chunk: true,
-            chunk: 4,
-            ..Default::default()
-        };
         let err = unsafe {
-            opendal_operator_reader_with_cancel(
-                &*c_op,
-                path.as_ptr(),
-                &reader_opts,
-                tok,
-                &mut reader,
-            )
+            use crate::options::opendal_reader_options;
+
+            let opts = opendal_reader_options::opendal_reader_options_new();
+            opendal_reader_options::opendal_reader_options_set_chunk(opts, 4);
+            let err =
+                opendal_operator_reader_with_cancel(&*c_op, path.as_ptr(), opts, tok, &mut reader);
+            opendal_reader_options::opendal_reader_options_free(opts);
+            err
         };
         t.join().unwrap();
         assert!(!err.is_null());

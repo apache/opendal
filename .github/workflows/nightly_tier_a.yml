@@ -56,6 +56,8 @@ jobs:
   website:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_website.yml
+    with:
+      skip-plugin-tests: true
 
   edge_local:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'

@@ -309,9 +309,9 @@ func parseStatOptions(opts ...WithStatFn) *statOptions {
 }
 
 // newOpendalStatOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
+// them. On success, the caller keeps the returned arguments alive until the C
+// operation returns, because older development libraries with ABI 1 may borrow
+// them. The caller then frees the options.
 func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, [][]byte, error) {
 	cOpts := ffi.cStatOptionsNew()
 	var keepAlive [][]byte
@@ -458,9 +458,9 @@ func parseDeleteOptions(opts ...WithDeleteFn) *deleteOptions {
 }
 
 // newOpendalDeleteOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C setters copy the strings, and
-// the caller keeps the returned bytes alive until the C call that uses the
-// options returns.
+// them. On success, the caller keeps the returned arguments alive until the C
+// operation returns, because older development libraries with ABI 1 may borrow
+// them. The caller then frees the options.
 func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOptions, [][]byte, error) {
 	cOpts := ffi.cDeleteOptionsNew()
 	var keepAlive [][]byte
@@ -768,9 +768,9 @@ func parseReadOptions(opts ...WithReadFn) *readOptions {
 }
 
 // newOpendalReadOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
+// them. On success, the caller keeps the returned arguments alive until the C
+// operation returns, because older development libraries with ABI 1 may borrow
+// them. The caller then frees the options.
 func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, [][]byte, error) {
 	cOpts := ffi.cReadOptionsNew()
 	var keepAlive [][]byte
@@ -1096,9 +1096,9 @@ func parseReaderOptions(opts ...WithReaderFn) *readerOptions {
 }
 
 // newOpendalReaderOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
+// them. On success, the caller keeps the returned arguments alive until the C
+// operation returns, because older development libraries with ABI 1 may borrow
+// them. The caller then frees the options.
 func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOptions, [][]byte, error) {
 	cOpts := ffi.cReaderOptionsNew()
 	var keepAlive [][]byte
@@ -1512,16 +1512,16 @@ func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
 	return o
 }
 
-// writeOptionsKeepAlive holds the Go memory that the C options point to.
+// writeOptionsKeepAlive holds the Go arguments that older development libraries may borrow.
 type writeOptionsKeepAlive struct {
 	strings      [][]byte
 	userMetadata []opendalWriteUserMetadataPair
 }
 
 // newOpendalWriteOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// memory, so the caller keeps it alive until the C call that uses the options
-// returns.
+// them. On success, the caller keeps the returned arguments alive until the C
+// operation returns, because older development libraries with ABI 1 may borrow
+// them. The caller then frees the options.
 func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOptions, writeOptionsKeepAlive, error) {
 	cOpts := ffi.cWriteOptionsNew()
 	var keepAlive writeOptionsKeepAlive
@@ -1769,9 +1769,9 @@ func parseCopyOptions(opts ...WithCopyFn) *copyOptions {
 }
 
 // newOpendalCopyOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
+// them. On success, the caller keeps the returned arguments alive until the C
+// operation returns, because older development libraries with ABI 1 may borrow
+// them. The caller then frees the options.
 func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, [][]byte, error) {
 	cOpts := ffi.cCopyOptionsNew()
 	var keepAlive [][]byte

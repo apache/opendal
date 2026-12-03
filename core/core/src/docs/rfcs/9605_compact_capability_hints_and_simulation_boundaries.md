@@ -1,6 +1,6 @@
 - Proposal Name: `compact_capability_hints_and_simulation_boundaries`
 - Start Date: 2026-12-03
-- RFC PR: [apache/opendal#0000](https://github.com/apache/opendal/pull/0000)
+- RFC PR: [apache/opendal#9605](https://github.com/apache/opendal/pull/9605)
 - Tracking Issues: [apache/opendal#9541](https://github.com/apache/opendal/issues/9541), [apache/opendal#9352](https://github.com/apache/opendal/issues/9352), [apache/opendal#9264](https://github.com/apache/opendal/issues/9264)
 - Supersedes: `create_dir` simulation section of [RFC-6678: SimulateLayer](6678_simulate_layer.md)
 

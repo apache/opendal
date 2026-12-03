@@ -370,5 +370,5 @@ pub mod rfc_9061_unified_operator_config {}
 pub mod rfc_9166_checksum_intent_and_layer {}
 
 /// Compact Capability, Hints, and Simulation Boundaries
-#[doc = include_str!("0000_compact_capability_hints_and_simulation_boundaries.md")]
-pub mod rfc_0000_compact_capability_hints_and_simulation_boundaries {}
+#[doc = include_str!("9605_compact_capability_hints_and_simulation_boundaries.md")]
+pub mod rfc_9605_compact_capability_hints_and_simulation_boundaries {}

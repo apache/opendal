@@ -15,9 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Generate code for language
-#
-# Available targets: python, java, docs, gcs-grpc
+# Generate code for c, cpp, docs, dotnet (cs), gcs-grpc, go, java, nodejs (node), ocaml, python (py), or ruby (rb).
 generate language:
     cargo run --quiet --manifest-path=dev/Cargo.toml -- generate -l {{language}}
 

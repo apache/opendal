@@ -17,12 +17,10 @@
  * under the License.
  */
 
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
-
 import { assert, describe, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
+import { declared } from './declarations.mjs'
 
 // `ListOptions` and the list methods as `generated.d.ts` declares them.
 // Callers pass these options as object literals or implement the interface
@@ -46,16 +44,6 @@ const FROZEN_SIGNATURES = [
 
 // Values of each declared type that the memory service accepts.
 const SAMPLES = { number: 0, string: 'a', boolean: false }
-
-function declared(kind, name) {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(new RegExp(`^export ${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, 'm'))
-  assert.ok(body, `generated.d.ts declares ${kind} ${name}`)
-  return body[1]
-    .split('\n')
-    .filter((line) => /^ {2}\w/.test(line))
-    .map((line) => line.trim())
-}
 
 describe('ListOptions keeps its historical surface', () => {
   const op = new Operator('memory')

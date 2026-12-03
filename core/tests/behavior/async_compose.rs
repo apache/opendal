@@ -167,20 +167,26 @@ pub async fn test_compose_more_than_provider_request_limit(op: Operator) -> Resu
 pub async fn test_compose_with_content_type(op: Operator) -> Result<()> {
     let source = TEST_FIXTURE.new_file_path();
     let target = TEST_FIXTURE.new_file_path();
-    op.write(&source, "content").await?;
+    let contents = Buffer::from("content");
+    op.write(&source, contents.clone()).await?;
 
     op.compose_with([source.as_str()], &target)
         .content_type("text/plain")
         .await?;
 
-    let metadata = op.stat(&target).await?;
-    if op.info().scheme() == "gcs" {
-        assert_eq!(metadata.content_type(), Some("text/plain"));
-    } else if let Some(value) = metadata.content_type() {
-        assert_eq!(value, "text/plain");
-    }
-    assert_eq!(op.read(&target).await?.to_bytes(), "content");
-    Ok(())
+    let metadata = stat_and_check_contents(&op, &target, &contents).await?;
+    assert_presentation_header(
+        &metadata,
+        Metadata::content_type,
+        "text/plain",
+        op.info().scheme() == "gcs",
+        async || {
+            let control = TEST_FIXTURE.new_file_path();
+            op.compose([source.as_str()], &control).await?;
+            stat_and_check_contents(&op, &control, &contents).await
+        },
+    )
+    .await
 }
 
 pub async fn test_compose_with_source_version(op: Operator) -> Result<()> {

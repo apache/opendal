@@ -69,6 +69,41 @@ pub fn uses_s3_presign(op: &Operator) -> bool {
     )
 }
 
+pub(crate) async fn stat_and_check_contents(
+    op: &Operator,
+    path: &str,
+    contents: &Buffer,
+) -> anyhow::Result<Metadata> {
+    let metadata = op.stat(path).await?;
+    assert!(metadata.is_file());
+    assert_eq!(metadata.content_length(), contents.len() as u64);
+    assert_eq!(op.read(path).await?.to_bytes(), contents.to_bytes());
+    Ok(metadata)
+}
+
+pub(crate) async fn assert_presentation_header(
+    metadata: &Metadata,
+    field: fn(&Metadata) -> Option<&str>,
+    requested: &str,
+    require_persistence: bool,
+    unhinted: impl AsyncFnOnce() -> anyhow::Result<Metadata>,
+) -> anyhow::Result<()> {
+    let actual = field(metadata);
+    if require_persistence {
+        assert_eq!(actual, Some(requested));
+    } else if let Some(actual) = actual
+        && actual != requested
+    {
+        let metadata = unhinted().await?;
+        assert_eq!(
+            Some(actual),
+            field(&metadata),
+            "stat should return the requested header ({requested:?}) or the service default"
+        );
+    }
+    Ok(())
+}
+
 pub fn sha256_digest(data: impl AsRef<[u8]>) -> String {
     use std::fmt::Write;
 

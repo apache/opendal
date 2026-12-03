@@ -73,7 +73,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if cap.write() && cap.stat() {
+    if cap.read() && cap.write() && cap.stat() {
         tests.extend(async_trials!(op, test_write_with_content_language));
         if cap.write_can_multi() {
             tests.extend(async_trials!(
@@ -217,112 +217,132 @@ pub async fn test_write_with_special_chars(op: Operator) -> Result<()> {
     Ok(())
 }
 
-/// Write a single file with cache control should succeed.
+/// Accept Cache-Control and preserve the written bytes.
 pub async fn test_write_with_cache_control(op: Operator) -> Result<()> {
-    let path = uuid::Uuid::new_v4().to_string();
-    let (content, _) = gen_bytes(op.info().capability());
-
-    let target_cache_control = "no-cache, no-store, max-age=300";
-    op.write_with(&path, content)
-        .cache_control(target_cache_control)
+    let path = TEST_FIXTURE.new_file_path();
+    let content = Buffer::from("cache control");
+    let requested = "no-cache, no-store, max-age=300";
+    op.write_with(&path, content.clone())
+        .cache_control(requested)
         .await?;
 
-    let meta = op.stat(&path).await.expect("stat must succeed");
-    assert_eq!(meta.mode(), EntryMode::FILE);
-    let actual = meta.cache_control();
-    if op.info().scheme() == "memory" {
-        assert_eq!(actual, Some(target_cache_control));
-    } else if let Some(value) = actual {
-        assert_eq!(value, target_cache_control);
-    }
-
-    op.delete(&path).await.expect("delete must succeed");
-
-    Ok(())
+    check_write_presentation_header(
+        &op,
+        &path,
+        content,
+        Metadata::cache_control,
+        requested,
+        false,
+    )
+    .await
 }
 
-/// Write a single file with content type should succeed.
+/// Accept Content-Type and preserve the written bytes.
 pub async fn test_write_with_content_type(op: Operator) -> Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
-
-    let target_content_type = "application/json";
-    op.write_with(&path, content)
-        .content_type(target_content_type)
+    let path = TEST_FIXTURE.new_file_path();
+    let content = Buffer::from(r#"{"hello":"world"}"#);
+    let requested = "application/json";
+    op.write_with(&path, content.clone())
+        .content_type(requested)
         .await?;
 
-    let meta = op.stat(&path).await.expect("stat must succeed");
-    assert_eq!(meta.mode(), EntryMode::FILE);
-    let actual = meta.content_type();
-    if op.info().scheme() == "memory" {
-        assert_eq!(actual, Some(target_content_type));
-    } else if let Some(value) = actual {
-        assert_eq!(value, target_content_type);
-    }
-    assert_eq!(meta.content_length(), size as u64);
-
-    Ok(())
+    check_write_presentation_header(
+        &op,
+        &path,
+        content,
+        Metadata::content_type,
+        requested,
+        false,
+    )
+    .await
 }
 
-/// Write a single file with content disposition should succeed.
+/// Accept Content-Disposition and preserve the written bytes.
 pub async fn test_write_with_content_disposition(op: Operator) -> Result<()> {
-    let (path, content, size) = TEST_FIXTURE.new_file(op.clone());
-
-    let target_content_disposition = "attachment; filename=\"filename.jpg\"";
-    op.write_with(&path, content)
-        .content_disposition(target_content_disposition)
+    let path = TEST_FIXTURE.new_file_path();
+    let content = Buffer::from("content disposition");
+    let requested = r#"attachment; filename="filename.jpg""#;
+    op.write_with(&path, content.clone())
+        .content_disposition(requested)
         .await?;
 
-    let meta = op.stat(&path).await.expect("stat must succeed");
-    assert_eq!(meta.mode(), EntryMode::FILE);
-    let actual = meta.content_disposition();
-    if op.info().scheme() == "memory" {
-        assert_eq!(actual, Some(target_content_disposition));
-    } else if let Some(value) = actual {
-        assert_eq!(value, target_content_disposition);
-    }
-    assert_eq!(meta.content_length(), size as u64);
-
-    Ok(())
+    check_write_presentation_header(
+        &op,
+        &path,
+        content,
+        Metadata::content_disposition,
+        requested,
+        false,
+    )
+    .await
 }
 
-/// Write a single file with content encoding should succeed.
+/// Accept Content-Encoding and preserve the written bytes.
 pub async fn test_write_with_content_encoding(op: Operator) -> Result<()> {
-    let (path, content, _) = TEST_FIXTURE.new_file(op.clone());
-
-    let target_content_encoding = "gzip";
-    op.write_with(&path, content)
-        .content_encoding(target_content_encoding)
+    let path = TEST_FIXTURE.new_file_path();
+    // A gzip representation of "hello".
+    let content = Buffer::from(Bytes::from_static(&[
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 203, 72, 205, 201, 201, 7, 0, 134, 166, 16, 54, 5, 0, 0, 0,
+    ]));
+    op.write_with(&path, content.clone())
+        .content_encoding("gzip")
         .await?;
 
-    let meta = op.stat(&path).await.expect("stat must succeed");
-    let actual = meta.content_encoding();
-    if op.info().scheme() == "memory" {
-        assert_eq!(actual, Some(target_content_encoding));
-    } else if let Some(value) = actual {
-        assert_eq!(value, target_content_encoding);
-    }
-    Ok(())
+    check_write_presentation_header(
+        &op,
+        &path,
+        content,
+        Metadata::content_encoding,
+        "gzip",
+        false,
+    )
+    .await
 }
 
-/// Write Content-Language and read it back with stat.
+/// Accept Content-Language and check persistence on fixtures that support it.
 pub async fn test_write_with_content_language(op: Operator) -> Result<()> {
     let path = TEST_FIXTURE.new_file_path();
+    let content = Buffer::from("bonjour");
     let language = "fr-CA, en";
-    op.write_with(&path, "bonjour")
+    op.write_with(&path, content.clone())
         .content_language(language)
         .await?;
 
-    let metadata = op.stat(&path).await?;
-    let actual = metadata.content_language();
-    if op.info().scheme() == "memory" || uses_s3_presign(&op) {
-        assert_eq!(actual, Some(language));
-    } else if let Some(value) = actual {
-        assert_eq!(value, language);
-    }
-    Ok(())
+    check_write_presentation_header(
+        &op,
+        &path,
+        content,
+        Metadata::content_language,
+        language,
+        uses_s3_presign(&op),
+    )
+    .await
 }
 
-/// Store Content-Language when a writer splits an upload into parts.
+async fn check_write_presentation_header(
+    op: &Operator,
+    path: &str,
+    contents: Buffer,
+    field: fn(&Metadata) -> Option<&str>,
+    requested: &str,
+    require_persistence: bool,
+) -> Result<()> {
+    let metadata = stat_and_check_contents(op, path, &contents).await?;
+    assert_presentation_header(
+        &metadata,
+        field,
+        requested,
+        require_persistence || op.info().scheme() == "memory",
+        async || {
+            let control = TEST_FIXTURE.new_file_path();
+            op.write(&control, contents.clone()).await?;
+            stat_and_check_contents(op, &control, &contents).await
+        },
+    )
+    .await
+}
+
+/// Verify Content-Language and object bytes across multipart upload.
 pub async fn test_write_with_content_language_multipart(op: Operator) -> Result<()> {
     let path = TEST_FIXTURE.new_file_path();
     let chunk = usize::try_from(
@@ -332,24 +352,39 @@ pub async fn test_write_with_content_language_multipart(op: Operator) -> Result<
             .unwrap_or(1024),
     )?;
     let language = "es-MX";
+    let parts = [
+        Bytes::from(vec![0; chunk]),
+        Bytes::from(vec![1; chunk]),
+        Bytes::from_static(&[2]),
+    ];
+    let contents = Buffer::from(parts.to_vec());
     let mut writer = op
         .writer_with(&path)
         .chunk(chunk)
         .content_language(language)
         .await?;
-    writer.write(vec![0; chunk]).await?;
-    writer.write(vec![1; chunk]).await?;
-    writer.write(vec![2]).await?;
+    for part in &parts {
+        writer.write(part.clone()).await?;
+    }
     writer.close().await?;
 
-    let metadata = op.stat(&path).await?;
-    let actual = metadata.content_language();
-    if op.info().scheme() == "memory" || uses_s3_presign(&op) {
-        assert_eq!(actual, Some(language));
-    } else if let Some(value) = actual {
-        assert_eq!(value, language);
-    }
-    Ok(())
+    let metadata = stat_and_check_contents(&op, &path, &contents).await?;
+    assert_presentation_header(
+        &metadata,
+        Metadata::content_language,
+        language,
+        op.info().scheme() == "memory" || uses_s3_presign(&op),
+        async || {
+            let control = TEST_FIXTURE.new_file_path();
+            let mut writer = op.writer_with(&control).chunk(chunk).await?;
+            for part in parts {
+                writer.write(part).await?;
+            }
+            writer.close().await?;
+            stat_and_check_contents(&op, &control, &contents).await
+        },
+    )
+    .await
 }
 
 /// write a single file with user defined metadata should succeed.

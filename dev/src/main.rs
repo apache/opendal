@@ -18,13 +18,10 @@
 mod generate;
 mod release;
 
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
 use clap::{Parser, Subcommand};
-use logforth::filter::rustlog::RustLogFilterBuilder;
-use logforth::layout::TextLayout;
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -91,36 +88,8 @@ enum Commands {
     ReleasePackages,
 }
 
-fn init_logging() {
-    let spec = std::env::var("RUST_LOG").unwrap_or_default();
-    // Logforth 0.31 rejects the entire specification if one directive is malformed.
-    let mut directives = Vec::new();
-    for directive in spec.split(',') {
-        match RustLogFilterBuilder::from_spec(directive) {
-            Ok(_) => directives.push(directive),
-            Err(err) => eprintln!("warning: {err}, ignoring it"),
-        }
-    }
-    let filter = RustLogFilterBuilder::from_spec(directives.join(","))
-        .expect("validated log directives")
-        .build();
-
-    // The previous text layout used stdout to detect color support.
-    let force_color = std::env::var("CLICOLOR_FORCE").is_ok_and(|value| value != "0");
-    let color = force_color
-        || (std::io::stdout().is_terminal()
-            && std::env::var("NO_COLOR").is_err()
-            && !std::env::var("CLICOLOR").is_ok_and(|value| value == "0"));
-    let layout = TextLayout::default();
-    let layout = if color { layout } else { layout.no_color() };
-    logforth::starter_log::stderr()
-        .filter(filter)
-        .layout(layout)
-        .install();
-}
-
 fn main() -> anyhow::Result<()> {
-    init_logging();
+    logforth::starter_log::stderr().install();
 
     match Cmd::parse().command {
         Commands::Generate { language } => generate::run(&language),

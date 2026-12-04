@@ -15,14 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#[path = "../../../tests/behavior/logging.rs"]
-mod logging;
-
 use opendal::tests::init_test_service;
 
 #[tokio::main]
 async fn main() {
-    logging::init(logforth::starter_log::testing());
+    let _ = logforth::starter_log::testing().try_install();
 
     let op = init_test_service()
         .unwrap_or_else(|err| panic!("failed to init test service: {:?}", err))

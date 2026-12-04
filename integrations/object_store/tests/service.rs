@@ -21,11 +21,11 @@ use std::time::Duration;
 
 use futures::channel::{mpsc, oneshot};
 use futures::future::join_all;
-use futures::{FutureExt, StreamExt, stream};
+use futures::{FutureExt, StreamExt, TryStreamExt, stream};
 use object_store::local::LocalFileSystem;
 use object_store::memory::InMemory;
 use object_store::path::Path;
-use object_store::{ObjectStore, ObjectStoreExt};
+use object_store::{Attribute, Attributes, GetOptions, ObjectStore, ObjectStoreExt};
 use object_store_opendal::{ObjectStoreBuilder, OpendalStore};
 use opendal::options::{ReadOptions, StatOptions};
 use opendal::raw::BoxedStaticFuture;
@@ -37,6 +37,90 @@ fn object_stores(root: &TempDir) -> [Arc<dyn ObjectStore>; 2] {
         Arc::new(InMemory::new()),
         Arc::new(LocalFileSystem::new_with_prefix(root.path()).unwrap()),
     ]
+}
+
+#[tokio::test]
+async fn test_read_and_stat_preserve_sdk_attributes() -> anyhow::Result<()> {
+    let store = Arc::new(InMemory::new());
+    let op = Operator::new(ObjectStoreBuilder::new(store.clone()))?;
+    let path = Path::from("file.txt");
+    let attributes = Attributes::from_iter([
+        (Attribute::CacheControl, "no-cache"),
+        (Attribute::ContentDisposition, "attachment"),
+        (Attribute::ContentEncoding, "identity"),
+        (Attribute::ContentLanguage, "fr-CA, en"),
+        (Attribute::ContentType, "text/plain"),
+        (Attribute::StorageClass, "STANDARD"),
+        (Attribute::Metadata("Owner".into()), "OpenDAL"),
+        (Attribute::Metadata("empty".into()), ""),
+    ]);
+    store
+        .put_opts(&path, "abcdef".into(), attributes.into())
+        .await?;
+
+    let sdk_head = store
+        .get_opts(&path, GetOptions::new().with_head(true))
+        .await?;
+    let sdk_read = store
+        .get_opts(&path, GetOptions::new().with_range(Some(1..4)))
+        .await?;
+    let stat = op.stat(path.as_ref()).await?;
+    let reader = op.reader(path.as_ref()).await?;
+    let mut stream = reader.into_bytes_stream(1..4).await?;
+    let read = stream.metadata().await?;
+    let bytes = stream.try_collect::<Vec<_>>().await?.concat();
+    assert_eq!(bytes, b"bcd");
+    for (metadata, sdk) in [(stat, sdk_head), (read, sdk_read)] {
+        assert_eq!(metadata.content_length(), sdk.meta.size);
+        assert_eq!(metadata.etag(), sdk.meta.e_tag.as_deref());
+        assert_eq!(metadata.version(), sdk.meta.version.as_deref());
+        for (attribute, value) in [
+            (Attribute::CacheControl, metadata.cache_control()),
+            (
+                Attribute::ContentDisposition,
+                metadata.content_disposition(),
+            ),
+            (Attribute::ContentEncoding, metadata.content_encoding()),
+            (Attribute::ContentLanguage, metadata.content_language()),
+            (Attribute::ContentType, metadata.content_type()),
+        ] {
+            let expected = sdk.attributes.get(&attribute).unwrap();
+            assert_eq!(value, Some(expected.as_ref()), "{attribute:?}");
+        }
+        let user_metadata = metadata.user_metadata().unwrap();
+        assert_eq!(user_metadata.len(), 2);
+        assert_eq!(user_metadata.get("Owner"), Some("OpenDAL"));
+        assert_eq!(user_metadata.get("empty"), Some(""));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_read_and_stat_with_oversized_attributes() -> anyhow::Result<()> {
+    let store = Arc::new(InMemory::new());
+    let op = Operator::new(ObjectStoreBuilder::new(store.clone()))?;
+    let path = Path::from("file.txt");
+    let attributes = Attributes::from_iter([
+        (Attribute::ContentType, "text/plain".to_owned()),
+        (Attribute::ContentDisposition, "x".repeat(64 * 1024)),
+        (Attribute::Metadata("first".into()), "x".repeat(32 * 1024)),
+        (Attribute::Metadata("second".into()), "y".repeat(32 * 1024)),
+    ]);
+    let put = store
+        .put_opts(&path, "data".into(), attributes.into())
+        .await?;
+
+    let stat = op.stat(path.as_ref()).await?;
+    let reader = op.reader(path.as_ref()).await?;
+    assert_eq!(reader.read(..).await?.to_bytes(), "data");
+    for metadata in [&stat, reader.metadata().unwrap()] {
+        assert_eq!(metadata.content_length(), 4);
+        assert_eq!(metadata.etag(), put.e_tag.as_deref());
+        assert_eq!(metadata.content_type(), Some("text/plain"));
+        assert!(metadata.content_disposition().is_none());
+        assert!(metadata.user_metadata().is_none());
+    }
+    Ok(())
 }
 
 #[tokio::test]

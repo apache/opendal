@@ -5012,7 +5012,7 @@ public interface ServiceConfig {
          */
         public final String defaultRegion;
         /**
-         * <p>default storage_class for this backend.</p>
+         * <p>Default storage class for objects created by writes and copies.</p>
          * <p>Available values:</p>
          * <ul>
          * <li><code>DEEP_ARCHIVE</code></li>

@@ -1004,6 +1004,13 @@ impl S3Core {
             req = req.header(constants::X_AMZ_COPY_SOURCE_IF_MATCH, source_if_match);
         }
 
+        if let Some(storage_class) = &self.default_storage_class {
+            req = req.header(
+                HeaderName::from_static(constants::X_AMZ_STORAGE_CLASS),
+                storage_class,
+            );
+        }
+
         if args.replace_metadata() {
             req = req.header(constants::X_AMZ_METADATA_DIRECTIVE, "REPLACE");
             if let Some(mime) = args.content_type() {

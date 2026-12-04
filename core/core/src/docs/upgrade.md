@@ -217,12 +217,6 @@ Convert a checksum with `.into()` when assigning it directly to
 caller-supplied digest from `OpWrite::checksum()`. `Metadata::checksum()` still
 returns a verified full-file `Checksum` when available.
 
-If you used `opendal::WriteChecksumPolicy` or `opendal_core::WriteChecksumPolicy`
-in a development snapshot, enable the `layers-checksum` feature and import
-`opendal::layers::WriteChecksumPolicy` alongside `ChecksumLayer`. With a direct
-dependency on `opendal-layer-checksum`, use `opendal_layer_checksum::WriteChecksumPolicy`.
-A policy still converts to `WriteChecksum` through `.into()`.
-
 ## Per-write expiration
 
 `WriteOptions` now has an `expires` field. Use `expires: None` or
@@ -245,15 +239,25 @@ patterns, include `checksum` or ignore the new field with `..`.
 
 ## Checksum layer configuration
 
-The `ChecksumLayer` setters in development snapshots now use the `with_*` prefix.
-Keep the same arguments when updating calls.
+Development snapshots configured `ChecksumLayer` with `write(policy)` or
+`with_write(policy)`. Remove the `WriteChecksumPolicy` import from the crate
+root (`opendal` or `opendal_core`) or the layer (`opendal::layers` or
+`opendal_layer_checksum`), and choose the method for your previous argument.
 
-| Previous call | Current call |
+| Previous `write` or `with_write` argument | Current method |
 | --- | --- |
-| `write(policy)` | `with_write(policy)` |
-| `require_write(required)` | `with_require_write(required)` |
-| `verify_read(enabled)` | `with_verify_read(enabled)` |
-| `require_read(required)` | `with_require_read(required)` |
+| `WriteChecksumPolicy::Fast` | `with_write_fast()` (the default) |
+| `WriteChecksumPolicy::Any` | `with_write_any()` |
+| `WriteChecksumPolicy::Algo(algo)` | `with_write_algo(algo)` |
+| `None` | `without_write()` |
+
+Use the matching `WriteChecksum` variant directly where a per-write request
+previously accepted a `WriteChecksumPolicy`. A caller-supplied digest still
+applies to an individual write through `WriteChecksum::Expected`.
+
+For older snapshots, replace `require_write(required)`, `verify_read(enabled)`,
+and `require_read(required)` with `with_require_write(required)`,
+`with_verify_read(enabled)`, and `with_require_read(required)`.
 
 For example, require a supported checksum on whole-object reads and disable
 write checksum injection.
@@ -263,16 +267,14 @@ use opendal::Operator;
 use opendal::layers::ChecksumLayer;
 
 fn require_read_checksums(op: Operator) -> Operator {
-    op.layer(
-        ChecksumLayer::new()
-            .with_write(None)
-            .with_require_read(true),
-    )
+    op.layer(ChecksumLayer::new().without_write().with_require_read(true))
 }
 ```
 
-Enable the `layers-checksum` feature to import `opendal::layers::ChecksumLayer`.
-With a direct layer dependency, import `opendal_layer_checksum::ChecksumLayer`.
+Enable the `layers-checksum` feature to import `ChecksumLayer` and
+`register_checksum_layer` from `opendal::layers`. With a direct layer dependency,
+import them from `opendal_layer_checksum`. Call `register_checksum_layer` with
+`OperatorRegistry::get()` to register only this layer manually.
 
 ## Automatic capability simulation
 

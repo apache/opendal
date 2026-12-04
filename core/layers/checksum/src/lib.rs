@@ -30,38 +30,21 @@ use opendal_core::{
 
 use crate::reader::ChecksumReader;
 
-/// The checksum policy that [`ChecksumLayer`] applies to writes without an explicit checksum.
-///
-/// Convert a policy to [`WriteChecksum`] to apply it to an individual write.
-/// A caller-supplied digest applies to one write through [`WriteChecksum::Expected`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum WriteChecksumPolicy {
-    /// Apply [`WriteChecksum::Any`] to writes.
+#[derive(Clone, Copy, Debug)]
+enum WritePolicy {
     Any,
-    /// Apply [`WriteChecksum::Fast`] to writes.
     Fast,
-    /// Apply [`WriteChecksum::Algo`] with this algorithm to writes.
     Algo(ChecksumAlgo),
-}
-
-impl From<WriteChecksumPolicy> for WriteChecksum {
-    fn from(policy: WriteChecksumPolicy) -> Self {
-        match policy {
-            WriteChecksumPolicy::Any => Self::Any,
-            WriteChecksumPolicy::Fast => Self::Fast,
-            WriteChecksumPolicy::Algo(algo) => Self::Algo(algo),
-        }
-    }
 }
 
 /// Request native write checksums and verify stored full-object checksums during reads.
 ///
-/// By default the layer requests [`WriteChecksumPolicy::Fast`] on writes without
-/// an explicit checksum. In best-effort mode, the layer uses the original write
+/// By default the layer requests [`WriteChecksum::Fast`] on writes without an
+/// explicit checksum. In best-effort mode, the layer uses the original write
 /// arguments if validation or writer selection rejects the policy as unsupported.
-/// Explicit checksums take precedence. The layer uses streaming `Writer::copy_from`
-/// when a write policy is configured and the inner service advertises write checksums.
+/// Explicit per-write checksums, including [`WriteChecksum::Expected`], take
+/// precedence. The layer uses streaming `Writer::copy_from` when a write policy
+/// is configured and the inner service advertises write checksums.
 ///
 /// Read verification is enabled by default. Whole-object reads without a supported
 /// checksum succeed unless [`Self::with_require_read`] is enabled. A
@@ -96,7 +79,7 @@ impl From<WriteChecksumPolicy> for WriteChecksum {
 /// Booleans accept `true`, `false`, `on`, and `off`, ignoring ASCII case.
 #[derive(Clone, Debug)]
 pub struct ChecksumLayer {
-    write: Option<WriteChecksumPolicy>,
+    write: Option<WritePolicy>,
     require_write: bool,
     verify_read: bool,
     require_read: bool,
@@ -105,7 +88,7 @@ pub struct ChecksumLayer {
 impl Default for ChecksumLayer {
     fn default() -> Self {
         Self {
-            write: Some(WriteChecksumPolicy::Fast),
+            write: Some(WritePolicy::Fast),
             require_write: false,
             verify_read: true,
             require_read: false,
@@ -119,12 +102,33 @@ impl ChecksumLayer {
         Self::default()
     }
 
-    /// Set the checksum policy for writes without an explicit checksum.
+    /// Request [`WriteChecksum::Fast`] on writes without an explicit checksum.
     ///
-    /// Pass `None` to disable injection and the requirement configured by
-    /// [`Self::with_require_write`].
-    pub fn with_write(mut self, policy: impl Into<Option<WriteChecksumPolicy>>) -> Self {
-        self.write = policy.into();
+    /// This is the default write policy.
+    pub fn with_write_fast(mut self) -> Self {
+        self.write = Some(WritePolicy::Fast);
+        self
+    }
+
+    /// Request [`WriteChecksum::Any`] on writes without an explicit checksum.
+    pub fn with_write_any(mut self) -> Self {
+        self.write = Some(WritePolicy::Any);
+        self
+    }
+
+    /// Request a full-file checksum with `algo` on writes without an explicit checksum.
+    ///
+    /// This applies [`WriteChecksum::Algo`].
+    pub fn with_write_algo(mut self, algo: ChecksumAlgo) -> Self {
+        self.write = Some(WritePolicy::Algo(algo));
+        self
+    }
+
+    /// Disable automatic write checksum requests and the write requirement.
+    ///
+    /// Explicit per-write checksums still apply.
+    pub fn without_write(mut self) -> Self {
+        self.write = None;
         self
     }
 
@@ -163,18 +167,16 @@ pub fn register_checksum_layer(registry: &opendal_core::OperatorRegistry) {
     registry.register_layer("checksum", |options| {
         let mut layer = ChecksumLayer::new();
         if let Some(value) = options.get("write") {
-            use opendal_core::ChecksumAlgo;
-
-            layer.write = match value.as_str() {
-                "none" => None,
-                "any" => Some(WriteChecksumPolicy::Any),
-                "fast" => Some(WriteChecksumPolicy::Fast),
-                "crc32c" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc32c)),
-                "crc64nvme" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc64Nvme)),
-                "crc64ecma" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc64Ecma)),
-                "md5" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Md5)),
-                "sha1" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Sha1)),
-                "sha256" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Sha256)),
+            layer = match value.as_str() {
+                "none" => layer.without_write(),
+                "any" => layer.with_write_any(),
+                "fast" => layer.with_write_fast(),
+                "crc32c" => layer.with_write_algo(ChecksumAlgo::Crc32c),
+                "crc64nvme" => layer.with_write_algo(ChecksumAlgo::Crc64Nvme),
+                "crc64ecma" => layer.with_write_algo(ChecksumAlgo::Crc64Ecma),
+                "md5" => layer.with_write_algo(ChecksumAlgo::Md5),
+                "sha1" => layer.with_write_algo(ChecksumAlgo::Sha1),
+                "sha256" => layer.with_write_algo(ChecksumAlgo::Sha256),
                 _ => {
                     return Err(Error::new(
                         ErrorKind::ConfigInvalid,
@@ -296,9 +298,14 @@ impl Service for ChecksumService {
             return self.inner.write(ctx, path, args);
         }
 
+        let checksum = match policy {
+            WritePolicy::Any => WriteChecksum::Any,
+            WritePolicy::Fast => WriteChecksum::Fast,
+            WritePolicy::Algo(algo) => WriteChecksum::Algo(algo),
+        };
         let result = args
             .clone()
-            .with_checksum(policy.into(), &capability)
+            .with_checksum(checksum, &capability)
             .and_then(|injected| self.inner.write(ctx, path, injected));
         // The synchronous factory validates and selects a writer before any I/O.
         match result {

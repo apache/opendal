@@ -52,34 +52,29 @@ pub struct HfLister {
     ctx: OperationContext,
     /// The directory path to list via the tree API (always ends with `/` or is empty for root).
     list_path: String,
-    /// When the original path didn't end with `/`, filter results to this prefix.
-    prefix: Option<String>,
+    /// The requested prefix relative to the repository, including any trailing `/`.
+    prefix: String,
     recursive: bool,
 }
 
 impl HfLister {
     pub fn new(core: Arc<HfCore>, ctx: OperationContext, path: String, recursive: bool) -> Self {
-        if path.is_empty() || path.ends_with('/') {
-            Self {
-                core,
-                ctx,
-                list_path: path,
-                prefix: None,
-                recursive,
-            }
+        let prefix = build_absolute_path(&core.root, &path);
+        let list_path = if path.ends_with('/') {
+            path
         } else {
-            // Prefix listing: list the parent directory and filter by prefix.
-            let parent = match path.rfind('/') {
+            // List the parent when the prefix ends within a path segment.
+            match path.rfind('/') {
                 Some(pos) => path[..=pos].to_string(),
                 None => String::new(),
-            };
-            Self {
-                core,
-                ctx,
-                list_path: parent,
-                prefix: Some(path),
-                recursive,
             }
+        };
+        Self {
+            core,
+            ctx,
+            list_path,
+            prefix,
+            recursive,
         }
     }
 
@@ -151,22 +146,20 @@ impl oio::PageList for HfLister {
         }
 
         for info in response.files {
-            let meta = info.metadata()?;
-            let path = if meta.mode() == EntryMode::DIR {
+            let path = if info.entry_mode().is_dir() {
                 format!("{}/", info.path)
             } else {
                 info.path.clone()
             };
-            let rel_path = build_relative_path(&self.core.root, &path);
-
-            // Filter by prefix when doing prefix-based listing.
-            if let Some(prefix) = &self.prefix
-                && !rel_path.starts_with(prefix.as_str())
-            {
+            let repo_path = path.strip_prefix('/').unwrap_or(&path);
+            // The tree URL omits the trailing slash, so HF can return the file at `path` for `path/`.
+            if !repo_path.starts_with(&self.prefix) {
                 continue;
             }
 
-            ctx.entries.push_back(oio::Entry::new(&rel_path, meta));
+            let rel_path = build_relative_path(&self.core.root, repo_path);
+            ctx.entries
+                .push_back(oio::Entry::with(rel_path, info.metadata()?));
         }
 
         Ok(())
@@ -326,6 +319,83 @@ mod tests {
         })
         .await
         .expect("test timed out")
+    }
+
+    #[tokio::test]
+    async fn test_bucket_directory_stat_and_list() -> Result<()> {
+        use opendal_core::layers::SimulateLayer;
+
+        struct BucketTree;
+
+        impl HttpTransport for BucketTree {
+            async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
+                let (entries, next) = match req.uri().path() {
+                    "/api/buckets/org/bucket/tree/fixture"
+                    | "/api/buckets/org/bucket/tree/fixture/file" => {
+                        (r#"[{"type":"file","size":4,"path":"fixture/file"}]"#, false)
+                    }
+                    "/api/buckets/org/bucket/tree/fixture/shared"
+                        if req
+                            .uri()
+                            .query()
+                            .is_some_and(|q| q.contains("cursor=children")) =>
+                    {
+                        (
+                            r#"[{"type":"file","size":4,"path":"fixture/shared/child"}]"#,
+                            false,
+                        )
+                    }
+                    "/api/buckets/org/bucket/tree/fixture/shared" => (
+                        r#"[{"type":"file","size":4,"path":"fixture/shared"}]"#,
+                        true,
+                    ),
+                    path => panic!("unexpected request to {path}"),
+                };
+                let mut response = http::Response::builder();
+                if next {
+                    response = response.header(
+                        http::header::LINK,
+                        r#"<https://huggingface.test/api/buckets/org/bucket/tree/fixture/shared?cursor=children>; rel="next""#,
+                    );
+                }
+                let size = entries.len() as u64;
+                Ok(response
+                    .header(http::header::CONTENT_LENGTH, size)
+                    .body(HttpBody::new(
+                        futures::stream::iter([Ok(Buffer::from(entries))]),
+                        Some(size),
+                    ))
+                    .unwrap())
+            }
+        }
+
+        let op = Operator::new(
+            crate::Hf::default()
+                .disable_config_load()
+                .endpoint("https://huggingface.test")
+                .repo_type("bucket")
+                .repo_id("org/bucket")
+                .root("fixture"),
+        )?
+        .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(BucketTree)))
+        .layer(SimulateLayer::default());
+
+        let err = op.stat("file/").await.expect_err("file has no children");
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(op.list("file/").await?.is_empty());
+
+        let entries = op.list("file").await?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path(), "file");
+        assert_eq!(entries[0].metadata().mode(), EntryMode::FILE);
+
+        assert_eq!(op.stat("shared/").await?.mode(), EntryMode::DIR);
+        let children = op.list_with("shared/").recursive(true).await?;
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path(), "shared/child");
+        assert_eq!(children[0].metadata().mode(), EntryMode::FILE);
+
+        Ok(())
     }
 
     #[tokio::test]

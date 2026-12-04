@@ -20,6 +20,8 @@ use http::Request;
 use opendal_core::{raw::*, *};
 use std::sync::Arc;
 
+pub(super) const MAX_LIST_LIMIT: usize = 1000;
+
 pub struct BaiduNetdiskLister {
     pub core: Arc<BaiduNetdiskCore>,
     pub ctx: OperationContext,

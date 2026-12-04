@@ -20,7 +20,7 @@ use crate::{
     config::BaiduNetdiskConfig,
     core::BaiduNetdiskCore,
     deleter::BaiduNetdiskDeleter,
-    lister::BaiduNetdiskLister,
+    lister::{BaiduNetdiskLister, MAX_LIST_LIMIT},
     reader::BaiduNetdiskReader,
     writer::{BaiduNetdiskWriter, MAX_WRITE_SIZE},
 };
@@ -160,7 +160,10 @@ impl Service for BaiduNetdiskBackend {
             core: self.core.clone(),
             ctx: ctx.clone(),
             path: path.into(),
-            limit: args.limit().unwrap_or(1000).clamp(1, 1000),
+            limit: args
+                .limit()
+                .unwrap_or(MAX_LIST_LIMIT)
+                .clamp(1, MAX_LIST_LIMIT),
         }))
     }
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {

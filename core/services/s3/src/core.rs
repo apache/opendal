@@ -537,6 +537,17 @@ impl S3Core {
         req
     }
 
+    fn write_content_encoding<'a>(&self, args: &'a OpWrite) -> Option<&'a str> {
+        // Directory buckets accept only aws-chunked. Omit other presentation
+        // values without changing the body.
+        args.content_encoding().filter(|encoding| {
+            !self.signer_spec.is_express
+                || encoding
+                    .trim_matches([' ', '\t'])
+                    .eq_ignore_ascii_case("aws-chunked")
+        })
+    }
+
     pub fn insert_metadata_headers(
         &self,
         mut req: http::request::Builder,
@@ -555,7 +566,7 @@ impl S3Core {
             req = req.header(CONTENT_DISPOSITION, pos)
         }
 
-        if let Some(encoding) = args.content_encoding() {
+        if let Some(encoding) = self.write_content_encoding(args) {
             req = req.header(CONTENT_ENCODING, encoding);
         }
 
@@ -1205,7 +1216,7 @@ impl S3Core {
             req = req.header(CACHE_CONTROL, cache_control)
         }
 
-        if let Some(content_encoding) = args.content_encoding() {
+        if let Some(content_encoding) = self.write_content_encoding(args) {
             req = req.header(CONTENT_ENCODING, content_encoding)
         }
 

@@ -2385,6 +2385,7 @@ mod tests {
         op.write_with("target", "hello")
             .append(true)
             .content_type("text/plain")
+            .content_encoding("gzip")
             .if_not_exists(true)
             .await
             .expect("append creating new object must succeed");
@@ -2397,6 +2398,7 @@ mod tests {
         assert_eq!(header(put, constants::X_AMZ_WRITE_OFFSET_BYTES), "0");
         assert_eq!(header(put, "content-length"), "5");
         assert_eq!(header(put, "content-type"), "text/plain");
+        assert!(!put.headers.contains_key(http::header::CONTENT_ENCODING));
         assert_eq!(header_values(put, "if-none-match"), vec!["*"]);
 
         let no_such_key = "<Error><Code>NoSuchKey</Code>\
@@ -2551,6 +2553,73 @@ mod tests {
         assert_eq!(header(put, "content-type"), "text/plain");
         assert_eq!(header_values(put, "if-match"), vec!["\"etag-1\""]);
         assert_eq!(header_values(put, "if-none-match"), vec!["*"]);
+    }
+
+    #[tokio::test]
+    async fn test_write_content_encoding_respects_bucket_type() {
+        const PART_SIZE: usize = 5 * 1024 * 1024;
+        for (build_operator, encoding, expected) in [
+            (
+                s3_express_operator as fn(S3ExpressMockTransport) -> Operator,
+                "gzip",
+                None,
+            ),
+            (s3_express_operator, "aws-chunked, gzip", None),
+            (s3_express_operator, "aws-chunked", Some("aws-chunked")),
+            (s3_general_operator, "gzip", Some("gzip")),
+        ] {
+            let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success);
+            let op = build_operator(transport.clone());
+
+            op.write_with("single", "hello")
+                .content_encoding(encoding)
+                .await
+                .unwrap();
+            let mut writer = op
+                .writer_with("multipart")
+                .chunk(PART_SIZE)
+                .content_encoding(encoding)
+                .await
+                .unwrap();
+            writer.write(vec![0; PART_SIZE]).await.unwrap();
+            writer.write("tail").await.unwrap();
+            writer.close().await.unwrap();
+
+            let requests = transport.requests();
+            let put = requests
+                .iter()
+                .find(|request| request.method == Method::PUT && request.uri.query().is_none())
+                .expect("PutObject must be captured");
+            let initiate = requests
+                .iter()
+                .find(|request| request.uri.query() == Some("uploads"))
+                .expect("CreateMultipartUpload must be captured");
+            let presigned = op
+                .presign_write_options(
+                    "presigned",
+                    Duration::from_secs(60),
+                    options::WriteOptions {
+                        content_encoding: Some(encoding.to_owned()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+
+            for (operation, headers) in [
+                ("PutObject", &put.headers),
+                ("CreateMultipartUpload", &initiate.headers),
+                ("presigned PutObject", presigned.header()),
+            ] {
+                assert_eq!(
+                    headers
+                        .get(http::header::CONTENT_ENCODING)
+                        .map(|value| value.to_str().unwrap()),
+                    expected,
+                    "{operation} with {encoding:?}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

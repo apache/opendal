@@ -86,7 +86,7 @@ class BlockingOperatorTest < ActiveSupport::TestCase
 
     @op.remove_all("/")
 
-    assert_not File.exist?(@root)
+    assert_empty Dir.children(@root)
   end
 
   test "copy copies file" do

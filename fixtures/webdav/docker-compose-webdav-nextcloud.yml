@@ -28,7 +28,7 @@ services:
       NEXTCLOUD_ADMIN_PASSWORD: admin
       REDIS_HOST: redis
     healthcheck:
-      test: ["CMD-SHELL", "bash", "-c", "/health-check.sh"]
+      test: ["CMD", "/health-check.sh"]
       interval: 10s
       timeout: 5s
       retries: 5

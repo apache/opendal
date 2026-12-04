@@ -158,11 +158,11 @@ async fn list_options_on_mount() {
 
     let entries = op
         .list_with("tree/")
-        .start_after("tree/a.txt")
+        .start_after("tree/b.bin")
         .await
         .unwrap();
     let paths: Vec<_> = entries.iter().map(Entry::path).collect();
-    assert_eq!(paths, ["tree/b.bin", "tree/nested/", "tree/z.bin"]);
+    assert_eq!(paths, ["tree/nested/", "tree/z.bin"]);
 
     let entries = op.list_with("tree/").glob("**/*.txt").await.unwrap();
     let mut paths: Vec<_> = entries.iter().map(Entry::path).collect();

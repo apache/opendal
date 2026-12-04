@@ -197,7 +197,7 @@ impl Service for Hf3fsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        if args.if_not_exists() {
+        if args.is_conditional() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "3FS conditional writes are unsupported",
@@ -366,13 +366,21 @@ mod tests {
             metadata: Arc::new(metadata),
         };
         let op = Operator::from_parts(OperationContext::new(), Arc::new(backend)).layer(
-            layers::CapabilityOverrideLayer::new(|cap| cap.with_write_with_if_not_exists(true)),
+            layers::CapabilityOverrideLayer::new(|cap| {
+                cap.with_write_with_if_not_exists(true)
+                    .with_write_with_if_none_match(true)
+            }),
         );
 
-        let Err(err) = op.writer_with("file").if_not_exists(true).await else {
-            panic!("HF3FS must reject conditional writes before constructing the writer");
-        };
-        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        for request in [
+            op.writer_with("file").if_not_exists(true),
+            op.writer_with("file").if_none_match("*"),
+        ] {
+            let Err(err) = request.await else {
+                panic!("HF3FS must reject conditional writes before constructing the writer");
+            };
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
         assert!(!dir.path().join("file").exists());
     }
 

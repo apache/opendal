@@ -28,7 +28,7 @@ use object_store::path::Path as ObjectStorePath;
 use opendal::raw::*;
 use opendal::*;
 
-use super::core::{format_get_range, format_metadata, parse_op_read};
+use super::core::{format_get_metadata, format_get_range, parse_op_read};
 use super::error::{parse_error, parse_get_error};
 
 /// ObjectStore reader
@@ -93,7 +93,7 @@ impl oio::StreamRead for ObjectStoreReader {
             Ok(result) => result,
             Err(err) => return Err(self.parse_open_error(range.as_ref(), err).await),
         };
-        let rp = RpRead::new(format_metadata(&result.meta));
+        let rp = RpRead::new(format_get_metadata(&result));
         let stream = ObjectStoreReadStream::new(result.into_stream());
 
         Ok((rp, Box::new(stream) as Box<dyn oio::ReadStreamDyn>))

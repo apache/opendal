@@ -107,10 +107,12 @@ impl SeafileBuilder {
         self
     }
 
-    /// Use a Reqsign credential provider in place of the built-in account login.
+    /// Use a custom credential provider or chain in place of the built-in account login.
     ///
-    /// The provider must supply an account token that can list the configured
-    /// library. The endpoint and repository name are still required. Username
+    /// The last call wins. The selected provider must supply an account token
+    /// that can list the configured library. The service returns errors from
+    /// the selected provider as signing errors. The endpoint and repository
+    /// name are still required. Username
     /// and password are ignored when a provider is set.
     ///
     /// Use [`crate::reqsign_seafile::StaticCredentialProvider`] to supply an
@@ -183,23 +185,14 @@ impl Builder for SeafileBuilder {
         Ok(SeafileBackend {
             core: Arc::new(SeafileCore {
                 info: ServiceInfo::new(SEAFILE_SCHEME, &root, ""),
-                capability: Capability {
-                    create_dir: true,
-                    stat: true,
-
-                    read: true,
-
-                    write: true,
-                    write_can_empty: true,
-
-                    delete: true,
-
-                    list: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_create_dir(true)
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_delete(true)
+                    .with_list(true),
                 root,
                 endpoint,
                 repo_name: self.config.repo_name,
@@ -230,6 +223,10 @@ impl Service for SeafileBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

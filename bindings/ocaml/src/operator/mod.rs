@@ -18,6 +18,7 @@
 mod _type;
 mod capability;
 mod entry;
+mod hints;
 mod lister;
 mod metadata;
 mod operator_info;
@@ -194,11 +195,17 @@ pub fn blocking_check(operator: &mut Operator) -> Result<(), String> {
 #[ocaml::func]
 #[ocaml::sig("operator -> operator_info ")]
 pub fn operator_info(operator: &mut Operator) -> ocaml::Pointer<OperatorInfo> {
-    OperatorInfo(operator.0.info()).into()
+    OperatorInfo(Box::new(operator.0.info())).into()
 }
 
 #[ocaml::func]
 #[ocaml::sig("operator_info -> capability ")]
 pub fn operator_info_capability(info: &mut OperatorInfo) -> ocaml::Pointer<Capability> {
-    Capability(info.0.capability()).into()
+    Capability(Box::new(info.0.capability())).into()
+}
+
+#[ocaml::func]
+#[ocaml::sig("operator_info -> hints ")]
+pub fn operator_info_hints(info: &OperatorInfo) -> ocaml::Pointer<Hints> {
+    Hints(info.0.hints()).into()
 }

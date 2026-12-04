@@ -30,7 +30,9 @@ use reqsign_azure_storage::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
 use sha2::Digest;
 use sha2::Sha256;
@@ -79,7 +81,7 @@ impl From<AzureConnectionConfig> for AzblobConfig {
 #[derive(Default)]
 pub struct AzblobBuilder {
     pub(super) config: AzblobConfig,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for AzblobBuilder {
@@ -303,13 +305,17 @@ impl AzblobBuilder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_azure_storage`] so that its types match the ones this
-    /// service is built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    /// The last call wins. The custom provider replaces shared keys, SAS tokens,
+    /// client secrets, and default credential discovery.
+    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_azure_storage`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -397,10 +403,15 @@ impl AzblobBuilder {
         let account_name = self
             .config
             .account_name
-            .clone()
-            .or_else(|| azure_account_name_from_endpoint(endpoint.as_str()));
+            .filter(|name| !name.is_empty())
+            .or_else(|| azure_account_name_from_endpoint(&endpoint));
+        let account_key = self
+            .config
+            .account_key
+            .as_deref()
+            .filter(|key| !key.is_empty());
 
-        if let Some(v) = &self.config.account_key {
+        if let Some(v) = account_key {
             // Validate that account_key can be decoded as base64
             if let Err(e) = BASE64_STANDARD.decode(v) {
                 return Err(Error::new(
@@ -512,12 +523,7 @@ impl AzblobBuilder {
             )
         };
 
-        let has_shared_key = account_name.as_deref().is_some_and(|v| !v.is_empty())
-            && self
-                .config
-                .account_key
-                .as_deref()
-                .is_some_and(|v| !v.is_empty());
+        let has_shared_key = account_name.is_some() && account_key.is_some();
         let has_sas_token = self
             .config
             .sas_token
@@ -528,9 +534,7 @@ impl AzblobBuilder {
             uri.authority().is_none() || !uri.path().trim_matches('/').is_empty()
         });
 
-        if let (Some(account_name), Some(account_key)) =
-            (account_name.as_deref(), self.config.account_key.as_deref())
-        {
+        if let (Some(account_name), Some(account_key)) = (account_name.as_deref(), account_key) {
             credential_providers = credential_providers.push_front(
                 StaticCredentialProvider::new_shared_key(account_name, account_key),
             );
@@ -547,8 +551,8 @@ impl AzblobBuilder {
             has_explicit_client_secret
                 && !self.config.skip_signature
                 && !has_sas_token
-                && self.config.account_key.is_none()
-                && self.credential_providers.is_none()
+                && account_key.is_none()
+                && self.credential_provider.is_none()
                 && endpoint_uri.as_ref().is_some_and(|uri| {
                     uri.scheme_str() == Some("https")
                         && uri.path() == "/"
@@ -561,11 +565,9 @@ impl AzblobBuilder {
                 })
         });
 
-        if let Some(customized_credential_chain) = self.credential_providers {
-            credential_providers = customized_credential_chain;
-        }
-
-        let credential_provider = Arc::new(credential_providers);
+        let credential_provider = self
+            .credential_provider
+            .unwrap_or_else(|| Arc::new(credential_providers));
         let request_signer = Arc::new(RequestSigner::new().with_service_sas_permissions("racwd"));
 
         // SharedKey Service SAS signing in `reqsign-azure-storage` derives the
@@ -589,58 +591,44 @@ impl AzblobBuilder {
             });
 
         let info = ServiceInfo::new(AZBLOB_SCHEME, &root, container);
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-
-            read: true,
-
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_override_content_disposition: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-
-            write: true,
-            write_can_append: true,
-            write_can_empty: true,
-            write_can_multi: true,
-            write_with_cache_control: true,
-            write_with_checksum: azblob_can_checksum,
-            write_with_content_type: true,
-            write_with_if_match: true,
-            write_with_if_not_exists: true,
-            write_with_if_none_match: true,
-            write_with_user_metadata: true,
-
-            delete: true,
-            delete_with_if_match: true,
-            delete_with_if_none_match: true,
-            delete_max_size: Some(AZBLOB_BATCH_LIMIT),
-
-            copy: true,
-            copy_with_if_not_exists: true,
-            copy_with_if_match: true,
-            copy_with_if_none_match: true,
-            copy_can_multi: true,
-            copy_multi_min_size: Some(AZBLOB_COPY_MIN_BLOCK_SIZE),
-            copy_multi_max_size: Some(AZBLOB_COPY_MAX_BLOCK_SIZE),
-
-            list: true,
-            list_with_recursive: true,
-
-            presign: azblob_can_presign_read,
-            presign_stat: azblob_can_presign,
-            presign_read: azblob_can_presign_read,
-            presign_write: azblob_can_presign,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_read(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_write(true)
+            .with_write_can_append(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_write_with_checksum(azblob_can_checksum)
+            .with_write_with_if_match(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_if_none_match(true)
+            .with_write_with_user_metadata(true)
+            .with_delete(true)
+            .with_delete_with_if_match(true)
+            .with_delete_with_if_none_match(true)
+            .with_delete_max_size(Some(AZBLOB_BATCH_LIMIT as u64))
+            .with_copy(true)
+            .with_copy_with_if_not_exists(true)
+            .with_copy_with_if_match(true)
+            .with_copy_with_if_none_match(true)
+            .with_copy_can_multi(true)
+            .with_copy_multi_min_size(Some(AZBLOB_COPY_MIN_BLOCK_SIZE as u64))
+            .with_copy_multi_max_size(Some(AZBLOB_COPY_MAX_BLOCK_SIZE as u64))
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_list_with_deleted(true)
+            .with_presign_stat(azblob_can_presign)
+            .with_presign_read(azblob_can_presign_read)
+            .with_presign_write(azblob_can_presign);
 
         Ok(AzblobBackend {
             core: Arc::new(AzblobCore {
@@ -686,16 +674,19 @@ impl Service for AzblobBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -728,7 +719,7 @@ impl Service for AzblobBackend {
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
         if let Some(checksum) = args.checksum()
-            && (!self.core.capability.write_with_checksum
+            && (!self.core.capability.write_with_checksum()
                 || !matches!(checksum, WriteChecksum::Any | WriteChecksum::Fast))
         {
             return Err(Error::new(
@@ -765,7 +756,7 @@ impl Service for AzblobBackend {
         let output: oio::BatchDeleter<AzblobDeleter> = {
             Ok(oio::BatchDeleter::new(
                 AzblobDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 
@@ -788,6 +779,7 @@ impl Service for AzblobBackend {
                 path.to_string(),
                 args.recursive(),
                 args.limit(),
+                args.deleted(),
             );
 
             Ok(oio::PageLister::new(l))
@@ -830,7 +822,7 @@ impl Service for AzblobBackend {
         path: &str,
         args: OpPresign,
     ) -> Result<RpPresign> {
-        if !self.core.capability.presign {
+        if !self.core.capability.presign() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "presign is not supported for the current azblob configuration",
@@ -838,13 +830,13 @@ impl Service for AzblobBackend {
         }
 
         let req = match args.operation() {
-            PresignOperation::Stat(v) if self.core.capability.presign_stat => {
+            PresignOperation::Stat(v) if self.core.capability.presign_stat() => {
                 self.core.azblob_head_blob_request(path, v)?
             }
-            PresignOperation::Read(range, v) if self.core.capability.presign_read => {
+            PresignOperation::Read(range, v) if self.core.capability.presign_read() => {
                 self.core.azblob_get_blob_request(path, *range, v)?
             }
-            PresignOperation::Write(v) if self.core.capability.presign_write => {
+            PresignOperation::Write(v) if self.core.capability.presign_write() => {
                 if v.checksum().is_some() {
                     return Err(Error::new(
                         ErrorKind::Unsupported,
@@ -981,7 +973,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                op.info().capability().write_with_checksum,
+                op.info().capability().write_with_checksum(),
                 supported,
                 "{endpoint}"
             );
@@ -1018,11 +1010,11 @@ mod tests {
             .unwrap();
 
             let cap = op.info().capability();
-            assert!(cap.presign);
-            assert!(cap.presign_stat);
-            assert!(cap.presign_read);
-            assert!(cap.presign_write);
-            assert!(!cap.presign_delete);
+            assert!(cap.presign());
+            assert!(cap.presign_stat());
+            assert!(cap.presign_read());
+            assert!(cap.presign_write());
+            assert!(!cap.presign_delete());
 
             let mut requests = vec![
                 op.presign_stat("path/to/file.txt", std::time::Duration::from_secs(120))
@@ -1094,7 +1086,7 @@ mod tests {
                 .account_key(&key),
         )
         .unwrap();
-        assert!(inferred_op.info().capability().presign);
+        assert!(inferred_op.info().capability().presign());
 
         // Path-style endpoints (such as Azurite) must not advertise SharedKey presign
         // and must reject presign calls with Unsupported instead of emitting invalid URLs.
@@ -1121,10 +1113,10 @@ mod tests {
                 .unwrap(),
             ] {
                 let cap = op.info().capability();
-                assert!(!cap.presign);
-                assert!(!cap.presign_stat);
-                assert!(!cap.presign_read);
-                assert!(!cap.presign_write);
+                assert!(!cap.presign());
+                assert!(!cap.presign_stat());
+                assert!(!cap.presign_read());
+                assert!(!cap.presign_write());
                 let err = op
                     .presign_read("path/to/file.txt", std::time::Duration::from_secs(120))
                     .await
@@ -1146,10 +1138,10 @@ mod tests {
             )
             .unwrap();
             let cap = sas_op.info().capability();
-            assert!(cap.presign);
-            assert!(cap.presign_stat);
-            assert!(cap.presign_read);
-            assert!(cap.presign_write);
+            assert!(cap.presign());
+            assert!(cap.presign_stat());
+            assert!(cap.presign_read());
+            assert!(cap.presign_write());
             let req = sas_op
                 .presign_read("path/to/file.txt", std::time::Duration::from_secs(120))
                 .await
@@ -1161,7 +1153,7 @@ mod tests {
             );
         }
 
-        // Custom credential_provider_chain without explicit SharedKey/SAS must not
+        // A custom credential provider without explicit SharedKey/SAS must not
         // advertise presign support because the chain may yield BearerToken credentials.
         let chain = ProvideCredentialChain::new()
             .push(StaticCredentialProvider::new_shared_key("myaccount", &key));
@@ -1169,14 +1161,14 @@ mod tests {
             AzblobBuilder::default()
                 .container("test")
                 .endpoint("https://myaccount.blob.core.windows.net")
-                .credential_provider_chain(chain),
+                .credential_provider(chain),
         )
         .unwrap();
         let custom_cap = custom_op.info().capability();
-        assert!(!custom_cap.presign);
-        assert!(!custom_cap.presign_stat);
-        assert!(!custom_cap.presign_read);
-        assert!(!custom_cap.presign_write);
+        assert!(!custom_cap.presign());
+        assert!(!custom_cap.presign_stat());
+        assert!(!custom_cap.presign_read());
+        assert!(!custom_cap.presign_write());
         let err = custom_op
             .presign_read("path/to/file.txt", std::time::Duration::from_secs(120))
             .await
@@ -1192,7 +1184,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-            assert!(!op.info().capability().presign);
+            assert!(!op.info().capability().presign());
         }
         let skipped_op = Operator::new(
             AzblobBuilder::default()
@@ -1203,7 +1195,7 @@ mod tests {
                 .skip_signature(),
         )
         .unwrap();
-        assert!(!skipped_op.info().capability().presign);
+        assert!(!skipped_op.info().capability().presign());
     }
 
     #[derive(Clone)]
@@ -1346,11 +1338,11 @@ mod tests {
             OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone())),
         );
         let cap = op.info().capability();
-        assert!(cap.presign);
-        assert!(cap.presign_read);
-        assert!(!cap.presign_stat);
-        assert!(!cap.presign_write);
-        assert!(!cap.presign_delete);
+        assert!(cap.presign());
+        assert!(cap.presign_read());
+        assert!(!cap.presign_stat());
+        assert!(!cap.presign_write());
+        assert!(!cap.presign_delete());
 
         let path = "folder/blob %.txt";
         let expiry = Duration::from_secs(120);
@@ -1504,8 +1496,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn placeholder_sas_token_falls_back_to_shared_key() {
-        for sas_token in ["", "?"] {
+    async fn sas_token_precedes_shared_key_only_when_present() {
+        for sas_token in ["", "?", "?sv=dummy&sig=dummy"] {
             let separate_key = AzblobBuilder {
                 config: AzblobConfig {
                     container: "test".to_string(),
@@ -1515,7 +1507,7 @@ mod tests {
                     sas_token: Some(sas_token.to_string()),
                     ..Default::default()
                 },
-                credential_providers: None,
+                credential_provider: None,
             };
             let connection_string = AzblobBuilder::from_connection_string(&format!(
                 "AccountName=account;AccountKey=a2V5;BlobEndpoint=https://account.blob.core.windows.net;SharedAccessSignature={sas_token}"
@@ -1536,15 +1528,109 @@ mod tests {
                         .into_parts();
                 signer.sign(&mut parts, None).await.unwrap();
 
-                assert!(
-                    parts.headers[http::header::AUTHORIZATION]
-                        .to_str()
-                        .unwrap()
-                        .starts_with("SharedKey account:"),
-                    "{sas_token:?}"
-                );
+                if sas_token.len() > 1 {
+                    assert_eq!(parts.uri.query(), Some("sv=dummy&sig=dummy"));
+                    assert!(!parts.headers.contains_key(http::header::AUTHORIZATION));
+                } else {
+                    assert!(
+                        parts.headers[http::header::AUTHORIZATION]
+                            .to_str()
+                            .unwrap()
+                            .starts_with("SharedKey account:"),
+                        "{sas_token:?}"
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn invalid_nonempty_account_key_is_rejected_at_build() {
+        let error = Operator::new(
+            AzblobBuilder::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+                .account_key("*invalid*"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[tokio::test]
+    async fn empty_account_fields_follow_builder_credential_selection() -> Result<()> {
+        const ENDPOINT: &str = "https://account.blob.core.windows.net";
+        let mut mismatches = Vec::new();
+        for (name, key, expected) in [
+            ("", "a2V5", "SharedKey account:"),
+            ("account", "", "Bearer azblob-bearer-token"),
+        ] {
+            let config = AzblobConfig {
+                container: "test".to_owned(),
+                endpoint: Some(ENDPOINT.to_owned()),
+                account_name: Some(name.to_owned()),
+                account_key: Some(key.to_owned()),
+                ..Default::default()
+            };
+            let options = [
+                ("container", "test"),
+                ("endpoint", ENDPOINT),
+                ("account_name", name),
+                ("account_key", key),
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()));
+            let uri = OperatorUri::new("azblob://test", options.clone())?;
+            let connection = format!("AccountName={name};AccountKey={key};BlobEndpoint={ENDPOINT}");
+            let builders = [
+                (
+                    "builder",
+                    AzblobBuilder::default()
+                        .container("test")
+                        .endpoint(ENDPOINT)
+                        .account_name(name)
+                        .account_key(key),
+                ),
+                ("config", config.into_builder()),
+                ("map", AzblobConfig::from_iter(options)?.into_builder()),
+                ("uri", AzblobConfig::from_uri(&uri)?.into_builder()),
+                (
+                    "connection string",
+                    AzblobBuilder::from_connection_string(&connection)?.container("test"),
+                ),
+            ];
+            for (entry, builder) in builders {
+                let backend = builder
+                    .tenant_id("tenant-123")
+                    .client_id("client-123")
+                    .client_secret("dummy-client-secret")
+                    .build_backend()?;
+                let capability = backend.capability();
+                let signer = backend.core.signer_with_context(
+                    opendal_core::raw::reqsign_context()
+                        .with_env(reqsign_core::StaticEnv::default())
+                        .with_http_send(MockTokenHttpSend::default()),
+                );
+                let (mut parts, ()) = http::Request::get(format!("{ENDPOINT}/test/a"))
+                    .body(())
+                    .unwrap()
+                    .into_parts();
+                let signed = signer.sign(&mut parts, None).await;
+                if signed.is_err()
+                    || !parts
+                        .headers
+                        .get(http::header::AUTHORIZATION)
+                        .is_some_and(|header| header.to_str().unwrap().starts_with(expected))
+                    || !capability.presign_read()
+                    || capability.presign_write() != !key.is_empty()
+                {
+                    mismatches.push((entry, expected, signed.err().map(|error| error.kind())));
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "credential selection mismatch: {mismatches:?}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -1559,7 +1645,7 @@ mod tests {
             .build_backend()
             .unwrap();
 
-        assert!(backend.capability().presign_read);
+        assert!(backend.capability().presign_read());
     }
 
     #[tokio::test]
@@ -1574,7 +1660,7 @@ mod tests {
             .build_backend()
             .unwrap();
 
-        assert!(backend.capability().presign_read);
+        assert!(backend.capability().presign_read());
 
         let http = MockTokenHttpSend::default();
         let ctx = opendal_core::raw::reqsign_context()

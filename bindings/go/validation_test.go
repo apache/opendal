@@ -347,7 +347,7 @@ func TestCopyWithSourceContentLengthHintZero(t *testing.T) {
 		}
 
 		parsed := parseCopyOptions(opts...)
-		built, _, err := newOpendalCopyOptions(ffi, parsed)
+		built, err := newOpendalCopyOptions(ffi, parsed)
 		if err != nil {
 			t.Fatalf("newOpendalCopyOptions failed: %v", err)
 		}
@@ -368,8 +368,8 @@ func TestCopyWithSourceContentLengthHintZero(t *testing.T) {
 
 func TestFunctionalOptionsIgnoreNil(t *testing.T) {
 	statOpts := parseStatOptions(nil, StatWithVersion("v1"), nil)
-	if statOpts.version != "v1" {
-		t.Fatalf("parseStatOptions version = %q, want v1", statOpts.version)
+	if statOpts.version == nil || *statOpts.version != "v1" {
+		t.Fatal("parseStatOptions did not keep version v1 with nil options")
 	}
 
 	deleteOpts := parseDeleteOptions(nil, DeleteWithRecursive(true), nil)
@@ -383,18 +383,18 @@ func TestFunctionalOptionsIgnoreNil(t *testing.T) {
 	}
 
 	writeOpts := parseWriteOptions(nil, WriteWithContentType("text/plain"), nil)
-	if writeOpts.contentType != "text/plain" {
-		t.Fatalf("parseWriteOptions contentType = %q, want text/plain", writeOpts.contentType)
+	if writeOpts.contentType == nil || *writeOpts.contentType != "text/plain" {
+		t.Fatal("parseWriteOptions did not keep content type text/plain with nil options")
 	}
 
 	readOpts := parseReadOptions(nil, ReadWithVersion("v2"), nil)
-	if readOpts.version != "v2" {
-		t.Fatalf("parseReadOptions version = %q, want v2", readOpts.version)
+	if readOpts.version == nil || *readOpts.version != "v2" {
+		t.Fatal("parseReadOptions did not keep version v2 with nil options")
 	}
 
 	readerOpts := parseReaderOptions(nil, ReaderWithVersion("v3"), nil)
-	if readerOpts.version != "v3" {
-		t.Fatalf("parseReaderOptions version = %q, want v3", readerOpts.version)
+	if readerOpts.version == nil || *readerOpts.version != "v3" {
+		t.Fatal("parseReaderOptions did not keep version v3 with nil options")
 	}
 
 	// Operator.List applies functional options inline rather than via a parse* helper.

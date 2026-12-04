@@ -16,7 +16,7 @@
 // under the License.
 
 use crate::core::{BaiduNetdiskCore, FileList, parse_response};
-use http::{Request, Response, StatusCode, header};
+use http::{Request, Response, StatusCode, Uri, header, uri::Scheme};
 use opendal_core::{raw::*, *};
 use std::sync::Arc;
 
@@ -71,7 +71,7 @@ impl oio::StreamRead for BaiduNetdiskReader {
                     "Baidu Netdisk did not return a download URL",
                 )
             })?;
-        let mut builder = Request::get(link);
+        let mut builder = Request::get(parse_download_uri(link)?);
         if !range.is_full() {
             builder = builder.header(header::RANGE, range.to_header());
         }
@@ -122,5 +122,54 @@ impl oio::StreamRead for BaiduNetdiskReader {
                 ))
             }
         }
+    }
+}
+
+fn parse_download_uri(link: String) -> Result<Uri> {
+    match Uri::try_from(link) {
+        Ok(uri)
+            if uri.scheme() == Some(&Scheme::HTTPS)
+                && uri.host().is_some_and(|host| !host.is_empty()) =>
+        {
+            Ok(uri)
+        }
+        _ => Err(Error::new(
+            ErrorKind::Unexpected,
+            "Baidu Netdisk did not return a valid HTTPS download URL",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_uri_rejects_non_https_and_invalid_urls() {
+        for link in [
+            "http://example.invalid/download?file=example",
+            "/download",
+            "https:///download",
+            "https://:443/download",
+        ] {
+            let err = parse_download_uri(link.to_string()).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unexpected);
+            assert_eq!(
+                err.message(),
+                "Baidu Netdisk did not return a valid HTTPS download URL"
+            );
+        }
+    }
+
+    #[test]
+    fn download_uri_preserves_https_path_and_query() {
+        let link = "HTTPS://example.invalid/example%20file?part=one%2Ftwo";
+        let uri = parse_download_uri(link.to_string()).unwrap();
+        assert_eq!(uri.scheme(), Some(&Scheme::HTTPS));
+        assert_eq!(uri.host(), Some("example.invalid"));
+        assert_eq!(
+            uri.path_and_query().unwrap().as_str(),
+            "/example%20file?part=one%2Ftwo"
+        );
     }
 }

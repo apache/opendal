@@ -18,6 +18,15 @@
 use opendal::Error;
 use opendal::ErrorKind;
 
+pub(crate) fn parse_get_error(err: object_store::Error, conditional: bool) -> Error {
+    match err {
+        object_store::Error::NotModified { .. } if conditional => {
+            Error::new(ErrorKind::ConditionNotMatch, "precondition not met").set_source(err)
+        }
+        _ => parse_error(err),
+    }
+}
+
 pub(crate) fn parse_error(err: object_store::Error) -> Error {
     match err {
         object_store::Error::NotFound { .. } => {

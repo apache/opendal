@@ -829,25 +829,17 @@ mod tests {
 
     #[tokio::test]
     async fn credential_error_retryability_is_independent_of_endpoint_source() {
-        let ctx = OperationContext::default();
         for endpoint in [Some("https://swift.example.com/v1/AUTH_fixture"), None] {
             for retryable in [true, false] {
-                let core = SwiftCore {
-                    info: ServiceInfo::new(crate::SWIFT_SCHEME, "/", "container"),
-                    capability: Capability::default(),
-                    root: "/".to_string(),
-                    endpoint: endpoint.map(str::to_owned),
-                    container: "container".to_string(),
-                    credential_provider: Some(Arc::new(FailingCredentialProvider { retryable })),
-                    signers: HttpTransportCache::new(),
-                    temp_url_key: String::new(),
-                    temp_url_hash_algorithm: TempUrlHashAlgorithm::Sha256,
-                };
-
-                let error = core
-                    .swift_get_metadata(&ctx, "object", &OpStat::default())
-                    .await
-                    .unwrap_err();
+                let mut builder = crate::Swift::default()
+                    .container("container")
+                    .auth_url("https://keystone.example.com/v3")
+                    .credential_provider(FailingCredentialProvider { retryable });
+                if let Some(endpoint) = endpoint {
+                    builder = builder.endpoint(endpoint);
+                }
+                let op = opendal_core::Operator::new(builder).unwrap();
+                let error = op.stat("object").await.unwrap_err();
                 assert_eq!(error.kind(), ErrorKind::Unexpected);
                 assert!(
                     error

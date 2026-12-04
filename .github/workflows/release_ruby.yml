@@ -63,13 +63,17 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           bundler-cache: true
           working-directory: bindings/ruby
 
       - name: Build source gem (Ruby-only)
-        run: bundle exec rake build
+        run: |
+          mkdir -p ../../core/target
+          touch ../../core/target/ruby-packaging-probe
+          bundle exec rake build
+          test ! -e core/target
 
       - name: Show built gems
         run: ls -la pkg/
@@ -109,7 +113,7 @@ jobs:
         uses: ./.github/actions/setup
 
       - name: Setup Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
           working-directory: bindings/ruby
@@ -165,7 +169,7 @@ jobs:
           rustup target add ${{ matrix.rust_target }}
 
       - name: Setup Ruby 3.3
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
@@ -175,7 +179,7 @@ jobs:
         run: bundle exec rake native:compile
 
       - name: Setup Ruby 3.4
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: "3.4"
           bundler-cache: true
@@ -187,7 +191,7 @@ jobs:
       - name: Setup Ruby 4.0
         # Pin RubyGems/Bundler 4.1.0 even for Ruby 4.0, which only bundles 4.0;
         # RubyGems 4.1+ is required to package content-addressable gems.
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: "4.0"
           rubygems: "4.1.0"
@@ -228,8 +232,13 @@ jobs:
             end
             seen << ruby_req
 
-            missing_legal = %w[LICENSE NOTICE] - package.contents
+            missing_legal = %w[DEPENDENCIES.md DEPENDENCIES.rust.tsv LICENSE LICENSE-MPL-2.0.txt NOTICE] - package.contents
             abort "Missing legal files #{missing_legal.join(", ")} in #{path}" unless missing_legal.empty?
+
+            source_files = package.contents.grep(%r{\A(?:Cargo\.(?:toml|lock)\z|build\.rs\z|core/|src/|test/)})
+            unless source_files.empty?
+              abort "Unexpected source files in #{path}: #{source_files.first(10).join(", ")}"
+            end
 
             expected_exts = abis.map { |abi| "lib/opendal_ruby/#{abi}/opendal_ruby.#{dlext}" }.sort
             actual_exts = package.contents.grep(/\.(?:so|bundle)\z/).sort
@@ -306,7 +315,7 @@ jobs:
         # These tests use RubyGems directly and need no Bundler dependencies or cache.
         # Conventional gems test the bundled RubyGems (e.g. 3.5.x on Ruby 3.3);
         # content-addressable gems pin 4.1.0 even for Ruby 4.0, which only bundles 4.0.
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: ${{ matrix.ruby-version }}
           rubygems: ${{ matrix.format == 'content-addressable' && '4.1.0' || 'default' }}
@@ -402,7 +411,7 @@ jobs:
       - name: Setup Ruby and install dependencies
         # Implicitly uses .tool-versions.
         # Pin RubyGems/Bundler 4.1.0 even for Ruby 4.0, which only bundles 4.0.
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           rubygems: "4.1.0"
           bundler: "4.1.0"

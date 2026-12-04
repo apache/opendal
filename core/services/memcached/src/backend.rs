@@ -34,7 +34,6 @@ use super::writer::MemcachedWriter;
 #[derive(Debug, Default)]
 pub struct MemcachedBuilder {
     pub(super) config: MemcachedConfig,
-    pub(super) default_ttl: Option<Duration>,
 }
 
 impl MemcachedBuilder {
@@ -88,7 +87,7 @@ impl MemcachedBuilder {
     /// Positive durations are rounded up to whole seconds and must not exceed
     /// 30 days. A zero duration disables expiration.
     pub fn default_ttl(mut self, ttl: Duration) -> Self {
-        self.default_ttl = Some(ttl);
+        self.config.default_ttl = Some(ttl);
         self
     }
 
@@ -119,14 +118,7 @@ impl Builder for MemcachedBuilder {
             .with_context("service", MEMCACHED_SCHEME));
         }
 
-        let default_ttl = match self.default_ttl {
-            Some(ttl) => Some(ttl),
-            None => self
-                .config
-                .default_ttl
-                .map(signed_duration_to_duration)
-                .transpose()?,
-        };
+        let default_ttl = self.config.default_ttl;
         if let Some(ttl) = default_ttl
             && ttl > Duration::from_secs(MAX_RELATIVE_EXPIRATION_SECS)
         {
@@ -244,16 +236,13 @@ pub struct MemcachedBackend {
 impl MemcachedBackend {
     pub fn new(core: MemcachedCore) -> Self {
         let info = ServiceInfo::new(MEMCACHED_SCHEME, "/", "memcached");
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            write_with_expires: true,
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_write_with_expires(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -284,6 +273,12 @@ impl Service for MemcachedBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(
@@ -433,6 +428,28 @@ mod tests {
                 .expect_err("a ttl over thirty days must be rejected");
             assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
         }
+    }
+
+    #[test]
+    fn zero_setter_overrides_an_out_of_range_default_ttl() -> Result<()> {
+        let config = MemcachedConfig {
+            endpoint: Some("tcp://127.0.0.1:11211".to_string()),
+            default_ttl: Some(Duration::from_secs(MAX_RELATIVE_EXPIRATION_SECS + 1)),
+            ..Default::default()
+        };
+        let error = config
+            .clone()
+            .into_builder()
+            .build()
+            .expect_err("TTL over 30 days");
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+        assert!(
+            error
+                .to_string()
+                .contains("default_ttl is larger than 30 days")
+        );
+        let _ = config.into_builder().default_ttl(Duration::ZERO).build()?;
+        Ok(())
     }
 
     #[test]

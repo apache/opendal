@@ -53,9 +53,15 @@ jobs:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_odev.yml
 
+  generated:
+    if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
+    uses: ./.github/workflows/ci_generated.yml
+
   website:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_website.yml
+    with:
+      skip-plugin-tests: true
 
   edge_local:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
@@ -91,10 +97,14 @@ jobs:
   binding_c:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_c.yml
+    with:
+      skip_regeneration: true
 
   binding_cpp:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_cpp.yml
+    with:
+      skip_regeneration: true
 
   binding_dart:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
@@ -107,6 +117,8 @@ jobs:
   binding_go:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_go.yml
+    with:
+      skip_regeneration: true
 
   binding_haskell:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
@@ -127,10 +139,14 @@ jobs:
   binding_nodejs:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_nodejs.yml
+    with:
+      skip_regeneration: true
 
   binding_ocaml:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_ocaml.yml
+    with:
+      skip_regeneration: true
 
   binding_php:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
@@ -143,6 +159,8 @@ jobs:
   binding_ruby:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
     uses: ./.github/workflows/ci_bindings_ruby.yml
+    with:
+      skip_regeneration: true
 
   binding_zig:
     if: github.event_name != 'schedule' || github.repository == 'apache/opendal'
@@ -156,6 +174,7 @@ jobs:
       - core
       - docsrs
       - odev
+      - generated
       - website
       - edge_local
       - behavior_local

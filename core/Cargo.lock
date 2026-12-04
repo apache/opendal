@@ -1004,8 +1004,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cffb0e931875b666fc4fcb20fee52e9bbd1ef836fd9e9e04ec21555f9f85f7ef"
 dependencies = [
  "fastrand",
- "gloo-timers 0.3.0",
- "tokio",
 ]
 
 [[package]]
@@ -2766,7 +2764,7 @@ dependencies = [
  "crc-fast",
  "futures",
  "getrandom 0.4.3",
- "gloo-timers 0.4.1",
+ "gloo-timers",
  "http 1.5.0",
  "opendal",
  "rand 0.10.4",
@@ -3483,7 +3481,7 @@ version = "3.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
 dependencies = [
- "gloo-timers 0.4.1",
+ "gloo-timers",
  "send_wrapper",
 ]
 
@@ -4770,18 +4768,6 @@ dependencies = [
  "log",
  "regex-automata",
  "regex-syntax",
-]
-
-[[package]]
-name = "gloo-timers"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
-dependencies = [
- "futures-channel",
- "futures-core",
- "js-sys",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -6558,9 +6544,9 @@ dependencies = [
 
 [[package]]
 name = "metrics"
-version = "0.24.6"
+version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89550ee9f79e88fef3119de263694973a8adb26c21d75322164fb8c493039fe2"
+checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
 dependencies = [
  "portable-atomic",
  "rapidhash",
@@ -7121,15 +7107,12 @@ dependencies = [
  "log",
  "logforth",
  "opendal-core",
- "opendal-executor-compio",
  "opendal-executor-tokio",
- "opendal-http-transport-cyper",
  "opendal-http-transport-reqwest",
  "opendal-layer-aimd",
  "opendal-layer-async-backtrace",
  "opendal-layer-await-tree",
  "opendal-layer-cache",
- "opendal-layer-capability-check",
  "opendal-layer-chaos",
  "opendal-layer-checksum",
  "opendal-layer-concurrent-limit",
@@ -7329,11 +7312,14 @@ dependencies = [
  "compio",
  "futures",
  "futures-timer",
+ "http 1.5.0",
  "log",
  "opendal-core",
+ "opendal-layer-retry",
  "opendal-layer-timeout",
  "opendal-layer-tracing",
  "opendal-service-fs",
+ "opendal-service-http",
  "tempfile",
  "tokio",
 ]
@@ -7384,6 +7370,7 @@ dependencies = [
  "http 1.5.0",
  "opendal-core",
  "reqwest",
+ "rustls 0.23.46",
  "serde",
  "tokio",
 ]
@@ -7396,6 +7383,8 @@ dependencies = [
  "futures",
  "http 1.5.0",
  "opendal-core",
+ "opendal-layer-retry",
+ "opendal-service-http",
  "tokio",
 ]
 
@@ -7407,6 +7396,7 @@ dependencies = [
  "futures",
  "http 1.5.0",
  "opendal-core",
+ "opendal-service-http",
 ]
 
 [[package]]
@@ -7428,18 +7418,12 @@ dependencies = [
  "http 1.5.0",
  "opendal-core",
  "opendal-executor-tokio",
+ "opendal-layer-checksum",
+ "opendal-layer-throttle",
  "opendal-service-fs",
  "opendal-service-http",
  "sha2 0.11.2",
  "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "opendal-layer-capability-check"
-version = "0.59.5"
-dependencies = [
- "opendal-core",
  "tokio",
 ]
 
@@ -7460,9 +7444,9 @@ dependencies = [
  "md-5",
  "opendal-core",
  "opendal-executor-tokio",
- "opendal-layer-capability-check",
  "opendal-layer-retry",
  "opendal-layer-route",
+ "sha1 0.11.0",
  "sha2 0.11.2",
  "tokio",
 ]
@@ -7524,6 +7508,7 @@ dependencies = [
  "foyer",
  "futures",
  "opendal-core",
+ "opendal-executor-tokio",
  "opendal-layer-retry",
  "opendal-service-fs",
  "size",
@@ -7833,6 +7818,7 @@ dependencies = [
  "http 1.5.0",
  "log",
  "opendal-core",
+ "opendal-executor-tokio",
  "opendal-layer-retry",
  "reqsign-b2",
  "reqsign-core",
@@ -7848,6 +7834,7 @@ version = "0.59.5"
 dependencies = [
  "bytes",
  "form_urlencoded",
+ "futures",
  "hex",
  "http 1.5.0",
  "md-5",
@@ -10934,7 +10921,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bytes",
  "dashmap 6.2.1",
- "gloo-timers 0.4.1",
+ "gloo-timers",
  "jiff",
  "log",
  "serde",

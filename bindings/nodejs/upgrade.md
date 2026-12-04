@@ -1,18 +1,29 @@
-# Upgrade to v0.50
+# Unreleased
 
 ## Breaking change
+
+### Capabilities and storage hints
+
+Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`
+snapshot also exposes `fileAndDirCoexist` and `dirStat`. Wrappers that
+implement `Operator` structurally can forward `hints()` to the wrapped
+operator.
+
+Capability size limits are `bigint | null` and preserve the full unsigned
+64-bit range. Submit presentation headers, response overrides, and listing
+page limits directly through their options. Services can ignore these options,
+and their capability getters have been removed. A write with `userMetadata`,
+including an empty map, requires `writeWithUserMetadata`.
 
 ### Structural `Metadata` and `Capability` implementations
 
 `Metadata` and `Capability` are now generated from OpenDAL core and gain
-members that the hand-written classes lacked. Code that only uses the
-instances returned by `Operator`, such as `await op.stat(path)` and
-`op.capability()`, needs no change.
+members that the hand-written classes lacked. Callers can read the new members
+from the objects returned by `await op.stat(path)` and `op.capability()`.
 
 TypeScript classes and test doubles that implement these classes structurally,
 such as `class CachedMetadata implements Metadata`, fail to compile (`TS2720`)
-until they declare the new members. The added members also compile against
-v0.49.13, so you can add them before upgrading.
+until they declare the new members.
 
 `Metadata` gains `contentLanguage`, `isCurrent()`, and `checksum`. Each can
 return `null` when the value is unknown:
@@ -35,7 +46,7 @@ return `null` when the value is unknown:
 ```
 
 A class that reports checksums declares `get checksum(): Checksum | null`
-instead. `Checksum` is new in v0.50.
+instead. The binding now exports `Checksum`.
 
 `Capability` gains getters for the core capabilities it did not expose before,
 such as `restore`, `deleteWithRecursive`, and `writeWithChecksum`. Declare each
@@ -69,8 +80,8 @@ wraps:
  }
 ```
 
-When upgrading from `opendal@0.49.13` to 0.50, wrappers that implement the full
-`Operator` also need to forward `restore()` and `restoreSync()` from #9420.
+Wrappers that implement the full `Operator` also need to forward
+`restore()` and `restoreSync()`.
 
 A test double can instead share a narrower type with the code under test, such
 as `Pick<Operator, 'read' | 'write'>` when that code only calls those methods.
@@ -100,6 +111,17 @@ to the writer it wraps:
 +  }
  }
 ```
+
+### Throttled reads
+
+With `ThrottleLayer`, exact range requests from chunked `read()` or
+`readSync()` calls acquire quota before dispatch. A request larger than
+`burst` fails with an error whose message includes `RateLimited`. Set
+`chunk` to at most `burst` bytes or increase `burst`.
+
+For sequential reads, omit `chunk`. The layer acquires quota as it delivers
+bytes and can stream ranges larger than `burst`.
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
 
 # Upgrade to v0.48
 

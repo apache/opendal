@@ -53,30 +53,45 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
     /// <summary>
     /// Read the given version of the file instead of the current one.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ReadWithVersion"/>
     public string? Version { get; init; }
 
     /// <summary>
     /// Read only when the file has this exact ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ReadWithIfMatch"/>
     public string? IfMatch { get; init; }
 
     /// <summary>
     /// Read only when the file does not have this ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ReadWithIfNoneMatch"/>
     public string? IfNoneMatch { get; init; }
 
     /// <summary>
     /// Read only when the file has this exact version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ReadWithIfVersionMatch"/>
     public string? IfVersionMatch { get; init; }
 
     /// <summary>
     /// Read only when the file does not have this version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.ReadWithIfVersionNotMatch"/>
     public string? IfVersionNotMatch { get; init; }
 
@@ -105,7 +120,6 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
     /// <summary>
     /// Set <see cref="Chunk"/> for the operation.
     /// </summary>
-    /// <seealso cref="Capability.StatWithIfModifiedSince"/>
     public long? Chunk { get; init; }
 
     /// <summary>
@@ -116,16 +130,25 @@ public sealed class ReadOptions : IOptions<OpenDALReadOptions>
     /// <summary>
     /// Request a <c>content-type</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? OverrideContentType { get; init; }
 
     /// <summary>
     /// Request a <c>cache-control</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? OverrideCacheControl { get; init; }
 
     /// <summary>
     /// Request a <c>content-disposition</c> response header override from services that support it, including for presigned read requests.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     public string? OverrideContentDisposition { get; init; }
 
     /// <summary>

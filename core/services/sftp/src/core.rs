@@ -1089,6 +1089,90 @@ mod tests {
         assert!(error.source().unwrap().is::<tokio::time::error::Elapsed>());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn build_applies_the_pool_wait_timeout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        for (configured, override_timeout, expected) in [
+            (None, None, Some(Duration::from_secs(10))),
+            (Some("0s"), None, None),
+            (
+                Some("5s"),
+                Some(Duration::from_millis(500)),
+                Some(Duration::from_millis(500)),
+            ),
+        ] {
+            let options = [("endpoint".to_string(), endpoint.clone())]
+                .into_iter()
+                .chain(configured.map(|value| ("acquire_timeout".to_string(), value.to_string())));
+            let config = crate::SftpConfig::from_iter(options).unwrap();
+            let mut builder = config.into_builder().connect_timeout(Duration::ZERO);
+            if let Some(timeout) = override_timeout {
+                builder = builder.acquire_timeout(timeout);
+            }
+            let op = Operator::new(builder).unwrap();
+
+            // The listener never answers the SSH handshake. Poll the checkouts once to
+            // reserve the pool slots, then hold them while the extra checkout waits.
+            let checkouts = futures::future::join_all((0..POOL_CAPACITY).map(|_| op.stat("file")));
+            let mut checkouts = std::pin::pin!(checkouts);
+            assert!(futures::poll!(checkouts.as_mut()).is_pending());
+
+            assert_checkout_timeout(op.stat("file"), expected, "waiting for pool capacity").await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn build_applies_the_connection_setup_timeout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap().to_string();
+        for (configured, override_timeout, expected) in [
+            (None, None, Some(Duration::from_secs(10))),
+            (Some("5s"), Some(Duration::ZERO), None),
+            (Some("500ms"), None, Some(Duration::from_millis(500))),
+        ] {
+            let options = [("endpoint".to_string(), endpoint.clone())]
+                .into_iter()
+                .chain(configured.map(|value| ("connect_timeout".to_string(), value.to_string())));
+            let config = crate::SftpConfig::from_iter(options).unwrap();
+            let mut builder = config.into_builder();
+            if let Some(timeout) = override_timeout {
+                builder = builder.connect_timeout(timeout);
+            }
+            let op = Operator::new(builder).unwrap();
+
+            assert_checkout_timeout(
+                op.stat("file"),
+                expected,
+                "SSH connection and authentication",
+            )
+            .await;
+        }
+    }
+
+    async fn assert_checkout_timeout(
+        checkout: impl Future<Output = Result<Metadata>>,
+        expected: Option<Duration>,
+        stage: &str,
+    ) {
+        let start = tokio::time::Instant::now();
+        let result = tokio::time::timeout(Duration::from_secs(11), checkout).await;
+        if let Some(expected) = expected {
+            let error = result.expect("checkout deadline").expect_err("timeout");
+            assert!(error.to_string().contains(stage), "{error:?}");
+            let elapsed = start.elapsed();
+            assert!(
+                elapsed >= expected && elapsed < expected + Duration::from_millis(10),
+                "expected {expected:?}, elapsed {elapsed:?}"
+            );
+        } else {
+            assert!(
+                result.is_err(),
+                "checkout should have no deadline: {result:?}"
+            );
+        }
+    }
+
     #[test]
     fn endpoint_accepts_openssh_and_url_forms() {
         for (endpoint, user, host, port) in [

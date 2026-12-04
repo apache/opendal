@@ -151,7 +151,7 @@ impl S3Writer {
         let scheme = core.info.scheme();
         let verification = match op.checksum() {
             None => None,
-            Some(_) if !core.capability.write_with_checksum || op.append() => {
+            Some(_) if !core.capability.write_with_checksum() || op.append() => {
                 return Err(Error::new(
                     ErrorKind::Unsupported,
                     "S3 write cannot fulfill the checksum intent",

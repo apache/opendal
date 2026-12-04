@@ -24,9 +24,36 @@ mod reader;
 use std::sync::Arc;
 
 use opendal_core::raw::*;
-use opendal_core::{Capability, Error, ErrorKind, OperationContext, Result, WriteChecksumPolicy};
+use opendal_core::{
+    Capability, ChecksumAlgo, Error, ErrorKind, Hints, OperationContext, Result, WriteChecksum,
+};
 
 use crate::reader::ChecksumReader;
+
+/// The checksum policy that [`ChecksumLayer`] applies to writes without an explicit checksum.
+///
+/// Convert a policy to [`WriteChecksum`] to apply it to an individual write.
+/// A caller-supplied digest applies to one write through [`WriteChecksum::Expected`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WriteChecksumPolicy {
+    /// Apply [`WriteChecksum::Any`] to writes.
+    Any,
+    /// Apply [`WriteChecksum::Fast`] to writes.
+    Fast,
+    /// Apply [`WriteChecksum::Algo`] with this algorithm to writes.
+    Algo(ChecksumAlgo),
+}
+
+impl From<WriteChecksumPolicy> for WriteChecksum {
+    fn from(policy: WriteChecksumPolicy) -> Self {
+        match policy {
+            WriteChecksumPolicy::Any => Self::Any,
+            WriteChecksumPolicy::Fast => Self::Fast,
+            WriteChecksumPolicy::Algo(algo) => Self::Algo(algo),
+        }
+    }
+}
 
 /// Request native write checksums and verify stored full-object checksums during reads.
 ///
@@ -37,14 +64,14 @@ use crate::reader::ChecksumReader;
 /// when a write policy is configured and the inner service advertises write checksums.
 ///
 /// Read verification is enabled by default. Whole-object reads without a supported
-/// checksum succeed unless [`require_read`](Self::require_read) is enabled. A
+/// checksum succeed unless [`Self::with_require_read`] is enabled. A
 /// mismatch returns a permanent [`ChecksumMismatch`](opendal_core::ErrorKind::ChecksumMismatch).
 /// When the response reports the object length, the layer checks the digest
 /// before delivering the final buffer. If the length is unknown, it checks at
 /// EOF. Earlier buffers may already have reached the caller.
 ///
-/// On services that advertise read checksum support, verification requests the
-/// checksum on unbounded and nonempty bounded forward reads starting at offset zero.
+/// Read verification requests a checksum on unbounded and nonempty bounded
+/// forward reads starting at offset zero.
 /// A prefix read or the first chunk of a chunked read can therefore request a
 /// checksum. The layer keeps the original range and uses the object length from
 /// the response to verify whole-object coverage for bounded forward and suffix
@@ -52,10 +79,21 @@ use crate::reader::ChecksumReader;
 /// checksum is required.
 ///
 /// Place this layer outside the retry layer to verify the entire stream across
-/// a resumed read. With mixed routing capabilities, install this layer on the
-/// individual operators so each route can opt in according to its own support.
-/// Outside a cache layer, verification uses the checksum on the response the
+/// a resumed read. Outside a cache layer, verification uses the checksum on the response the
 /// cache returns. Inside a cache layer, verification applies to origin reads.
+///
+/// # Operator configuration
+///
+/// With `layers=checksum`, set options under `layer.checksum.*`.
+///
+/// - `write` defaults to `fast` and accepts `none`, `any`, `fast`,
+///   `crc32c`, `crc64nvme`, `crc64ecma`, `md5`, `sha1`, and `sha256`.
+///   `none` disables the write policy and its requirement.
+/// - `require_write` defaults to `false`.
+/// - `verify_read` defaults to `true`. Disabling it also disables the read requirement.
+/// - `require_read` defaults to `false`.
+///
+/// Booleans accept `true`, `false`, `on`, and `off`, ignoring ASCII case.
 #[derive(Clone, Debug)]
 pub struct ChecksumLayer {
     write: Option<WriteChecksumPolicy>,
@@ -84,8 +122,8 @@ impl ChecksumLayer {
     /// Set the checksum policy for writes without an explicit checksum.
     ///
     /// Pass `None` to disable injection and the requirement configured by
-    /// [`Self::require_write`].
-    pub fn write(mut self, policy: impl Into<Option<WriteChecksumPolicy>>) -> Self {
+    /// [`Self::with_require_write`].
+    pub fn with_write(mut self, policy: impl Into<Option<WriteChecksumPolicy>>) -> Self {
         self.write = policy.into();
         self
     }
@@ -94,7 +132,7 @@ impl ChecksumLayer {
     ///
     /// When the policy is active, writes using it return
     /// [`Unsupported`](ErrorKind::Unsupported) if the service cannot apply it.
-    pub fn require_write(mut self, required: bool) -> Self {
+    pub fn with_require_write(mut self, required: bool) -> Self {
         self.require_write = required;
         self
     }
@@ -102,8 +140,8 @@ impl ChecksumLayer {
     /// Enable or disable read verification.
     ///
     /// Disabling verification also disables automatic checksum requests and
-    /// the requirement configured by [`Self::require_read`].
-    pub fn verify_read(mut self, enabled: bool) -> Self {
+    /// the requirement configured by [`Self::with_require_read`].
+    pub fn with_verify_read(mut self, enabled: bool) -> Self {
         self.verify_read = enabled;
         self
     }
@@ -112,10 +150,61 @@ impl ChecksumLayer {
     ///
     /// If verification is enabled and the response has no supported checksum,
     /// the read returns [`Unsupported`](opendal_core::ErrorKind::Unsupported).
-    pub fn require_read(mut self, required: bool) -> Self {
+    pub fn with_require_read(mut self, required: bool) -> Self {
         self.require_read = required;
         self
     }
+}
+
+/// Register the `checksum` layer with an operator registry.
+///
+/// See [`ChecksumLayer`] for supported configuration options.
+pub fn register_checksum_layer(registry: &opendal_core::OperatorRegistry) {
+    registry.register_layer("checksum", |options| {
+        let mut layer = ChecksumLayer::new();
+        if let Some(value) = options.get("write") {
+            use opendal_core::ChecksumAlgo;
+
+            layer.write = match value.as_str() {
+                "none" => None,
+                "any" => Some(WriteChecksumPolicy::Any),
+                "fast" => Some(WriteChecksumPolicy::Fast),
+                "crc32c" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc32c)),
+                "crc64nvme" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc64Nvme)),
+                "crc64ecma" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Crc64Ecma)),
+                "md5" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Md5)),
+                "sha1" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Sha1)),
+                "sha256" => Some(WriteChecksumPolicy::Algo(ChecksumAlgo::Sha256)),
+                _ => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "unknown write checksum policy",
+                    )
+                    .with_context("option", "write"));
+                }
+            };
+        }
+        for (option, enabled) in [
+            ("require_write", &mut layer.require_write),
+            ("verify_read", &mut layer.verify_read),
+            ("require_read", &mut layer.require_read),
+        ] {
+            if let Some(value) = options.get(option) {
+                *enabled = match value.to_ascii_lowercase().as_str() {
+                    "true" | "on" => true,
+                    "false" | "off" => false,
+                    _ => {
+                        return Err(Error::new(
+                            ErrorKind::ConfigInvalid,
+                            "expected true, false, on, or off",
+                        )
+                        .with_context("option", option));
+                    }
+                };
+            }
+        }
+        Ok(layer)
+    });
 }
 
 impl Layer for ChecksumLayer {
@@ -150,11 +239,15 @@ impl Service for ChecksumService {
 
     fn capability(&self) -> Capability {
         let mut capability = self.inner.capability();
-        if self.layer.write.is_some() && capability.write_with_checksum {
+        if self.layer.write.is_some() && capability.write_with_checksum() {
             // The public writer selects copy dispatch before this layer injects its policy.
-            capability.write_can_copy_from = false;
+            capability = capability.with_write_can_copy_from(false);
         }
         capability
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -171,10 +264,12 @@ impl Service for ChecksumService {
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let args = if self.layer.verify_read && self.inner.capability().read_with_checksum {
-            args.with_checksum_for_zero_offset()
-        } else {
+        let args = if !self.layer.verify_read {
             args
+        } else if self.layer.require_read {
+            args.with_required_checksum_for_zero_offset()
+        } else {
+            args.with_checksum_for_zero_offset()
         };
         let inner = self.inner.read(ctx, path, args)?;
         Ok(ChecksumReader::new(
@@ -190,7 +285,7 @@ impl Service for ChecksumService {
         };
 
         let capability = self.inner.capability();
-        if !capability.write_with_checksum {
+        if !capability.write_with_checksum() {
             if self.layer.require_write {
                 return Err(Error::new(
                     ErrorKind::Unsupported,

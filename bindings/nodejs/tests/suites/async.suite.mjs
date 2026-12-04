@@ -716,18 +716,14 @@ export function run(op) {
       let c = Buffer.from('hello world')
       const filename = `random_file_${randomUUID()}`
 
-      const options = { chunk: 1024n * 1024n }
+      const options = {
+        chunk: 1024n * 1024n,
+        contentType: 'text/plain',
+        contentDisposition: 'attachment;filename=test.txt',
+        cacheControl: 'public, max-age=31536000, immutable',
+      }
       if (op.capability().writeCanAppend) {
         options.append = true
-      }
-      if (op.capability().writeWithContentType) {
-        options.contentType = 'text/plain'
-      }
-      if (op.capability().writeWithContentDisposition) {
-        options.contentDisposition = 'attachment;filename=test.txt'
-      }
-      if (op.capability().writeWithCacheControl) {
-        options.cacheControl = 'public, max-age=31536000, immutable'
       }
       await op.write(filename, c, options)
 

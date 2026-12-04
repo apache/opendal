@@ -30,9 +30,9 @@ use super::*;
 
 #[derive(Debug, PartialEq, Eq)]
 enum BudgetEvent {
-    Deposit(Operation),
-    Reserve(Operation),
-    Release(Operation),
+    Deposit(RetryOperation),
+    Reserve(RetryOperation),
+    Release(RetryOperation),
 }
 
 #[derive(Debug, Default)]
@@ -62,13 +62,13 @@ impl TrackingBudget {
 }
 
 impl RetryBudget for TrackingBudget {
-    fn deposit(&self, op: Operation) {
+    fn deposit(&self, op: RetryOperation) {
         let mut state = self.0.lock().unwrap();
         state.available += 1;
         state.events.push(BudgetEvent::Deposit(op));
     }
 
-    fn try_reserve(&self, op: Operation) -> bool {
+    fn try_reserve(&self, op: RetryOperation) -> bool {
         let mut state = self.0.lock().unwrap();
         state.events.push(BudgetEvent::Reserve(op));
         if state.available == 0 {
@@ -78,7 +78,7 @@ impl RetryBudget for TrackingBudget {
         true
     }
 
-    fn release(&self, op: Operation) {
+    fn release(&self, op: RetryOperation) {
         let mut state = self.0.lock().unwrap();
         state.available += 1;
         state.events.push(BudgetEvent::Release(op));
@@ -139,18 +139,20 @@ impl Service for CancelService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_multi: true,
-            write_can_copy_from: true,
-            delete: true,
-            delete_max_size: Some(10),
-            list: true,
-            copy: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_multi(true)
+            .with_write_can_copy_from(true)
+            .with_delete(true)
+            .with_delete_max_size(Some(10))
+            .with_list(true)
+            .with_copy(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(
@@ -458,7 +460,7 @@ async fn deleter_cancel_mid_flight_preserves_queued_paths_and_releases_budget() 
         VecDeque::from([Action::Pending, Action::TemporaryErr, Action::Ok]);
     let budget = TrackingBudget::new(1);
 
-    let op = Operator::new(CancelBuilder {
+    let op = test_operator(CancelBuilder {
         state: state.clone(),
     })?
     .layer(
@@ -486,17 +488,17 @@ async fn deleter_cancel_mid_flight_preserves_queued_paths_and_releases_budget() 
         let mut fut = pin!(deleter.close());
         assert!(futures::poll!(&mut fut).is_pending());
         assert_eq!(budget.available(), 0);
-        assert_eq!(budget.take_events(), [Reserve(Operation::Delete)]);
+        assert_eq!(budget.take_events(), [Reserve(RetryOperation::Delete)]);
     }
     assert_eq!(budget.available(), 1);
-    assert_eq!(budget.take_events(), [Release(Operation::Delete)]);
+    assert_eq!(budget.take_events(), [Release(RetryOperation::Delete)]);
     assert!(state.deleted_paths.lock().unwrap().is_empty());
 
     // Subsequent flush/close completes all queued paths cleanly and deposits once.
     deleter.close().await?;
     assert_eq!(*state.deleted_paths.lock().unwrap(), vec!["a", "b"]);
     assert_eq!(budget.available(), 2);
-    assert_eq!(budget.take_events(), [Deposit(Operation::Delete)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::Delete)]);
     Ok(())
 }
 
@@ -505,7 +507,7 @@ async fn copier_abort_cancel_mid_flight_remains_abortable() -> Result<()> {
     let state = CancelState::default();
     *state.copy_abort_actions.lock().unwrap() = VecDeque::from([Action::Pending, Action::Ok]);
 
-    let op = Operator::new(CancelBuilder {
+    let op = test_operator(CancelBuilder {
         state: state.clone(),
     })?
     .layer(RetryLayer::new().with_min_delay(Duration::ZERO));
@@ -532,7 +534,7 @@ async fn writer_close_timeout_outside_retry_allows_abort() -> Result<()> {
     *state.write_close_actions.lock().unwrap() = VecDeque::from([Action::TemporaryErr]);
     let budget = TrackingBudget::new(1);
 
-    let op = Operator::new(CancelBuilder {
+    let op = test_operator(CancelBuilder {
         state: state.clone(),
     })?
     .layer(
@@ -557,7 +559,10 @@ async fn writer_close_timeout_outside_retry_allows_abort() -> Result<()> {
     assert_eq!(budget.available(), 1);
     assert_eq!(
         budget.take_events(),
-        [Reserve(Operation::Write), Release(Operation::Write)]
+        [
+            Reserve(RetryOperation::Write),
+            Release(RetryOperation::Write)
+        ]
     );
 
     writer.abort().await?;
@@ -593,7 +598,7 @@ async fn writer_close_and_abort_cancel_mid_flight_recover() -> Result<()> {
     }
     let meta = writer.close().await?;
     assert_eq!(meta.content_length(), 6);
-    assert_eq!(budget.take_events(), [Deposit(Operation::Write)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::Write)]);
 
     // Cancel `Writer::abort` mid-flight and retry `abort`.
     let mut writer = op.writer("abort_recovery").await?;
@@ -668,7 +673,7 @@ async fn lister_cancel_mid_flight_does_not_poison() -> Result<()> {
     let entry = lister.next().await?.expect("first entry must be returned");
     assert_eq!(entry.path(), "a");
     assert!(lister.next().await?.is_none());
-    assert_eq!(budget.take_events(), [Deposit(Operation::List)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::List)]);
     Ok(())
 }
 
@@ -688,6 +693,7 @@ async fn read_stream_cancel_mid_flight_preserves_reopen_guard_with_budget() -> R
             .with_min_delay(Duration::ZERO)
             .with_budget(budget.clone())
             .policy,
+        test_executor(),
     );
 
     let (_, mut stream) = reader.open(BytesRange::from(0..13)).await?;
@@ -723,6 +729,7 @@ async fn read_stream_cancel_mid_flight_preserves_reopen_guard_with_budget() -> R
             content_length: 13,
         },
         RetryLayer::new().with_min_delay(Duration::ZERO).policy,
+        test_executor(),
     );
 
     let (_, mut stream) = reader.open(BytesRange::from(0..13)).await?;

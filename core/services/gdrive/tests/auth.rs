@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use http::{Method, Request, Response, StatusCode, header};
+use opendal_core::reqsign_core::{self, ProvideCredentialChain};
 use opendal_core::{Buffer, ErrorKind, HttpBody, HttpTransport, HttpTransporter, OperationContext};
 use opendal_core::{Operator, Result};
 use opendal_service_gdrive::{Gdrive, reqsign_google};
@@ -221,7 +222,13 @@ async fn custom_provider_replaces_configured_credentials() {
         let transport = ScriptedTransport::new([response(LIST_RESPONSE)]);
         let op = Operator::new(
             builder
-                .credential_provider(reqsign_google::TokenCredentialProvider::new("custom-token")),
+                .credential_provider(reqsign_google::TokenCredentialProvider::new(
+                    "earlier-token",
+                ))
+                .credential_provider(
+                    ProvideCredentialChain::new()
+                        .push(reqsign_google::TokenCredentialProvider::new("custom-token")),
+                ),
         )
         .unwrap()
         .with_context(transport.context());
@@ -233,6 +240,32 @@ async fn custom_provider_replaces_configured_credentials() {
         assert_eq!(requests[0].uri().host(), Some("www.googleapis.com"));
         assert_bearer(&requests[0], "custom-token");
     }
+}
+
+#[tokio::test]
+async fn custom_provider_error_reaches_the_caller() {
+    #[derive(Debug)]
+    struct FailingProvider;
+
+    impl reqsign_core::ProvideCredential for FailingProvider {
+        type Credential = reqsign_google::Credential;
+
+        async fn provide_credential(
+            &self,
+            _ctx: &reqsign_core::Context,
+        ) -> reqsign_core::Result<Option<Self::Credential>> {
+            Err(reqsign_core::Error::unexpected("custom provider failed").set_retryable(true))
+        }
+    }
+
+    let transport = ScriptedTransport::default();
+    let op = Operator::new(Gdrive::default().credential_provider(FailingProvider))
+        .unwrap()
+        .with_context(transport.context());
+    let error = op.list("/").await.unwrap_err();
+    assert!(error.is_temporary());
+    assert!(error.to_string().contains("custom provider failed"));
+    assert!(transport.take_requests().is_empty());
 }
 
 #[test]

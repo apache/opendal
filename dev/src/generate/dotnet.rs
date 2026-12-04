@@ -188,6 +188,8 @@ struct OptionProperty {
     initializer: String,
     /// Property summary, already rendered as C# XML doc text.
     summary: String,
+    /// Binding-specific remarks, already rendered as C# XML doc text.
+    remarks: Option<&'static str>,
     /// `cref` targets of the capabilities the core doc refers to.
     see_also: Vec<String>,
 }
@@ -216,16 +218,16 @@ pub fn generate(workspace_dir: PathBuf, services: Services) -> Result<()> {
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
-    let fields: Vec<CapabilityField> = capability::parse(&source)?
-        .into_iter()
-        .map(|f| CapabilityField {
-            pascal: heck::AsUpperCamelCase(&f.name).to_string(),
-            camel: heck::AsLowerCamelCase(&f.name).to_string(),
-            name: f.name,
-            is_bool: f.is_bool,
-            doc: xml_escape(&f.doc),
-        })
-        .collect();
+    let manifest = capability::parse_manifest(&source)?;
+    let dotnet_field = |field: capability::ManifestEntry| CapabilityField {
+        pascal: heck::AsUpperCamelCase(&field.name).to_string(),
+        camel: heck::AsLowerCamelCase(&field.name).to_string(),
+        name: field.name,
+        is_bool: !matches!(field.kind, capability::ManifestKind::Limit { .. }),
+        doc: xml_escape(&field.doc),
+    };
+    let fields: Vec<_> = manifest.fields.into_iter().map(dotnet_field).collect();
+    let hints: Vec<_> = manifest.hints.into_iter().map(dotnet_field).collect();
 
     let mut env = Environment::new();
     env.add_template("capability_rs", include_str!("dotnet/capability_rs.j2"))?;
@@ -235,18 +237,28 @@ fn generate_capability(workspace_dir: &Path) -> Result<()> {
     )?;
     env.add_template("public_cs", include_str!("dotnet/capability_public_cs.j2"))?;
 
-    let outputs = [
-        ("capability_rs", "bindings/dotnet/src/capability.rs"),
-        (
-            "interop_cs",
-            "bindings/dotnet/OpenDAL/Interop/NativeObject/OpenDALCapability.cs",
-        ),
-        ("public_cs", "bindings/dotnet/OpenDAL/Capability.cs"),
-    ];
-    for (template, relative) in outputs {
-        let tmpl = env.get_template(template)?;
-        let rendered = tmpl.render(context! { fields => Serde(&fields) })?;
-        write_rendered(&workspace_dir.join(relative), rendered)?;
+    let rendered = env.get_template("capability_rs")?.render(context! {
+        fields => Serde(&fields), hints => Serde(&hints),
+    })?;
+    write_rendered(
+        &workspace_dir.join("bindings/dotnet/src/capability.rs"),
+        rendered,
+    )?;
+
+    let managed = workspace_dir.join("bindings/dotnet/OpenDAL");
+    for (name, fields) in [("Capability", &fields), ("Hints", &hints)] {
+        for (template, path) in [
+            ("public_cs", managed.join(format!("{name}.cs"))),
+            (
+                "interop_cs",
+                managed.join(format!("Interop/NativeObject/OpenDAL{name}.cs")),
+            ),
+        ] {
+            let rendered = env.get_template(template)?.render(context! {
+                name => name, fields => Serde(fields),
+            })?;
+            write_rendered(&path, rendered)?;
+        }
     }
 
     Ok(())
@@ -447,7 +459,7 @@ fn metadata_field(f: metadata::MetadataField) -> MetadataField {
             format!(
                 "if let Some(value) = crate::utils::borrowed_string(self.{name}, \"{name}\")? {{\n            builder.{name}(value);\n        }}"
             ),
-            format!("native.{pascal} = writer.Utf8(metadata.{pascal});"),
+            format!("native.{pascal} = writer.String(metadata.{pascal});"),
         ),
         MetadataKind::OptionTimestamp => (
             format!(
@@ -566,6 +578,7 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
             } else {
                 ctx.summary(&f.doc)
             },
+            remarks: None,
             see_also: capability_refs(&f.doc),
         };
         let part = |name: &str, rs_type: &str, cs_type: &str| OptionPart {
@@ -631,7 +644,13 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
                 ));
             }
             OptionKind::OptionString => {
-                properties.push(property("string?", ""));
+                properties.push(OptionProperty {
+                    remarks: Some(
+                        "Use <see langword=\"null\"/> to leave this option unset. An empty \
+                         string is passed to OpenDAL as an explicit value.",
+                    ),
+                    ..property("string?", "")
+                });
                 parts.push(part(key, "*const c_char", "IntPtr"));
                 cs_writes.push(format!("native.{pascal} = writer.String({pascal});"));
                 rs_convert.push(format!(
@@ -665,7 +684,14 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
                 ));
             }
             OptionKind::OptionStringMap => {
-                properties.push(property("IReadOnlyDictionary<string, string>?", ""));
+                let mut property = property("IReadOnlyDictionary<string, string>?", "");
+                if options.name == "WriteOptions" && key == "user_metadata" {
+                    property.remarks = Some(concat!(
+                        "Even an empty dictionary requires <see cref=\"Capability.WriteWithUserMetadata\"/>. ",
+                        "Without it, the write fails with <see cref=\"ErrorCode.Unsupported\"/>.",
+                    ));
+                }
+                properties.push(property);
                 parts.push(part(&has_value, "u8", "byte"));
                 parts.push(part(
                     &format!("{key}_keys"),
@@ -702,6 +728,7 @@ fn options_class(options: &OptionsStruct, operation: &str) -> OptionsClass {
                         cs_type: cs_type.to_string(),
                         initializer: String::new(),
                         summary: summary.to_string(),
+                        remarks: None,
                         see_also: see_also.iter().map(|s| s.to_string()).collect(),
                     }
                 };

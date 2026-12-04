@@ -28,6 +28,76 @@ use std::task::{Context, Poll};
 use opendal_core::raw::*;
 use opendal_core::*;
 
+/// Register the `tail_cut` layer with an operator registry.
+///
+/// Set options under `layer.tail_cut.*`. `percentile` accepts an integer from
+/// 50 to 99 and `safety_factor` accepts a number from 1 to 5, both inclusive.
+/// `min_samples` accepts a nonnegative integer. `window`, `min_deadline`, and
+/// `max_deadline` accept nonnegative durations such as `500ms` or `PT1S`.
+/// `window` is limited to 120 seconds and `min_deadline` must be at most
+/// `max_deadline`, including when one bound retains its default value.
+/// Omitted options use the defaults from [`TailCutLayer::builder`].
+pub fn register_tail_cut_layer(registry: &OperatorRegistry) {
+    registry.register_layer("tail_cut", |options| {
+        let mut builder = TailCutLayer::builder();
+        if let Some(value) = options.get("percentile") {
+            builder.percentile = match value.parse::<u8>() {
+                Ok(percentile) if (50..=99).contains(&percentile) => percentile,
+                _ => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "percentile must be an integer between 50 and 99",
+                    ));
+                }
+            };
+        }
+        if let Some(value) = options.get("safety_factor") {
+            builder.safety_factor = match value.parse::<f64>() {
+                Ok(factor) if (1.0..=5.0).contains(&factor) => factor,
+                _ => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "safety_factor must be between 1 and 5",
+                    ));
+                }
+            };
+        }
+        if let Some(value) = options.get("min_samples") {
+            builder.min_samples = value.parse().map_err(|_| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "min_samples must be a nonnegative integer",
+                )
+            })?;
+        }
+        for (option, duration) in [
+            ("window", &mut builder.window),
+            ("min_deadline", &mut builder.min_deadline),
+            ("max_deadline", &mut builder.max_deadline),
+        ] {
+            if let Some(value) = options.get(option) {
+                *duration = signed_to_duration(value).map_err(|_| {
+                    Error::new(ErrorKind::ConfigInvalid, "expected a nonnegative duration")
+                        .with_context("option", option)
+                })?;
+            }
+        }
+        if builder.window > Duration::from_millis(MAX_WINDOW_MS) {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "window must be at most 120 seconds",
+            ));
+        }
+        if builder.min_deadline > builder.max_deadline {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "min_deadline must be at most max_deadline",
+            ));
+        }
+        Ok(builder.build())
+    });
+}
+
 /// Builder for TailCutLayer.
 ///
 /// Use this to configure the layer, then call `build()` to create a layer
@@ -399,6 +469,10 @@ impl Service for TailCutService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {
         self.inner.compose(ctx, to, args).map(|c| {
             TailCutWrapper::new(
@@ -743,6 +817,10 @@ impl<R: oio::ReadStream> oio::ReadStream for TailCutWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TailCutWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let deadline = self.calculate_deadline(StatKey::ReadOpen);
         let (rp, stream) = Self::with_io_deadline(
@@ -1367,12 +1445,14 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                restore: true,
-                create_dir: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_restore(true)
+                .with_create_dir(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn stat(&self, _: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {

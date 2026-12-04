@@ -53,10 +53,12 @@ for dependency versions and licenses.
 ## ABI handshake
 
 A dynamic loader can call `opendal_c_abi_version()` before using any C types.
-Check that the library reports the ABI version your binding expects and that
-`opendal_c_capability_size()` matches the size of its capability struct.
-The initial ABI version is 1. `opendal_c_version()` returns a borrowed
-NUL-terminated string with the compiled OpenDAL core version.
+Check that the library reports ABI version 2 and that
+`opendal_c_capability_size()` is at least `sizeof(opendal_capability)`.
+Pass `sizeof(opendal_capability)` when requesting a snapshot. Rebuild
+ABI 1 consumers with the ABI 2 header and library.
+`opendal_c_version()` returns a borrowed NUL-terminated string with the
+compiled OpenDAL core version.
 
 ## Example
 
@@ -110,6 +112,23 @@ configured retry layer inside the default retry layer.
 layers in the supplied C handle in insertion order. Pass `NULL` as the
 handle to use the configured layers without appending any C layers. Both
 constructors retain OpenDAL's core layers.
+
+## Operation options
+
+Allocate list, stat, delete, read, reader, write, and copy option handles with
+`opendal_<operation>_options_new()`. Set options through the corresponding
+setters and release each handle with `opendal_<operation>_options_free()`.
+Pass `NULL` to use the operation's defaults. The same rules apply to
+cancellable operations, presigning, and per-path delete options.
+
+String setters copy valid NUL-terminated UTF-8 input before returning.
+`NULL` clears a string option and `""` sets an explicit empty value. The write
+user metadata setter also copies the pair array and its strings. You can
+release those inputs as soon as the setter returns.
+
+Reuse an options handle across calls. Keep it valid and unchanged until
+each call using it returns. A reader, writer, lister, or copier created
+using the options continues to work after you release the options handle.
 
 ## Output parameters
 

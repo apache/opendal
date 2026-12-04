@@ -63,6 +63,8 @@ func ListWithLimit(limit uint) WithListFn {
 // Start listing after this key, excluding the key itself.
 //
 // Setting this requires `Capability.ListWithStartAfter`.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ListWithStartAfter(startAfter string) WithListFn {
 	return func(o *listOptions) {
 		o.startAfter = &startAfter
@@ -111,7 +113,7 @@ func parseListOptions(opts ...WithListFn) *listOptions {
 }
 
 // newOpendalListOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them.
+// them. On success, the caller frees the handle, which owns copies of its inputs.
 func newOpendalListOptions(ffi *bindings, o *listOptions) (*opendalListOptions, error) {
 	cOpts := ffi.cListOptionsNew()
 	ffi.cListOptionsSetRecursive(cOpts, o.recursive)
@@ -158,10 +160,10 @@ type WithStatFn func(*statOptions)
 // Check `Capability.StatWithVersion` before using this
 // option.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func StatWithVersion(version string) WithStatFn {
 	return func(o *statOptions) {
-		o.version = version
+		o.version = &version
 	}
 }
 
@@ -178,10 +180,10 @@ func StatWithVersion(version string) WithStatFn {
 // The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
 // service does not advertise `Capability.StatWithIfMatch`.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func StatWithIfMatch(ifMatch string) WithStatFn {
 	return func(o *statOptions) {
-		o.ifMatch = ifMatch
+		o.ifMatch = &ifMatch
 	}
 }
 
@@ -199,10 +201,10 @@ func StatWithIfMatch(ifMatch string) WithStatFn {
 // service does not advertise
 // `Capability.StatWithIfNoneMatch`.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func StatWithIfNoneMatch(ifNoneMatch string) WithStatFn {
 	return func(o *statOptions) {
-		o.ifNoneMatch = ifNoneMatch
+		o.ifNoneMatch = &ifNoneMatch
 	}
 }
 
@@ -253,10 +255,10 @@ func StatWithIfUnmodifiedSince(t time.Time) WithStatFn {
 // Request a `content-type` response header override from services that
 // support it, including for presigned stat requests.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func StatWithOverrideContentType(contentType string) WithStatFn {
 	return func(o *statOptions) {
-		o.overrideContentType = contentType
+		o.overrideContentType = &contentType
 	}
 }
 
@@ -265,10 +267,10 @@ func StatWithOverrideContentType(contentType string) WithStatFn {
 // Request a `cache-control` response header override from services that
 // support it, including for presigned stat requests.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func StatWithOverrideCacheControl(cacheControl string) WithStatFn {
 	return func(o *statOptions) {
-		o.overrideCacheControl = cacheControl
+		o.overrideCacheControl = &cacheControl
 	}
 }
 
@@ -277,22 +279,22 @@ func StatWithOverrideCacheControl(cacheControl string) WithStatFn {
 // Request a `content-disposition` response header override from services
 // that support it, including for presigned stat requests.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func StatWithOverrideContentDisposition(contentDisposition string) WithStatFn {
 	return func(o *statOptions) {
-		o.overrideContentDisposition = contentDisposition
+		o.overrideContentDisposition = &contentDisposition
 	}
 }
 
 type statOptions struct {
-	version                    string
-	ifMatch                    string
-	ifNoneMatch                string
+	version                    *string
+	ifMatch                    *string
+	ifNoneMatch                *string
 	ifModifiedSince            *time.Time
 	ifUnmodifiedSince          *time.Time
-	overrideContentType        string
-	overrideCacheControl       string
-	overrideContentDisposition string
+	overrideContentType        *string
+	overrideCacheControl       *string
+	overrideContentDisposition *string
 }
 
 func parseStatOptions(opts ...WithStatFn) *statOptions {
@@ -307,38 +309,35 @@ func parseStatOptions(opts ...WithStatFn) *statOptions {
 }
 
 // newOpendalStatOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
-func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, [][]byte, error) {
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, error) {
 	cOpts := ffi.cStatOptionsNew()
-	var keepAlive [][]byte
-	if o.version != "" {
-		data, err := byteSliceFromString(o.version)
+	if o.version != nil {
+		ptr, err := BytePtrFromString(*o.version)
 		if err != nil {
 			ffi.cStatOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cStatOptionsSetVersion(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cStatOptionsSetVersion(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.ifMatch != "" {
-		data, err := byteSliceFromString(o.ifMatch)
+	if o.ifMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifMatch)
 		if err != nil {
 			ffi.cStatOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cStatOptionsSetIfMatch(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cStatOptionsSetIfMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.ifNoneMatch != "" {
-		data, err := byteSliceFromString(o.ifNoneMatch)
+	if o.ifNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifNoneMatch)
 		if err != nil {
 			ffi.cStatOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cStatOptionsSetIfNoneMatch(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cStatOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
 		ffi.cStatOptionsSetIfModifiedSince(cOpts, o.ifModifiedSince.UnixMilli())
@@ -346,34 +345,34 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 	if o.ifUnmodifiedSince != nil {
 		ffi.cStatOptionsSetIfUnmodifiedSince(cOpts, o.ifUnmodifiedSince.UnixMilli())
 	}
-	if o.overrideContentType != "" {
-		data, err := byteSliceFromString(o.overrideContentType)
+	if o.overrideContentType != nil {
+		ptr, err := BytePtrFromString(*o.overrideContentType)
 		if err != nil {
 			ffi.cStatOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cStatOptionsSetOverrideContentType(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cStatOptionsSetOverrideContentType(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.overrideCacheControl != "" {
-		data, err := byteSliceFromString(o.overrideCacheControl)
+	if o.overrideCacheControl != nil {
+		ptr, err := BytePtrFromString(*o.overrideCacheControl)
 		if err != nil {
 			ffi.cStatOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cStatOptionsSetOverrideCacheControl(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cStatOptionsSetOverrideCacheControl(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.overrideContentDisposition != "" {
-		data, err := byteSliceFromString(o.overrideContentDisposition)
+	if o.overrideContentDisposition != nil {
+		ptr, err := BytePtrFromString(*o.overrideContentDisposition)
 		if err != nil {
 			ffi.cStatOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cStatOptionsSetOverrideContentDisposition(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cStatOptionsSetOverrideContentDisposition(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	return cOpts, keepAlive, nil
+	return cOpts, nil
 }
 
 // WithDeleteFn is a functional option for delete operations.
@@ -381,8 +380,8 @@ func newOpendalStatOptions(ffi *bindings, o *statOptions) (*opendalStatOptions, 
 // Go exposes only `DeleteWithVersion` and `DeleteWithRecursive`, and neither is a
 // condition, so the conditions below cannot be used from Go yet. Selecting a
 // version with `DeleteWithVersion` fails with an `*Error` whose `Code()` is
-// `CodeUnsupported` when `Capability.DeleteWithVersion` is false, even if the path
-// is missing.
+// `CodeUnsupported` if the operator lacks `Capability.DeleteWithVersion`, even if
+// the path is missing.
 //
 // Each condition checks the file currently stored at the delete path, and
 // every condition must hold for the delete to proceed:
@@ -412,6 +411,8 @@ type WithDeleteFn func(*deleteOptions)
 //
 // Check `Capability.DeleteWithVersion` before using this
 // option.
+//
+// An empty string is an explicit value. Omit this option to leave it unset.
 func DeleteWithVersion(version string) WithDeleteFn {
 	return func(o *deleteOptions) {
 		o.version = &version
@@ -454,23 +455,20 @@ func parseDeleteOptions(opts ...WithDeleteFn) *deleteOptions {
 }
 
 // newOpendalDeleteOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C setters copy the strings, and
-// the caller keeps the returned bytes alive until the C call that uses the
-// options returns.
-func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOptions, [][]byte, error) {
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalDeleteOptions(ffi *bindings, o *deleteOptions) (*opendalDeleteOptions, error) {
 	cOpts := ffi.cDeleteOptionsNew()
-	var keepAlive [][]byte
 	if o.version != nil {
-		data, err := byteSliceFromString(*o.version)
+		ptr, err := BytePtrFromString(*o.version)
 		if err != nil {
 			ffi.cDeleteOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cDeleteOptionsSetVersion(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cDeleteOptionsSetVersion(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
 	ffi.cDeleteOptionsSetRecursive(cOpts, o.recursive)
-	return cOpts, keepAlive, nil
+	return cOpts, nil
 }
 
 // WithReadFn is a functional option for read operations.
@@ -539,10 +537,10 @@ func ReadWithRangeFrom(offset uint64) WithReadFn {
 // Check `Capability.ReadWithVersion` before using this
 // option.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReadWithVersion(version string) WithReadFn {
 	return func(o *readOptions) {
-		o.version = version
+		o.version = &version
 	}
 }
 
@@ -559,10 +557,10 @@ func ReadWithVersion(version string) WithReadFn {
 // The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
 // service does not advertise `Capability.ReadWithIfMatch`.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReadWithIfMatch(ifMatch string) WithReadFn {
 	return func(o *readOptions) {
-		o.ifMatch = ifMatch
+		o.ifMatch = &ifMatch
 	}
 }
 
@@ -580,10 +578,10 @@ func ReadWithIfMatch(ifMatch string) WithReadFn {
 // service does not advertise
 // `Capability.ReadWithIfNoneMatch`.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReadWithIfNoneMatch(ifNoneMatch string) WithReadFn {
 	return func(o *readOptions) {
-		o.ifNoneMatch = ifNoneMatch
+		o.ifNoneMatch = &ifNoneMatch
 	}
 }
 
@@ -656,14 +654,9 @@ func ReadWithConcurrent(concurrent uint) WithReadFn {
 // based on their own needs.
 // `0` has the same behavior as leaving it unset.
 //
-// A read with a positive `ReadWithChunk` and an open-ended range, such as no range or one that
-// `ReadWithRangeFrom` sets, first
-// stats the file to learn its length, unless `ReadWithContentLengthHint` is set.
-// That stat carries the read's version and conditions, so each of them
-// also needs its stat capability, such as
-// `Capability.StatWithIfModifiedSince` for
-// `ReadWithIfModifiedSince`; otherwise the read returns
-// an `*Error` whose `Code()` is `CodeUnsupported`.
+// A chunked open-ended read stats the file to learn its length unless
+// `ReadWithContentLengthHint` is set. The stat carries the requested version and
+// conditions and requires their corresponding stat capabilities.
 //
 // A value of 0 leaves it unset.
 func ReadWithChunk(chunk uint) WithReadFn {
@@ -702,10 +695,10 @@ func ReadWithContentLengthHint(length uint64) WithReadFn {
 // Request a `content-type` response header override from services that
 // support it, including for presigned read requests.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReadWithOverrideContentType(contentType string) WithReadFn {
 	return func(o *readOptions) {
-		o.overrideContentType = contentType
+		o.overrideContentType = &contentType
 	}
 }
 
@@ -714,10 +707,10 @@ func ReadWithOverrideContentType(contentType string) WithReadFn {
 // Request a `cache-control` response header override from services that
 // support it, including for presigned read requests.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReadWithOverrideCacheControl(cacheControl string) WithReadFn {
 	return func(o *readOptions) {
-		o.overrideCacheControl = cacheControl
+		o.overrideCacheControl = &cacheControl
 	}
 }
 
@@ -726,10 +719,10 @@ func ReadWithOverrideCacheControl(cacheControl string) WithReadFn {
 // Request a `content-disposition` response header override from services
 // that support it, including for presigned read requests.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReadWithOverrideContentDisposition(contentDisposition string) WithReadFn {
 	return func(o *readOptions) {
-		o.overrideContentDisposition = contentDisposition
+		o.overrideContentDisposition = &contentDisposition
 	}
 }
 
@@ -738,18 +731,18 @@ type readOptions struct {
 	hasRangeLength             bool
 	rangeOffset                uint64
 	rangeLength                uint64
-	version                    string
-	ifMatch                    string
-	ifNoneMatch                string
+	version                    *string
+	ifMatch                    *string
+	ifNoneMatch                *string
 	ifModifiedSince            *time.Time
 	ifUnmodifiedSince          *time.Time
 	concurrent                 uint
 	chunk                      uint
 	gap                        uint
 	contentLengthHint          *uint64
-	overrideContentType        string
-	overrideCacheControl       string
-	overrideContentDisposition string
+	overrideContentType        *string
+	overrideCacheControl       *string
+	overrideContentDisposition *string
 }
 
 func parseReadOptions(opts ...WithReadFn) *readOptions {
@@ -764,12 +757,9 @@ func parseReadOptions(opts ...WithReadFn) *readOptions {
 }
 
 // newOpendalReadOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
-func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, [][]byte, error) {
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, error) {
 	cOpts := ffi.cReadOptionsNew()
-	var keepAlive [][]byte
 	if o.hasRange {
 		if o.hasRangeLength {
 			ffi.cReadOptionsSetRange(cOpts, o.rangeOffset, o.rangeLength)
@@ -777,32 +767,32 @@ func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, 
 			ffi.cReadOptionsSetRangeFrom(cOpts, o.rangeOffset)
 		}
 	}
-	if o.version != "" {
-		data, err := byteSliceFromString(o.version)
+	if o.version != nil {
+		ptr, err := BytePtrFromString(*o.version)
 		if err != nil {
 			ffi.cReadOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReadOptionsSetVersion(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReadOptionsSetVersion(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.ifMatch != "" {
-		data, err := byteSliceFromString(o.ifMatch)
+	if o.ifMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifMatch)
 		if err != nil {
 			ffi.cReadOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReadOptionsSetIfMatch(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReadOptionsSetIfMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.ifNoneMatch != "" {
-		data, err := byteSliceFromString(o.ifNoneMatch)
+	if o.ifNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifNoneMatch)
 		if err != nil {
 			ffi.cReadOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReadOptionsSetIfNoneMatch(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReadOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
 		ffi.cReadOptionsSetIfModifiedSince(cOpts, o.ifModifiedSince.UnixMilli())
@@ -822,34 +812,34 @@ func newOpendalReadOptions(ffi *bindings, o *readOptions) (*opendalReadOptions, 
 	if o.contentLengthHint != nil {
 		ffi.cReadOptionsSetContentLengthHint(cOpts, *o.contentLengthHint)
 	}
-	if o.overrideContentType != "" {
-		data, err := byteSliceFromString(o.overrideContentType)
+	if o.overrideContentType != nil {
+		ptr, err := BytePtrFromString(*o.overrideContentType)
 		if err != nil {
 			ffi.cReadOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReadOptionsSetOverrideContentType(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReadOptionsSetOverrideContentType(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.overrideCacheControl != "" {
-		data, err := byteSliceFromString(o.overrideCacheControl)
+	if o.overrideCacheControl != nil {
+		ptr, err := BytePtrFromString(*o.overrideCacheControl)
 		if err != nil {
 			ffi.cReadOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReadOptionsSetOverrideCacheControl(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReadOptionsSetOverrideCacheControl(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.overrideContentDisposition != "" {
-		data, err := byteSliceFromString(o.overrideContentDisposition)
+	if o.overrideContentDisposition != nil {
+		ptr, err := BytePtrFromString(*o.overrideContentDisposition)
 		if err != nil {
 			ffi.cReadOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReadOptionsSetOverrideContentDisposition(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReadOptionsSetOverrideContentDisposition(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	return cOpts, keepAlive, nil
+	return cOpts, nil
 }
 
 // WithReaderFn is a functional option for reader operations.
@@ -889,10 +879,10 @@ type WithReaderFn func(*readerOptions)
 // Check `Capability.ReadWithVersion` before using this
 // option.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReaderWithVersion(version string) WithReaderFn {
 	return func(o *readerOptions) {
-		o.version = version
+		o.version = &version
 	}
 }
 
@@ -909,10 +899,10 @@ func ReaderWithVersion(version string) WithReaderFn {
 // The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
 // service does not advertise `Capability.ReadWithIfMatch`.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReaderWithIfMatch(ifMatch string) WithReaderFn {
 	return func(o *readerOptions) {
-		o.ifMatch = ifMatch
+		o.ifMatch = &ifMatch
 	}
 }
 
@@ -930,10 +920,10 @@ func ReaderWithIfMatch(ifMatch string) WithReaderFn {
 // service does not advertise
 // `Capability.ReadWithIfNoneMatch`.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func ReaderWithIfNoneMatch(ifNoneMatch string) WithReaderFn {
 	return func(o *readerOptions) {
-		o.ifNoneMatch = ifNoneMatch
+		o.ifNoneMatch = &ifNoneMatch
 	}
 }
 
@@ -1021,12 +1011,8 @@ func ReaderWithConcurrent(concurrent uint) WithReaderFn {
 // `0` has the same behavior as leaving it unset.
 //
 // `Operator.Reader` with a positive `ReaderWithChunk` first stats the file to learn its
-// length, unless `ReaderWithContentLengthHint` is set.
-// That stat carries the reader's version and conditions, so each of them
-// also needs its stat capability, such as
-// `Capability.StatWithIfModifiedSince` for
-// `ReaderWithIfModifiedSince`; otherwise `Operator.Reader` returns
-// an `*Error` whose `Code()` is `CodeUnsupported`.
+// length, unless `ReaderWithContentLengthHint` is set. The stat carries the
+// reader's version and conditions and requires their corresponding stat capabilities.
 //
 // A value of 0 leaves it unset.
 func ReaderWithChunk(chunk uint) WithReaderFn {
@@ -1068,9 +1054,9 @@ func ReaderWithPrefetch(prefetch uint) WithReaderFn {
 }
 
 type readerOptions struct {
-	version           string
-	ifMatch           string
-	ifNoneMatch       string
+	version           *string
+	ifMatch           *string
+	ifNoneMatch       *string
 	ifModifiedSince   *time.Time
 	ifUnmodifiedSince *time.Time
 	contentLengthHint *uint64
@@ -1092,38 +1078,35 @@ func parseReaderOptions(opts ...WithReaderFn) *readerOptions {
 }
 
 // newOpendalReaderOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
-func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOptions, [][]byte, error) {
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOptions, error) {
 	cOpts := ffi.cReaderOptionsNew()
-	var keepAlive [][]byte
-	if o.version != "" {
-		data, err := byteSliceFromString(o.version)
+	if o.version != nil {
+		ptr, err := BytePtrFromString(*o.version)
 		if err != nil {
 			ffi.cReaderOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReaderOptionsSetVersion(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReaderOptionsSetVersion(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.ifMatch != "" {
-		data, err := byteSliceFromString(o.ifMatch)
+	if o.ifMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifMatch)
 		if err != nil {
 			ffi.cReaderOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReaderOptionsSetIfMatch(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReaderOptionsSetIfMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.ifNoneMatch != "" {
-		data, err := byteSliceFromString(o.ifNoneMatch)
+	if o.ifNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifNoneMatch)
 		if err != nil {
 			ffi.cReaderOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cReaderOptionsSetIfNoneMatch(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cReaderOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
 	if o.ifModifiedSince != nil {
 		ffi.cReaderOptionsSetIfModifiedSince(cOpts, o.ifModifiedSince.UnixMilli())
@@ -1146,7 +1129,7 @@ func newOpendalReaderOptions(ffi *bindings, o *readerOptions) (*opendalReaderOpt
 	if o.prefetch != 0 {
 		ffi.cReaderOptionsSetPrefetch(cOpts, o.prefetch)
 	}
-	return cOpts, keepAlive, nil
+	return cOpts, nil
 }
 
 // WithWriteFn is a functional option for write operations.
@@ -1198,10 +1181,6 @@ func WriteWithAppend(append bool) WithWriteFn {
 //
 // Sets Cache-Control header for this write operation.
 //
-// # Capability
-//
-// Check `Capability.WriteWithCacheControl` before using this feature.
-//
 // # Behavior
 //
 //   - If supported, sets Cache-Control as system metadata on the target file
@@ -1222,20 +1201,16 @@ func WriteWithAppend(append bool) WithWriteFn {
 //   - [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control)
 //   - [RFC 7234 Section 5.2](https://tools.ietf.org/html/rfc7234#section-5.2)
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func WriteWithCacheControl(cacheControl string) WithWriteFn {
 	return func(o *writeOptions) {
-		o.cacheControl = cacheControl
+		o.cacheControl = &cacheControl
 	}
 }
 
 // WriteWithContentType sets the content_type option.
 //
 // Sets `Content-Type` header for this write operation.
-//
-// # Capability
-//
-// Check `Capability.WriteWithContentType` before using this feature.
 //
 // # Behavior
 //
@@ -1245,20 +1220,16 @@ func WriteWithCacheControl(cacheControl string) WithWriteFn {
 //
 // This operation allows specifying the media type of the content being written.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func WriteWithContentType(contentType string) WithWriteFn {
 	return func(o *writeOptions) {
-		o.contentType = contentType
+		o.contentType = &contentType
 	}
 }
 
 // WriteWithContentDisposition sets the content_disposition option.
 //
 // Sets Content-Disposition header for this write request.
-//
-// # Capability
-//
-// Check `Capability.WriteWithContentDisposition` before using this feature.
 //
 // # Behavior
 //
@@ -1272,20 +1243,16 @@ func WriteWithContentType(contentType string) WithWriteFn {
 //
 // This operation allows controlling how the content should be displayed or downloaded.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func WriteWithContentDisposition(contentDisposition string) WithWriteFn {
 	return func(o *writeOptions) {
-		o.contentDisposition = contentDisposition
+		o.contentDisposition = &contentDisposition
 	}
 }
 
 // WriteWithContentEncoding sets the content_encoding option.
 //
 // Sets Content-Encoding header for this write request.
-//
-// # Capability
-//
-// Check `Capability.WriteWithContentEncoding` before using this feature.
 //
 // # Behavior
 //
@@ -1300,10 +1267,10 @@ func WriteWithContentDisposition(contentDisposition string) WithWriteFn {
 //
 // This operation allows specifying the encoding applied to the content being written.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func WriteWithContentEncoding(contentEncoding string) WithWriteFn {
 	return func(o *writeOptions) {
-		o.contentEncoding = contentEncoding
+		o.contentEncoding = &contentEncoding
 	}
 }
 
@@ -1320,10 +1287,10 @@ func WriteWithContentEncoding(contentEncoding string) WithWriteFn {
 // The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
 // service does not advertise `Capability.WriteWithIfMatch`.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func WriteWithIfMatch(ifMatch string) WithWriteFn {
 	return func(o *writeOptions) {
-		o.ifMatch = ifMatch
+		o.ifMatch = &ifMatch
 	}
 }
 
@@ -1345,10 +1312,10 @@ func WriteWithIfMatch(ifMatch string) WithWriteFn {
 // `WriteWithIfNotExists` when you only need to guard against
 // an existing file.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func WriteWithIfNoneMatch(ifNoneMatch string) WithWriteFn {
 	return func(o *writeOptions) {
-		o.ifNoneMatch = ifNoneMatch
+		o.ifNoneMatch = &ifNoneMatch
 	}
 }
 
@@ -1458,25 +1425,19 @@ func WriteWithChunk(chunk uint) WithWriteFn {
 //
 // # Capability
 //
-// Check `Capability.WriteWithUserMetadata` before using this feature.
+// A nonempty map requires `Capability.WriteWithUserMetadata`.
+// The write returns an `*Error` whose `Code()` is `CodeUnsupported` when the operator lacks
+// this capability.
 //
-// # Behavior
+// Keys and values are strings. Services may limit their sizes or restrict
+// which characters keys can contain. Some services, such as `s3`, return
+// keys in lowercase.
 //
-//   - If supported, the user metadata will be attached to the object during write
-//   - Accepts key-value pairs where both key and value are strings
-//   - Some services, such as `s3`, return keys in lowercase
-//   - Services may have limitations for user metadata, for example:
-//   - Key length is typically limited (e.g., 1024 bytes)
-//   - Value length is typically limited (e.g., 4096 bytes)
-//   - Total metadata size might be limited
-//   - Some characters might be forbidden in keys
-//   - If not supported, the metadata will be ignored
-//
-// User metadata provides a way to attach custom metadata to objects during write operations.
 // When the service exposes user metadata, `Metadata.UserMetadata` on the
 // result of a later `Operator.Stat` returns it.
 //
-// An empty map leaves it unset.
+// A nil or empty map leaves metadata unset for this operation. It overrides any
+// earlier value of this option.
 func WriteWithUserMetadata(userMetadata map[string]string) WithWriteFn {
 	return func(o *writeOptions) {
 		o.userMetadata = userMetadata
@@ -1485,12 +1446,12 @@ func WriteWithUserMetadata(userMetadata map[string]string) WithWriteFn {
 
 type writeOptions struct {
 	append             bool
-	cacheControl       string
-	contentType        string
-	contentDisposition string
-	contentEncoding    string
-	ifMatch            string
-	ifNoneMatch        string
+	cacheControl       *string
+	contentType        *string
+	contentDisposition *string
+	contentEncoding    *string
+	ifMatch            *string
+	ifNoneMatch        *string
 	ifNotExists        bool
 	concurrent         uint
 	chunk              uint
@@ -1508,73 +1469,64 @@ func parseWriteOptions(opts ...WithWriteFn) *writeOptions {
 	return o
 }
 
-// writeOptionsKeepAlive holds the Go memory that the C options point to.
-type writeOptionsKeepAlive struct {
-	strings      [][]byte
-	userMetadata []opendalWriteUserMetadataPair
-}
-
 // newOpendalWriteOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// memory, so the caller keeps it alive until the C call that uses the options
-// returns.
-func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOptions, writeOptionsKeepAlive, error) {
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOptions, error) {
 	cOpts := ffi.cWriteOptionsNew()
-	var keepAlive writeOptionsKeepAlive
 	ffi.cWriteOptionsSetAppend(cOpts, o.append)
-	if o.cacheControl != "" {
-		data, err := byteSliceFromString(o.cacheControl)
+	if o.cacheControl != nil {
+		ptr, err := BytePtrFromString(*o.cacheControl)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
-			return nil, writeOptionsKeepAlive{}, err
+			return nil, err
 		}
-		ffi.cWriteOptionsSetCacheControl(cOpts, &data[0])
-		keepAlive.strings = append(keepAlive.strings, data)
+		ffi.cWriteOptionsSetCacheControl(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.contentType != "" {
-		data, err := byteSliceFromString(o.contentType)
+	if o.contentType != nil {
+		ptr, err := BytePtrFromString(*o.contentType)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
-			return nil, writeOptionsKeepAlive{}, err
+			return nil, err
 		}
-		ffi.cWriteOptionsSetContentType(cOpts, &data[0])
-		keepAlive.strings = append(keepAlive.strings, data)
+		ffi.cWriteOptionsSetContentType(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.contentDisposition != "" {
-		data, err := byteSliceFromString(o.contentDisposition)
+	if o.contentDisposition != nil {
+		ptr, err := BytePtrFromString(*o.contentDisposition)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
-			return nil, writeOptionsKeepAlive{}, err
+			return nil, err
 		}
-		ffi.cWriteOptionsSetContentDisposition(cOpts, &data[0])
-		keepAlive.strings = append(keepAlive.strings, data)
+		ffi.cWriteOptionsSetContentDisposition(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.contentEncoding != "" {
-		data, err := byteSliceFromString(o.contentEncoding)
+	if o.contentEncoding != nil {
+		ptr, err := BytePtrFromString(*o.contentEncoding)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
-			return nil, writeOptionsKeepAlive{}, err
+			return nil, err
 		}
-		ffi.cWriteOptionsSetContentEncoding(cOpts, &data[0])
-		keepAlive.strings = append(keepAlive.strings, data)
+		ffi.cWriteOptionsSetContentEncoding(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.ifMatch != "" {
-		data, err := byteSliceFromString(o.ifMatch)
+	if o.ifMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifMatch)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
-			return nil, writeOptionsKeepAlive{}, err
+			return nil, err
 		}
-		ffi.cWriteOptionsSetIfMatch(cOpts, &data[0])
-		keepAlive.strings = append(keepAlive.strings, data)
+		ffi.cWriteOptionsSetIfMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.ifNoneMatch != "" {
-		data, err := byteSliceFromString(o.ifNoneMatch)
+	if o.ifNoneMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifNoneMatch)
 		if err != nil {
 			ffi.cWriteOptionsFree(cOpts)
-			return nil, writeOptionsKeepAlive{}, err
+			return nil, err
 		}
-		ffi.cWriteOptionsSetIfNoneMatch(cOpts, &data[0])
-		keepAlive.strings = append(keepAlive.strings, data)
+		ffi.cWriteOptionsSetIfNoneMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
 	ffi.cWriteOptionsSetIfNotExists(cOpts, o.ifNotExists)
 	if o.concurrent != 0 {
@@ -1584,25 +1536,24 @@ func newOpendalWriteOptions(ffi *bindings, o *writeOptions) (*opendalWriteOption
 		ffi.cWriteOptionsSetChunk(cOpts, o.chunk)
 	}
 	if len(o.userMetadata) > 0 {
-		keepAlive.userMetadata = make([]opendalWriteUserMetadataPair, 0, len(o.userMetadata))
+		pairs := make([]opendalWriteUserMetadataPair, 0, len(o.userMetadata))
 		for key, value := range o.userMetadata {
-			keyData, err := byteSliceFromString(key)
+			keyPtr, err := BytePtrFromString(key)
 			if err != nil {
 				ffi.cWriteOptionsFree(cOpts)
-				return nil, writeOptionsKeepAlive{}, err
+				return nil, err
 			}
-			valueData, err := byteSliceFromString(value)
+			valuePtr, err := BytePtrFromString(value)
 			if err != nil {
 				ffi.cWriteOptionsFree(cOpts)
-				return nil, writeOptionsKeepAlive{}, err
+				return nil, err
 			}
-			keepAlive.strings = append(keepAlive.strings, keyData, valueData)
-			keepAlive.userMetadata = append(keepAlive.userMetadata, opendalWriteUserMetadataPair{key: &keyData[0], value: &valueData[0]})
+			pairs = append(pairs, opendalWriteUserMetadataPair{key: keyPtr, value: valuePtr})
 		}
-		ffi.cWriteOptionsSetUserMetadata(cOpts, &keepAlive.userMetadata[0], uint(len(keepAlive.userMetadata)))
-		runtime.KeepAlive(keepAlive.userMetadata)
+		ffi.cWriteOptionsSetUserMetadata(cOpts, &pairs[0], uint(len(pairs)))
+		runtime.KeepAlive(pairs)
 	}
-	return cOpts, keepAlive, nil
+	return cOpts, nil
 }
 
 // WithCopyFn is a functional option for copy operations.
@@ -1655,10 +1606,10 @@ func CopyWithIfNotExists(ifNotExists bool) WithCopyFn {
 // The operation returns an `*Error` whose `Code()` is `CodeUnsupported` when the
 // service does not advertise `Capability.CopyWithIfMatch`.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func CopyWithIfMatch(ifMatch string) WithCopyFn {
 	return func(o *copyOptions) {
-		o.ifMatch = ifMatch
+		o.ifMatch = &ifMatch
 	}
 }
 
@@ -1673,10 +1624,10 @@ func CopyWithIfMatch(ifMatch string) WithCopyFn {
 // Check `Capability.CopyWithSourceVersion` before using
 // this option.
 //
-// An empty string leaves it unset.
+// An empty string is an explicit value. Omit this option to leave it unset.
 func CopyWithSourceVersion(sourceVersion string) WithCopyFn {
 	return func(o *copyOptions) {
-		o.sourceVersion = sourceVersion
+		o.sourceVersion = &sourceVersion
 	}
 }
 
@@ -1746,8 +1697,8 @@ func CopyWithChunk(chunk uint) WithCopyFn {
 
 type copyOptions struct {
 	ifNotExists             bool
-	ifMatch                 string
-	sourceVersion           string
+	ifMatch                 *string
+	sourceVersion           *string
 	sourceContentLengthHint *uint64
 	concurrent              uint
 	chunk                   uint
@@ -1765,30 +1716,27 @@ func parseCopyOptions(opts ...WithCopyFn) *copyOptions {
 }
 
 // newOpendalCopyOptions builds the C options from o. On error it frees
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
-func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, [][]byte, error) {
+// them. On success, the caller frees the handle, which owns copies of its inputs.
+func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, error) {
 	cOpts := ffi.cCopyOptionsNew()
-	var keepAlive [][]byte
 	ffi.cCopyOptionsSetIfNotExists(cOpts, o.ifNotExists)
-	if o.ifMatch != "" {
-		data, err := byteSliceFromString(o.ifMatch)
+	if o.ifMatch != nil {
+		ptr, err := BytePtrFromString(*o.ifMatch)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cCopyOptionsSetIfMatch(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cCopyOptionsSetIfMatch(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
-	if o.sourceVersion != "" {
-		data, err := byteSliceFromString(o.sourceVersion)
+	if o.sourceVersion != nil {
+		ptr, err := BytePtrFromString(*o.sourceVersion)
 		if err != nil {
 			ffi.cCopyOptionsFree(cOpts)
-			return nil, nil, err
+			return nil, err
 		}
-		ffi.cCopyOptionsSetSourceVersion(cOpts, &data[0])
-		keepAlive = append(keepAlive, data)
+		ffi.cCopyOptionsSetSourceVersion(cOpts, ptr)
+		runtime.KeepAlive(ptr)
 	}
 	if o.sourceContentLengthHint != nil {
 		ffi.cCopyOptionsSetSourceContentLengthHint(cOpts, *o.sourceContentLengthHint)
@@ -1799,7 +1747,7 @@ func newOpendalCopyOptions(ffi *bindings, o *copyOptions) (*opendalCopyOptions, 
 	if o.chunk != 0 {
 		ffi.cCopyOptionsSetChunk(cOpts, o.chunk)
 	}
-	return cOpts, keepAlive, nil
+	return cOpts, nil
 }
 
 type optionsBindings struct {

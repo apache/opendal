@@ -37,8 +37,8 @@ futures = { workspace = true }
 http = { workspace = true }
 opendal-core = { path = "../../core", version = "0.59.5", default-features = false }
 
-tokio = { workspace = true, features = ["time"] }
-
 [dev-dependencies]
 futures = { workspace = true, features = ["executor"] }
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+opendal-layer-retry = { path = "../retry", version = "0.59.5" }
+opendal-service-http = { path = "../../services/http", version = "0.59.5" }
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }

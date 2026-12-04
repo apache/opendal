@@ -85,20 +85,17 @@ func (op *Operator) read(ctx context.Context, path string, opts ...WithReadFn) (
 	}
 
 	var cOpts *opendalReadOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseReadOptions(opts...)
-		cOpts, keepAlive, err = newOpendalReadOptions(op.ffi, o)
+		cOpts, err = newOpendalReadOptions(op.ffi, o)
 		if err != nil {
 			return opendalBytes{}, err
 		}
 		defer op.ffi.cReadOptionsFree(cOpts)
 	}
-	bytes, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (opendalBytes, error) {
+	return withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (opendalBytes, error) {
 		return op.ffi.operatorRead(inner, path, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
-	return bytes, err
 }
 
 // Reader creates a new Reader for reading the contents of a file at the specified path.
@@ -160,10 +157,9 @@ func (op *Operator) Reader(ctx context.Context, path string, opts ...WithReaderF
 	}
 
 	var cOpts *opendalReaderOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseReaderOptions(opts...)
-		cOpts, keepAlive, err = newOpendalReaderOptions(op.ffi, o)
+		cOpts, err = newOpendalReaderOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -172,7 +168,6 @@ func (op *Operator) Reader(ctx context.Context, path string, opts ...WithReaderF
 	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalReader, error) {
 		return op.ffi.operatorReader(opInner, path, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}

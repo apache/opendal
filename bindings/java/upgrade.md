@@ -1,5 +1,19 @@
 # Unreleased
 
+## Capabilities, storage hints, and best-effort options
+
+Read `operator.info.hints.shared` in place of
+`operator.info.capability.shared`. The `Hints` snapshot also reports
+`fileAndDirCoexist` and `dirStat`. Capability limits use `long` with
+`-1L` for an unset limit and `Long.MAX_VALUE` for larger unsigned values.
+
+Remove `CapabilityCheckLayer` from operator setup. Submit presentation
+headers, response overrides, and list page limits directly through their
+operation options. Services may ignore these options, and their capability
+flags have been removed. A write with `userMetadata`, including an empty map,
+requires `writeWithUserMetadata`. The deprecated positional `Capability` constructors
+ignore their retired flags. Use `Capability.builder()` to construct snapshots.
+
 ## Map-valued `ServiceConfig` fields
 
 `ServiceConfig.configMap()` now passes `ServiceConfig.S3.assumeRoleSessionTags` and
@@ -16,14 +30,38 @@ matched another option after lowercasing, such as `Region`, could replace that o
   entries. It finds one entry per map field, under `assume_role_session_tags` or `options`,
   and must decode that JSON object string to read the map.
 
-# Upgrade to v0.50
-
 ## Moka and MiniMoka configuration durations
 
 `ServiceConfig.Moka` and `ServiceConfig.MiniMoka` now use `java.time.Duration`
-for `timeToLive` and `timeToIdle`, instead of `String`. Replace values such as
-`"5s"` with `Duration.ofSeconds(5)`. Configuration passed as a string map
-continues to accept duration strings.
+for `timeToLive` and `timeToIdle`. Replace values such as `"5s"` with
+`Duration.ofSeconds(5)`. Configuration passed as a string map continues to
+accept duration strings.
+
+## Native Alluxio service removal
+
+The Java binding removes `ServiceConfig.Alluxio` and the `alluxio` scheme.
+If you use this service, see the
+[Alluxio service migration guidance](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#native-alluxio-service-removal).
+
+## `RouteLayer` target overloads
+
+`RouteLayerBuilder.route` accepts either an `Operator` or an `AsyncOperator`.
+When recompiling `route(pattern, null)`, cast the null to the intended type,
+for example `route(pattern, (AsyncOperator) null)`. The selected overload
+throws `NullPointerException`.
+
+## Invalid list and write option bounds
+
+Invalid values for `ListOptions.limit`, `WriteOptions.concurrent`, and
+`WriteOptions.chunk` now report `OpenDALException.Code.ConfigInvalid`. Update
+handlers that check for `Unexpected` for these options. Catch these exceptions
+around the operation call. Async list, write, and presigned write calls throw
+these exceptions before returning a future.
+
+Leave `limit` and `chunk` unset or use `-1L` to select the default. Leave
+`concurrent` unset for the default of `1` or supply a positive value.
+
+# Upgrade to v0.50
 
 ## Breaking change
 

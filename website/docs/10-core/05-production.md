@@ -76,7 +76,7 @@ presign:
 
 ```rust
 let cap = op.info().capability();
-if cap.copy {
+if cap.copy() {
     op.copy("a.txt", "b.txt").await?;
 }
 ```

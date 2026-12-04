@@ -55,12 +55,14 @@ thread_local! {
 /// starts a request owns its response stream and must keep running while the
 /// response is consumed. The returned body can be read or dropped from any thread.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CyperTransport;
+pub struct CyperTransport {
+    _private: (),
+}
 
 impl CyperTransport {
     /// Create a Cyper transport.
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 
@@ -201,10 +203,12 @@ async fn fetch(
     let mut req_builder = client
         .request(parts.method, uri.to_string())
         .map_err(|err| {
-            Error::new(ErrorKind::Unexpected, "request url is invalid")
-                .with_operation("cyper::fetch")
-                .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
-                .set_source(err)
+            with_request_error(
+                Error::new(ErrorKind::Unexpected, "request url is invalid")
+                    .with_operation("cyper::fetch"),
+                &uri,
+                err,
+            )
         })?
         .headers(parts.headers)
         .version(parts.version);
@@ -221,11 +225,13 @@ async fn fetch(
     }
 
     let mut resp = client.execute(req_builder.build()).await.map_err(|err| {
-        Error::new(ErrorKind::Unexpected, "send http request")
-            .with_operation("cyper::send")
-            .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
-            .with_temporary(is_temporary_error(&err))
-            .set_source(err)
+        with_request_error(
+            Error::new(ErrorKind::Unexpected, "send http request")
+                .with_operation("cyper::send")
+                .with_temporary(is_temporary_error(&err)),
+            &uri,
+            err,
+        )
     })?;
 
     // RFC 9110 §8.6: HEAD and 304 responses may carry the Content-Length
@@ -250,16 +256,39 @@ async fn fetch(
         .try_filter(|v| future::ready(!v.is_empty()))
         .map_ok(Buffer::from)
         .map_err(move |err| {
-            Error::new(ErrorKind::Unexpected, "read data from http response")
-                .with_operation("cyper::fetch")
-                .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
-                .with_temporary(is_temporary_error(&err))
-                .set_source(err)
+            with_request_error(
+                Error::new(ErrorKind::Unexpected, "read data from http response")
+                    .with_operation("cyper::fetch")
+                    .with_temporary(is_temporary_error(&err)),
+                &uri,
+                err,
+            )
         });
     Ok((
         builder.body(stream).expect("response headers are valid"),
         content_length,
     ))
+}
+
+fn with_request_error(error: Error, uri: &http::Uri, mut source: cyper::Error) -> Error {
+    if let cyper::Error::InvalidUrl(url) = &mut source {
+        url.set_query(None);
+        url.set_fragment(None);
+        // URLs that cannot carry user information may reject these setters.
+        let _ = url.set_password(None);
+        let _ = url.set_username("");
+        if !url.username().is_empty() || url.password().is_some() {
+            return error.set_source(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid URL",
+            ));
+        }
+        return error.with_context("url", url.as_str()).set_source(source);
+    }
+
+    error
+        .with_context("url", HttpUri::new(uri.to_string()).redacted_uri())
+        .set_source(source)
 }
 
 #[inline]
@@ -271,4 +300,97 @@ fn is_temporary_error(err: &cyper::Error) -> bool {
             | cyper::Error::Hyper(_)
             | cyper::Error::HyperClient(_)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as StdError;
+
+    use super::*;
+
+    #[test]
+    fn invalid_url_diagnostics_omit_userinfo_query_and_fragment() {
+        let uri = "https://request-user-marker@client.invalid/object?view=request-query-marker"
+            .parse()
+            .unwrap();
+
+        for (invalid_url, diagnostic_url) in [
+            (
+                "https://source-user-marker:source-pass-marker@storage.invalid/object?view=source-query-marker#source-fragment-marker",
+                "https://storage.invalid/object",
+            ),
+            (
+                "file:///object?view=source-query-marker#source-fragment-marker",
+                "file:///object",
+            ),
+        ] {
+            let source = cyper::Error::InvalidUrl(invalid_url.parse().unwrap());
+            let error = with_request_error(
+                Error::new(ErrorKind::Unexpected, "send http request")
+                    .with_operation("cyper::send")
+                    .with_temporary(is_temporary_error(&source)),
+                &uri,
+                source,
+            );
+            assert_eq!(error.kind(), ErrorKind::Unexpected);
+            assert!(error.is_permanent());
+
+            let display = error.to_string();
+            assert!(display.contains("cyper::send"), "{display}");
+            assert!(
+                display.contains(&format!("url: {diagnostic_url}")),
+                "{display}"
+            );
+            assert!(matches!(
+                error.source().and_then(|source| source.downcast_ref()),
+                Some(cyper::Error::InvalidUrl(url)) if url.as_str() == diagnostic_url
+            ));
+
+            for layer in
+                std::iter::successors(Some(&error as &dyn StdError), |&error| error.source())
+            {
+                for rendered in [
+                    layer.to_string(),
+                    format!("{layer:?}"),
+                    format!("{layer:#?}"),
+                ] {
+                    for marker in [
+                        "request-user-marker",
+                        "request-query-marker",
+                        "source-user-marker",
+                        "source-pass-marker",
+                        "source-query-marker",
+                        "source-fragment-marker",
+                    ] {
+                        assert!(!rendered.contains(marker), "{rendered}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn timeout_keeps_temporary_status_and_request_context() {
+        let uri = "https://storage.invalid/object?view=ordinary-value&sig=signature-marker"
+            .parse()
+            .unwrap();
+        let source = cyper::Error::Timeout;
+        let error = with_request_error(
+            Error::new(ErrorKind::Unexpected, "send http request")
+                .with_operation("cyper::send")
+                .with_temporary(is_temporary_error(&source)),
+            &uri,
+            source,
+        );
+
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+        assert!(error.is_temporary());
+        assert!(matches!(
+            error.source().and_then(|source| source.downcast_ref()),
+            Some(cyper::Error::Timeout)
+        ));
+        let display = error.to_string();
+        assert!(display.contains("view=ordinary-value"), "{display}");
+        assert!(!display.contains("signature-marker"), "{display}");
+    }
 }

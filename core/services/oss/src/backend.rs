@@ -30,7 +30,9 @@ use reqsign_aliyun_oss::EcsRamRoleCredentialProvider;
 use reqsign_aliyun_oss::RequestSigner;
 use reqsign_aliyun_oss::StaticCredentialProvider;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
 
 use super::OSS_SCHEME;
@@ -50,18 +52,15 @@ use opendal_core::*;
 
 const DEFAULT_BATCH_MAX_OPERATIONS: usize = 1000;
 // OSS multipart uploads use 100 KiB to 5 GiB parts, with a smaller final part allowed.
-const MIN_MULTIPART_PART_SIZE: usize = 100 * 1024;
-#[cfg(target_pointer_width = "64")]
-const MAX_MULTIPART_PART_SIZE: usize = 5 * 1024 * 1024 * 1024;
-#[cfg(not(target_pointer_width = "64"))]
-const MAX_MULTIPART_PART_SIZE: usize = usize::MAX;
+const MIN_MULTIPART_PART_SIZE: u64 = 100 * 1024;
+const MAX_MULTIPART_PART_SIZE: u64 = 5 * 1024 * 1024 * 1024;
 
 /// Aliyun Object Storage Service (OSS) support
 #[doc = include_str!("docs.md")]
 #[derive(Default)]
 pub struct OssBuilder {
     pub(super) config: OssConfig,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for OssBuilder {
@@ -395,21 +394,20 @@ impl OssBuilder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// The custom chain replaces all default providers, including explicit and
-    /// environment credentials, OIDC, ECS RAM Role, and AssumeRole providers.
-    /// Other credential-related configuration remains available but does not
-    /// override this chain.
-    ///
-    /// Build the chain with [`opendal_core::reqsign_core::ProvideCredentialChain`]
-    /// and [`reqsign_aliyun_oss::Credential`].
+    /// The last call wins and replaces all built-in providers, including explicit
+    /// access keys, OIDC, ECS RAM Role, and AssumeRole. Use the types from
+    /// [`opendal_core::reqsign_core`] and [`crate::reqsign_aliyun_oss`].
     ///
     /// Set [`Credential::expires_in`] for temporary credentials. The reqsign
-    /// signer caches credentials and calls this chain again when they approach
+    /// signer caches credentials and calls the provider again as they approach
     /// expiration.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 }
@@ -616,81 +614,54 @@ impl Builder for OssBuilder {
             provider
         };
 
-        let provider = if let Some(credential_providers) = self.credential_providers {
-            credential_providers
-        } else {
-            provider
-        };
-
         let sign_ctx = ctx;
-        let credential_provider = Arc::new(provider);
+        let credential_provider = self
+            .credential_provider
+            .unwrap_or_else(|| Arc::new(provider));
         let request_signer = Arc::new(RequestSigner::new(bucket));
 
         let info = ServiceInfo::new(OSS_SCHEME, &root, bucket);
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-            stat_with_override_cache_control: true,
-            stat_with_override_content_disposition: true,
-            stat_with_version: true,
-
-            read: true,
-            read_with_suffix: true,
-
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_version: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-            read_with_override_cache_control: true,
-            read_with_override_content_disposition: true,
-
-            write: true,
-            write_can_empty: true,
-            write_can_append: true,
-            write_can_multi: true,
-            write_with_cache_control: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: true,
-            write_with_if_not_exists: true,
-            write_with_checksum: oss_can_checksum,
-
-            write_multi_min_size: Some(MIN_MULTIPART_PART_SIZE),
-            write_multi_max_size: Some(MAX_MULTIPART_PART_SIZE),
-            write_with_user_metadata: true,
-
-            delete: true,
-            delete_with_version: true,
-            delete_max_size: Some(DEFAULT_BATCH_MAX_OPERATIONS),
-
-            copy: true,
-            copy_can_multi: true,
-            copy_multi_min_size: Some(MIN_MULTIPART_PART_SIZE),
-            copy_multi_max_size: Some(MAX_MULTIPART_PART_SIZE),
-
-            restore: true,
-            restore_with_version: true,
-
-            list: true,
-            list_with_limit: true,
-            list_with_start_after: true,
-            list_with_recursive: true,
-            list_with_versions: true,
-            list_with_deleted: true,
-
-            presign: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_stat_with_version(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_version(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_append(true)
+            .with_write_can_multi(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_checksum(oss_can_checksum)
+            .with_write_multi_min_size(Some(MIN_MULTIPART_PART_SIZE))
+            .with_write_multi_max_size(Some(MAX_MULTIPART_PART_SIZE))
+            .with_write_with_user_metadata(true)
+            .with_delete(true)
+            .with_delete_with_version(true)
+            .with_delete_max_size(Some(DEFAULT_BATCH_MAX_OPERATIONS as u64))
+            .with_copy(true)
+            .with_copy_can_multi(true)
+            .with_copy_multi_min_size(Some(MIN_MULTIPART_PART_SIZE))
+            .with_copy_multi_max_size(Some(MAX_MULTIPART_PART_SIZE))
+            .with_restore(true)
+            .with_restore_with_version(true)
+            .with_list(true)
+            .with_list_with_start_after(true)
+            .with_list_with_recursive(true)
+            .with_list_with_versions(true)
+            .with_list_with_deleted(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true);
 
         Ok(OssBackend {
             core: Arc::new(OssCore {
@@ -735,16 +706,19 @@ impl Service for OssBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -798,7 +772,7 @@ impl Service for OssBackend {
         let output: oio::BatchDeleter<OssDeleter> = {
             Ok(oio::BatchDeleter::new(
                 OssDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 
@@ -840,7 +814,7 @@ impl Service for OssBackend {
     ) -> Result<Self::Copier> {
         let part_size = args
             .chunk()
-            .map(|chunk| chunk.clamp(MIN_MULTIPART_PART_SIZE, MAX_MULTIPART_PART_SIZE) as u64);
+            .map(|chunk| (chunk as u64).clamp(MIN_MULTIPART_PART_SIZE, MAX_MULTIPART_PART_SIZE));
         Ok(OssCopier::new(
             self.core.clone(),
             ctx.clone(),
@@ -1239,7 +1213,7 @@ mod tests {
             .role_arn("acs:ram::123456789012:role/test-role")
             .oidc_provider_arn("acs:ram::123456789012:oidc-provider/test")
             .oidc_token_file("/test/oidc-token")
-            .credential_provider_chain(ProvideCredentialChain::new().push(provider));
+            .credential_provider(provider);
 
         let debug = format!("{builder:?}");
         for value in [
@@ -1342,7 +1316,7 @@ mod tests {
         let backend = OssBuilder::default()
             .bucket("test-bucket")
             .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
-            .credential_provider_chain(ProvideCredentialChain::new().push(provider))
+            .credential_provider(provider)
             .build()
             .unwrap();
         let backend = (&backend as &dyn std::any::Any)
@@ -1411,7 +1385,7 @@ mod tests {
             OssBuilder::default()
                 .bucket("test-bucket")
                 .endpoint("https://oss-cn-hangzhou.aliyuncs.com")
-                .credential_provider_chain(ProvideCredentialChain::new().push(provider)),
+                .credential_provider(ProvideCredentialChain::new().push(provider)),
         );
 
         let ctx1 = OperationContext::new()
@@ -1490,12 +1464,12 @@ mod tests {
 
     #[test]
     fn test_reqsign_aliyun_oss_is_reexported() {
-        // `credential_provider_chain` takes providers built from the
+        // `credential_provider` takes providers built from the
         // re-exported crate, so this only compiles while the re-export exists
         // and matches the types used by the service.
         let provider = crate::reqsign_aliyun_oss::StaticCredentialProvider::new("ak", "sk");
         let chain = ProvideCredentialChain::new().push(provider);
-        let _ = OssBuilder::default().credential_provider_chain(chain);
+        let _ = OssBuilder::default().credential_provider(chain);
     }
 
     #[tokio::test]
@@ -1696,7 +1670,7 @@ mod tests {
             builder().endpoint(NATIVE).presign_endpoint(CUSTOM),
             builder().endpoint(NATIVE).addressing_style("path"),
         ] {
-            assert!(operator.build().unwrap().capability().write_with_checksum);
+            assert!(operator.build().unwrap().capability().write_with_checksum());
         }
         for operator in [
             builder().endpoint(CUSTOM).presign_endpoint(NATIVE),
@@ -1705,7 +1679,7 @@ mod tests {
             builder().endpoint("http://oss-cn-hangzhou.aliyuncs.com"),
             builder().endpoint("https://oss-cn-hangzhou.aliyuncs.com.example.org"),
         ] {
-            assert!(!operator.build().unwrap().capability().write_with_checksum);
+            assert!(!operator.build().unwrap().capability().write_with_checksum());
         }
     }
 

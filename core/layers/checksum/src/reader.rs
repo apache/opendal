@@ -22,6 +22,7 @@ use opendal_core::raw::{Operation, RpRead};
 use opendal_core::{
     Buffer, BytesRange, Checksum, ChecksumAlgo, Error, ErrorKind, Metadata, Result,
 };
+use sha1::Sha1;
 use sha2::Sha256;
 
 pub(crate) struct ChecksumReader {
@@ -75,6 +76,10 @@ impl ChecksumReader {
 }
 
 impl oio::Read for ChecksumReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
         let (response, inner) = self.inner.open_dyn(range).await?;
         if let Some(verifier) = self.verifier(range, &response)? {
@@ -173,6 +178,7 @@ impl ReadVerifier {
             ChecksumAlgo::Crc64Ecma => Hasher::Crc(CrcDigest::new(CrcAlgorithm::Crc64Xz)),
             ChecksumAlgo::Crc32c => Hasher::Crc(CrcDigest::new(CrcAlgorithm::Crc32Iscsi)),
             ChecksumAlgo::Md5 => Hasher::Md5(Md5::new()),
+            ChecksumAlgo::Sha1 => Hasher::Sha1(Sha1::new()),
             ChecksumAlgo::Sha256 => Hasher::Sha256(Sha256::new()),
             _ => return None,
         };
@@ -193,6 +199,7 @@ impl ReadVerifier {
             match &mut self.hasher {
                 Hasher::Crc(digest) => digest.update(&chunk),
                 Hasher::Md5(digest) => digest.update(&chunk),
+                Hasher::Sha1(digest) => digest.update(&chunk),
                 Hasher::Sha256(digest) => digest.update(&chunk),
             }
         }
@@ -210,6 +217,7 @@ impl ReadVerifier {
             }
             Hasher::Crc(digest) => digest.finalize().to_be_bytes() == expected,
             Hasher::Md5(digest) => digest.finalize().as_slice() == expected,
+            Hasher::Sha1(digest) => digest.finalize().as_slice() == expected,
             Hasher::Sha256(digest) => digest.finalize().as_slice() == expected,
         };
         if !matches {
@@ -222,5 +230,6 @@ impl ReadVerifier {
 enum Hasher {
     Crc(CrcDigest),
     Md5(Md5),
+    Sha1(Sha1),
     Sha256(Sha256),
 }

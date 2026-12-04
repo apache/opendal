@@ -153,31 +153,20 @@ impl GcsBuilder {
         self
     }
 
-    /// Specify a customized credential provider used by this service.
+    /// Prepend a custom credential provider or chain to the credential search order.
     ///
-    /// This provider will be pushed to the front of credential chain.
+    /// Each call puts its provider or chain ahead of earlier calls. Providers in
+    /// a supplied chain retain their order. After the custom providers, the
+    /// service tries the configured token, inline credentials, credentials file,
+    /// and default credential discovery in that order.
     ///
-    /// Implement the provider against [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_google`] so that its types match the ones this service is
-    /// built with.
+    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
     ) -> Self {
         let chain = self.credential_provider_chain.unwrap_or_default();
         self.credential_provider_chain = Some(chain.push_front(provider));
-        self
-    }
-
-    /// Specify a customized credential provider chain used by this service.
-    ///
-    /// This chain will be pushed to the front of default chain.
-    ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_google`] so that its types match the ones this service is
-    /// built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_provider_chain = Some(chain);
         self
     }
 
@@ -342,98 +331,69 @@ impl GcsBuilder {
         let gcs_can_restore = authenticated_default_endpoint;
         let gcs_can_list_deleted = authenticated_default_endpoint;
         let info = ServiceInfo::new(GCS_SCHEME, &root, bucket);
-        let capability = Capability {
-            stat: true,
-            stat_with_version: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_version_match: true,
-            stat_with_if_version_not_match: true,
-
-            read: true,
-            read_with_version: true,
-            read_with_suffix: true,
-
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_version_match: true,
-            read_with_if_version_not_match: true,
-            read_with_override_content_disposition: true,
-            read_with_override_content_type: true,
-
-            write: true,
-            write_can_empty: true,
-            write_can_multi: true,
-            write_with_cache_control: true,
-            write_with_content_type: true,
-            write_with_content_encoding: true,
-            write_with_user_metadata: true,
-            write_with_if_not_exists: true,
-            write_with_if_version_match: true,
-            write_with_if_version_not_match: true,
-            write_with_checksum: gcs_can_checksum,
-
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_version(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_version_match(true)
+            .with_stat_with_if_version_not_match(true)
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_read_with_suffix(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_version_match(true)
+            .with_read_with_if_version_not_match(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_write_with_user_metadata(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_if_version_match(true)
+            .with_write_with_if_version_not_match(true)
+            .with_write_with_checksum(gcs_can_checksum)
             // The min multipart size of Gcs is 5 MiB.
             //
             // ref: <https://cloud.google.com/storage/docs/xml-api/put-object-multipart>
-            write_multi_min_size: Some(5 * 1024 * 1024),
+            .with_write_multi_min_size(Some(5 * 1024 * 1024))
             // The max multipart size of Gcs is 5 GiB.
             //
             // ref: <https://cloud.google.com/storage/docs/xml-api/put-object-multipart>
-            write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                Some(5 * 1024 * 1024 * 1024)
-            } else {
-                Some(usize::MAX)
-            },
-
-            delete: true,
-            delete_with_version: true,
-            delete_with_if_version_match: true,
-            delete_with_if_version_not_match: true,
-            delete_max_size: Some(100),
-
-            copy: true,
-            copy_with_source_version: true,
-            copy_with_if_version_match: true,
-            copy_with_if_version_not_match: true,
-            copy_can_multi: true,
+            .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+            .with_delete(true)
+            .with_delete_with_version(true)
+            .with_delete_with_if_version_match(true)
+            .with_delete_with_if_version_not_match(true)
+            .with_delete_max_size(Some(100))
+            .with_copy(true)
+            .with_copy_with_source_version(true)
+            .with_copy_with_if_version_match(true)
+            .with_copy_with_if_version_not_match(true)
+            .with_copy_can_multi(true)
             // GCS rewrite requires maxBytesRewrittenPerCall to be an
             // integral multiple of 1 MiB if specified.
             //
             // ref: <https://cloud.google.com/storage/docs/json_api/v1/objects/rewrite>
-            copy_multi_min_size: Some(GCS_REWRITE_MIN_CHUNK_SIZE),
-            copy_multi_max_size: Some(GCS_REWRITE_MAX_CHUNK_SIZE),
-
-            restore: gcs_can_restore,
-            restore_with_version: gcs_can_restore,
-            restore_with_if_not_exists: gcs_can_restore,
-
-            compose: true,
-            compose_with_content_type: true,
-            compose_with_content_disposition: true,
-            compose_with_content_encoding: true,
-            compose_with_cache_control: true,
-            compose_with_user_metadata: true,
-            compose_with_if_not_exists: true,
-            compose_with_if_version_match: true,
-            compose_with_source_version: true,
-
-            list: true,
-            list_with_limit: true,
-            list_with_start_after: true,
-            list_with_recursive: true,
-            list_with_versions: true,
-            list_with_deleted: gcs_can_list_deleted,
-
-            presign: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_copy_multi_min_size(Some(GCS_REWRITE_MIN_CHUNK_SIZE))
+            .with_copy_multi_max_size(Some(GCS_REWRITE_MAX_CHUNK_SIZE))
+            .with_restore(gcs_can_restore)
+            .with_restore_with_version(gcs_can_restore)
+            .with_restore_with_if_not_exists(gcs_can_restore)
+            .with_compose(true)
+            .with_compose_with_user_metadata(true)
+            .with_compose_with_if_not_exists(true)
+            .with_compose_with_if_version_match(true)
+            .with_compose_with_source_version(true)
+            .with_list(true)
+            .with_list_with_start_after(true)
+            .with_list_with_recursive(true)
+            .with_list_with_versions(true)
+            .with_list_with_deleted(gcs_can_list_deleted)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true);
 
         let backend = GcsBackend {
             core: Arc::new(GcsCore {
@@ -486,16 +446,19 @@ impl Service for GcsBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn restore(
@@ -570,7 +533,7 @@ impl Service for GcsBackend {
         let output: oio::BatchDeleter<GcsDeleter> = {
             Ok(oio::BatchDeleter::new(
                 GcsDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 
@@ -743,6 +706,62 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn custom_providers_precede_configured_and_default_credentials() {
+        let configured = || {
+            GcsBuilder::default()
+                .bucket("example-bucket")
+                .disable_config_load()
+                .token("configured-token".to_string())
+        };
+        let chain = ProvideCredentialChain::new()
+            .push(TokenCredentialProvider::new("first-in-chain"))
+            .push(TokenCredentialProvider::new("second-in-chain"));
+
+        for (builder, expected) in [
+            (
+                configured()
+                    .credential_provider(TokenCredentialProvider::new("earlier-token"))
+                    .credential_provider(chain),
+                "Bearer first-in-chain",
+            ),
+            (
+                configured()
+                    .credential_provider(TokenCredentialProvider::new("earlier-token"))
+                    .credential_provider(ProvideCredentialChain::new()),
+                "Bearer earlier-token",
+            ),
+            (
+                configured().credential_provider(ProvideCredentialChain::new()),
+                "Bearer configured-token",
+            ),
+            (
+                GcsBuilder::default()
+                    .bucket("example-bucket")
+                    .disable_config_load()
+                    .credential_provider(ProvideCredentialChain::new()),
+                "Bearer vm-token",
+            ),
+        ] {
+            let backend = builder.build_backend().unwrap();
+            let ctx = opendal_core::raw::reqsign_context()
+                .with_env(StaticEnv::default())
+                .with_http_send(MockHttpSend::default());
+            let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
+                .body(())
+                .unwrap()
+                .into_parts();
+            backend
+                .core
+                .signer_with_context(ctx)
+                .sign(&mut parts, None)
+                .await
+                .unwrap();
+
+            assert_eq!(parts.headers[AUTHORIZATION], expected);
+        }
+    }
+
     #[test]
     fn test_capability_supports_versioned_operations() {
         let backend = GcsBuilder::default()
@@ -754,10 +773,10 @@ mod tests {
             .expect("GCS backend must build");
 
         let capability = backend.capability();
-        assert!(capability.stat_with_version);
-        assert!(capability.read_with_version);
-        assert!(capability.copy_with_source_version);
-        assert!(capability.delete_with_version);
+        assert!(capability.stat_with_version());
+        assert!(capability.read_with_version());
+        assert!(capability.copy_with_source_version());
+        assert!(capability.delete_with_version());
     }
 
     #[derive(Clone, Default)]

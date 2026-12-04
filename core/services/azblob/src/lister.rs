@@ -34,6 +34,7 @@ pub struct AzblobLister {
     path: String,
     delimiter: &'static str,
     limit: Option<usize>,
+    include_deleted: bool,
 }
 
 impl AzblobLister {
@@ -43,6 +44,7 @@ impl AzblobLister {
         path: String,
         recursive: bool,
         limit: Option<usize>,
+        include_deleted: bool,
     ) -> Self {
         let delimiter = if recursive { "" } else { "/" };
 
@@ -52,6 +54,7 @@ impl AzblobLister {
             path,
             delimiter,
             limit,
+            include_deleted,
         }
     }
 }
@@ -66,6 +69,7 @@ impl oio::PageList for AzblobLister {
                 &ctx.token,
                 self.delimiter,
                 self.limit,
+                self.include_deleted,
             )
             .await?;
 
@@ -121,7 +125,8 @@ impl oio::PageList for AzblobLister {
                 .content_type(object.properties.content_type)
                 .last_modified(Timestamp::parse_rfc2822(
                     object.properties.last_modified.as_str(),
-                )?);
+                )?)
+                .is_deleted(object.deleted);
 
             let de = oio::Entry::with(path, meta.build());
             ctx.entries.push_back(de);

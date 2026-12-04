@@ -28,7 +28,9 @@ use reqsign_azure_storage::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
 
 use super::AZFILE_SCHEME;
@@ -69,7 +71,7 @@ impl From<AzureConnectionConfig> for AzfileConfig {
 #[derive(Default)]
 pub struct AzfileBuilder {
     pub(super) config: AzfileConfig,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for AzfileBuilder {
@@ -204,13 +206,17 @@ impl AzfileBuilder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_azure_storage`] so that its types match the ones this
-    /// service is built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    /// The last call wins. The custom provider replaces shared keys, SAS tokens,
+    /// client secrets, and default credential discovery.
+    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_azure_storage`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -344,36 +350,25 @@ impl AzfileBuilder {
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
 
-        if let Some(customized_credential_chain) = self.credential_providers {
-            credential_providers = customized_credential_chain;
-        }
-
         let sign_ctx = ctx;
-        let credential_provider = Arc::new(credential_providers);
+        let credential_provider = self
+            .credential_provider
+            .unwrap_or_else(|| Arc::new(credential_providers));
         let request_signer = Arc::new(RequestSigner::new());
 
         let info = ServiceInfo::new(AZFILE_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-
-            write: true,
-            write_with_user_metadata: true,
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_write_with_user_metadata(true)
             // Azure Files limits each Put Range update to 4 MiB.
             // ref: <https://learn.microsoft.com/en-us/rest/api/storageservices/put-range>
-            write_total_max_size: Some(4 * 1024 * 1024),
-
-            create_dir: true,
-            delete: true,
-            rename: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_write_total_max_size(Some(4 * 1024 * 1024))
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_rename(true)
+            .with_list(true);
 
         Ok(AzfileBackend {
             core: Arc::new(AzfileCore {
@@ -412,6 +407,10 @@ impl Service for AzfileBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -619,7 +618,7 @@ mod tests {
                     sas_token: Some(sas_token.to_string()),
                     ..Default::default()
                 },
-                credential_providers: None,
+                credential_provider: None,
             }
             .build_backend()
             .unwrap();
@@ -696,31 +695,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn credential_provider_chain_replaces_default_and_static_credentials() {
+    async fn credential_provider_replaces_default_and_static_credentials() {
         let chain = ProvideCredentialChain::new().push(StaticCredentialProvider::new_sas_token(
             "sv=custom&sig=chain",
         ));
-        let backend = AzfileBuilder::default()
-            .endpoint("http://127.0.0.1:10002")
-            .share_name("share")
-            .sas_token("sv=ignored&sig=ignored")
-            .credential_provider_chain(chain)
-            .build_backend()
-            .unwrap();
+        for (chain, expected) in [
+            (
+                chain,
+                Ok("http://127.0.0.1:10002/share/file.txt?sv=custom&sig=chain".to_string()),
+            ),
+            (
+                ProvideCredentialChain::new(),
+                Err(reqsign_core::ErrorKind::CredentialInvalid),
+            ),
+        ] {
+            let backend = AzfileBuilder::default()
+                .endpoint("http://127.0.0.1:10002")
+                .share_name("share")
+                .sas_token("sv=ignored&sig=ignored")
+                .credential_provider(StaticCredentialProvider::new_sas_token(
+                    "sv=previous&sig=provider",
+                ))
+                .credential_provider(chain)
+                .build_backend()
+                .unwrap();
+            let signer = backend.core.signer_with_context(
+                opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+            );
+            let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
+                .body(())
+                .unwrap()
+                .into_parts();
+            let result = signer.sign(&mut parts, None).await;
 
-        let signer = backend.core.signer_with_context(
-            opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
-        );
-        let (mut parts, _) = http::Request::get("http://127.0.0.1:10002/share/file.txt")
-            .body(())
-            .unwrap()
-            .into_parts();
-        signer.sign(&mut parts, None).await.unwrap();
-
-        assert_eq!(
-            parts.uri.to_string(),
-            "http://127.0.0.1:10002/share/file.txt?sv=custom&sig=chain"
-        );
+            assert_eq!(
+                result
+                    .map(|()| parts.uri.to_string())
+                    .map_err(|err| err.kind()),
+                expected
+            );
+        }
     }
 
     #[tokio::test]

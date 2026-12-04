@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::error::Error as _;
 use std::panic::UnwindSafe;
 
 use futures::FutureExt as _;
@@ -24,16 +25,15 @@ use oio::List as _;
 use oio::Read as _;
 use oio::ReadStream as _;
 use oio::Write as _;
-use opendal_executor_tokio::TokioExecutor;
 
 use super::*;
 
 #[derive(Debug, PartialEq, Eq)]
 enum BudgetEvent {
-    Deposit(Operation),
-    Reserve(Operation),
-    Release(Operation),
-    Retry(Operation, u32, Duration),
+    Deposit(RetryOperation),
+    Reserve(RetryOperation),
+    Release(RetryOperation),
+    Retry(RetryOperation, u32, Duration),
 }
 
 #[derive(Debug)]
@@ -63,13 +63,13 @@ impl TestBudget {
 }
 
 impl RetryBudget for TestBudget {
-    fn deposit(&self, op: Operation) {
+    fn deposit(&self, op: RetryOperation) {
         let mut state = self.0.lock().unwrap();
         state.available += 1;
         state.events.push(BudgetEvent::Deposit(op));
     }
 
-    fn try_reserve(&self, op: Operation) -> bool {
+    fn try_reserve(&self, op: RetryOperation) -> bool {
         let mut state = self.0.lock().unwrap();
         state.events.push(BudgetEvent::Reserve(op));
         if state.available == 0 {
@@ -79,7 +79,7 @@ impl RetryBudget for TestBudget {
         true
     }
 
-    fn release(&self, op: Operation) {
+    fn release(&self, op: RetryOperation) {
         let mut state = self.0.lock().unwrap();
         state.available += 1;
         state.events.push(BudgetEvent::Release(op));
@@ -113,24 +113,31 @@ async fn retry_limits_for_stat_and_reader_construction() -> Result<()> {
     use BudgetEvent::*;
 
     for (max_times, tokens, expected_attempts) in [(0, 2, 1), (1, 2, 2), (2, 0, 1)] {
-        for operation in [Operation::Stat, Operation::Read] {
+        for operation in [RetryOperation::Stat, RetryOperation::Read] {
             let budget = TestBudget::new(tokens);
             let service = MockBuilder::with_operation_failures(2);
-            let op = Operator::new(service.clone())?.layer(
-                RetryLayer::new()
-                    .with_max_times(max_times)
-                    .with_min_delay(Duration::ZERO)
-                    .with_budget(budget.clone())
-                    .with_notify(budget.clone()),
-            );
+            let executor = if operation == RetryOperation::Stat && expected_attempts > 1 {
+                test_executor()
+            } else {
+                Executor::with(())
+            };
+            let op = Operator::new(service.clone())?
+                .with_context(OperationContext::new().with_executor(executor))
+                .layer(
+                    RetryLayer::new()
+                        .with_max_times(max_times)
+                        .with_min_delay(Duration::ZERO)
+                        .with_budget(budget.clone())
+                        .with_notify(budget.clone()),
+                );
             let err = match operation {
-                Operation::Stat if expected_attempts == 1 => op
+                RetryOperation::Stat if expected_attempts == 1 => op
                     .stat("file")
                     .now_or_never()
                     .expect("a stopped retry must not sleep")
                     .expect_err("stat must fail"),
-                Operation::Stat => op.stat("file").await.expect_err("stat must fail"),
-                Operation::Read => op
+                RetryOperation::Stat => op.stat("file").await.expect_err("stat must fail"),
+                RetryOperation::Read => op
                     .reader("file")
                     .await
                     .expect_err("reader creation must fail"),
@@ -152,6 +159,37 @@ async fn retry_limits_for_stat_and_reader_construction() -> Result<()> {
 }
 
 #[tokio::test]
+async fn missing_timer_refunds_reservation_without_retrying() -> Result<()> {
+    use BudgetEvent::*;
+
+    let budget = TestBudget::new(1);
+    let service = MockBuilder::with_operation_failures(1);
+    let op = Operator::new(service.clone())?
+        .with_context(OperationContext::new().with_executor(Executor::with(())))
+        .layer(
+            RetryLayer::new()
+                .with_min_delay(Duration::ZERO)
+                .with_budget(budget.clone())
+                .with_notify(budget.clone()),
+        );
+    let err = op
+        .stat("file")
+        .await
+        .expect_err("the executor has no timer");
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(!err.is_temporary());
+    let source = err.source().and_then(|err| err.downcast_ref::<Error>());
+    assert_eq!(source.map(Error::kind), Some(ErrorKind::RateLimited));
+    assert_eq!(*service.attempt.lock().unwrap(), 1);
+    assert_eq!(budget.available(), 1);
+    assert_eq!(
+        budget.take_events(),
+        [Reserve(RetryOperation::Stat), Release(RetryOperation::Stat)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> Result<()> {
     use BudgetEvent::*;
 
@@ -165,11 +203,11 @@ async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> R
 
     let healthy = Operator::new(MockBuilder::with_operation_failures(0))?.layer(layer.clone());
     healthy.stat("file").await?;
-    assert_eq!(budget.take_events(), [Deposit(Operation::Stat)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::Stat)]);
 
     let service = MockBuilder::with_operation_failures(1);
-    let first = Operator::new(service.clone())?.layer(layer.clone().with_notify(budget.clone()));
-    let second = Operator::new(MockBuilder::with_operation_failures(1))?.layer(
+    let first = test_operator(service.clone())?.layer(layer.clone().with_notify(budget.clone()));
+    let second = test_operator(MockBuilder::with_operation_failures(1))?.layer(
         layer
             .with_min_delay(Duration::ZERO)
             .with_notify(budget.clone()),
@@ -180,7 +218,10 @@ async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> R
     assert_eq!(budget.available(), 0);
     assert_eq!(
         budget.take_events(),
-        [Reserve(Operation::Stat), Retry(Operation::Stat, 1, delay)]
+        [
+            Reserve(RetryOperation::Stat),
+            Retry(RetryOperation::Stat, 1, delay)
+        ]
     );
 
     let err = second
@@ -189,13 +230,13 @@ async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> R
         .expect("an exhausted budget must not sleep")
         .expect_err("budget is reserved by the first operator");
     assert!(err.is_persistent());
-    assert_eq!(budget.take_events(), [Reserve(Operation::Stat)]);
+    assert_eq!(budget.take_events(), [Reserve(RetryOperation::Stat)]);
 
     drop(pending);
     assert_eq!(budget.available(), 1);
-    assert_eq!(budget.take_events(), [Release(Operation::Stat)]);
+    assert_eq!(budget.take_events(), [Release(RetryOperation::Stat)]);
 
-    let retrying = Operator::new(MockBuilder::with_operation_failures(1))?.layer(
+    let retrying = test_operator(MockBuilder::with_operation_failures(1))?.layer(
         RetryLayer::new()
             .with_min_delay(Duration::ZERO)
             .with_budget(budget.clone())
@@ -206,9 +247,9 @@ async fn retry_reservation_is_shared_and_refunded_when_sleep_is_cancelled() -> R
     assert_eq!(
         budget.take_events(),
         [
-            Reserve(Operation::Stat),
-            Retry(Operation::Stat, 1, Duration::ZERO),
-            Deposit(Operation::Stat)
+            Reserve(RetryOperation::Stat),
+            Retry(RetryOperation::Stat, 1, Duration::ZERO),
+            Deposit(RetryOperation::Stat)
         ]
     );
     Ok(())
@@ -220,7 +261,7 @@ async fn stream_recovery_reserves_only_for_reopens() -> Result<()> {
 
     let budget = TestBudget::new(2);
     let builder = MockBuilder::default();
-    let op = Operator::new(builder.clone())?.layer(
+    let op = test_operator(builder.clone())?.layer(
         RetryLayer::new()
             .with_max_times(2)
             .with_min_delay(Duration::ZERO)
@@ -237,11 +278,11 @@ async fn stream_recovery_reserves_only_for_reopens() -> Result<()> {
     assert_eq!(
         budget.take_events(),
         [
-            Reserve(Operation::Read),
-            Retry(Operation::Read, 1, Duration::ZERO),
-            Reserve(Operation::Read),
-            Retry(Operation::Read, 2, Duration::ZERO),
-            Deposit(Operation::Read),
+            Reserve(RetryOperation::Read),
+            Retry(RetryOperation::Read, 1, Duration::ZERO),
+            Reserve(RetryOperation::Read),
+            Retry(RetryOperation::Read, 2, Duration::ZERO),
+            Deposit(RetryOperation::Read),
         ]
     );
     assert_eq!(budget.available(), 1);
@@ -272,7 +313,7 @@ async fn exhausted_stream_cannot_reopen_without_a_reservation() -> Result<()> {
     assert_eq!(*builder.attempt.lock().unwrap(), 1);
     assert_eq!(
         budget.take_events(),
-        [BudgetEvent::Reserve(Operation::Read)]
+        [BudgetEvent::Reserve(RetryOperation::Read)]
     );
 
     let err = stream
@@ -288,11 +329,7 @@ async fn exhausted_stream_cannot_reopen_without_a_reservation() -> Result<()> {
 #[tokio::test]
 async fn reader_deposit_is_independent_of_chunk_size() -> Result<()> {
     let budget = TestBudget::new(0);
-    let op = Operator::new(services::Memory::default())?;
-    let context = op
-        .context()
-        .with_executor(Executor::with(TokioExecutor::default()));
-    let op = op.with_context(context);
+    let op = test_operator(services::Memory::default())?;
     let content = Bytes::from_static(b"0123456789abcdefghijklmnopqrstuvwxyz");
     op.write("file", content.clone()).await?;
     let op = op.layer(RetryLayer::new().with_budget(budget.clone()));
@@ -311,7 +348,7 @@ async fn reader_deposit_is_independent_of_chunk_size() -> Result<()> {
         }
         assert_eq!(
             budget.take_events(),
-            [BudgetEvent::Deposit(Operation::Read)]
+            [BudgetEvent::Deposit(RetryOperation::Read)]
         );
     }
     assert_eq!(budget.available(), 3);
@@ -333,7 +370,7 @@ async fn streaming_eof_and_direct_reads_share_one_deposit() -> Result<()> {
     );
     assert_eq!(
         budget.take_events(),
-        [BudgetEvent::Deposit(Operation::Read)]
+        [BudgetEvent::Deposit(RetryOperation::Read)]
     );
 
     let (eof, direct) = futures::join!(stream.read(), reader.read(BytesRange::from(0..7)));
@@ -349,7 +386,7 @@ async fn streaming_eof_and_direct_reads_share_one_deposit() -> Result<()> {
     );
     assert_eq!(
         budget.take_events(),
-        [BudgetEvent::Deposit(Operation::Read)]
+        [BudgetEvent::Deposit(RetryOperation::Read)]
     );
     Ok(())
 }
@@ -363,7 +400,7 @@ async fn stateful_handles_deposit_only_once_at_completion() -> Result<()> {
         .with_min_delay(Duration::ZERO)
         .with_budget(budget.clone());
     let service = layer.apply_service(Arc::new(services::Memory::default().build()?));
-    let ctx = OperationContext::default();
+    let ctx = OperationContext::default().with_executor(test_executor());
 
     let mut writer = service.write(&ctx, "file", OpWrite::default())?;
     writer.write(Buffer::from("first")).await?;
@@ -371,7 +408,7 @@ async fn stateful_handles_deposit_only_once_at_completion() -> Result<()> {
     assert!(budget.take_events().is_empty());
     writer.close().await?;
     writer.close().await?;
-    assert_eq!(budget.take_events(), [Deposit(Operation::Write)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::Write)]);
 
     let mut writer = service.write(&ctx, "other", OpWrite::default())?;
     writer.write(Buffer::from("other")).await?;
@@ -381,7 +418,7 @@ async fn stateful_handles_deposit_only_once_at_completion() -> Result<()> {
         .write(&ctx, "second", OpWrite::default())?
         .close()
         .await?;
-    assert_eq!(budget.take_events(), [Deposit(Operation::Write)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::Write)]);
 
     drop(service.list(&ctx, "", OpList::default())?);
     let mut lister = service.list(&ctx, "", OpList::default())?;
@@ -391,7 +428,7 @@ async fn stateful_handles_deposit_only_once_at_completion() -> Result<()> {
     assert!(budget.take_events().is_empty());
     assert!(lister.next().await?.is_none());
     assert!(lister.next().await?.is_none());
-    assert_eq!(budget.take_events(), [Deposit(Operation::List)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::List)]);
 
     let mut deleter = service.delete(&ctx)?;
     deleter.delete("file", OpDelete::default()).await?;
@@ -399,7 +436,7 @@ async fn stateful_handles_deposit_only_once_at_completion() -> Result<()> {
     assert!(budget.take_events().is_empty());
     deleter.close().await?;
     deleter.close().await?;
-    assert_eq!(budget.take_events(), [Deposit(Operation::Delete)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::Delete)]);
 
     let service = layer.apply_service(Arc::new(MockService::default()));
     let mut copier = service.copy(&ctx, "file", "target", OpCopy::default())?;
@@ -409,13 +446,13 @@ async fn stateful_handles_deposit_only_once_at_completion() -> Result<()> {
     assert_eq!(
         budget.take_events(),
         [
-            Reserve(Operation::Copy),
-            Reserve(Operation::Copy),
-            Reserve(Operation::Copy)
+            Reserve(RetryOperation::Copy),
+            Reserve(RetryOperation::Copy),
+            Reserve(RetryOperation::Copy)
         ]
     );
     copier.close().await?;
     copier.close().await?;
-    assert_eq!(budget.take_events(), [Deposit(Operation::Copy)]);
+    assert_eq!(budget.take_events(), [Deposit(RetryOperation::Copy)]);
     Ok(())
 }

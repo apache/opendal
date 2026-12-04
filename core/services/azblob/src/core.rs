@@ -663,8 +663,13 @@ impl AzblobCore {
             )
             .finish();
 
+        let mut source_header =
+            HeaderValue::from_str(source).map_err(|err| new_request_build_error(err.into()))?;
+        // The source URL can carry a SAS token in its query.
+        source_header.set_sensitive(source.contains('?'));
+
         let mut req = Request::put(&url)
-            .header(constants::X_MS_COPY_SOURCE, source)
+            .header(constants::X_MS_COPY_SOURCE, source_header)
             .header(CONTENT_LENGTH, 0);
 
         if !range.is_full() {
@@ -995,6 +1000,7 @@ impl AzblobCore {
         next_marker: &str,
         delimiter: &str,
         limit: Option<usize>,
+        include_deleted: bool,
     ) -> Result<Response<Buffer>> {
         let p = build_absolute_path(&self.root, path);
         let mut url = QueryPairsWriter::new(&format!("{}/{}", self.endpoint, self.container))
@@ -1012,6 +1018,10 @@ impl AzblobCore {
         }
         if !next_marker.is_empty() {
             url = url.push("marker", &percent_encode_path(next_marker));
+        }
+
+        if include_deleted {
+            url = url.push("include", "deleted");
         }
 
         let req = Request::get(url.finish())
@@ -1087,6 +1097,7 @@ pub struct BlobPrefix {
 pub struct Blob {
     pub properties: Properties,
     pub name: String,
+    pub deleted: bool,
 }
 
 #[derive(Default, Debug, Deserialize)]
@@ -1165,10 +1176,7 @@ mod tests {
             (format!("{url}?sv=x&sig=y"), true)
         );
         let versioned = OpCopy::from_options(
-            &Capability {
-                copy_with_source_version: true,
-                ..Default::default()
-            },
+            &Capability::new().with_copy_with_source_version(true),
             options::CopyOptions {
                 source_version: Some("v1".to_string()),
                 ..Default::default()
@@ -1179,6 +1187,34 @@ mod tests {
             copy_source(sas(), versioned).await,
             (format!("{url}?versionid=v1&sv=x&sig=y"), true)
         );
+    }
+
+    #[test]
+    fn test_put_block_from_url_source_is_sensitive_with_query() {
+        let core = test_core();
+        let source_url = "https://example.invalid/c/source%3Fblob";
+        for (query, sensitive) in [
+            ("?sv=placeholder&sig=placeholder%2Bsignature", true),
+            ("?versionid=placeholder", true),
+            ("", false),
+        ] {
+            let source = format!("{source_url}{query}");
+            let req = core
+                .azblob_put_block_from_url_request(
+                    &source,
+                    "target",
+                    Uuid::nil(),
+                    BytesRange::default(),
+                )
+                .unwrap();
+            let header = req.headers().get(constants::X_MS_COPY_SOURCE).unwrap();
+            assert_eq!(header.is_sensitive(), sensitive, "query {query:?}");
+            assert_eq!(header.as_bytes(), source.as_bytes());
+
+            let debug = format!("{req:?}");
+            assert_eq!(debug.contains(source_url), !sensitive, "{debug}");
+            assert!(!debug.contains("placeholder"), "{debug}");
+        }
     }
 
     #[test]
@@ -1363,7 +1399,7 @@ mod tests {
     /// This example is from https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list?tabs=microsoft-entra-id
     /// Put Block List is the commit point of a blocked write, and the only request
     /// in that sequence where Azure applies blob properties and metadata. azblob
-    /// declares `write_with_content_type` and `write_with_user_metadata`, so both
+    /// supports Content-Type on writes and declares `write_with_user_metadata`, so both
     /// have to be carried here as well as on the one-shot Put Blob path.
     #[test]
     fn test_put_block_list_carries_content_type_and_user_metadata() {
@@ -1372,7 +1408,7 @@ mod tests {
         let mut meta = HashMap::new();
         meta.insert("k".to_string(), "v".to_string());
         let (args, _) = OpWrite::from_options(
-            &Capability::default(),
+            &Capability::new().with_write_with_user_metadata(true),
             options::WriteOptions {
                 content_type: Some("application/json".to_owned()),
                 user_metadata: Some(meta),
@@ -1403,10 +1439,7 @@ mod tests {
     fn init_appendable_blob_carries_if_not_exists() {
         let core = test_core();
         let (args, _) = OpWrite::from_options(
-            &Capability {
-                write_with_if_not_exists: true,
-                ..Default::default()
-            },
+            &Capability::new().with_write_with_if_not_exists(true),
             options::WriteOptions {
                 if_not_exists: true,
                 ..Default::default()
@@ -1430,11 +1463,9 @@ mod tests {
         let mut meta = HashMap::new();
         meta.insert("author".to_string(), "alice".to_string());
         let (args, _) = OpWrite::from_options(
-            &Capability {
-                write_with_if_none_match: true,
-                write_with_user_metadata: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_write_with_if_none_match(true)
+                .with_write_with_user_metadata(true),
             options::WriteOptions {
                 if_none_match: Some("\"etag-1\"".to_owned()),
                 user_metadata: Some(meta),
@@ -1461,11 +1492,9 @@ mod tests {
     fn append_blob_request_attaches_conditions_only_when_requested() {
         let core = test_core();
         let (args, _) = OpWrite::from_options(
-            &Capability {
-                write_with_if_match: true,
-                write_with_if_none_match: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_write_with_if_match(true)
+                .with_write_with_if_none_match(true),
             options::WriteOptions {
                 if_match: Some("\"etag-1\"".to_owned()),
                 if_none_match: Some("\"etag-2\"".to_owned()),
@@ -1536,11 +1565,9 @@ mod tests {
     async fn if_not_exists_and_if_none_match_do_not_emit_duplicate_header() {
         let core = test_core();
         let (write_args, _) = OpWrite::from_options(
-            &Capability {
-                write_with_if_not_exists: true,
-                write_with_if_none_match: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_write_with_if_not_exists(true)
+                .with_write_with_if_none_match(true),
             options::WriteOptions {
                 if_not_exists: true,
                 if_none_match: Some("\"etag-1\"".to_owned()),
@@ -1562,11 +1589,9 @@ mod tests {
         }
 
         let copy_args = OpCopy::from_options(
-            &Capability {
-                copy_with_if_not_exists: true,
-                copy_with_if_none_match: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_copy_with_if_not_exists(true)
+                .with_copy_with_if_none_match(true),
             options::CopyOptions {
                 if_not_exists: true,
                 if_none_match: Some("\"etag-1\"".to_owned()),

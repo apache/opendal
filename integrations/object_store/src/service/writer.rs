@@ -552,7 +552,18 @@ mod tests {
         let store = Arc::new(InMemory::new());
         let op = Operator::new(ObjectStoreBuilder::new(store.clone()))
             .expect("create operator from memory store");
+        let error = op
+            .write_with("hello.txt", "world")
+            .user_metadata([("owner".to_string(), "opendal".to_string())])
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), opendal::ErrorKind::Unsupported);
+        assert!(!op.exists("hello.txt").await.unwrap());
 
+        // InMemory stores custom attributes when the endpoint support is known.
+        let op = op.layer(opendal::layers::CapabilityOverrideLayer::new(|cap| {
+            cap.with_write_with_user_metadata(true)
+        }));
         op.write_with("hello.txt", "world")
             .content_type("text/plain")
             .cache_control("no-cache")

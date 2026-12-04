@@ -17,6 +17,11 @@
 
 use std::ffi::CString;
 use std::ffi::{c_char, c_void};
+use std::mem::size_of;
+use std::ptr;
+
+// cbindgen uses this spelling for the capacity API without renaming existing uintptr_t APIs.
+use std::primitive::usize as size_t;
 
 use ::opendal as core;
 
@@ -110,14 +115,59 @@ impl opendal_operator_info {
             .into_raw()
     }
 
-    /// \brief Write the operator's capability into `cap`.
+    /// \brief Return the required size and write a capability snapshot into `cap`.
+    ///
+    /// A null `info` returns zero. A null `cap` or zero `cap_size` queries the
+    /// required size. None of these cases writes to the output buffer.
+    ///
+    /// Otherwise, the library writes the smaller of `cap_size` and the required
+    /// size in bytes, leaving the rest of the buffer untouched. When the whole
+    /// `struct_size` field fits, it records the number of bytes written. Read
+    /// only fields that fit in this prefix. The buffer need not be initialized.
+    ///
+    /// # Safety
+    /// Non-null `info` must point to valid operator information. When both
+    /// pointers and `cap_size` are nonzero, `cap` must provide writable storage
+    /// for the reported prefix without overlapping `info`.
     #[no_mangle]
     pub unsafe extern "C" fn opendal_operator_info_get_capability(
-        &self,
+        info: *const Self,
         cap: *mut opendal_capability,
-    ) {
-        assert!(!cap.is_null());
-        let capability = self.deref().capability();
-        std::ptr::write(cap, capability.into());
+        cap_size: size_t,
+    ) -> size_t {
+        if info.is_null() {
+            return 0;
+        }
+        let required = size_of::<opendal_capability>();
+        if cap.is_null() || cap_size == 0 {
+            return required;
+        }
+
+        let written = cap_size.min(required);
+        // SAFETY: The caller guarantees valid operator information and non-overlapping
+        // storage for the prefix. The snapshot has no padding and the copy uses bytes.
+        unsafe {
+            let mut snapshot = opendal_capability::from((*info).deref().capability());
+            snapshot.struct_size = if written >= size_of::<u32>() {
+                written as u32
+            } else {
+                0
+            };
+            ptr::copy_nonoverlapping(ptr::from_ref(&snapshot).cast::<u8>(), cap.cast(), written);
+        }
+        required
+    }
+
+    /// \brief Return the operator's hints as a bitmask, or zero if `info` is null.
+    ///
+    /// # Safety
+    /// Non-null `info` must point to valid operator information.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_operator_info_get_hints(info: *const Self) -> u64 {
+        // SAFETY: The caller guarantees that non-null operator information is valid.
+        unsafe {
+            info.as_ref()
+                .map_or(0, |info| info.deref().hints().to_raw_bits())
+        }
     }
 }

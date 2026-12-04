@@ -142,25 +142,16 @@ impl Builder for FtpBuilder {
         };
 
         let info = ServiceInfo::new(FTP_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-
-            write: true,
-            write_can_empty: true,
-            write_can_multi: true,
-            write_can_append: true,
-
-            delete: true,
-            create_dir: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_write_can_append(true)
+            .with_delete(true)
+            .with_create_dir(true)
+            .with_list(true);
 
         let tls_config = if enable_secure {
             Some(build_tls_config(rustls_native_certs::load_native_certs())?)
@@ -207,6 +198,10 @@ impl Service for FtpBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

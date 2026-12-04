@@ -25,9 +25,9 @@ namespace OpenDAL.Layer;
 /// Layer that rate-limits the byte flow of read and write operations.
 /// </summary>
 /// <remarks>
-/// Throttling applies to the reader and writer byte streams only. It does not limit
-/// the number of requests, so it composes with <see cref="ConcurrentLimitLayer"/>
-/// rather than replacing it.
+/// Streaming reads acquire quota as they deliver bytes. The underlying request
+/// can start before that quota is available. Use <see cref="ConcurrentLimitLayer"/>
+/// to limit concurrent requests.
 /// </remarks>
 public sealed class ThrottleLayer : ILayer
 {
@@ -46,9 +46,10 @@ public sealed class ThrottleLayer : ILayer
     /// </summary>
     /// <param name="bandwidth">Maximum bytes per second. Must be greater than zero.</param>
     /// <param name="burst">
-    /// Maximum bytes allowed through at once. Must be greater than zero, and must exceed the
-    /// largest possible operation size: an operation larger than the burst size can never
-    /// acquire enough quota and will block indefinitely.
+    /// Maximum bytes allowed through at once. Must be greater than zero.
+    /// Size the burst to fit exact range requests from chunked reads and write
+    /// buffers. An exact range or write buffer larger than the burst fails with
+    /// a rate limit error.
     /// </param>
     public ThrottleLayer(uint bandwidth, uint burst)
     {

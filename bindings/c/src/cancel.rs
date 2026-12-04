@@ -196,12 +196,15 @@ mod tests {
     use crate::copier::opendal_copier;
     use crate::deleter::opendal_deleter;
     use crate::error::{opendal_code, opendal_error};
+    use crate::lister::opendal_lister;
     use crate::operator::{
-        opendal_operator, opendal_operator_copier_with_cancel, opendal_operator_deleter,
-        opendal_operator_read_with_cancel, opendal_operator_reader_with_cancel,
-        opendal_operator_stat_with_cancel,
+        opendal_operator, opendal_operator_copier, opendal_operator_copier_with_cancel,
+        opendal_operator_deleter, opendal_operator_list, opendal_operator_read_with_cancel,
+        opendal_operator_reader, opendal_operator_reader_with_cancel,
+        opendal_operator_stat_with_cancel, opendal_operator_writer,
     };
     use crate::reader::opendal_reader;
+    use crate::writer::opendal_writer;
 
     #[derive(Debug)]
     struct Gate {
@@ -538,9 +541,11 @@ mod tests {
         }
 
         fn capability(&self) -> core::Capability {
-            let mut cap = self.inner.capability();
-            cap.copy = true;
-            cap
+            self.inner.capability().with_copy(true)
+        }
+
+        fn hints(&self) -> core::Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(
@@ -665,6 +670,53 @@ mod tests {
     }
 
     #[test]
+    fn test_free_handles_inside_tokio_runtime() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let op = core::Operator::new(core::services::Memory::default())
+            .unwrap()
+            .layer(BlockingLayer::new(Gate::new()));
+        runtime.block_on(op.write("source.txt", "payload")).unwrap();
+        let op = opendal_operator::from_operator(runtime.handle().clone(), op);
+
+        let mut reader = std::ptr::null_mut();
+        let mut writer = std::ptr::null_mut();
+        let mut deleter = std::ptr::null_mut();
+        let mut lister = std::ptr::null_mut();
+        let mut copier = std::ptr::null_mut();
+        unsafe {
+            assert!(opendal_operator_reader(&*op, c"source.txt".as_ptr(), &mut reader).is_null());
+            assert!(opendal_operator_writer(&*op, c"write.txt".as_ptr(), &mut writer).is_null());
+            assert!(opendal_operator_deleter(&*op, &mut deleter).is_null());
+            assert!(opendal_operator_list(&*op, c"/".as_ptr(), &mut lister).is_null());
+            assert!(opendal_operator_copier(
+                &*op,
+                c"source.txt".as_ptr(),
+                c"copy.txt".as_ptr(),
+                &mut copier,
+            )
+            .is_null());
+        }
+        assert!(!reader.is_null());
+        assert!(!writer.is_null());
+        assert!(!deleter.is_null());
+        assert!(!lister.is_null());
+        assert!(!copier.is_null());
+
+        runtime.block_on(async {
+            unsafe {
+                opendal_reader::opendal_reader_free(reader);
+                opendal_writer::opendal_writer_free(writer);
+                opendal_deleter::opendal_deleter_free(deleter);
+                opendal_lister::opendal_lister_free(lister);
+                opendal_copier::opendal_copier_free(copier);
+                opendal_operator::opendal_operator_free(op);
+            }
+        });
+    }
+
+    #[test]
     fn test_ffi_in_flight_cancellation_with_blocking_layer() {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -765,19 +817,15 @@ mod tests {
         });
 
         let mut reader = std::ptr::null_mut();
-        let reader_opts = crate::options::opendal_reader_options {
-            has_chunk: true,
-            chunk: 4,
-            ..Default::default()
-        };
         let err = unsafe {
-            opendal_operator_reader_with_cancel(
-                &*c_op,
-                path.as_ptr(),
-                &reader_opts,
-                tok,
-                &mut reader,
-            )
+            use crate::options::opendal_reader_options;
+
+            let opts = opendal_reader_options::opendal_reader_options_new();
+            opendal_reader_options::opendal_reader_options_set_chunk(opts, 4);
+            let err =
+                opendal_operator_reader_with_cancel(&*c_op, path.as_ptr(), opts, tok, &mut reader);
+            opendal_reader_options::opendal_reader_options_free(opts);
+            err
         };
         t.join().unwrap();
         assert!(!err.is_null());

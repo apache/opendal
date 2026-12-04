@@ -16,7 +16,6 @@
 // under the License.
 
 #![cfg(all(
-    feature = "executors-tokio",
     feature = "layers-concurrent-limit",
     feature = "layers-retry",
     feature = "layers-timeout",
@@ -26,10 +25,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use opendal::executors::TokioExecutor;
 use opendal::layers::{ConcurrentLimitLayer, RetryLayer, SimulateLayer, TimeoutLayer};
 use opendal::raw::{oio, *};
 use opendal::*;
+use opendal_executor_tokio::TokioExecutor;
 
 #[derive(Debug)]
 struct Fixture;
@@ -47,10 +46,11 @@ impl Service for Fixture {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            list: true,
-            ..Default::default()
-        }
+        Capability::new().with_list(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {

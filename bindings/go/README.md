@@ -38,7 +38,10 @@ Set `OPENDAL_C_LIB_PATH` to the matching shared library before constructing the
 first operator. That path takes priority over a bundled library. Build with
 `-tags opendal_external_lib` to omit the embedded payload and its decompressor.
 Without a path or a bundle, the system dynamic loader searches for the library
-by name. Restart the process to change the library or retry a failed load.
+by name. Build custom libraries from the OpenDAL sources matching this Go
+binding. Earlier development builds may report the same ABI version but have
+different option ownership rules. Restart the process to change the library
+or retry a failed load.
 
 ## Quickstart
 

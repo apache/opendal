@@ -230,7 +230,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           working-directory: bindings/ruby
           bundler-cache: true
@@ -563,23 +563,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          # Follow website/package.json packageManager field
-          version: 11.8.0
-          run_install: false
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: "website/.node-version"
-          cache: pnpm
-          cache-dependency-path: "website/pnpm-lock.yaml"
-
-      - name: Corepack
-        run: npm install -g --force corepack && corepack enable
-
-      - name: Install Dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Setup website
+        uses: ./.github/actions/setup-website
 
       - name: Download documentations
         uses: actions/download-artifact@v8
@@ -620,25 +605,6 @@ jobs:
 
           # Useful for debugging
           ls -al static/docs/
-
-      - name: Cache website build artifacts
-        uses: actions/cache@v6
-        with:
-          path: |
-            website/node_modules/.cache/
-          key: website-build-artifacts-${{ runner.os }}-${{ hashFiles('website/pnpm-lock.yaml') }}-v1
-
-      - name: Date the contributor data cache
-        id: contributors-day
-        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache contributor data
-        uses: actions/cache@v6
-        with:
-          path: website/.cache/contributors/
-          # one entry a day; each run starts from the newest and fetches only what changed
-          key: website-contributors-${{ steps.contributors-day.outputs.day }}
-          restore-keys: website-contributors-
 
       - name: Fetch contributor data
         env:
@@ -684,10 +650,6 @@ jobs:
           cp ${{ github.workspace }}/.asf.yaml ./build/.asf.yaml
         env:
           OPENDAL_WEBSITE_STAGING: true
-
-      - name: Copy asf file
-        if: ${{ startsWith(github.ref, 'refs/tags/') && contains(github.ref, 'rc') }}
-        run: cp ${{ github.workspace }}/.asf.yaml ./build/.asf.yaml
 
       - name: Prepare staged name
         if: ${{ startsWith(github.ref, 'refs/tags/') && contains(github.ref, 'rc') }}

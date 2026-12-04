@@ -32,6 +32,9 @@ public sealed class DeleteOptions : IOptions<OpenDALDeleteOptions>
     /// <summary>
     /// Delete the given version of the file instead of the current one.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.DeleteWithVersion"/>
     public string? Version { get; init; }
 
@@ -44,24 +47,36 @@ public sealed class DeleteOptions : IOptions<OpenDALDeleteOptions>
     /// <summary>
     /// Delete only when the file at the delete path has this exact ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.DeleteWithIfMatch"/>
     public string? IfMatch { get; init; }
 
     /// <summary>
     /// Delete only when the file at the delete path does not have this ETag.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.DeleteWithIfNoneMatch"/>
     public string? IfNoneMatch { get; init; }
 
     /// <summary>
     /// Delete only when the file at the delete path has this exact version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.DeleteWithIfVersionMatch"/>
     public string? IfVersionMatch { get; init; }
 
     /// <summary>
     /// Delete only when the file at the delete path does not have this version.
     /// </summary>
+    /// <remarks>
+    /// Use <see langword="null"/> to leave this option unset. An empty string is passed to OpenDAL as an explicit value.
+    /// </remarks>
     /// <seealso cref="Capability.DeleteWithIfVersionNotMatch"/>
     public string? IfVersionNotMatch { get; init; }
 

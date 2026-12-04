@@ -160,10 +160,8 @@ pub unsafe extern "C" fn opendal_operator_presign_read(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_read_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_read_with(
     op: &opendal_operator,
@@ -183,10 +181,8 @@ pub unsafe extern "C" fn opendal_operator_presign_read_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_read_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_read_with_cancel(
     op: &opendal_operator,
@@ -205,9 +201,7 @@ pub unsafe extern "C" fn opendal_operator_presign_read_with_cancel(
     let opts = if opts.is_null() {
         core::options::ReadOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string in it readable and nul-terminated until this
-        // call returns, as the `opendal_read_options_set_*` setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         match (*opts).to_core() {
             Ok(opts) => opts,
             Err(e) => return opendal_error::new(e),
@@ -255,13 +249,8 @@ pub unsafe extern "C" fn opendal_operator_presign_write(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A non-NULL
-///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
-///   key and value in them to a readable, nul-terminated C string, until this function
-///   returns. A string that is not valid UTF-8 makes this function panic. The
-///   `opendal_write_options` string and user metadata setters store the caller's
-///   pointers, not copies.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_write_with(
     op: &opendal_operator,
@@ -281,13 +270,8 @@ pub unsafe extern "C" fn opendal_operator_presign_write_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A non-NULL
-///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
-///   key and value in them to a readable, nul-terminated C string, until this function
-///   returns. A string that is not valid UTF-8 makes this function panic. The
-///   `opendal_write_options` string and user metadata setters store the caller's
-///   pointers, not copies.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_write_with_cancel(
     op: &opendal_operator,
@@ -305,10 +289,7 @@ pub unsafe extern "C" fn opendal_operator_presign_write_with_cancel(
     let opts = if opts.is_null() {
         core::options::WriteOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string and the user metadata pairs in it readable
-        // until this call returns, as the `opendal_write_options_set_*`
-        // setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
@@ -372,10 +353,8 @@ pub unsafe extern "C" fn opendal_operator_presign_delete(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
-///   a copy of its string, which meets this.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_delete_with(
     op: &opendal_operator,
@@ -395,10 +374,8 @@ pub unsafe extern "C" fn opendal_operator_presign_delete_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
-///   a copy of its string, which meets this.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_delete_with_cancel(
     op: &opendal_operator,
@@ -416,10 +393,7 @@ pub unsafe extern "C" fn opendal_operator_presign_delete_with_cancel(
     let opts = if opts.is_null() {
         core::options::DeleteOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function passes
-        // options whose non-null `version` is a readable, nul-terminated C
-        // string, such as the copy that `opendal_delete_options_set_version`
-        // makes.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
@@ -464,10 +438,8 @@ pub unsafe extern "C" fn opendal_operator_presign_stat(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_stat_with(
     op: &opendal_operator,
@@ -487,10 +459,8 @@ pub unsafe extern "C" fn opendal_operator_presign_stat_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_presign_stat_with_cancel(
     op: &opendal_operator,
@@ -509,9 +479,7 @@ pub unsafe extern "C" fn opendal_operator_presign_stat_with_cancel(
     let opts = if opts.is_null() {
         core::options::StatOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string in it readable and nul-terminated until this
-        // call returns, as the `opendal_stat_options_set_*` setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         match (*opts).to_core() {
             Ok(opts) => opts,
             Err(e) => return opendal_error::new(e),
@@ -616,12 +584,15 @@ mod tests {
         }
 
         fn capability(&self) -> core::Capability {
-            let mut cap = self.inner.capability();
-            cap.presign = true;
-            cap.presign_write = true;
-            cap.presign_read = true;
-            cap.presign_stat = true;
-            cap
+            self.inner
+                .capability()
+                .with_presign_write(true)
+                .with_presign_read(true)
+                .with_presign_stat(true)
+        }
+
+        fn hints(&self) -> core::Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(
@@ -796,27 +767,21 @@ mod tests {
         let path = CString::new("test.txt").unwrap();
 
         unsafe {
-            let bad_read = opendal_read_options {
-                has_if_modified_since: true,
-                if_modified_since: i64::MAX,
-                ..Default::default()
-            };
+            let read = opendal_read_options::opendal_read_options_new();
+            opendal_read_options::opendal_read_options_set_if_modified_since(read, i64::MAX);
             let mut req: *mut opendal_presigned_request = std::ptr::dangling_mut();
-            let err =
-                opendal_operator_presign_read_with(&*c_op, path.as_ptr(), 60, &bad_read, &mut req);
+            let err = opendal_operator_presign_read_with(&*c_op, path.as_ptr(), 60, read, &mut req);
+            opendal_read_options::opendal_read_options_free(read);
             assert!(!err.is_null());
             assert_eq!((*err).code(), opendal_code::OPENDAL_CONFIG_INVALID);
             assert!(req.is_null());
             opendal_error::opendal_error_free(err);
 
-            let bad_stat = opendal_stat_options {
-                has_if_unmodified_since: true,
-                if_unmodified_since: i64::MIN,
-                ..Default::default()
-            };
+            let stat = opendal_stat_options::opendal_stat_options_new();
+            opendal_stat_options::opendal_stat_options_set_if_unmodified_since(stat, i64::MIN);
             let mut req: *mut opendal_presigned_request = std::ptr::dangling_mut();
-            let err =
-                opendal_operator_presign_stat_with(&*c_op, path.as_ptr(), 60, &bad_stat, &mut req);
+            let err = opendal_operator_presign_stat_with(&*c_op, path.as_ptr(), 60, stat, &mut req);
+            opendal_stat_options::opendal_stat_options_free(stat);
             assert!(!err.is_null());
             assert_eq!((*err).code(), opendal_code::OPENDAL_CONFIG_INVALID);
             assert!(req.is_null());

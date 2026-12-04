@@ -18,96 +18,16 @@
  */
 
 #include "gtest/gtest.h"
-#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <type_traits>
-#include <utility>
 
 extern "C" {
 #include "opendal.h"
 }
 
-// opendal_reader_options as released before options.rs was generated from
-// core. Its members are C ABI, so the generator must keep their order, types,
-// and offsets, and these functions with these exact prototypes.
 #define ASSERT_SIGNATURE(fn, type) \
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
-#define ASSERT_MEMBER_TYPE(member, type)                                               \
-    static_assert(std::is_same<decltype(opendal_reader_options::member), type>::value, \
-        "opendal_reader_options." #member " changed its type")
-
-ASSERT_MEMBER_TYPE(version, const char*);
-ASSERT_MEMBER_TYPE(if_match, const char*);
-ASSERT_MEMBER_TYPE(if_none_match, const char*);
-ASSERT_MEMBER_TYPE(has_if_modified_since, bool);
-ASSERT_MEMBER_TYPE(if_modified_since, int64_t);
-ASSERT_MEMBER_TYPE(has_if_unmodified_since, bool);
-ASSERT_MEMBER_TYPE(if_unmodified_since, int64_t);
-ASSERT_MEMBER_TYPE(has_content_length_hint, bool);
-ASSERT_MEMBER_TYPE(content_length_hint, uint64_t);
-ASSERT_MEMBER_TYPE(concurrent, uintptr_t);
-ASSERT_MEMBER_TYPE(has_chunk, bool);
-ASSERT_MEMBER_TYPE(chunk, uintptr_t);
-ASSERT_MEMBER_TYPE(has_gap, bool);
-ASSERT_MEMBER_TYPE(gap, uintptr_t);
-ASSERT_MEMBER_TYPE(prefetch, uintptr_t);
-
-namespace {
-
-// Converts to any member type, so brace initialization with N of these
-// compiles only when the aggregate has at least N members.
-struct any_member {
-    template <typename T>
-    operator T() const;
-};
-
-template <typename T, typename... Args>
-auto brace_initializable(int) -> decltype(void(T { std::declval<Args>()... }), std::true_type {});
-template <typename T, typename... Args>
-std::false_type brace_initializable(...);
-
-template <std::size_t>
-using member_of = any_member;
-
-template <std::size_t... I>
-constexpr bool initializable_with(std::index_sequence<I...>)
-{
-    return decltype(brace_initializable<opendal_reader_options, member_of<I>...>(0))::value;
-}
-
-} // namespace
-
-// Exactly the fifteen members above: a sixteenth member fails here.
-static_assert(initializable_with(std::make_index_sequence<15>()),
-    "opendal_reader_options lost a member");
-static_assert(!initializable_with(std::make_index_sequence<16>()),
-    "opendal_reader_options gained a member");
-
-#if UINTPTR_MAX == UINT64_MAX
-static_assert(sizeof(opendal_reader_options) == 120, "opendal_reader_options changed its size");
-static_assert(offsetof(opendal_reader_options, version) == 0, "version moved");
-static_assert(offsetof(opendal_reader_options, if_match) == 8, "if_match moved");
-static_assert(offsetof(opendal_reader_options, if_none_match) == 16, "if_none_match moved");
-static_assert(offsetof(opendal_reader_options, has_if_modified_since) == 24,
-    "has_if_modified_since moved");
-static_assert(offsetof(opendal_reader_options, if_modified_since) == 32,
-    "if_modified_since moved");
-static_assert(offsetof(opendal_reader_options, has_if_unmodified_since) == 40,
-    "has_if_unmodified_since moved");
-static_assert(offsetof(opendal_reader_options, if_unmodified_since) == 48,
-    "if_unmodified_since moved");
-static_assert(offsetof(opendal_reader_options, has_content_length_hint) == 56,
-    "has_content_length_hint moved");
-static_assert(offsetof(opendal_reader_options, content_length_hint) == 64,
-    "content_length_hint moved");
-static_assert(offsetof(opendal_reader_options, concurrent) == 72, "concurrent moved");
-static_assert(offsetof(opendal_reader_options, has_chunk) == 80, "has_chunk moved");
-static_assert(offsetof(opendal_reader_options, chunk) == 88, "chunk moved");
-static_assert(offsetof(opendal_reader_options, has_gap) == 96, "has_gap moved");
-static_assert(offsetof(opendal_reader_options, gap) == 104, "gap moved");
-static_assert(offsetof(opendal_reader_options, prefetch) == 112, "prefetch moved");
-#endif
 
 ASSERT_SIGNATURE(opendal_reader_options_new, struct opendal_reader_options* (*)(void));
 ASSERT_SIGNATURE(opendal_reader_options_free, void (*)(struct opendal_reader_options*));
@@ -139,72 +59,15 @@ ASSERT_SIGNATURE(opendal_operator_reader_with_cancel,
         const struct opendal_reader_options*, const struct opendal_cancel_token*,
         struct opendal_reader**));
 
-// The string setters store the caller's pointer, and the other setters also
-// set the matching `has_*` member.
-TEST(OpendalReaderOptionsTest, SettersStoreValues)
+TEST(OpendalReaderOptionsTest, NullPointerGuards)
 {
-    // Stack strings: freeing one of them fails under AddressSanitizer.
-    char version[] = "v1";
-    char if_match[] = "\"m\"";
-    char if_none_match[] = "\"n\"";
-
-    opendal_reader_options_set_version(nullptr, version);
+    opendal_reader_options_set_version(nullptr, "value");
     opendal_reader_options_set_if_modified_since(nullptr, 1);
     opendal_reader_options_set_content_length_hint(nullptr, 1);
     opendal_reader_options_set_concurrent(nullptr, 1);
     opendal_reader_options_set_chunk(nullptr, 1);
     opendal_reader_options_set_prefetch(nullptr, 1);
     opendal_reader_options_free(nullptr);
-
-    opendal_reader_options* opts = opendal_reader_options_new();
-    ASSERT_NE(opts, nullptr);
-    EXPECT_EQ(opts->version, nullptr);
-    EXPECT_EQ(opts->if_match, nullptr);
-    EXPECT_EQ(opts->if_none_match, nullptr);
-    EXPECT_FALSE(opts->has_if_modified_since);
-    EXPECT_EQ(opts->if_modified_since, 0);
-    EXPECT_FALSE(opts->has_if_unmodified_since);
-    EXPECT_EQ(opts->if_unmodified_since, 0);
-    EXPECT_FALSE(opts->has_content_length_hint);
-    EXPECT_EQ(opts->content_length_hint, 0u);
-    EXPECT_EQ(opts->concurrent, 0u);
-    EXPECT_FALSE(opts->has_chunk);
-    EXPECT_EQ(opts->chunk, 0u);
-    EXPECT_FALSE(opts->has_gap);
-    EXPECT_EQ(opts->gap, 0u);
-    EXPECT_EQ(opts->prefetch, 0u);
-
-    opendal_reader_options_set_version(opts, version);
-    opendal_reader_options_set_if_match(opts, if_match);
-    opendal_reader_options_set_if_none_match(opts, if_none_match);
-    opendal_reader_options_set_if_modified_since(opts, 1700000000123);
-    opendal_reader_options_set_if_unmodified_since(opts, -1);
-    opendal_reader_options_set_content_length_hint(opts, 0);
-    opendal_reader_options_set_concurrent(opts, 5);
-    opendal_reader_options_set_chunk(opts, 0);
-    opendal_reader_options_set_gap(opts, 7);
-    opendal_reader_options_set_prefetch(opts, 2);
-
-    EXPECT_EQ(opts->version, version);
-    EXPECT_EQ(opts->if_match, if_match);
-    EXPECT_EQ(opts->if_none_match, if_none_match);
-    EXPECT_TRUE(opts->has_if_modified_since);
-    EXPECT_EQ(opts->if_modified_since, 1700000000123);
-    EXPECT_TRUE(opts->has_if_unmodified_since);
-    EXPECT_EQ(opts->if_unmodified_since, -1);
-    EXPECT_TRUE(opts->has_content_length_hint);
-    EXPECT_EQ(opts->content_length_hint, 0u);
-    EXPECT_EQ(opts->concurrent, 5u);
-    EXPECT_TRUE(opts->has_chunk);
-    EXPECT_EQ(opts->chunk, 0u);
-    EXPECT_TRUE(opts->has_gap);
-    EXPECT_EQ(opts->gap, 7u);
-    EXPECT_EQ(opts->prefetch, 2u);
-
-    opendal_reader_options_set_version(opts, nullptr);
-    EXPECT_EQ(opts->version, nullptr);
-
-    opendal_reader_options_free(opts);
 }
 
 class OpendalReaderOptionsMemoryTest : public ::testing::Test {
@@ -304,12 +167,6 @@ TEST_F(OpendalReaderOptionsMemoryTest, ChunkStatsOnCreate)
     opendal_reader_options_set_content_length_hint(opts, 0);
     EXPECT_EQ(read("missing", opts), "");
     opendal_reader_options_free(opts);
-
-    // Stack options work as heap options do.
-    opendal_reader_options stack = {};
-    stack.has_chunk = true;
-    stack.chunk = 4;
-    EXPECT_EQ(read("missing", &stack), "create " + error(OPENDAL_NOT_FOUND));
 }
 
 // Memory advertises none of the read version and condition capabilities, so

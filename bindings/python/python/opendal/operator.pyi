@@ -22,11 +22,17 @@ from typing import Any, SupportsIndex, final
 
 from typing_extensions import Unpack
 
-from .capability import Capability
+from .capability import Capability, Hints
 from .config import ContextConfig, LayerConfig, ServiceConfig
 from .file import AsyncFile, File
 from .layers import Layer
-from .options import ComposeSource, DeleteEntry, OpenKwargs, WriteChecksum
+from .options import (
+    ChecksumAlgorithm,
+    ComposeSource,
+    DeleteEntry,
+    OpenKwargs,
+    WriteChecksum,
+)
 from .services import Scheme
 from .types import Entry, Metadata, PresignedRequest
 
@@ -443,6 +449,8 @@ class AsyncOperator:
                 f"s3://bucket/path?{query}"
             )
         """
+    def hints(self, /) -> Hints:
+        """Get the storage properties of the composed operator."""
     def layer(self, /, layer: Layer) -> AsyncOperator:
         """
         Add a new layer to the operator.
@@ -603,6 +611,9 @@ class AsyncOperator:
         content_type: str | None = None,
         cache_control: str | None = None,
         content_disposition: str | None = None,
+        offset: SupportsIndex | None = None,
+        size: SupportsIndex | None = None,
+        if_version_match: str | None = None,
     ) -> collections.abc.Awaitable[PresignedRequest]:
         """
         Create a presigned request for a read operation.
@@ -629,11 +640,26 @@ class AsyncOperator:
             Override the cache control in the presigned response.
         content_disposition : str, optional
             Override the content disposition in the presigned response.
+        offset : int, optional
+            The starting byte offset, defaulting to zero.
+        size : int, optional
+            The number of bytes to request. Omit it to read through the end.
+        if_version_match : str, optional
+            Read only when the object matches this version. Use `version` to
+            select the version to read.
 
         Returns
         -------
         coroutine
-            An awaitable that returns a presigned request object.
+            An awaitable that returns a presigned request. Send its returned
+            headers, including Range for a partial read.
+
+        Raises
+        ------
+        RangeNotSatisfied
+            If the size is zero or the end offset exceeds the unsigned 64-bit limit.
+        Unsupported
+            If the service does not support the requested condition.
         """
     def presign_stat(
         self,
@@ -695,6 +721,10 @@ class AsyncOperator:
         if_none_match: str | None = None,
         if_not_exists: bool | None = None,
         user_metadata: dict[str, str] | None = None,
+        content_language: str | None = None,
+        if_version_match: str | None = None,
+        if_not_changed: Metadata | None = None,
+        checksum: tuple[ChecksumAlgorithm, bytes] | None = None,
     ) -> collections.abc.Awaitable[PresignedRequest]:
         """
         Create a presigned request for a write operation.
@@ -721,11 +751,34 @@ class AsyncOperator:
             Whether to fail if the file already exists.
         user_metadata : dict, optional
             The user metadata to set on the file.
+        content_language : str, optional
+            The content language to set on the file when supported by the service.
+        if_version_match : str, optional
+            Write only when the current object matches this version.
+        if_not_changed : Metadata, optional
+            Write only when the current object matches the identity in this
+            metadata. Prefer a supported version match, otherwise use a strong ETag.
+        checksum : tuple[ChecksumAlgorithm, bytes], optional
+            A precomputed `(algorithm, digest)` tuple with the raw digest bytes.
+            The service verifies the checksum when the client sends the upload.
 
         Returns
         -------
         coroutine
-            An awaitable that returns a presigned request object.
+            An awaitable that returns a presigned request. Send its returned
+            headers with the upload.
+
+        Raises
+        ------
+        ConfigInvalid
+            If the checksum digest has the wrong length or the metadata lacks
+            a version and a strong ETag.
+        ConditionNotMatch
+            If the metadata identity conflicts with an explicit condition.
+        Unsupported
+            If the service cannot enforce the requested condition or checksum
+            on a presigned upload. Providing a checksum name without its digest
+            also raises this error.
         """
     def read(
         self,
@@ -1068,6 +1121,8 @@ class AsyncOperator:
             `Metadata` from `stat()` or `list()` recorded.
         user_metadata : dict, optional
             The user metadata to set on the file.
+            Supplying a dictionary, including an empty one, requires
+            `op.capability().write_with_user_metadata`.
         expires : datetime.timedelta, optional
             How long the file lives after the write commits. It overrides the
             service's default TTL.
@@ -1091,9 +1146,9 @@ class AsyncOperator:
             If `if_match`, `if_none_match`, `if_version_match`,
             `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
         Unsupported
-            If the service does not support `append`, `expires`, a requested
-            condition, or the requested checksum. Append writes cannot request an
-            algorithm name or a tuple.
+            If the service does not support `append`, `expires`, `user_metadata`,
+            a requested condition, or the requested checksum. Append writes
+            cannot request an algorithm name or a tuple.
         ChecksumMismatch
             If the checksum fails verification.
 
@@ -1571,6 +1626,8 @@ class Operator:
             query = urlencode({"region": "us-east-1"})
             op = opendal.Operator.from_uri(f"s3://bucket/path?{query}")
         """
+    def hints(self, /) -> Hints:
+        """Get the storage properties of the composed operator."""
     def layer(self, /, layer: Layer) -> Operator:
         """
         Add a new layer to this operator.
@@ -1733,6 +1790,9 @@ class Operator:
         content_type: str | None = None,
         cache_control: str | None = None,
         content_disposition: str | None = None,
+        offset: SupportsIndex | None = None,
+        size: SupportsIndex | None = None,
+        if_version_match: str | None = None,
     ) -> PresignedRequest:
         """
         Create a presigned request for a read operation.
@@ -1759,11 +1819,26 @@ class Operator:
             Override the cache control in the presigned response.
         content_disposition
             Override the content disposition in the presigned response.
+        offset
+            The starting byte offset, defaulting to zero.
+        size
+            The number of bytes to request. Omit it to read through the end.
+        if_version_match
+            Read only when the object matches this version. Use `version` to
+            select the version to read.
 
         Returns
         -------
         PresignedRequest
-            The presigned request.
+            The presigned request. Send its returned headers, including Range
+            for a partial read.
+
+        Raises
+        ------
+        RangeNotSatisfied
+            If the size is zero or the end offset exceeds the unsigned 64-bit limit.
+        Unsupported
+            If the service does not support the requested condition.
         """
     def presign_stat(
         self,
@@ -1825,6 +1900,10 @@ class Operator:
         if_none_match: str | None = None,
         if_not_exists: bool | None = None,
         user_metadata: dict[str, str] | None = None,
+        content_language: str | None = None,
+        if_version_match: str | None = None,
+        if_not_changed: Metadata | None = None,
+        checksum: tuple[ChecksumAlgorithm, bytes] | None = None,
     ) -> PresignedRequest:
         """
         Create a presigned request for a write operation.
@@ -1851,11 +1930,33 @@ class Operator:
             Whether to fail if the file already exists.
         user_metadata
             The user metadata to set on the file.
+        content_language
+            The content language to set on the file when supported by the service.
+        if_version_match
+            Write only when the current object matches this version.
+        if_not_changed
+            Write only when the current object matches the identity in this
+            metadata. Prefer a supported version match, otherwise use a strong ETag.
+        checksum
+            A precomputed `(algorithm, digest)` tuple with the raw digest bytes.
+            The service verifies the checksum when the client sends the upload.
 
         Returns
         -------
         PresignedRequest
-            The presigned request.
+            The presigned request. Send its returned headers with the upload.
+
+        Raises
+        ------
+        ConfigInvalid
+            If the checksum digest has the wrong length or the metadata lacks
+            a version and a strong ETag.
+        ConditionNotMatch
+            If the metadata identity conflicts with an explicit condition.
+        Unsupported
+            If the service cannot enforce the requested condition or checksum
+            on a presigned upload. Providing a checksum name without its digest
+            also raises this error.
         """
     def read(
         self,
@@ -2181,6 +2282,8 @@ class Operator:
             `Metadata` from `stat()` or `list()` recorded.
         user_metadata : dict, optional
             The user metadata to set on the file.
+            Supplying a dictionary, including an empty one, requires
+            `op.capability().write_with_user_metadata`.
         expires : datetime.timedelta, optional
             How long the file lives after the write commits. It overrides the
             service's default TTL.
@@ -2204,9 +2307,9 @@ class Operator:
             If `if_match`, `if_none_match`, `if_version_match`,
             `if_version_not_match`, `if_not_exists`, or `if_not_changed` fails.
         Unsupported
-            If the service does not support `append`, `expires`, a requested
-            condition, or the requested checksum. Append writes cannot request an
-            algorithm name or a tuple.
+            If the service does not support `append`, `expires`, `user_metadata`,
+            a requested condition, or the requested checksum. Append writes
+            cannot request an algorithm name or a tuple.
         ChecksumMismatch
             If the checksum fails verification.
         """

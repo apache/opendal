@@ -20,7 +20,7 @@ use std::sync::Arc;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-use crate::{Bucket, Buckets};
+use crate::bucket::{Bucket, Buckets};
 
 #[derive(Debug)]
 pub(crate) struct AimdService {
@@ -42,6 +42,10 @@ impl Service for AimdService {
 
     fn capability(&self) -> Capability {
         self.inner.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -160,6 +164,10 @@ pub(crate) struct Observed<T> {
 }
 
 impl<T: oio::Read> oio::Read for Observed<T> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let result = self.inner.open(range).await;
         self.bucket.observe(&result);
@@ -292,7 +300,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn deferred_errors_preserve_retry_status_and_feed_the_budget() {
         let layer = AimdLayer::builder()
             .window(Duration::from_millis(10))
@@ -306,8 +314,8 @@ mod tests {
         let error = lister.next().await.unwrap_err();
         assert_eq!(error.kind(), ErrorKind::RateLimited);
         assert!(error.is_temporary());
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        bucket.acquire(tokio::time::sleep).await;
+        tokio::time::advance(Duration::from_millis(10)).await;
+        bucket.acquire(&()).await.unwrap();
         assert_eq!(bucket.rate(), 1000.0);
     }
 }

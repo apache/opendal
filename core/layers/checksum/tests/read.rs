@@ -48,7 +48,6 @@ struct Fixture {
     payload: Buffer,
     full_length: Option<u64>,
     checksum: Option<Checksum>,
-    read_with_checksum: bool,
     hint_required: bool,
     interrupt: bool,
     requests: Arc<Mutex<Vec<ReadRequest>>>,
@@ -60,7 +59,6 @@ impl Fixture {
             payload: Buffer::from(payload),
             full_length: Some(payload.len() as u64),
             checksum: None,
-            read_with_checksum: false,
             hint_required: false,
             interrupt: false,
             requests: Arc::default(),
@@ -70,7 +68,6 @@ impl Fixture {
     fn opt_in(payload: &'static str) -> Self {
         Self {
             checksum: Some(crc32c()),
-            read_with_checksum: true,
             hint_required: true,
             ..Self::new(payload)
         }
@@ -108,13 +105,14 @@ impl Service for Fixture {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            stat: true,
-            read: true,
-            read_with_suffix: true,
-            read_with_checksum: self.read_with_checksum,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     fn read(&self, _: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
@@ -264,7 +262,7 @@ async fn exact_limit_checks_corruption_and_prefix_keeps_its_range() -> Result<()
     let prefix = Fixture::opt_in("12345678Xabcd");
     let op = prefix
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     assert_eq!(op.read_with("object").limit(9).await?.to_bytes(), CORRUPT);
     assert_eq!(
         prefix.requests(),
@@ -302,12 +300,11 @@ async fn suffix_stream_withholds_corrupt_final_chunk_with_an_unsolicited_checksu
 #[tokio::test]
 async fn suffix_with_whole_object_coverage_requires_a_checksum_in_strict_mode() -> Result<()> {
     let fixture = Fixture {
-        read_with_checksum: true,
         ..Fixture::new(GOOD)
     };
     let op = fixture
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     let range = BytesRange::suffix(12);
     let result = op.read_with("object").range(range).await;
     assert_eq!(fixture.requests(), [(ReadMethod::Open, range, false)]);
@@ -324,7 +321,7 @@ async fn suffix_with_partial_or_unknown_coverage_is_exempt_in_strict_mode() -> R
         };
         let op = fixture
             .operator()?
-            .layer(ChecksumLayer::new().require_read(true));
+            .layer(ChecksumLayer::new().with_require_read(true));
         let range = BytesRange::suffix(size);
         for hint in [false, true] {
             let buffer = op.read_with("object").range(range).checksum(hint).await?;
@@ -347,7 +344,7 @@ async fn suffix_zero_size_skips_the_read_but_a_nonempty_suffix_verifies_an_empty
     let fixture = Fixture::opt_in("");
     let op = fixture
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     let buffer = op
         .read_with("object")
         .range(BytesRange::suffix(0))
@@ -382,7 +379,7 @@ async fn buffered_reads_verify_single_whole_range_but_not_partial_chunks() -> Re
     let fixture = Fixture::opt_in(CORRUPT);
     let op = fixture
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     let whole = op.reader_with("object").chunk(9).await?;
     assert_mismatch(whole.read(0..9).await.unwrap_err());
     let chunked = op.reader_with("object").chunk(3).await?;
@@ -400,10 +397,9 @@ async fn buffered_reads_verify_single_whole_range_but_not_partial_chunks() -> Re
 }
 
 #[tokio::test]
-async fn default_false_and_verify_read_gate_automatic_hints_only() -> Result<()> {
+async fn verification_requests_checksums_for_zero_offset_reads() -> Result<()> {
     let unsupported = Fixture::new(GOOD);
     let op = unsupported.operator()?.layer(ChecksumLayer::new());
-    assert!(!op.info().capability().read_with_checksum);
     assert_eq!(op.read("object").await?.to_bytes(), GOOD);
     assert_eq!(
         op.read_with("object")
@@ -416,7 +412,7 @@ async fn default_false_and_verify_read_gate_automatic_hints_only() -> Result<()>
     assert_eq!(
         unsupported.requests(),
         [
-            (ReadMethod::Open, BytesRange::default(), false),
+            (ReadMethod::Open, BytesRange::default(), true),
             (ReadMethod::Open, BytesRange::new(2, Some(3)), true),
         ]
     );
@@ -439,9 +435,11 @@ async fn default_false_and_verify_read_gate_automatic_hints_only() -> Result<()>
         "345"
     );
 
-    let op = supported
-        .operator()?
-        .layer(ChecksumLayer::new().require_read(true).verify_read(false));
+    let op = supported.operator()?.layer(
+        ChecksumLayer::new()
+            .with_require_read(true)
+            .with_verify_read(false),
+    );
     assert_eq!(op.read("object").await?.to_bytes(), CORRUPT);
     assert_eq!(
         op.read_with("object").checksum(true).await?.to_bytes(),
@@ -462,7 +460,7 @@ async fn default_false_and_verify_read_gate_automatic_hints_only() -> Result<()>
 #[tokio::test]
 async fn strict_requires_checksum_only_with_whole_object_coverage() -> Result<()> {
     let mut fixture = Fixture::new(GOOD);
-    let strict = ChecksumLayer::new().require_read(true);
+    let strict = ChecksumLayer::new().with_require_read(true);
     let op = fixture.operator()?.layer(strict.clone());
     for result in [
         op.read("object").await,
@@ -479,13 +477,17 @@ async fn strict_requires_checksum_only_with_whole_object_coverage() -> Result<()
 }
 
 #[tokio::test]
-async fn verifies_unsolicited_digests_with_no_read_capability() -> Result<()> {
+async fn verifies_returned_digests_for_each_supported_algorithm() -> Result<()> {
     // Standard check values for the same byte sequence, in wire digest order.
     for (algo, expected) in [
         (ChecksumAlgo::Crc64Nvme, "ae8b14860a799888"),
         (ChecksumAlgo::Crc64Ecma, "995dc9bbdf1939fa"),
         (ChecksumAlgo::Crc32c, "e3069283"),
         (ChecksumAlgo::Md5, "25f9e794323b453885f5181f1b624d0b"),
+        (
+            ChecksumAlgo::Sha1,
+            "f7c3bc1d808e04732adf679965ccc34ca7ae3441",
+        ),
         (
             ChecksumAlgo::Sha256,
             "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225",
@@ -504,7 +506,7 @@ async fn verifies_unsolicited_digests_with_no_read_capability() -> Result<()> {
             checksum,
             ..Fixture::new(CORRUPT)
         };
-        let layer = ChecksumLayer::new().require_read(true);
+        let layer = ChecksumLayer::new().with_require_read(true);
         assert_eq!(
             good.operator()?
                 .layer(layer.clone())
@@ -524,7 +526,7 @@ async fn verifies_unsolicited_digests_with_no_read_capability() -> Result<()> {
         );
         assert_eq!(
             corrupt.requests(),
-            [(ReadMethod::Open, BytesRange::default(), false)]
+            [(ReadMethod::Open, BytesRange::default(), true)]
         );
     }
     Ok(())
@@ -541,7 +543,7 @@ async fn rejects_ecma_182_digest_for_vendor_crc64_ecma() -> Result<()> {
     };
     let op = fixture
         .operator()?
-        .layer(ChecksumLayer::new().require_read(true));
+        .layer(ChecksumLayer::new().with_require_read(true));
     assert_mismatch(op.read("object").await.unwrap_err());
     Ok(())
 }
@@ -581,7 +583,7 @@ async fn retries_resume_without_automatic_hint_and_verify_one_logical_stream() -
                     .with_min_delay(Duration::ZERO)
                     .with_max_times(1),
             )
-            .layer(ChecksumLayer::new().require_read(true));
+            .layer(ChecksumLayer::new().with_require_read(true));
         let result = op.read("object").await;
         if payload == GOOD {
             assert_eq!(result?.to_bytes(), GOOD);
@@ -600,7 +602,7 @@ async fn retries_resume_without_automatic_hint_and_verify_one_logical_stream() -
 }
 
 #[tokio::test]
-async fn mixed_routes_request_checksums_only_from_supporting_targets() -> Result<()> {
+async fn mixed_routes_forward_hints_and_verify_present_checksums() -> Result<()> {
     let layer = ChecksumLayer::new();
     let supported = Fixture::opt_in(CORRUPT);
     let unsupported = Fixture::new(GOOD);
@@ -609,7 +611,6 @@ async fn mixed_routes_request_checksums_only_from_supporting_targets() -> Result
         .route("routed", supported.operator()?.layer(layer.clone()))
         .build()?;
     let op = unsupported.operator()?.layer(routes).layer(layer.clone());
-    assert!(!op.info().capability().read_with_checksum);
     assert_mismatch(op.read("routed").await.unwrap_err());
     assert_eq!(
         supported.requests(),
@@ -624,12 +625,11 @@ async fn mixed_routes_request_checksums_only_from_supporting_targets() -> Result
         .layer(layer.clone())
         .layer(routes)
         .layer(layer);
-    assert!(!op.info().capability().read_with_checksum);
     assert_eq!(op.read("routed").await?.to_bytes(), GOOD);
     assert_mismatch(op.read("default").await.unwrap_err());
     assert_eq!(
         unsupported.requests(),
-        [(ReadMethod::Open, BytesRange::default(), false)]
+        [(ReadMethod::Open, BytesRange::default(), true)]
     );
     assert_eq!(
         supported.requests(),

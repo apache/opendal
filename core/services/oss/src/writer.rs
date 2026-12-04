@@ -43,7 +43,7 @@ impl OssWriter {
         let verify_checksum = match op.checksum() {
             None => false,
             Some(WriteChecksum::Any | WriteChecksum::Fast)
-                if core.capability.write_with_checksum && !op.append() =>
+                if core.capability.write_with_checksum() && !op.append() =>
             {
                 true
             }

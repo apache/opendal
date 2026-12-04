@@ -21,16 +21,39 @@ description: "Behavior test for WebDAV on dav-server"
 runs:
   using: composite
   steps:
-    - name: Start dav-server
+    - name: Identify dav-server build environment
+      id: build-environment
       shell: bash
       working-directory: fixtures/webdav/dav-server
       run: |
-        set -euo pipefail
+        rustc_version=$(rustc -vV)
+        cargo_version=$(cargo -V)
+        environment_hash=$(printf '%s\0' "$rustc_version" "$cargo_version" \
+          "${ImageOS:-}" "${ImageVersion:-}" "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" | sha256sum | cut -d' ' -f1)
+        echo "hash=$environment_hash" >> "$GITHUB_OUTPUT"
+
+    - name: Restore dav-server executable
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/opendal-dav-server-bin/opendal-test-webdav
+        key: opendal-dav-server-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-environment.outputs.hash }}-${{ hashFiles('fixtures/webdav/dav-server/Cargo.toml', 'fixtures/webdav/dav-server/Cargo.lock', 'fixtures/webdav/dav-server/src/**', 'rust-toolchain.toml', '.github/services/webdav/dav_server/action.yml') }}
+
+    - name: Build dav-server
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: fixtures/webdav/dav-server
+      run: |
         server=$(cargo build --locked --message-format=json-render-diagnostics |
           jq -er 'select(.reason == "compiler-artifact" and .executable != null) | .executable')
+        install -D "$server" "$RUNNER_TEMP/opendal-dav-server-bin/opendal-test-webdav"
+
+    - name: Start dav-server
+      shell: bash
+      run: |
         fixture_dir=$(mktemp -d "$RUNNER_TEMP/opendal-dav-server.XXXXXX")
         mkdir "$fixture_dir/data"
-        "$server" "$fixture_dir/data" >"$fixture_dir/endpoint" 2>"$fixture_dir/server.log" &
+        "$RUNNER_TEMP/opendal-dav-server-bin/opendal-test-webdav" "$fixture_dir/data" >"$fixture_dir/endpoint" 2>"$fixture_dir/server.log" &
         server_pid=$!
 
         for attempt in {1..30}; do
@@ -56,3 +79,10 @@ runs:
         wait "$server_pid" 2>/dev/null || true
         rm -rf "$fixture_dir"
         exit 1
+
+    - name: Save dav-server executable
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/opendal-dav-server-bin/opendal-test-webdav
+        key: ${{ steps.cache.outputs.cache-primary-key }}

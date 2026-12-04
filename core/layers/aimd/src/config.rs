@@ -15,12 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::future::Future;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{AimdLayer, Bucket, Buckets, SleepFn};
-use opendal_core::raw::{Instant, MaybeSend};
+use crate::AimdLayer;
+use crate::bucket::Buckets;
+use opendal_core::raw::Instant;
 use opendal_core::{Error, ErrorKind, Result};
 
 /// Configures the four independent request budgets of an [`AimdLayer`].
@@ -29,7 +29,6 @@ use opendal_core::{Error, ErrorKind, Result};
 pub struct AimdLayerBuilder {
     config: AimdConfig,
     initial_rate: Option<f64>,
-    sleep: Option<SleepFn>,
 }
 
 impl AimdLayerBuilder {
@@ -76,30 +75,6 @@ impl AimdLayerBuilder {
         self
     }
 
-    /// Supply a timer function that takes precedence over the context executor.
-    ///
-    /// The function must return a nonblocking future that completes after the
-    /// supplied duration. Waiting may be cancelled when feedback changes or a
-    /// request is dropped, so dropping the future must safely cancel the wait.
-    /// The future must be `Send` on non-Wasm targets.
-    ///
-    /// Rate calculations use a monotonic clock independently of the sleep function.
-    ///
-    /// ```
-    /// use opendal_layer_aimd::AimdLayer;
-    ///
-    /// let layer = AimdLayer::builder().with_sleep(tokio::time::sleep).build()?;
-    /// # Ok::<(), opendal_core::Error>(())
-    /// ```
-    pub fn with_sleep<F, Fut>(mut self, sleep: F) -> Self
-    where
-        F: Fn(Duration) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = ()> + MaybeSend + 'static,
-    {
-        self.sleep = Some(Arc::new(move |duration| Box::pin(sleep(duration))));
-        self
-    }
-
     /// Create a layer with four independent budgets using these settings.
     ///
     /// Returns [`ErrorKind::ConfigInvalid`] for nonpositive or non-finite rates,
@@ -112,27 +87,8 @@ impl AimdLayerBuilder {
             .initial_rate
             .unwrap_or_else(|| 2000.0_f64.max(config.min_rate).min(config.max_rate));
         config.validate(initial_rate)?;
-        let cooldown_until = Arc::new(RwLock::new(None));
         Ok(AimdLayer {
-            sleep: self.sleep,
-            buckets: Arc::new(Buckets {
-                read: Arc::new(Bucket::new(
-                    config.clone(),
-                    initial_rate,
-                    cooldown_until.clone(),
-                )),
-                write: Arc::new(Bucket::new(
-                    config.clone(),
-                    initial_rate,
-                    cooldown_until.clone(),
-                )),
-                delete: Arc::new(Bucket::new(
-                    config.clone(),
-                    initial_rate,
-                    cooldown_until.clone(),
-                )),
-                list: Arc::new(Bucket::new(config, initial_rate, cooldown_until)),
-            }),
+            buckets: Arc::new(Buckets::new(config, initial_rate)),
         })
     }
 }

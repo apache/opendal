@@ -30,8 +30,9 @@ struct DeleterInner {
 
 impl Drop for DeleterInner {
     fn drop(&mut self) {
-        if let Some(v) = self.deleter.take() {
-            self.handle.block_on(async move { drop(v) });
+        if let Some(deleter) = self.deleter.take() {
+            let _guard = self.handle.enter();
+            drop(deleter);
         }
     }
 }
@@ -186,10 +187,8 @@ impl opendal_deleter {
     ///
     /// * The memory pointed to by `path` must contain a valid nul terminator at the
     ///   end of the string.
-    /// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-    ///   readable, nul-terminated C string until this function returns. A string that is
-    ///   not valid UTF-8 makes this function panic. `opendal_delete_options_set_version`
-    ///   stores a copy of its string, which meets this.
+    /// * A non-NULL `opts` must be a valid options handle and remain unchanged
+    ///   for the duration of this call.
     ///
     /// # Panic
     ///
@@ -214,10 +213,8 @@ impl opendal_deleter {
     ///
     /// # Safety
     ///
-    /// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-    ///   readable, nul-terminated C string until this function returns. A string that is
-    ///   not valid UTF-8 makes this function panic. `opendal_delete_options_set_version`
-    ///   stores a copy of its string, which meets this.
+    /// * A non-NULL `opts` must be a valid options handle and remain unchanged
+    ///   for the duration of this call.
     #[no_mangle]
     pub unsafe extern "C" fn opendal_deleter_delete_with_cancel(
         &mut self,
@@ -232,10 +229,7 @@ impl opendal_deleter {
         let delete_opts = if opts.is_null() {
             core::options::DeleteOptions::default()
         } else {
-            // SAFETY: `opts` is non-null, and the caller of this function passes
-            // options whose non-null `version` is a readable, nul-terminated C
-            // string, such as the copy that `opendal_delete_options_set_version`
-            // makes.
+            // SAFETY: The caller keeps this non-null handle valid and unchanged.
             (*opts).to_core()
         };
 

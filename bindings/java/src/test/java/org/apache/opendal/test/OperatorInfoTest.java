@@ -144,7 +144,7 @@ public class OperatorInfoTest {
         try (AsyncOperator base =
                 AsyncOperator.of(ServiceConfig.Memory.builder().build())) {
             for (Field field : Capability.class.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers())) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getName().equals("presign")) {
                     continue;
                 }
                 String snakeName = field.getName().replaceAll("([A-Z])", "_$1").toLowerCase(Locale.ROOT);
@@ -159,17 +159,51 @@ public class OperatorInfoTest {
                                 .isFalse();
                     }
                 } else if (field.getType() == long.class) {
-                    try (AsyncOperator set = base.layer(new CapabilityOverrideLayer(snakeName + "=4096"));
-                            AsyncOperator unset = set.layer(new CapabilityOverrideLayer(snakeName + "=none"))) {
+                    try (AsyncOperator set = base.layer(new CapabilityOverrideLayer(snakeName + "=5368709120"));
+                            AsyncOperator saturated =
+                                    set.layer(new CapabilityOverrideLayer(snakeName + "=18446744073709551615"));
+                            AsyncOperator unset = saturated.layer(new CapabilityOverrideLayer(snakeName + "=none"))) {
                         assertThat(field.getLong(set.info.capability))
                                 .as("setting %s", snakeName)
-                                .isEqualTo(4096L);
+                                .isEqualTo(5L << 30);
+                        assertThat(field.getLong(saturated.info.capability))
+                                .as("saturating %s", snakeName)
+                                .isEqualTo(Long.MAX_VALUE);
                         assertThat(field.getLong(unset.info.capability))
                                 .as("unsetting %s", snakeName)
                                 .isEqualTo(-1L);
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    public void testPresignIsDerivedFromOperationCapabilities() {
+        try (AsyncOperator base =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                AsyncOperator enabled = base.layer(new CapabilityOverrideLayer("presign_delete=true"));
+                AsyncOperator disabled = enabled.layer(new CapabilityOverrideLayer("presign=false"))) {
+            assertThat(base.info.capability.presign).isFalse();
+            assertThat(enabled.info.capability.presignDelete).isTrue();
+            assertThat(enabled.info.capability.presign).isTrue();
+            assertThat(disabled.info.capability.presignDelete).isFalse();
+            assertThat(disabled.info.capability.presign).isFalse();
+        }
+    }
+
+    @Test
+    public void testOperatorHintsFollowLayers() {
+        try (AsyncOperator base =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                AsyncOperator overridden = base.layer(
+                        new CapabilityOverrideLayer("shared=true,file_and_dir_coexist=true,dir_stat=false"));
+                Operator blocking = overridden.blocking()) {
+            assertThat(base.info.hints.shared).isFalse();
+            assertThat(overridden.info.hints.shared).isTrue();
+            assertThat(overridden.info.hints.fileAndDirCoexist).isTrue();
+            assertThat(overridden.info.hints.dirStat).isFalse();
+            assertThat(blocking.info.hints).isEqualTo(overridden.info.hints);
         }
     }
 
@@ -214,7 +248,6 @@ public class OperatorInfoTest {
         assertThat(legacy41.writeMultiMinSize).isEqualTo(512L);
         assertThat(legacy41.writeTotalMaxSize).isEqualTo(-1L);
         assertThat(legacy41.readWithVersion).isFalse();
-        assertThat(legacy41.shared).isTrue();
 
         Capability legacy46 = new Capability(
                 true, false, false, false, false, false, false, false, true, false, false, false, false, false, true,

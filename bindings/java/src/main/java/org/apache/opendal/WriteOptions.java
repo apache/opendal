@@ -28,7 +28,7 @@ import lombok.Builder;
 /**
  * Options for write operations.
  *
- * <p>All supplied conditions must hold for the write to commit. Unsupported conditions, {@link #append}, or {@link #expires} fail with {@link OpenDALException.Code#Unsupported}. Unsupported metadata options may be ignored. Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. Invalid {@link #expires} or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. Presigned write requests validate options and capabilities without executing against storage.
+ * <p>All supplied conditions must hold for the write to commit. Unsupported conditions, {@link #append}, {@link #expires}, or {@link #userMetadata} fail with {@link OpenDALException.Code#Unsupported}. Services can ignore presentation headers. Failed conditions fail with {@link OpenDALException.Code#ConditionNotMatch}. Invalid {@link #expires} or {@link #ifNotChanged} values fail with {@link OpenDALException.Code#ConfigInvalid}. Presigned write requests validate options and capabilities without executing against storage.
  *
  * <p>Optional reference fields default to {@code null}.
  */
@@ -37,29 +37,21 @@ public class WriteOptions {
 
     /**
      * Sets {@code Content-Type} header for this write operation.
-     *
-     * @see Capability#writeWithContentType
      */
     public final String contentType;
 
     /**
      * Sets Content-Disposition header for this write request.
-     *
-     * @see Capability#writeWithContentDisposition
      */
     public final String contentDisposition;
 
     /**
      * Sets Cache-Control header for this write operation.
-     *
-     * @see Capability#writeWithCacheControl
      */
     public final String cacheControl;
 
     /**
      * Sets Content-Encoding header for this write request.
-     *
-     * @see Capability#writeWithContentEncoding
      */
     public final String contentEncoding;
 
@@ -84,6 +76,8 @@ public class WriteOptions {
     /**
      * Sets user metadata for this write request.
      *
+     * <p>Supplying a map, including an empty one, requires {@link Capability#writeWithUserMetadata}. Otherwise the write fails with {@link OpenDALException.Code#Unsupported}.
+     *
      * @see Capability#writeWithUserMetadata
      */
     public final Map<String, String> userMetadata;
@@ -107,7 +101,7 @@ public class WriteOptions {
     /**
      * Sets concurrent write operations for this writer.
      *
-     * <p>Defaults to {@code 1}. Values less than or equal to {@code 0}, or too large for the native platform's unsigned pointer-sized integer, fail with {@link OpenDALException.Code#Unexpected}.
+     * <p>Defaults to {@code 1}. Values less than or equal to {@code 0}, or too large for the native platform's unsigned pointer-sized integer, fail with {@link OpenDALException.Code#ConfigInvalid}.
      */
     @Builder.Default
     public final int concurrent = 1;
@@ -115,7 +109,7 @@ public class WriteOptions {
     /**
      * Sets chunk size for buffered writes.
      *
-     * <p>The default of {@code -1L} uses the service's default chunk size. Positive values set the chunk size in bytes and must fit the native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#Unexpected}.
+     * <p>The default of {@code -1L} uses the service's default chunk size. Positive values set the chunk size in bytes and must fit the native platform's unsigned pointer-sized integer. {@code 0L}, other negative values, and values that do not fit fail with {@link OpenDALException.Code#ConfigInvalid}.
      *
      * @see Capability#writeMultiMinSize
      * @see Capability#writeMultiMaxSize
@@ -126,9 +120,7 @@ public class WriteOptions {
     /**
      * Sets Content-Language system metadata on the object being written.
      *
-     * <p>Use a language tag or a comma-separated list of tags, such as {@code fr-CA, en}. Check {@link Capability#writeWithContentLanguage} for support. A subsequent stat can retrieve the stored value with {@link Metadata#contentLanguage}. Services without support may ignore this option.
-     *
-     * @see Capability#writeWithContentLanguage
+     * <p>Use a language tag or a comma-separated list of tags, such as {@code fr-CA, en}. A subsequent stat can retrieve the stored value with {@link Metadata#contentLanguage}. Services can ignore this best-effort option.
      */
     public final String contentLanguage;
 

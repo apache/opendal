@@ -29,6 +29,19 @@ account and read the blob. Set a positive expiration of at most seven days.
 Response content-disposition overrides return `Unsupported` with user
 delegation SAS. Supplied SAS and SharedKey credentials take precedence.
 
+### Soft-deleted blobs
+
+Use `list_with(path).deleted(true)` to include soft-deleted blobs retained by
+the storage account. The returned metadata marks those blobs with
+`is_deleted() == true`. Ordinary listings exclude soft-deleted blobs. Azure
+retains deleted blobs according to the account's blob soft-delete policy.
+[Azure Blob Storage List Blobs](https://learn.microsoft.com/en-us/rest/api/storageservices/list-blobs)
+
+When blob versioning is enabled, deleting a blob by name leaves its current
+version available as a previous version. Azure lists previous versions and
+snapshots through separate list options.
+[Azure Blob soft-delete behavior](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview)
+
 ### Write checksums
 
 On standard Azure Blob endpoints (`https://<account>.blob.core.windows.net`),
@@ -54,6 +67,11 @@ HTTP 412 (`ConditionNotMet`) and preserved the blob.
 Use [`crate::AzblobConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
+
+An empty `account_name` or `account_key` is treated as unset. When the
+endpoint identifies the storage account, OpenDAL can infer the name and use
+a supplied key. Without a key, other configured or default credentials can
+sign requests.
 
 ## Examples
 

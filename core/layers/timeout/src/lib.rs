@@ -58,6 +58,34 @@ fn parse_timeout(option: &'static str, value: &str) -> Result<Duration> {
     }
 }
 
+/// An operation whose deadline can be overridden with [`TimeoutLayer::with_operation_timeout`].
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum TimeoutOperation {
+    /// Create a directory.
+    CreateDir,
+    /// Read data.
+    Read,
+    /// Write data.
+    Write,
+    /// Copy an object.
+    Copy,
+    /// Compose objects.
+    Compose,
+    /// Rename an object.
+    Rename,
+    /// Restore an object.
+    Restore,
+    /// Read an object's metadata.
+    Stat,
+    /// Delete objects.
+    Delete,
+    /// List entries.
+    List,
+    /// Presign an operation.
+    Presign,
+}
+
 /// `TimeoutLayer` adds deadlines to operations so slow or stalled work cannot
 /// hang indefinitely.
 ///
@@ -139,11 +167,10 @@ fn parse_timeout(option: &'static str, value: &str) -> Result<Duration> {
 /// ```no_run
 /// # use std::time::Duration;
 /// #
-/// use opendal_core::raw::Operation;
 /// # use opendal_core::services;
 /// # use opendal_core::Operator;
 /// # use opendal_core::Result;
-/// # use opendal_layer_timeout::TimeoutLayer;
+/// use opendal_layer_timeout::{TimeoutLayer, TimeoutOperation};
 /// #
 /// # fn main() -> Result<()> {
 /// let _ = Operator::new(services::Memory::default())?
@@ -151,7 +178,7 @@ fn parse_timeout(option: &'static str, value: &str) -> Result<Duration> {
 ///         TimeoutLayer::default()
 ///             .with_timeout(Duration::from_secs(10))
 ///             .with_io_timeout(Duration::from_secs(3))
-///             .with_operation_timeout(Operation::List, Duration::from_secs(15)),
+///             .with_operation_timeout(TimeoutOperation::List, Duration::from_secs(15)),
 ///     );
 /// # Ok(())
 /// # }
@@ -228,10 +255,27 @@ impl TimeoutLayer {
     /// body method and each concurrent I/O task that uses the executor's timeout.
     /// For example, a write override applies to each write, close, or abort call
     /// and each multipart upload task separately. Synchronous calls such as
-    /// [`Operation::Info`] and I/O body construction have no deadline.
+    /// retrieving operator info and constructing I/O bodies have no deadline.
     ///
     /// Each call replaces any previous override for the same operation.
-    pub fn with_operation_timeout(mut self, operation: Operation, timeout: Duration) -> Self {
+    pub fn with_operation_timeout(
+        mut self,
+        operation: TimeoutOperation,
+        timeout: Duration,
+    ) -> Self {
+        let operation = match operation {
+            TimeoutOperation::CreateDir => Operation::CreateDir,
+            TimeoutOperation::Read => Operation::Read,
+            TimeoutOperation::Write => Operation::Write,
+            TimeoutOperation::Copy => Operation::Copy,
+            TimeoutOperation::Compose => Operation::Compose,
+            TimeoutOperation::Rename => Operation::Rename,
+            TimeoutOperation::Restore => Operation::Restore,
+            TimeoutOperation::Stat => Operation::Stat,
+            TimeoutOperation::Delete => Operation::Delete,
+            TimeoutOperation::List => Operation::List,
+            TimeoutOperation::Presign => Operation::Presign,
+        };
         self.id = next_layer_id();
         self.operation_timeouts.insert(operation, timeout);
         self
@@ -251,9 +295,8 @@ impl Layer for TimeoutLayer {
     }
 }
 
-#[doc(hidden)]
 #[derive(Debug)]
-pub struct TimeoutService {
+struct TimeoutService {
     inner: Servicer,
     config: TimeoutLayer,
 }
@@ -311,6 +354,10 @@ impl Service for TimeoutService {
 
     fn capability(&self) -> Capability {
         self.inner.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -511,8 +558,7 @@ impl Execute for TimeoutExecutor {
     }
 }
 
-#[doc(hidden)]
-pub struct TimeoutWrapper<R> {
+struct TimeoutWrapper<R> {
     inner: R,
     timeout: Duration,
     executor: Executor,
@@ -576,6 +622,10 @@ impl<R: oio::ReadStream> oio::ReadStream for TimeoutWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TimeoutWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = Self::io_timeout(
             &self.executor,
@@ -681,7 +731,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use futures::StreamExt;
-    use opendal_layer_retry::RetryLayer;
+    use opendal_layer_retry::{RetryEvent, RetryLayer};
     use tokio::time::{Instant, sleep, timeout};
 
     use super::*;
@@ -700,23 +750,26 @@ mod tests {
         type Lister = MockLister;
         type Deleter = MockDeleter;
         type Copier = MockCopier;
-        type Composer = ();
+        type Composer = MockComposer;
 
         fn info(&self) -> ServiceInfo {
             ServiceInfo::with_scheme("mock")
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                read: true,
-                write: true,
-                write_can_multi: true,
-                delete: true,
-                list: true,
-                copy: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_multi(true)
+                .with_delete(true)
+                .with_list(true)
+                .with_copy(true)
+                .with_compose(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -764,6 +817,10 @@ mod tests {
 
         fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
             Ok(MockCopier)
+        }
+
+        fn compose(&self, _: &OperationContext, _: &str, _: OpCompose) -> Result<Self::Composer> {
+            Ok(MockComposer)
         }
 
         async fn rename(
@@ -857,6 +914,10 @@ mod tests {
         fn execute(&self, future: BoxedStaticFuture<()>) {
             tokio::spawn(future);
         }
+
+        fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
+            Some(Box::pin(sleep(duration)))
+        }
     }
 
     #[derive(Debug, Clone, Default)]
@@ -894,6 +955,18 @@ mod tests {
         }
 
         async fn abort(&mut self) -> Result<()> {
+            pending().await
+        }
+    }
+
+    struct MockComposer;
+
+    impl oio::Compose for MockComposer {
+        async fn compose(&mut self, _: &str, _: OpRead) -> Result<()> {
+            Ok(())
+        }
+
+        async fn close(&mut self) -> Result<Metadata> {
             pending().await
         }
     }
@@ -963,7 +1036,11 @@ mod tests {
             let op = Operator::from_parts(OperationContext::default(), Arc::new(service)).layer(
                 TimeoutLayer::new()
                     .with_timeout(Duration::from_secs(2))
-                    .with_operation_timeout(Operation::Stat, Duration::from_secs(override_secs)),
+                    .with_operation_timeout(TimeoutOperation::Stat, Duration::from_secs(6))
+                    .with_operation_timeout(
+                        TimeoutOperation::Stat,
+                        Duration::from_secs(override_secs),
+                    ),
             );
 
             let start = Instant::now();
@@ -989,7 +1066,7 @@ mod tests {
             TimeoutLayer::new()
                 .with_timeout(Duration::from_secs(4))
                 .with_io_timeout(Duration::from_secs(2))
-                .with_operation_timeout(Operation::List, Duration::from_secs(1)),
+                .with_operation_timeout(TimeoutOperation::List, Duration::from_secs(1)),
         );
 
         let mut lister = op.lister("test").await.unwrap();
@@ -1013,6 +1090,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn test_compose_timeout_override_is_not_retried() {
+        let op = Operator::from_parts(
+            OperationContext::default(),
+            Arc::new(MockService::default()),
+        )
+        .layer(
+            TimeoutLayer::new()
+                .with_io_timeout(Duration::from_secs(4))
+                .with_operation_timeout(TimeoutOperation::Compose, Duration::from_secs(1)),
+        )
+        .layer(
+            RetryLayer::new()
+                .with_max_times(1)
+                .with_min_delay(Duration::ZERO)
+                .with_notify(|_: RetryEvent<'_>| panic!("compose should pass through RetryLayer")),
+        );
+
+        let start = Instant::now();
+        let err = op.compose(["source"], "target").await.unwrap_err();
+        assert_eq!(err.message(), "io operation timeout reached");
+        assert!(err.is_temporary());
+        assert_eq!(start.elapsed(), Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn test_read_and_concurrent_multipart_write_timeout_overrides() {
         for (part_secs, should_succeed) in [(3, true), (6, false)] {
             let service = MockService {
@@ -1023,8 +1125,8 @@ mod tests {
             let op = Operator::from_parts(ctx, Arc::new(service)).layer(
                 TimeoutLayer::new()
                     .with_io_timeout(Duration::from_secs(2))
-                    .with_operation_timeout(Operation::Read, Duration::from_secs(1))
-                    .with_operation_timeout(Operation::Write, Duration::from_secs(5)),
+                    .with_operation_timeout(TimeoutOperation::Read, Duration::from_secs(1))
+                    .with_operation_timeout(TimeoutOperation::Write, Duration::from_secs(5)),
             );
 
             let reader = op.reader("test").await.unwrap();
@@ -1053,7 +1155,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_delete_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv))
@@ -1072,7 +1174,7 @@ mod tests {
             .expect("this test should not exceed 2 seconds")
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_io_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv))
@@ -1087,7 +1189,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"))
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_list_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv)).layer(
@@ -1105,7 +1207,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"))
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_delete_io_timeout() {
         use oio::Delete;
 
@@ -1119,7 +1221,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_copy_io_timeout() {
         use oio::Copy;
 
@@ -1133,7 +1235,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_list_timeout_raw() {
         use oio::List;
 
@@ -1191,7 +1293,7 @@ mod tests {
                 .layer(
                     TimeoutLayer::new()
                         .with_io_timeout(Duration::from_secs(10))
-                        .with_operation_timeout(Operation::Write, Duration::from_secs(5)),
+                        .with_operation_timeout(TimeoutOperation::Write, Duration::from_secs(5)),
                 )
                 .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(1)));
 
@@ -1223,7 +1325,10 @@ mod tests {
                     .layer(
                         TimeoutLayer::new()
                             .with_io_timeout(Duration::from_secs(1))
-                            .with_operation_timeout(Operation::Write, Duration::from_secs(5)),
+                            .with_operation_timeout(
+                                TimeoutOperation::Write,
+                                Duration::from_secs(5),
+                            ),
                     )
                     .layer(TimeoutLayer::new().with_io_timeout(Duration::from_secs(10)));
 

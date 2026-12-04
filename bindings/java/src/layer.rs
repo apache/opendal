@@ -22,7 +22,6 @@ use crate::convert::{jstring_to_string, read_int64_field};
 use crate::error::ThrowException;
 use jni::Env;
 use jni::EnvUnowned;
-use jni::jni_sig;
 use jni::jni_str;
 use jni::objects::IntoAuto;
 use jni::objects::JClass;
@@ -38,7 +37,6 @@ use jni::sys::jlong;
 use opendal::Operator;
 use opendal::blocking;
 use opendal::layers::CacheLayer;
-use opendal::layers::CapabilityCheckLayer;
 use opendal::layers::CapabilityOverrideLayer;
 use opendal::layers::ChaosLayer;
 use opendal::layers::ConcurrentLimitLayer;
@@ -53,7 +51,7 @@ use opendal::layers::SanityCheckLayer;
 use opendal::layers::TailCutLayer;
 use opendal::layers::ThrottleLayer;
 use opendal::layers::TimeoutLayer;
-use opendal::raw::Operation;
+use opendal::layers::TimeoutOperation;
 use opendal::{Error, ErrorKind};
 
 #[unsafe(no_mangle)]
@@ -146,19 +144,6 @@ pub extern "system" fn Java_org_apache_opendal_layer_CacheLayer_disposeLayer<'lo
     env.with_env(|_| -> Result<()> {
         drop(unsafe { Box::from_raw(layer) });
         Ok(())
-    })
-    .resolve::<ThrowException>()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_apache_opendal_layer_CapabilityCheckLayer_doLayer<'local>(
-    mut env: EnvUnowned<'local>,
-    _: JClass<'local>,
-    op: *mut Operator,
-) -> jlong {
-    env.with_env(|_| -> Result<jlong> {
-        let op = unsafe { &*op };
-        Ok(Box::into_raw(Box::new(op.clone().layer(CapabilityCheckLayer::new()))) as jlong)
     })
     .resolve::<ThrowException>()
 }
@@ -364,20 +349,25 @@ pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_createBuilder<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_addRoute<'local>(
+pub extern "system" fn Java_org_apache_opendal_layer_RouteLayer_addRouteTarget<'local>(
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,
     builder: *mut RouteLayerBuilder,
     pattern: JString<'local>,
     target: JObject<'local>,
+    is_blocking: jboolean,
 ) {
     env.with_env(|env| -> Result<()> {
         let pattern = jstring_to_string(env, &pattern)?;
-        let handle = env
-            .get_field(&target, jni_str!("nativeHandle"), jni_sig!("J"))?
-            .j()? as *const Operator;
-        // Java holds the target's monitor and checks that it is open before calling JNI.
-        let target = unsafe { &*handle }.clone();
+        let handle = read_int64_field(env, &target, "nativeHandle")?;
+        // Java holds both monitors and passes the type of the live target handle.
+        let target = if is_blocking {
+            unsafe { &*(handle as *const blocking::Operator) }
+                .clone()
+                .into()
+        } else {
+            unsafe { &*(handle as *const Operator) }.clone()
+        };
         let builder = unsafe { &mut *builder };
         *builder = std::mem::take(builder).route(pattern, target);
         Ok(())
@@ -569,17 +559,17 @@ pub extern "system" fn Java_org_apache_opendal_layer_TimeoutLayer_doLayerWithTim
             let name = operations.get_element(env, index)?.auto();
             let name = jstring_to_string(env, &name)?;
             let operation = match name.as_str() {
-                "create_dir" => Operation::CreateDir,
-                "read" => Operation::Read,
-                "write" => Operation::Write,
-                "copy" => Operation::Copy,
-                "compose" => Operation::Compose,
-                "rename" => Operation::Rename,
-                "restore" => Operation::Restore,
-                "stat" => Operation::Stat,
-                "delete" => Operation::Delete,
-                "list" => Operation::List,
-                "presign" => Operation::Presign,
+                "create_dir" => TimeoutOperation::CreateDir,
+                "read" => TimeoutOperation::Read,
+                "write" => TimeoutOperation::Write,
+                "copy" => TimeoutOperation::Copy,
+                "compose" => TimeoutOperation::Compose,
+                "rename" => TimeoutOperation::Rename,
+                "restore" => TimeoutOperation::Restore,
+                "stat" => TimeoutOperation::Stat,
+                "delete" => TimeoutOperation::Delete,
+                "list" => TimeoutOperation::List,
+                "presign" => TimeoutOperation::Presign,
                 _ => {
                     return Err(
                         Error::new(ErrorKind::ConfigInvalid, "unknown timeout operation")
@@ -593,7 +583,7 @@ pub extern "system" fn Java_org_apache_opendal_layer_TimeoutLayer_doLayerWithTim
                     ErrorKind::ConfigInvalid,
                     "operation timeout must be non-negative",
                 )
-                .with_context("operation", operation.into_static())
+                .with_context("operation", name)
             })?;
             layer = layer.with_operation_timeout(operation, Duration::from_nanos(timeout));
         }

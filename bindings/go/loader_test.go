@@ -157,8 +157,10 @@ func TestLibraryProcess(t *testing.T) {
 			size    uintptr
 			want    string
 		}{
-			{"version", expectedABIVersion + 1, wantSize, "ABI version"},
-			{"capability_size", expectedABIVersion, wantSize + 8, "capability size"},
+			{"previous_abi", 1, wantSize, "ABI version 1, want 2"},
+			{"future_abi", expectedABIVersion + 1, wantSize, "ABI version"},
+			{"small_snapshot", expectedABIVersion, wantSize - 8, "capability size"},
+			{"larger_snapshot", expectedABIVersion, wantSize + 8, "resolve opendal_bytes_free"},
 			{"missing_symbol", expectedABIVersion, wantSize, "resolve opendal_bytes_free"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

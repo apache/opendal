@@ -709,6 +709,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn custom_provider_error_reaches_the_caller() {
+        #[derive(Debug)]
+        struct FailingProvider;
+
+        impl reqsign_core::ProvideCredential for FailingProvider {
+            type Credential = Credential;
+
+            async fn provide_credential(
+                &self,
+                _ctx: &reqsign_core::Context,
+            ) -> reqsign_core::Result<Option<Self::Credential>> {
+                Err(reqsign_core::Error::unexpected("custom provider failed").set_retryable(true))
+            }
+        }
+
+        let op = opendal_core::Operator::new(
+            crate::Seafile::default()
+                .endpoint("https://seafile.example.com")
+                .repo_name("test")
+                .credential_provider(FailingProvider),
+        )
+        .unwrap()
+        .with_context(AuthTransport::new(&[]).context());
+        let error = op.stat("file.txt").await.unwrap_err();
+        assert!(error.is_temporary());
+        assert!(error.to_string().contains("custom provider failed"));
+    }
+
+    #[tokio::test]
     async fn test_auth_info_retries_after_missing_repository() {
         let transport = AuthTransport::new(&[
             ("/api2/auth-token/", None, r#"{"token":"first"}"#),

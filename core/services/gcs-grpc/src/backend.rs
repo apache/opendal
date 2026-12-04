@@ -106,11 +106,14 @@ impl GcsGrpcBuilder {
         self
     }
 
-    /// Set a custom Google credential provider.
+    /// Prepend a custom credential provider or chain to the credential search order.
     ///
-    /// Implement the provider against [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_google`] so that its types match the ones this service is
-    /// built with.
+    /// Each call puts its provider or chain ahead of earlier calls. Providers in
+    /// a supplied chain retain their order. After the custom providers, the
+    /// service tries the configured token, inline credentials, credentials file,
+    /// and default credential discovery in that order.
+    ///
+    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -120,16 +123,6 @@ impl GcsGrpcBuilder {
                 .unwrap_or_default()
                 .push_front(provider),
         );
-        self
-    }
-
-    /// Set a custom Google credential provider chain.
-    ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_google`] so that its types match the ones this service is
-    /// built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_provider_chain = Some(chain);
         self
     }
 
@@ -235,34 +228,27 @@ impl GcsGrpcBuilder {
                 .host()
                 .is_some_and(|host| host.eq_ignore_ascii_case("storage.googleapis.com"))
             && channel_endpoint.uri().port_u16().unwrap_or(443) == 443;
-        let capability = Capability {
-            stat: true,
-            stat_with_version: true,
-            read: true,
-            read_with_version: true,
-            read_with_suffix: true,
-            write: true,
-            write_can_empty: true,
-            write_can_multi: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: true,
-            write_with_cache_control: true,
-            write_with_if_not_exists: true,
-            write_with_user_metadata: true,
-            write_with_checksum: gcs_grpc_can_checksum,
-            delete: true,
-            delete_with_version: true,
-            copy: true,
-            copy_with_if_not_exists: true,
-            copy_with_source_version: true,
-            list: true,
-            list_with_limit: true,
-            list_with_start_after: true,
-            list_with_recursive: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_version(true)
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_read_with_suffix(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_user_metadata(true)
+            .with_write_with_checksum(gcs_grpc_can_checksum)
+            .with_delete(true)
+            .with_delete_with_version(true)
+            .with_copy(true)
+            .with_copy_with_if_not_exists(true)
+            .with_copy_with_source_version(true)
+            .with_list(true)
+            .with_list_with_start_after(true)
+            .with_list_with_recursive(true);
         let bucket = self.config.bucket;
         Ok(GcsGrpcBackend {
             core: Arc::new(GcsGrpcCore {
@@ -340,16 +326,19 @@ impl Service for GcsGrpcBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -523,6 +512,62 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn custom_providers_precede_configured_and_default_credentials() {
+        let configured = || {
+            GcsGrpcBuilder::default()
+                .bucket("example-bucket")
+                .disable_config_load()
+                .token("configured-token".to_string())
+        };
+        let chain = ProvideCredentialChain::new()
+            .push(TokenCredentialProvider::new("first-in-chain"))
+            .push(TokenCredentialProvider::new("second-in-chain"));
+
+        for (builder, expected) in [
+            (
+                configured()
+                    .credential_provider(TokenCredentialProvider::new("earlier-token"))
+                    .credential_provider(chain),
+                "Bearer first-in-chain",
+            ),
+            (
+                configured()
+                    .credential_provider(TokenCredentialProvider::new("earlier-token"))
+                    .credential_provider(ProvideCredentialChain::new()),
+                "Bearer earlier-token",
+            ),
+            (
+                configured().credential_provider(ProvideCredentialChain::new()),
+                "Bearer configured-token",
+            ),
+            (
+                GcsGrpcBuilder::default()
+                    .bucket("example-bucket")
+                    .disable_config_load()
+                    .credential_provider(ProvideCredentialChain::new()),
+                "Bearer vm-token",
+            ),
+        ] {
+            let backend = builder.build_backend().unwrap();
+            let ctx = opendal_core::raw::reqsign_context()
+                .with_env(StaticEnv::default())
+                .with_http_send(MockHttpSend::default());
+            let (mut parts, ()) = http::Request::get("https://storage.googleapis.com")
+                .body(())
+                .unwrap()
+                .into_parts();
+            backend
+                .core
+                .signer_with_context(ctx)
+                .sign(&mut parts, None)
+                .await
+                .unwrap();
+
+            assert_eq!(parts.headers[AUTHORIZATION], expected);
+        }
+    }
+
     #[test]
     fn builder_does_not_require_a_tokio_runtime() {
         GcsGrpcBuilder::default()
@@ -555,7 +600,7 @@ mod tests {
                 builder = builder.skip_signature();
             }
             let backend = builder.build_backend().unwrap();
-            assert_eq!(backend.capability().write_with_checksum, expected);
+            assert_eq!(backend.capability().write_with_checksum(), expected);
         }
     }
 

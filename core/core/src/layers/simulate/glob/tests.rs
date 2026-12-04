@@ -31,7 +31,7 @@ async fn glob_simulation_can_be_disabled_and_reenabled() -> Result<()> {
     let service = Arc::new(Memory::default().build()?) as Servicer;
     let op = Operator::from_parts(OperationContext::default(), service)
         .layer(SimulateLayer::default().with_list_glob(false));
-    assert!(!op.info().capability().list_with_glob);
+    assert!(!op.info().capability().list_with_glob());
     op.write("a.jpg", "jpg").await?;
     op.write("b.png", "png").await?;
     let err = op.list_with("/").glob("*.jpg").await.unwrap_err();
@@ -40,7 +40,7 @@ async fn glob_simulation_can_be_disabled_and_reenabled() -> Result<()> {
     assert_eq!(op.list("/").await?.len(), 2);
 
     let op = op.layer(SimulateLayer::default());
-    assert!(op.info().capability().list_with_glob);
+    assert!(op.info().capability().list_with_glob());
     let entries = op.list_with("/").glob("*.jpg").await?;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].path(), "a.jpg");
@@ -434,7 +434,7 @@ async fn services_without_recursive_listing_keep_the_walk() -> Result<()> {
         ..ListFixture::new(&[])
     });
     let no_recursion = crate::layers::CapabilityOverrideLayer::new(|mut capability| {
-        capability.list_with_recursive = false;
+        capability = capability.with_list_with_recursive(false);
         capability
     });
     let op = Operator::from_parts(OperationContext::default(), inner.clone())
@@ -802,16 +802,17 @@ impl Service for ListFixture {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            list: true,
-            list_with_glob: self.native_glob,
-            list_with_recursive: self.recursive,
-            list_with_limit: true,
-            list_with_start_after: true,
-            list_with_versions: true,
-            list_with_deleted: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_list(true)
+            .with_list_with_glob(self.native_glob)
+            .with_list_with_recursive(self.recursive)
+            .with_list_with_start_after(true)
+            .with_list_with_versions(true)
+            .with_list_with_deleted(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     fn list(&self, _: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {

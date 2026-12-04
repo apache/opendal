@@ -24,25 +24,40 @@ using OpenDAL.Interop.NativeObject;
 namespace OpenDAL;
 
 /// <summary>
-/// Capability is used to describe what operations are supported by current operator.
+{%- if name == "Capability" %}
+/// The operations and constraints supported by the composed operator.
+{%- else %}
+/// Storage properties of the composed operator.
+{%- endif %}
 /// </summary>
+{%- if name == "Capability" %}
 /// <remarks>
 /// This model maps from native capability payload returned by OpenDAL.
 /// Absent size limits are represented by a native sentinel value and surface
 /// as <c>null</c>.
 /// </remarks>
-public struct Capability
+{%- endif %}
+public struct {{ name }}
 {
-    internal Capability(OpenDALCapability native)
+    internal {{ name }}(OpenDAL{{ name }} native)
     {
 {%- for f in fields %}
 {%- if f.is_bool %}
         {{ f.pascal }} = native.{{ f.camel }} != 0;
 {%- else %}
-        {{ f.pascal }} = native.{{ f.camel }} == nuint.MaxValue ? null : native.{{ f.camel }};
+        {{ f.pascal }} = DecodeLimit(native.{{ f.camel }});
 {%- endif %}
 {%- endfor %}
     }
+
+{%- if name == "Capability" %}
+    private static ulong? DecodeLimit(ulong value) => value switch
+    {
+        ulong.MaxValue => null,
+        0 => ulong.MaxValue,
+        _ => value,
+    };
+{%- endif %}
 {% for f in fields %}
     /// <summary>
     /// {{ f.doc }}

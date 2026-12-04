@@ -68,20 +68,17 @@ func (op *Operator) Delete(ctx context.Context, path string, opts ...WithDeleteF
 	}
 
 	var cOpts *opendalDeleteOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseDeleteOptions(opts...)
-		cOpts, keepAlive, err = newOpendalDeleteOptions(op.ffi, o)
+		cOpts, err = newOpendalDeleteOptions(op.ffi, o)
 		if err != nil {
 			return err
 		}
 		defer op.ffi.cDeleteOptionsFree(cOpts)
 	}
-	err = withCancelToken(op.ffi, ctx, func(token *opendalCancelToken) error {
+	return withCancelToken(op.ffi, ctx, func(token *opendalCancelToken) error {
 		return op.ffi.operatorDelete(inner, path, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
-	return err
 }
 
 func (ffi *bindings) operatorDelete(op *opendalOperator, path string, opts *opendalDeleteOptions, cancel *opendalCancelToken) error {

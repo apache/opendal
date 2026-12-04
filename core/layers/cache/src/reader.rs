@@ -25,7 +25,7 @@ use opendal_core::raw::oio::{Read, ReadStream, ReadStreamDyn, Reader};
 use opendal_core::raw::{Instant, OpRead, OpStat, RpRead, Service, Servicer, Timestamp};
 use opendal_core::{Buffer, BytesRange, Error, ErrorKind, Metadata, OperationContext, Result};
 
-use crate::key::{Identity, Subject, Tier, data_prefix, is_immutable_version, strong_etag};
+use crate::key::{Subject, Tier, data_prefix, is_immutable_version, strong_etag};
 use crate::record::Pointer;
 use crate::state::State;
 
@@ -173,14 +173,26 @@ impl CachedReader {
             .read(&self.context, &self.path, self.args.clone())
     }
 
-    async fn stat(&self, version: Option<&str>) -> Result<Metadata> {
+    fn needs_checksum(&self, pointer: &Pointer, range: BytesRange) -> bool {
+        self.args.checksum_for_range(range)
+            && (self.args.checksum()
+                || (self.args.requires_checksum_for_zero_offset()
+                    && range
+                        .size()
+                        .is_none_or(|size| size >= pointer.metadata.content_length())))
+            && pointer.metadata.checksum().is_none()
+    }
+
+    async fn stat(&self, version: Option<&str>, checksum: bool) -> Result<Metadata> {
         let options = StatOptions {
             version: version.map(str::to_owned),
+            checksum,
             ..Default::default()
         };
+        let args = OpStat::from_options(&self.source.capability(), options)?;
         Ok(self
             .source
-            .stat(&self.context, &self.path, OpStat::from(options))
+            .stat(&self.context, &self.path, args)
             .await?
             .into_metadata())
     }
@@ -228,7 +240,12 @@ impl CachedReader {
         }
     }
 
-    async fn revalidate_stat(&self, epoch: u64, stale: Option<Pointer>) -> RevalidationResult {
+    async fn revalidate_stat(
+        &self,
+        epoch: u64,
+        stale: Option<Pointer>,
+        checksum: bool,
+    ) -> RevalidationResult {
         let reader = self.clone();
         let key = RevalidationKey {
             epoch,
@@ -238,11 +255,13 @@ impl CachedReader {
             .revalidations
             .run(self.context.executor(), vec![key], move |_| async move {
                 let observed_at = Timestamp::now();
-                match reader.stat(reader.args.version()).await {
+                match reader.stat(reader.args.version(), checksum).await {
                     Ok(metadata) if metadata.is_file() => {
-                        if let Some(current) = Pointer::from_metadata(metadata, observed_at) {
-                            let published =
-                                reader.state.publish(epoch, &reader.subject, &current).await;
+                        if let Some(mut current) = Pointer::from_metadata(metadata, observed_at) {
+                            let published = reader
+                                .state
+                                .publish(epoch, &reader.subject, &mut current)
+                                .await;
                             RevalidationResult::Verified {
                                 pointer: current,
                                 published,
@@ -277,13 +296,17 @@ impl CachedReader {
         if range.size() == Some(0) {
             return Ok(None);
         }
+        let checksum = self.args.checksum_for_range(range);
         let epoch = self.state.epoch(&self.subject);
         let (cached, from_local) = match self.local_pointer(epoch) {
             Some(pointer) => (Some(pointer), true),
             None => (self.state.pointer(&self.subject).await, false),
         };
         if let Some(pointer) = cached {
-            if pointer.is_fresh(self.ttl, self.args.version()) {
+            let refresh_checksum = pointer.metadata.content_length() > 0
+                && self.needs_checksum(&pointer, range)
+                && self.source.capability().stat();
+            if pointer.is_fresh(self.ttl, self.args.version()) && !refresh_checksum {
                 if !from_local {
                     self.remember_pointer(epoch, &pointer);
                 }
@@ -291,7 +314,7 @@ impl CachedReader {
                     .prepare_stream(epoch, pointer, range, None, false)
                     .await;
             }
-            return match self.revalidate_stat(epoch, Some(pointer)).await {
+            return match self.revalidate_stat(epoch, Some(pointer), checksum).await {
                 RevalidationResult::Verified {
                     pointer: current,
                     published,
@@ -316,8 +339,8 @@ impl CachedReader {
             BytesRange::Suffix { .. } => {
                 // Resolve total length via `stat` when available to avoid an extra
                 // GET whose body would be discarded before aligned chunk fetching.
-                if self.source.capability().stat {
-                    return match self.revalidate_stat(epoch, None).await {
+                if self.source.capability().stat() {
+                    return match self.revalidate_stat(epoch, None, checksum).await {
                         RevalidationResult::Verified { pointer, published } => {
                             if published {
                                 self.remember_pointer(epoch, &pointer);
@@ -327,7 +350,7 @@ impl CachedReader {
                         RevalidationResult::NotFound | RevalidationResult::Fallback => Ok(None),
                     };
                 }
-                if !self.source.capability().read_with_suffix {
+                if !self.source.capability().read_with_suffix() {
                     return Ok(None);
                 }
                 let observed_at = Timestamp::now();
@@ -339,12 +362,12 @@ impl CachedReader {
                     }
                     Err(error) => return Err(error.into()),
                 };
-                let Some(pointer) =
+                let Some(mut pointer) =
                     metadata.and_then(|meta| Pointer::from_metadata(meta, observed_at))
                 else {
                     return Ok(None);
                 };
-                if self.state.publish(epoch, &self.subject, &pointer).await {
+                if self.state.publish(epoch, &self.subject, &mut pointer).await {
                     self.remember_pointer(epoch, &pointer);
                 }
                 return self.prepare_stream(epoch, pointer, range, None, true).await;
@@ -369,7 +392,9 @@ impl CachedReader {
             .discoveries
             .run(self.context.executor(), keys, move |count| async move {
                 let end = start.saturating_add(reader.chunk_size.saturating_mul(count as u64));
-                reader.discover(epoch, start..end.min(aligned.end)).await
+                reader
+                    .discover(epoch, start..end.min(aligned.end), checksum)
+                    .await
             })
             .await
         else {
@@ -399,9 +424,15 @@ impl CachedReader {
             .await
     }
 
-    async fn discover(&self, epoch: u64, aligned: Range<u64>) -> DiscoveryResult {
+    async fn discover(&self, epoch: u64, aligned: Range<u64>, checksum: bool) -> DiscoveryResult {
         let observed_at = Timestamp::now();
-        let origin = self.origin()?;
+        let args = if checksum {
+            self.args.clone()
+        } else {
+            // Alignment can move a nonzero caller range back to offset zero.
+            self.args.clone().with_checksum(false)
+        };
+        let origin = self.source.read(&self.context, &self.path, args)?;
         let (response, mut stream) = match origin
             .open(BytesRange::new(
                 aligned.start,
@@ -414,13 +445,13 @@ impl CachedReader {
             Err(error) => return Err(error.into()),
         };
         let response = response.into_metadata().filter(Metadata::is_file);
-        let (pointer, use_body) = if let Some(pointer) = response
+        let (mut pointer, use_body) = if let Some(pointer) = response
             .as_ref()
             .and_then(|meta| Pointer::from_metadata(meta.clone(), observed_at))
         {
             (pointer, true)
-        } else if self.source.capability().stat {
-            match self.stat(self.args.version()).await {
+        } else if self.source.capability().stat() {
+            match self.stat(self.args.version(), checksum).await {
                 Ok(metadata) if metadata.is_file() => {
                     if response.as_ref().is_some_and(|response| {
                         response.content_length() != metadata.content_length()
@@ -469,7 +500,7 @@ impl CachedReader {
         } else {
             None
         };
-        let published = self.state.publish(epoch, &self.subject, &pointer).await;
+        let published = self.state.publish(epoch, &self.subject, &mut pointer).await;
         Ok(Some(Discovery {
             pointer,
             unit,
@@ -485,9 +516,15 @@ impl CachedReader {
         unit: Option<Unit>,
         cold: bool,
     ) -> Prepared {
-        let Some(bytes) = self.normalized(range, pointer.metadata.content_length()) else {
+        let length = pointer.metadata.content_length();
+        let Some(bytes) = self.normalized(range, length) else {
             return Ok(None);
         };
+        if self.needs_checksum(&pointer, range) {
+            // Read from the source so the checksum and bytes come from the
+            // same observation.
+            return Ok(None);
+        }
         let unit = unit.filter(|unit| unit.start <= bytes.start && bytes.start < unit.end());
         let mut stream = CachedStream::new(
             self.clone(),
@@ -496,6 +533,7 @@ impl CachedReader {
             bytes,
             unit.into_iter().collect(),
             cold,
+            range,
         );
         if stream.units.is_empty() {
             match stream.fetch().await {
@@ -545,14 +583,20 @@ impl CachedReader {
         join_all(writes).await;
     }
 
-    async fn fetch_unit(&self, pointer: Pointer, start: u64, count: usize) -> FillResult {
+    async fn fetch_unit(
+        &self,
+        pointer: Pointer,
+        start: u64,
+        count: usize,
+        checksum_requested: bool,
+    ) -> FillResult {
         let length = pointer.metadata.content_length();
         let end = start
             .saturating_add(self.chunk_size.saturating_mul(count as u64))
             .min(length);
         let cap = self.source.capability();
         let version = self.args.version().or_else(|| {
-            cap.read_with_version
+            cap.read_with_version()
                 .then(|| {
                     pointer
                         .metadata
@@ -562,21 +606,35 @@ impl CachedReader {
                 .flatten()
         });
         let etag = cap
-            .read_with_if_match
+            .read_with_if_match()
             .then(|| strong_etag(&pointer.metadata))
             .flatten();
+        let range = BytesRange::new(start, Some(end - start));
+        let checksum = checksum_requested && self.args.checksum_for_range(range);
         let args = if version != self.args.version() || etag.is_some() {
+            let explicit = self.args.checksum();
             let options = ReadOptions {
                 version: version.map(str::to_owned),
                 if_match: etag.map(str::to_owned),
+                checksum: explicit,
                 ..Default::default()
             };
-            let (_, args, _) = options.into();
-            args
-        } else {
+            let (_, args, _) = OpRead::from_options(&cap, options)?;
+            if checksum && !explicit {
+                // Retain the range scope and verification requirement for lower layers.
+                if self.args.requires_checksum_for_zero_offset() {
+                    args.with_required_checksum_for_zero_offset()
+                } else {
+                    args.with_checksum_for_zero_offset()
+                }
+            } else {
+                args
+            }
+        } else if checksum {
             self.args.clone()
+        } else {
+            self.args.clone().with_checksum(false)
         };
-        let range = BytesRange::new(start, Some(end - start));
         let origin = self.source.read(&self.context, &self.path, args)?;
         let (response, mut stream) = origin.open(range).await.map_err(fill_open_error)?;
         let verified = verify_response(&pointer, response.metadata(), version, etag)?;
@@ -584,12 +642,12 @@ impl CachedReader {
             .await
             .map_err(fill_open_error)?;
         if !verified {
-            let stat_version = if cap.stat_with_version {
+            let stat_version = if cap.stat_with_version() {
                 version
             } else {
                 self.args.version()
             };
-            self.verify_stat(&pointer, stat_version).await?;
+            self.verify_stat(&pointer, stat_version, checksum).await?;
         }
         if data.len() as u64 != end - start {
             return Err(FillError::Changed);
@@ -603,17 +661,16 @@ impl CachedReader {
         &self,
         pointer: &Pointer,
         version: Option<&str>,
+        checksum: bool,
     ) -> std::result::Result<(), FillError> {
-        let metadata = self.stat(version).await.map_err(|error| {
+        let metadata = self.stat(version, checksum).await.map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
                 FillError::Changed
             } else {
                 FillError::Unverifiable(Arc::new(error))
             }
         })?;
-        if metadata.content_length() != pointer.metadata.content_length()
-            || Identity::from_metadata(&metadata) != Some(pointer.identity)
-        {
+        if !pointer.matches_metadata(&metadata) {
             return Err(FillError::Changed);
         }
         Ok(())
@@ -691,6 +748,7 @@ struct CachedStream {
     remaining: Range<u64>,
     units: Vec<Unit>,
     cold: bool,
+    checksum: bool,
     terminal: Option<FillError>,
 }
 
@@ -702,8 +760,10 @@ impl CachedStream {
         remaining: Range<u64>,
         units: Vec<Unit>,
         cold: bool,
+        range: BytesRange,
     ) -> Self {
         let prefix = data_prefix(&reader.subject, pointer.identity, reader.chunk_size);
+        let checksum = reader.args.checksum_for_range(range);
         Self {
             reader,
             epoch,
@@ -712,6 +772,7 @@ impl CachedStream {
             remaining,
             units,
             cold,
+            checksum,
             terminal: None,
         }
     }
@@ -735,15 +796,15 @@ impl CachedStream {
         let count = keys.len();
         let reader = self.reader.clone();
         let pointer = self.pointer.clone();
+        let checksum = self.checksum;
+        let start = first * chunk_size;
         match self
             .reader
             .state
             .fills
-            .run(
-                self.reader.context.executor(),
-                keys,
-                move |count| async move { reader.fetch_unit(pointer, first * chunk_size, count).await },
-            )
+            .run(self.reader.context.executor(), keys, move |count| async move {
+                reader.fetch_unit(pointer, start, count, checksum).await
+            })
             .await
         {
             Some(result) => result,
@@ -751,7 +812,7 @@ impl CachedStream {
                 // If the executor dropped the shared fill task without running it
                 // to completion, fall back to fetching the unit inline.
                 self.reader
-                    .fetch_unit(self.pointer.clone(), first * chunk_size, count)
+                    .fetch_unit(self.pointer.clone(), start, count, checksum)
                     .await
             }
         }
@@ -863,6 +924,10 @@ impl ReadStream for CachedStream {
 }
 
 impl Read for CachedReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.origin()?.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn ReadStreamDyn>)> {
         let mut prepared = self.prepare(range).await;
         if matches!(prepared, Err(FillError::Changed)) {

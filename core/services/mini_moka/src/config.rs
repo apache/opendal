@@ -15,10 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::time::Duration;
+
 use opendal_core::Configurator;
 use opendal_core::OperatorUri;
 use opendal_core::Result;
-use opendal_core::raw::SignedDuration;
+use opendal_core::raw::serde_option_duration;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -36,11 +38,13 @@ pub struct MiniMokaConfig {
     /// Sets the time to live of the cache.
     ///
     /// Refer to [`mini-moka::sync::CacheBuilder::time_to_live`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_live)
-    pub time_to_live: Option<SignedDuration>,
+    #[serde(default, with = "serde_option_duration")]
+    pub time_to_live: Option<Duration>,
     /// Sets the time to idle of the cache.
     ///
     /// Refer to [`mini-moka::sync::CacheBuilder::time_to_idle`](https://docs.rs/mini-moka/latest/mini_moka/sync/struct.CacheBuilder.html#method.time_to_idle)
-    pub time_to_idle: Option<SignedDuration>,
+    #[serde(default, with = "serde_option_duration")]
+    pub time_to_idle: Option<Duration>,
 
     /// root path of this backend
     pub root: Option<String>,
@@ -62,10 +66,7 @@ impl Configurator for MiniMokaConfig {
     }
 
     fn into_builder(self) -> Self::Builder {
-        MiniMokaBuilder {
-            config: self,
-            ..Default::default()
-        }
+        MiniMokaBuilder { config: self }
     }
 }
 
@@ -82,7 +83,7 @@ mod tests {
 
         let cfg = MiniMokaConfig::from_uri(&uri)?;
         assert_eq!(cfg.root.as_deref(), Some("session"));
-        assert_eq!(cfg.time_to_live, Some(SignedDuration::from_secs(300)));
+        assert_eq!(cfg.time_to_live, Some(Duration::from_secs(300)));
         Ok(())
     }
 
@@ -93,15 +94,15 @@ mod tests {
             ("time_to_idle".to_string(), "2s".to_string()),
         ])?;
 
-        assert_eq!(cfg.time_to_live, Some(SignedDuration::from_millis(1500)));
-        assert_eq!(cfg.time_to_idle, Some(SignedDuration::from_secs(2)));
+        assert_eq!(cfg.time_to_live, Some(Duration::from_millis(1500)));
+        assert_eq!(cfg.time_to_idle, Some(Duration::from_secs(2)));
 
         let cfg = MiniMokaConfig::from_iter([
             ("time_to_live".to_string(), "PT1.500000001S".to_string()),
             ("time_to_idle".to_string(), "PT2S".to_string()),
         ])?;
-        assert_eq!(cfg.time_to_live, Some(SignedDuration::new(1, 500_000_001)));
-        assert_eq!(cfg.time_to_idle, Some(SignedDuration::from_secs(2)));
+        assert_eq!(cfg.time_to_live, Some(Duration::new(1, 500_000_001)));
+        assert_eq!(cfg.time_to_idle, Some(Duration::from_secs(2)));
         Ok(())
     }
 }

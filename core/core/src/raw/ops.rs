@@ -113,20 +113,20 @@ impl OpDelete {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::ConfigInvalid`] or [`ErrorKind::ConditionNotMatch`]
-    /// when `if_not_changed` contains no identity or conflicts with an explicit
-    /// equality condition, and [`ErrorKind::Unsupported`] when `capability`
-    /// does not support an enabled correctness-critical option.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
-    pub fn from_options(
-        capability: &Capability,
-        mut options: options::DeleteOptions,
-    ) -> Result<Self> {
+    /// Returns [`ErrorKind::ConfigInvalid`] if `if_not_changed` has no usable
+    /// identity or the encoded options exceed `u16::MAX` bytes. Returns
+    /// [`ErrorKind::ConditionNotMatch`] if `if_not_changed` conflicts with an
+    /// explicit equality condition, and [`ErrorKind::Unsupported`] if an enabled
+    /// correctness-critical delete option is unsupported.
+    pub fn from_options(capability: &Capability, options: options::DeleteOptions) -> Result<Self> {
+        let args = Self::lower_options(capability, options)?;
+        args.check(capability)?;
+        Ok(args)
+    }
+
+    fn lower_options(capability: &Capability, mut options: options::DeleteOptions) -> Result<Self> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.delete_with_if_version_match
+            let (target, identity, name) = if capability.delete_with_if_version_match()
                 && let Some(version) = metadata.version()
             {
                 (&mut options.if_version_match, version, "if_version_match")
@@ -162,16 +162,15 @@ impl OpDelete {
             options.if_version_match.as_deref().map(str::as_bytes),
             options.if_version_not_match.as_deref().map(str::as_bytes),
         ];
-        let args = Self {
+        Ok(Self {
             flags: if options.recursive {
                 OP_DELETE_RECURSIVE
             } else {
                 0
             },
-            values: CompactValues::encode(&fields),
-        };
-        args.check(capability)?;
-        Ok(args)
+            values: CompactValues::try_encode(&fields)
+                .map_err(|err| err.with_operation(Operation::Delete))?,
+        })
     }
 
     /// Validate correctness-critical delete arguments against `capability`.
@@ -187,22 +186,22 @@ impl OpDelete {
     /// Returns [`ErrorKind::Unsupported`] if any set version, recursive, or
     /// conditional option is not advertised by `capability`.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if self.version().is_some() && !capability.delete_with_version {
+        if self.version().is_some() && !capability.delete_with_version() {
             return Err(new_unsupported_error(Operation::Delete, "version"));
         }
-        if self.recursive() && !capability.delete_with_recursive {
+        if self.recursive() && !capability.delete_with_recursive() {
             return Err(new_unsupported_error(Operation::Delete, "recursive"));
         }
-        if self.if_match().is_some() && !capability.delete_with_if_match {
+        if self.if_match().is_some() && !capability.delete_with_if_match() {
             return Err(new_unsupported_error(Operation::Delete, "if_match"));
         }
-        if self.if_none_match().is_some() && !capability.delete_with_if_none_match {
+        if self.if_none_match().is_some() && !capability.delete_with_if_none_match() {
             return Err(new_unsupported_error(Operation::Delete, "if_none_match"));
         }
-        if self.if_version_match().is_some() && !capability.delete_with_if_version_match {
+        if self.if_version_match().is_some() && !capability.delete_with_if_version_match() {
             return Err(new_unsupported_error(Operation::Delete, "if_version_match"));
         }
-        if self.if_version_not_match().is_some() && !capability.delete_with_if_version_not_match {
+        if self.if_version_not_match().is_some() && !capability.delete_with_if_version_not_match() {
             return Err(new_unsupported_error(
                 Operation::Delete,
                 "if_version_not_match",
@@ -312,27 +311,12 @@ impl OpList {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::ConfigInvalid`] when `glob` and `start_after`
-    /// exceed the compact encoding limit, and [`ErrorKind::Unsupported`] when
-    /// `capability` does not support an enabled list option.
+    /// Returns [`ErrorKind::ConfigInvalid`] when the encoded options exceed
+    /// `u16::MAX` bytes, and [`ErrorKind::Unsupported`] when `capability` does
+    /// not support an enabled list option.
     pub fn from_options(capability: &Capability, value: options::ListOptions) -> Result<Self> {
-        // CompactValues stores a u16 bitmap and one u16 offset per present field.
-        let mut encoded_len = size_of::<u16>();
-        for field in [value.start_after.as_deref(), value.glob.as_deref()]
-            .into_iter()
-            .flatten()
-        {
-            encoded_len = encoded_len
-                .saturating_add(size_of::<u16>())
-                .saturating_add(field.len());
-        }
-        if encoded_len > u16::MAX as usize {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "glob and start_after exceed the maximum size of list options",
-            ));
-        }
-        let args = Self::from(value);
+        let args =
+            Self::encode_options(value).map_err(|err| err.with_operation(Operation::List))?;
         args.check(capability)?;
         Ok(args)
     }
@@ -351,19 +335,19 @@ impl OpList {
     /// `versions`, `deleted`, or `glob` is set without the matching capability
     /// flag.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if self.recursive() && !capability.list_with_recursive {
+        if self.recursive() && !capability.list_with_recursive() {
             return Err(new_unsupported_error(Operation::List, "recursive"));
         }
-        if self.start_after().is_some() && !capability.list_with_start_after {
+        if self.start_after().is_some() && !capability.list_with_start_after() {
             return Err(new_unsupported_error(Operation::List, "start_after"));
         }
-        if self.versions() && !capability.list_with_versions {
+        if self.versions() && !capability.list_with_versions() {
             return Err(new_unsupported_error(Operation::List, "versions"));
         }
-        if self.deleted() && !capability.list_with_deleted {
+        if self.deleted() && !capability.list_with_deleted() {
             return Err(new_unsupported_error(Operation::List, "deleted"));
         }
-        if self.glob().is_some() && !capability.list_with_glob {
+        if self.glob().is_some() && !capability.list_with_glob() {
             return Err(new_unsupported_error(Operation::List, "glob"));
         }
 
@@ -442,10 +426,8 @@ impl OpList {
     pub fn deleted(&self) -> bool {
         self.flags & OP_LIST_DELETED != 0
     }
-}
 
-impl From<options::ListOptions> for OpList {
-    fn from(value: options::ListOptions) -> Self {
+    fn encode_options(value: options::ListOptions) -> Result<Self> {
         let mut flags = 0;
         if value.limit.is_some() {
             flags |= OP_LIST_HAS_LIMIT;
@@ -459,20 +441,27 @@ impl From<options::ListOptions> for OpList {
         if value.deleted {
             flags |= OP_LIST_DELETED;
         }
-        Self {
+        Ok(Self {
             limit: value.limit.unwrap_or_default(),
             flags,
-            values: CompactValues::encode(&[
+            values: CompactValues::try_encode(&[
                 value.start_after.as_deref().map(str::as_bytes),
                 value.glob.as_deref().map(str::as_bytes),
-            ]),
-        }
+            ])?,
+        })
+    }
+}
+
+impl From<options::ListOptions> for OpList {
+    fn from(value: options::ListOptions) -> Self {
+        Self::encode_options(value).expect("list options fit in compact storage")
     }
 }
 
 /// Arguments for `presign` operation.
 ///
-/// The path must be normalized.
+/// The path must be normalized. Constructors that accept options return
+/// [`ErrorKind::ConfigInvalid`] when the encoded options exceed `u16::MAX` bytes.
 #[derive(Debug, Clone)]
 pub struct OpPresign {
     expire: Duration,
@@ -487,6 +476,63 @@ impl OpPresign {
             op: op.into(),
             expire,
         }
+    }
+
+    /// Validate stat options and construct a presigned stat operation.
+    pub fn from_stat(
+        capability: &Capability,
+        options: options::StatOptions,
+        expire: Duration,
+    ) -> Result<Self> {
+        let stat =
+            OpStat::encode_options(options).map_err(|err| err.with_operation(Operation::Stat))?;
+        let args = Self::new(stat, expire);
+        args.check(capability)?;
+        Ok(args)
+    }
+
+    /// Validate read options and construct a presigned read operation.
+    ///
+    /// A local read limit cannot be applied to a presigned request.
+    pub fn from_read(
+        capability: &Capability,
+        options: options::ReadOptions,
+        expire: Duration,
+    ) -> Result<Self> {
+        if options.limit.is_some() {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "read limit cannot be used with presigned reads",
+            ));
+        }
+        let (range, read, _) = OpRead::encode_read_options(options)
+            .map_err(|err| err.with_operation(Operation::Read))?;
+        let args = Self::new(PresignOperation::Read(range, read), expire);
+        args.check(capability)?;
+        Ok(args)
+    }
+
+    /// Lower and validate write options for a presigned write operation.
+    pub fn from_write(
+        capability: &Capability,
+        options: options::WriteOptions,
+        expire: Duration,
+    ) -> Result<Self> {
+        let (write, _) = OpWrite::lower_options(capability, options)?;
+        let args = Self::new(write, expire);
+        args.check(capability)?;
+        Ok(args)
+    }
+
+    /// Lower and validate delete options for a presigned delete operation.
+    pub fn from_delete(
+        capability: &Capability,
+        options: options::DeleteOptions,
+        expire: Duration,
+    ) -> Result<Self> {
+        let args = Self::new(OpDelete::lower_options(capability, options)?, expire);
+        args.check(capability)?;
+        Ok(args)
     }
 
     /// Return the operation to presign.
@@ -504,21 +550,50 @@ impl OpPresign {
         (self.expire, self.op)
     }
 
-    /// Validate the inner presigned operation arguments against `capability`.
+    /// Validate a presigned operation against the executing stack's capabilities.
     ///
-    /// Delegates to [`OpStat::check`], [`OpRead::check`], [`OpWrite::check`],
-    /// or [`OpDelete::check`] for the wrapped operation.
+    /// Presigning requires its operation-specific `presign_*` capability.
+    /// Shared conditions and contract options keep their corresponding checks.
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Unsupported`] if the wrapped operation specifies an
-    /// option not advertised by `capability`.
+    /// Returns [`ErrorKind::Unsupported`] for an unsupported presigned operation
+    /// or option. Presigned requests cannot append, set write expiration, or
+    /// delete recursively. A presigned suffix read requires native support.
     pub fn check(&self, capability: &Capability) -> Result<()> {
+        let supported = match self.operation() {
+            PresignOperation::Stat(_) => capability.presign_stat(),
+            PresignOperation::Read(..) => capability.presign_read(),
+            PresignOperation::Write(_) => capability.presign_write(),
+            PresignOperation::Delete(_) => capability.presign_delete(),
+        };
+        if !supported {
+            return Err(new_unsupported_error(Operation::Presign, ""));
+        }
+
         match self.operation() {
             PresignOperation::Stat(args) => args.check(capability),
-            PresignOperation::Read(_, args) => args.check(capability),
-            PresignOperation::Write(args) => args.check(capability),
-            PresignOperation::Delete(args) => args.check(capability),
+            PresignOperation::Read(range, args) => {
+                if range.is_suffix() && !capability.read_with_suffix() {
+                    return Err(new_unsupported_error(Operation::Presign, "suffix range"));
+                }
+                args.check(capability)
+            }
+            PresignOperation::Write(args) => {
+                if args.append() {
+                    return Err(new_unsupported_error(Operation::Presign, "append"));
+                }
+                if args.expires().is_some() {
+                    return Err(new_unsupported_error(Operation::Presign, "expires"));
+                }
+                args.check(capability)
+            }
+            PresignOperation::Delete(args) => {
+                if args.recursive() {
+                    return Err(new_unsupported_error(Operation::Presign, "recursive"));
+                }
+                args.check(capability)
+            }
         }
     }
 }
@@ -562,6 +637,7 @@ impl From<OpDelete> for PresignOperation {
 }
 
 const READ_CHECKSUM_ZERO_OFFSET: &[u8] = b"\x01";
+const READ_CHECKSUM_REQUIRE_ZERO_OFFSET: &[u8] = b"\x02";
 
 /// Arguments for `read` operation.
 #[derive(Debug, Clone, Default)]
@@ -583,6 +659,7 @@ enum ReadField {
     Version,
     ContentLengthHint,
     Checksum,
+    SuffixLengthLookup,
 }
 
 impl OpRead {
@@ -601,13 +678,15 @@ impl OpRead {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Unsupported`] when `capability` does not support an
-    /// enabled version or conditional read option.
+    /// Returns [`ErrorKind::ConfigInvalid`] when the encoded options exceed
+    /// `u16::MAX` bytes, and [`ErrorKind::Unsupported`] when `capability` does
+    /// not support an enabled version or conditional read option.
     pub fn from_options(
         capability: &Capability,
         options: options::ReadOptions,
     ) -> Result<(BytesRange, Self, OpReader)> {
-        let (range, args, reader) = options.into();
+        let (range, args, reader) = Self::encode_read_options(options)
+            .map_err(|err| err.with_operation(Operation::Read))?;
         args.check(capability)?;
         Ok((range, args, reader))
     }
@@ -617,13 +696,15 @@ impl OpRead {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Unsupported`] when `capability` does not support an
-    /// enabled version or conditional read option.
+    /// Returns [`ErrorKind::ConfigInvalid`] when the encoded options exceed
+    /// `u16::MAX` bytes, and [`ErrorKind::Unsupported`] when `capability` does
+    /// not support an enabled version or conditional read option.
     pub fn from_reader_options(
         capability: &Capability,
         options: options::ReaderOptions,
     ) -> Result<(Self, OpReader)> {
-        let (args, reader) = options.into();
+        let (args, reader) = Self::encode_reader_options(options)
+            .map_err(|err| err.with_operation(Operation::Read))?;
         args.check(capability)?;
         Ok((args, reader))
     }
@@ -642,28 +723,28 @@ impl OpRead {
     /// Returns [`ErrorKind::Unsupported`] if any set version or conditional
     /// option is not advertised by `capability`.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if !capability.read_with_version && self.version().is_some() {
+        if !capability.read_with_version() && self.version().is_some() {
             return Err(new_unsupported_error(Operation::Read, "version"));
         }
-        if !capability.read_with_if_match && self.if_match().is_some() {
+        if !capability.read_with_if_match() && self.if_match().is_some() {
             return Err(new_unsupported_error(Operation::Read, "if_match"));
         }
-        if !capability.read_with_if_none_match && self.if_none_match().is_some() {
+        if !capability.read_with_if_none_match() && self.if_none_match().is_some() {
             return Err(new_unsupported_error(Operation::Read, "if_none_match"));
         }
-        if !capability.read_with_if_version_match && self.if_version_match().is_some() {
+        if !capability.read_with_if_version_match() && self.if_version_match().is_some() {
             return Err(new_unsupported_error(Operation::Read, "if_version_match"));
         }
-        if !capability.read_with_if_version_not_match && self.if_version_not_match().is_some() {
+        if !capability.read_with_if_version_not_match() && self.if_version_not_match().is_some() {
             return Err(new_unsupported_error(
                 Operation::Read,
                 "if_version_not_match",
             ));
         }
-        if !capability.read_with_if_modified_since && self.if_modified_since().is_some() {
+        if !capability.read_with_if_modified_since() && self.if_modified_since().is_some() {
             return Err(new_unsupported_error(Operation::Read, "if_modified_since"));
         }
-        if !capability.read_with_if_unmodified_since && self.if_unmodified_since().is_some() {
+        if !capability.read_with_if_unmodified_since() && self.if_unmodified_since().is_some() {
             return Err(new_unsupported_error(
                 Operation::Read,
                 "if_unmodified_since",
@@ -671,6 +752,29 @@ impl OpRead {
         }
 
         Ok(())
+    }
+
+    /// Validate suffix range support before dispatching a read or a length lookup.
+    /// A content length hint lets OpenDAL resolve a suffix into a forward range.
+    pub fn check_range(&self, capability: &Capability, range: BytesRange) -> Result<()> {
+        if matches!(range, BytesRange::Suffix { size } if size > 0)
+            && self.content_length_hint().is_none()
+            && !capability.read_with_suffix()
+        {
+            return Err(new_unsupported_error(Operation::Read, "suffix range"));
+        }
+        Ok(())
+    }
+
+    /// Resolve a suffix using the caller's length hint, when one was supplied.
+    pub fn resolve_range_with_hint(&self, range: BytesRange) -> BytesRange {
+        match (range, self.content_length_hint()) {
+            (BytesRange::Suffix { size }, Some(length)) => {
+                let start = length.saturating_sub(size);
+                BytesRange::new(start, Some(length - start))
+            }
+            _ => range,
+        }
     }
 
     /// Validate compose source read arguments against `capability`.
@@ -685,10 +789,10 @@ impl OpRead {
     /// Returns [`ErrorKind::Unsupported`] if any set source version or
     /// condition option is not supported for composition by `capability`.
     pub fn check_compose_source(&self, capability: &Capability) -> Result<()> {
-        if self.version().is_some() && !capability.compose_with_source_version {
+        if self.version().is_some() && !capability.compose_with_source_version() {
             return Err(new_unsupported_error(Operation::Compose, "source_version"));
         }
-        if self.if_match().is_some() && !capability.compose_with_source_if_match {
+        if self.if_match().is_some() && !capability.compose_with_source_if_match() {
             return Err(new_unsupported_error(Operation::Compose, "source_if_match"));
         }
         if self.if_none_match().is_some() || self.if_version_not_match().is_some() {
@@ -703,20 +807,17 @@ impl OpRead {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::ConfigInvalid`] or [`ErrorKind::ConditionNotMatch`]
-    /// when `if_not_changed` contains no identity or conflicts with an explicit
-    /// source equality condition, and [`ErrorKind::Unsupported`] when
-    /// `capability` does not support the resulting source options.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
+    /// Returns [`ErrorKind::ConfigInvalid`] if `if_not_changed` has no usable
+    /// identity or the encoded options exceed `u16::MAX` bytes. Returns
+    /// [`ErrorKind::ConditionNotMatch`] if `if_not_changed` conflicts with an
+    /// explicit source equality condition, and [`ErrorKind::Unsupported`] if a
+    /// resulting source option is unsupported.
     pub fn from_compose_source_options(
         capability: &Capability,
         mut options: options::ComposeSourceOptions,
     ) -> Result<Self> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.compose_with_source_version
+            let (target, identity, name) = if capability.compose_with_source_version()
                 && let Some(version) = metadata.version()
             {
                 (&mut options.version, version, "source version")
@@ -745,11 +846,12 @@ impl OpRead {
             }
         }
 
-        let args = Self::from_read_options(options::ReadOptions {
+        let args = Self::encode_read_values(options::ReadOptions {
             version: options.version,
             if_match: options.if_match,
             ..Default::default()
-        });
+        })
+        .map_err(|err| err.with_operation(Operation::Compose))?;
         args.check_compose_source(capability)?;
         Ok(args)
     }
@@ -837,12 +939,12 @@ impl OpRead {
 
     /// Return whether to request full-file checksum metadata for this range.
     ///
-    /// Services advertising [`Capability::read_with_checksum`] use this method
+    /// Services that can supply stored checksums use this method
     /// when opening each range, including when resuming a read.
     pub fn checksum_for_range(&self, range: BytesRange) -> bool {
         match self.values.get(ReadField::Checksum as usize) {
             Some([]) => true,
-            Some(READ_CHECKSUM_ZERO_OFFSET) => {
+            Some(READ_CHECKSUM_ZERO_OFFSET | READ_CHECKSUM_REQUIRE_ZERO_OFFSET) => {
                 matches!(range, BytesRange::Range { offset: 0, size } if size != Some(0))
             }
             _ => false,
@@ -857,10 +959,24 @@ impl OpRead {
     /// Request full-file checksum metadata on nonempty forward reads at offset zero.
     /// An existing caller hint keeps its original scope.
     pub fn with_checksum_for_zero_offset(self) -> Self {
-        if self.checksum() {
+        if self.checksum() || self.requires_checksum_for_zero_offset() {
             return self;
         }
         self.with_checksum_value(Some(READ_CHECKSUM_ZERO_OFFSET))
+    }
+
+    /// Request a checksum at offset zero for a layer that requires verification.
+    /// An existing caller hint keeps its range scope.
+    pub fn with_required_checksum_for_zero_offset(self) -> Self {
+        if self.checksum() {
+            return self;
+        }
+        self.with_checksum_value(Some(READ_CHECKSUM_REQUIRE_ZERO_OFFSET))
+    }
+
+    /// Return whether a verifying layer requires a digest on whole-object reads.
+    pub fn requires_checksum_for_zero_offset(&self) -> bool {
+        self.values.get(ReadField::Checksum as usize) == Some(READ_CHECKSUM_REQUIRE_ZERO_OFFSET)
     }
 
     fn with_checksum_value(mut self, value: Option<&[u8]>) -> Self {
@@ -878,12 +994,45 @@ impl OpRead {
             .map(|value| u64::from_le_bytes(value.try_into().unwrap()))
     }
 
-    fn from_read_options(value: options::ReadOptions) -> Self {
+    fn encode_read_options(value: options::ReadOptions) -> Result<(BytesRange, Self, OpReader)> {
+        let range = value.range;
+        let reader = OpReader {
+            concurrent: value.concurrent.max(1),
+            chunk: value.chunk.filter(|&chunk| chunk != 0),
+            gap: value.gap,
+            prefetch: 0,
+        };
+        Ok((range, Self::encode_read_values(value)?, reader))
+    }
+
+    fn encode_reader_options(value: options::ReaderOptions) -> Result<(Self, OpReader)> {
+        let reader = OpReader {
+            concurrent: value.concurrent.max(1),
+            chunk: value.chunk.filter(|&chunk| chunk != 0),
+            gap: value.gap,
+            prefetch: value.prefetch,
+        };
+        let read = options::ReadOptions {
+            version: value.version,
+            if_match: value.if_match,
+            if_none_match: value.if_none_match,
+            if_version_match: value.if_version_match,
+            if_version_not_match: value.if_version_not_match,
+            if_modified_since: value.if_modified_since,
+            if_unmodified_since: value.if_unmodified_since,
+            content_length_hint: value.content_length_hint,
+            checksum: value.checksum,
+            ..Default::default()
+        };
+        Ok((Self::encode_read_values(read)?, reader))
+    }
+
+    fn encode_read_values(value: options::ReadOptions) -> Result<Self> {
         let if_modified_since = value.if_modified_since.map(encode_timestamp);
         let if_unmodified_since = value.if_unmodified_since.map(encode_timestamp);
         let content_length_hint = value.content_length_hint.map(u64::to_le_bytes);
-        Self {
-            values: CompactValues::encode(&[
+        Ok(Self {
+            values: CompactValues::try_encode(&[
                 value.if_match.as_deref().map(str::as_bytes),
                 value.if_none_match.as_deref().map(str::as_bytes),
                 value.if_version_match.as_deref().map(str::as_bytes),
@@ -899,8 +1048,8 @@ impl OpRead {
                 value.version.as_deref().map(str::as_bytes),
                 content_length_hint.as_ref().map(|value| value.as_slice()),
                 value.checksum.then_some(b""),
-            ]),
-        }
+            ])?,
+        })
     }
 }
 
@@ -984,38 +1133,13 @@ impl OpReader {
 
 impl From<options::ReadOptions> for (BytesRange, OpRead, OpReader) {
     fn from(value: options::ReadOptions) -> Self {
-        let range = value.range;
-        let reader = OpReader {
-            concurrent: value.concurrent.max(1),
-            chunk: value.chunk.filter(|&chunk| chunk != 0),
-            gap: value.gap,
-            prefetch: 0,
-        };
-        (range, OpRead::from_read_options(value), reader)
+        OpRead::encode_read_options(value).expect("read options fit in compact storage")
     }
 }
 
 impl From<options::ReaderOptions> for (OpRead, OpReader) {
     fn from(value: options::ReaderOptions) -> Self {
-        let reader = OpReader {
-            concurrent: value.concurrent.max(1),
-            chunk: value.chunk.filter(|&chunk| chunk != 0),
-            gap: value.gap,
-            prefetch: value.prefetch,
-        };
-        let read = options::ReadOptions {
-            version: value.version,
-            if_match: value.if_match,
-            if_none_match: value.if_none_match,
-            if_version_match: value.if_version_match,
-            if_version_not_match: value.if_version_not_match,
-            if_modified_since: value.if_modified_since,
-            if_unmodified_since: value.if_unmodified_since,
-            content_length_hint: value.content_length_hint,
-            checksum: value.checksum,
-            ..Default::default()
-        };
-        (OpRead::from_read_options(read), reader)
+        OpRead::encode_reader_options(value).expect("reader options fit in compact storage")
     }
 }
 
@@ -1120,15 +1244,33 @@ impl OpStat {
         }
     }
 
+    pub(crate) fn for_suffix_length(value: &OpRead) -> Option<Self> {
+        // Routing layers distinguish a suffix length lookup from a user stat.
+        value.values.can_add_field(0).then(|| Self {
+            values: value
+                .values
+                .replace(ReadField::SuffixLengthLookup as usize, b""),
+        })
+    }
+
+    /// Return whether this stat is a length lookup for a suffix read.
+    pub fn is_suffix_length_lookup(&self) -> bool {
+        self.values
+            .get(ReadField::SuffixLengthLookup as usize)
+            .is_some()
+    }
+
     /// Validate stat `options` against `capability` and freeze them into
     /// service-ready arguments.
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Unsupported`] when `capability` does not support an
-    /// enabled version or conditional stat option.
+    /// Returns [`ErrorKind::ConfigInvalid`] when the encoded options exceed
+    /// `u16::MAX` bytes, and [`ErrorKind::Unsupported`] when `capability` does
+    /// not support an enabled version or conditional stat option.
     pub fn from_options(capability: &Capability, options: options::StatOptions) -> Result<Self> {
-        let args = Self::from(options);
+        let args =
+            Self::encode_options(options).map_err(|err| err.with_operation(Operation::Stat))?;
         args.check(capability)?;
         Ok(args)
     }
@@ -1146,28 +1288,36 @@ impl OpStat {
     /// Returns [`ErrorKind::Unsupported`] if any set version or conditional
     /// option is not advertised by `capability`.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if !capability.stat_with_version && self.version().is_some() {
+        if self.is_suffix_length_lookup() {
+            if !capability.read_with_suffix() {
+                return Err(new_unsupported_error(Operation::Read, "suffix range"));
+            }
+            if !capability.stat() {
+                return Err(new_unsupported_error(Operation::Stat, ""));
+            }
+        }
+        if !capability.stat_with_version() && self.version().is_some() {
             return Err(new_unsupported_error(Operation::Stat, "version"));
         }
-        if !capability.stat_with_if_match && self.if_match().is_some() {
+        if !capability.stat_with_if_match() && self.if_match().is_some() {
             return Err(new_unsupported_error(Operation::Stat, "if_match"));
         }
-        if !capability.stat_with_if_none_match && self.if_none_match().is_some() {
+        if !capability.stat_with_if_none_match() && self.if_none_match().is_some() {
             return Err(new_unsupported_error(Operation::Stat, "if_none_match"));
         }
-        if !capability.stat_with_if_version_match && self.if_version_match().is_some() {
+        if !capability.stat_with_if_version_match() && self.if_version_match().is_some() {
             return Err(new_unsupported_error(Operation::Stat, "if_version_match"));
         }
-        if !capability.stat_with_if_version_not_match && self.if_version_not_match().is_some() {
+        if !capability.stat_with_if_version_not_match() && self.if_version_not_match().is_some() {
             return Err(new_unsupported_error(
                 Operation::Stat,
                 "if_version_not_match",
             ));
         }
-        if !capability.stat_with_if_modified_since && self.if_modified_since().is_some() {
+        if !capability.stat_with_if_modified_since() && self.if_modified_since().is_some() {
             return Err(new_unsupported_error(Operation::Stat, "if_modified_since"));
         }
-        if !capability.stat_with_if_unmodified_since && self.if_unmodified_since().is_some() {
+        if !capability.stat_with_if_unmodified_since() && self.if_unmodified_since().is_some() {
             return Err(new_unsupported_error(
                 Operation::Stat,
                 "if_unmodified_since",
@@ -1176,14 +1326,12 @@ impl OpStat {
 
         Ok(())
     }
-}
 
-impl From<options::StatOptions> for OpStat {
-    fn from(value: options::StatOptions) -> Self {
+    fn encode_options(value: options::StatOptions) -> Result<Self> {
         let if_modified_since = value.if_modified_since.map(encode_timestamp);
         let if_unmodified_since = value.if_unmodified_since.map(encode_timestamp);
-        Self {
-            values: CompactValues::encode(&[
+        Ok(Self {
+            values: CompactValues::try_encode(&[
                 value.if_match.as_deref().map(str::as_bytes),
                 value.if_none_match.as_deref().map(str::as_bytes),
                 value.if_version_match.as_deref().map(str::as_bytes),
@@ -1199,8 +1347,14 @@ impl From<options::StatOptions> for OpStat {
                 value.version.as_deref().map(str::as_bytes),
                 None, // ContentLengthHint is read-only.
                 value.checksum.then_some(b""),
-            ]),
-        }
+            ])?,
+        })
+    }
+}
+
+impl From<options::StatOptions> for OpStat {
+    fn from(value: options::StatOptions) -> Self {
+        Self::encode_options(value).expect("stat options fit in compact storage")
     }
 }
 
@@ -1243,20 +1397,27 @@ impl OpWrite {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::ConfigInvalid`] or [`ErrorKind::ConditionNotMatch`]
-    /// when `if_not_changed` contains no identity or conflicts with an explicit
-    /// equality condition, and [`ErrorKind::Unsupported`] when `capability`
-    /// does not support an enabled correctness-critical write option.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
+    /// Returns [`ErrorKind::ConfigInvalid`] if `if_not_changed` has no usable
+    /// identity, the encoded options exceed `u16::MAX` bytes, an expected digest
+    /// has the wrong length, or a supported expiration is zero. Returns
+    /// [`ErrorKind::ConditionNotMatch`] if `if_not_changed` conflicts with an
+    /// explicit equality condition, and [`ErrorKind::Unsupported`] if a
+    /// correctness-critical write option is unsupported.
     pub fn from_options(
+        capability: &Capability,
+        options: options::WriteOptions,
+    ) -> Result<(Self, OpWriter)> {
+        let (args, writer) = Self::lower_options(capability, options)?;
+        args.check(capability)?;
+        Ok((args, writer))
+    }
+
+    fn lower_options(
         capability: &Capability,
         mut options: options::WriteOptions,
     ) -> Result<(Self, OpWriter)> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.write_with_if_version_match
+            let (target, identity, name) = if capability.write_with_if_version_match()
                 && let Some(version) = metadata.version()
             {
                 (&mut options.if_version_match, version, "if_version_match")
@@ -1322,12 +1483,15 @@ impl OpWrite {
             checksum.as_deref(),
         ];
         let mut lengths = fields.map(|value| value.map(<[u8]>::len));
-        lengths[WriteField::UserMetadata as usize] =
-            user_metadata.as_deref().map(user_metadata_encoded_len);
+        lengths[WriteField::UserMetadata as usize] = user_metadata
+            .as_deref()
+            .map(user_metadata_encoded_len)
+            .transpose()
+            .map_err(|err| err.with_operation(Operation::Write))?;
         let args = Self {
             concurrent: options.concurrent.max(1),
             flags,
-            values: CompactValues::encode_with(&lengths, |field, output| match field {
+            values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == WriteField::UserMetadata as usize => {
                     write_user_metadata(
                         user_metadata.as_deref().expect("present field has a value"),
@@ -1337,9 +1501,9 @@ impl OpWrite {
                 _ => {
                     output.write(fields[field].expect("present field has a value"));
                 }
-            }),
+            })
+            .map_err(|err| err.with_operation(Operation::Write))?,
         };
-        args.check(capability)?;
         Ok((args, writer))
     }
 
@@ -1354,15 +1518,17 @@ impl OpWrite {
     /// # Errors
     ///
     /// Returns [`ErrorKind::Unsupported`] if any set append, expiration,
-    /// checksum, or conditional option is not advertised by `capability`, or
-    /// if a full-file checksum is requested on an append. The service checks
-    /// support for the individual checksum intent before performing I/O.
+    /// checksum, user metadata, or conditional option is not advertised by
+    /// `capability`, or if a full-file checksum is requested on an append.
+    /// Returns [`ErrorKind::ConfigInvalid`] if expiration is supported and the
+    /// supplied duration is zero. The service checks support for the individual
+    /// checksum intent before performing I/O.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if self.append() && !capability.write_can_append {
+        if self.append() && !capability.write_can_append() {
             return Err(new_unsupported_error(Operation::Write, "append"));
         }
         if let Some(checksum) = self.checksum() {
-            if !capability.write_with_checksum {
+            if !capability.write_with_checksum() {
                 return Err(new_unsupported_error(Operation::Write, "checksum"));
             }
             if self.append()
@@ -1377,32 +1543,44 @@ impl OpWrite {
                 ));
             }
         }
-        if self.expires().is_some() && !capability.write_with_expires {
+        let expires = self.expires();
+        if expires.is_some() && !capability.write_with_expires() {
             return Err(new_unsupported_error(Operation::Write, "expires"));
         }
-        if self.if_not_exists() && !capability.write_with_if_not_exists {
+        if self.user_metadata().is_some() && !capability.write_with_user_metadata() {
+            return Err(new_unsupported_error(Operation::Write, "user_metadata"));
+        }
+        if self.if_not_exists() && !capability.write_with_if_not_exists() {
             return Err(new_unsupported_error(Operation::Write, "if_not_exists"));
         }
-        if self.if_match().is_some() && !capability.write_with_if_match {
+        if self.if_match().is_some() && !capability.write_with_if_match() {
             return Err(new_unsupported_error(Operation::Write, "if_match"));
         }
         if let Some(if_none_match) = self.if_none_match()
-            && !capability.write_with_if_none_match
+            && !capability.write_with_if_none_match()
         {
             let mut err = new_unsupported_error(Operation::Write, "if_none_match");
-            if if_none_match == "*" && capability.write_with_if_not_exists {
+            if if_none_match == "*" && capability.write_with_if_not_exists() {
                 err = err.with_context("hint", "use if_not_exists instead");
             }
             return Err(err);
         }
-        if self.if_version_match().is_some() && !capability.write_with_if_version_match {
+        if self.if_version_match().is_some() && !capability.write_with_if_version_match() {
             return Err(new_unsupported_error(Operation::Write, "if_version_match"));
         }
-        if self.if_version_not_match().is_some() && !capability.write_with_if_version_not_match {
+        if self.if_version_not_match().is_some() && !capability.write_with_if_version_not_match() {
             return Err(new_unsupported_error(
                 Operation::Write,
                 "if_version_not_match",
             ));
+        }
+        // Preserve the priority of existing capability checks over expiration value validation.
+        if expires.is_some_and(|expires| expires.is_zero()) {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "expires must be greater than zero",
+            )
+            .with_operation(Operation::Write));
         }
 
         Ok(())
@@ -1649,20 +1827,17 @@ impl OpCompose {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::ConfigInvalid`] or [`ErrorKind::ConditionNotMatch`]
-    /// when `if_not_changed` contains no identity or conflicts with an explicit
-    /// equality condition, and [`ErrorKind::Unsupported`] when `capability`
-    /// does not support composition or an enabled compose option.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
+    /// Returns [`ErrorKind::ConfigInvalid`] if `if_not_changed` has no usable
+    /// identity or the encoded options exceed `u16::MAX` bytes. Returns
+    /// [`ErrorKind::ConditionNotMatch`] if `if_not_changed` conflicts with an
+    /// explicit equality condition, and [`ErrorKind::Unsupported`] if composition
+    /// or an enabled compose option is unsupported.
     pub fn from_options(
         capability: &Capability,
         mut options: options::ComposeOptions,
     ) -> Result<Self> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.compose_with_if_version_match
+            let (target, identity, name) = if capability.compose_with_if_version_match()
                 && let Some(version) = metadata.version()
             {
                 (&mut options.if_version_match, version, "if_version_match")
@@ -1704,8 +1879,11 @@ impl OpCompose {
             None,
         ];
         let mut lengths = fields.map(|value| value.map(<[u8]>::len));
-        lengths[ComposeField::UserMetadata as usize] =
-            user_metadata.as_deref().map(user_metadata_encoded_len);
+        lengths[ComposeField::UserMetadata as usize] = user_metadata
+            .as_deref()
+            .map(user_metadata_encoded_len)
+            .transpose()
+            .map_err(|err| err.with_operation(Operation::Compose))?;
         let args = Self {
             concurrent: options.concurrent.max(1),
             flags: if options.if_not_exists {
@@ -1713,7 +1891,7 @@ impl OpCompose {
             } else {
                 0
             },
-            values: CompactValues::encode_with(&lengths, |field, output| match field {
+            values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == ComposeField::UserMetadata as usize => {
                     write_user_metadata(
                         user_metadata.as_deref().expect("present field has a value"),
@@ -1723,7 +1901,8 @@ impl OpCompose {
                 _ => {
                     output.write(fields[field].expect("present field has a value"));
                 }
-            }),
+            })
+            .map_err(|err| err.with_operation(Operation::Compose))?,
         };
         args.check(capability)?;
         Ok(args)
@@ -1739,52 +1918,36 @@ impl OpCompose {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Unsupported`] if composition or any set compose
-    /// metadata or conditional option is not advertised by `capability`.
+    /// Returns [`ErrorKind::Unsupported`] if `capability` lacks composition,
+    /// requested user metadata, or a requested condition. Presentation headers
+    /// are best-effort.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if !capability.compose {
+        if !capability.compose() {
             return Err(new_unsupported_error(Operation::Compose, ""));
         }
-        if self.if_not_exists() && !capability.compose_with_if_not_exists {
+        if self.if_not_exists() && !capability.compose_with_if_not_exists() {
             return Err(new_unsupported_error(Operation::Compose, "if_not_exists"));
         }
-        if self.if_match().is_some() && !capability.compose_with_if_match {
+        if self.if_match().is_some() && !capability.compose_with_if_match() {
             return Err(new_unsupported_error(Operation::Compose, "if_match"));
         }
-        if self.if_none_match().is_some() && !capability.compose_with_if_none_match {
+        if self.if_none_match().is_some() && !capability.compose_with_if_none_match() {
             return Err(new_unsupported_error(Operation::Compose, "if_none_match"));
         }
-        if self.if_version_match().is_some() && !capability.compose_with_if_version_match {
+        if self.if_version_match().is_some() && !capability.compose_with_if_version_match() {
             return Err(new_unsupported_error(
                 Operation::Compose,
                 "if_version_match",
             ));
         }
-        if self.if_version_not_match().is_some() && !capability.compose_with_if_version_not_match {
+        if self.if_version_not_match().is_some() && !capability.compose_with_if_version_not_match()
+        {
             return Err(new_unsupported_error(
                 Operation::Compose,
                 "if_version_not_match",
             ));
         }
-        if self.content_type().is_some() && !capability.compose_with_content_type {
-            return Err(new_unsupported_error(Operation::Compose, "content_type"));
-        }
-        if self.content_disposition().is_some() && !capability.compose_with_content_disposition {
-            return Err(new_unsupported_error(
-                Operation::Compose,
-                "content_disposition",
-            ));
-        }
-        if self.content_encoding().is_some() && !capability.compose_with_content_encoding {
-            return Err(new_unsupported_error(
-                Operation::Compose,
-                "content_encoding",
-            ));
-        }
-        if self.cache_control().is_some() && !capability.compose_with_cache_control {
-            return Err(new_unsupported_error(Operation::Compose, "cache_control"));
-        }
-        if self.user_metadata().is_some() && !capability.compose_with_user_metadata {
+        if self.user_metadata().is_some() && !capability.compose_with_user_metadata() {
             return Err(new_unsupported_error(Operation::Compose, "user_metadata"));
         }
 
@@ -1904,20 +2067,17 @@ impl OpCopy {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::ConfigInvalid`] or [`ErrorKind::ConditionNotMatch`]
-    /// when `if_not_changed` contains no identity or conflicts with an explicit
-    /// equality condition, and [`ErrorKind::Unsupported`] when `capability`
-    /// does not support an enabled copy option.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the compact value block, including its index, exceeds `u16::MAX` bytes.
+    /// Returns [`ErrorKind::ConfigInvalid`] if `if_not_changed` has no usable
+    /// identity or the encoded options exceed `u16::MAX` bytes. Returns
+    /// [`ErrorKind::ConditionNotMatch`] if `if_not_changed` conflicts with an
+    /// explicit equality condition, and [`ErrorKind::Unsupported`] if an enabled
+    /// copy option is unsupported.
     pub fn from_options(
         capability: &Capability,
         mut options: options::CopyOptions,
     ) -> Result<Self> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.copy_with_if_version_match
+            let (target, identity, name) = if capability.copy_with_if_version_match()
                 && let Some(version) = metadata.version()
             {
                 (&mut options.if_version_match, version, "if_version_match")
@@ -1958,8 +2118,11 @@ impl OpCopy {
             None,
         ];
         let mut lengths = fields.map(|value| value.map(<[u8]>::len));
-        lengths[CopyField::UserMetadata as usize] =
-            user_metadata.as_deref().map(user_metadata_encoded_len);
+        lengths[CopyField::UserMetadata as usize] = user_metadata
+            .as_deref()
+            .map(user_metadata_encoded_len)
+            .transpose()
+            .map_err(|err| err.with_operation(Operation::Copy))?;
         let args = Self {
             concurrent: options.concurrent.max(1),
             chunk: options.chunk.filter(|&chunk| chunk != 0),
@@ -1969,7 +2132,7 @@ impl OpCopy {
             } else {
                 0
             },
-            values: CompactValues::encode_with(&lengths, |field, output| match field {
+            values: CompactValues::try_encode_with(&lengths, |field, output| match field {
                 field if field == CopyField::UserMetadata as usize => {
                     write_user_metadata(
                         user_metadata.as_deref().expect("present field has a value"),
@@ -1979,7 +2142,8 @@ impl OpCopy {
                 _ => {
                     output.write(fields[field].expect("present field has a value"));
                 }
-            }),
+            })
+            .map_err(|err| err.with_operation(Operation::Copy))?,
         };
         args.check(capability)?;
         Ok(args)
@@ -1998,34 +2162,34 @@ impl OpCopy {
     /// Returns [`ErrorKind::Unsupported`] if any set metadata replacement,
     /// source version, or conditional option is not advertised by `capability`.
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if self.user_metadata().is_some() && !capability.copy_with_user_metadata {
+        if self.user_metadata().is_some() && !capability.copy_with_user_metadata() {
             return Err(new_unsupported_error(Operation::Copy, "user_metadata"));
         }
-        if self.content_type().is_some() && !capability.copy_with_content_type {
+        if self.content_type().is_some() && !capability.copy_with_content_type() {
             return Err(new_unsupported_error(Operation::Copy, "content_type"));
         }
-        if self.content_language().is_some() && !capability.copy_with_content_language {
+        if self.content_language().is_some() && !capability.copy_with_content_language() {
             return Err(new_unsupported_error(Operation::Copy, "content_language"));
         }
-        if self.if_not_exists() && !capability.copy_with_if_not_exists {
+        if self.if_not_exists() && !capability.copy_with_if_not_exists() {
             return Err(new_unsupported_error(Operation::Copy, "if_not_exists"));
         }
-        if self.if_match().is_some() && !capability.copy_with_if_match {
+        if self.if_match().is_some() && !capability.copy_with_if_match() {
             return Err(new_unsupported_error(Operation::Copy, "if_match"));
         }
-        if self.if_none_match().is_some() && !capability.copy_with_if_none_match {
+        if self.if_none_match().is_some() && !capability.copy_with_if_none_match() {
             return Err(new_unsupported_error(Operation::Copy, "if_none_match"));
         }
-        if self.if_version_match().is_some() && !capability.copy_with_if_version_match {
+        if self.if_version_match().is_some() && !capability.copy_with_if_version_match() {
             return Err(new_unsupported_error(Operation::Copy, "if_version_match"));
         }
-        if self.if_version_not_match().is_some() && !capability.copy_with_if_version_not_match {
+        if self.if_version_not_match().is_some() && !capability.copy_with_if_version_not_match() {
             return Err(new_unsupported_error(
                 Operation::Copy,
                 "if_version_not_match",
             ));
         }
-        if self.source_version().is_some() && !capability.copy_with_source_version {
+        if self.source_version().is_some() && !capability.copy_with_source_version() {
             return Err(new_unsupported_error(Operation::Copy, "source_version"));
         }
 
@@ -2185,7 +2349,7 @@ impl OpRename {
     /// Returns [`ErrorKind::Unsupported`] if `if_not_exists` is set without
     /// [`Capability::rename_with_if_not_exists`].
     pub fn check(&self, capability: &Capability) -> Result<()> {
-        if self.if_not_exists() && !capability.rename_with_if_not_exists {
+        if self.if_not_exists() && !capability.rename_with_if_not_exists() {
             return Err(new_unsupported_error(Operation::Rename, "if_not_exists"));
         }
 
@@ -2240,10 +2404,12 @@ impl OpRestore {
     /// # Errors
     ///
     /// Returns [`ErrorKind::ConfigInvalid`] when `if_not_exists` is set without
-    /// `version`, and [`ErrorKind::Unsupported`] when `capability` does not
-    /// support restore or an enabled restore option.
+    /// `version` or the encoded options exceed `u16::MAX` bytes, and
+    /// [`ErrorKind::Unsupported`] when `capability` does not support restore or
+    /// an enabled restore option.
     pub fn from_options(capability: &Capability, options: options::RestoreOptions) -> Result<Self> {
-        let args = Self::from(options);
+        let args =
+            Self::encode_options(options).map_err(|err| err.with_operation(Operation::Restore))?;
         args.check(capability)?;
         Ok(args)
     }
@@ -2269,30 +2435,34 @@ impl OpRestore {
             )
             .with_operation(Operation::Restore));
         }
-        if !capability.restore {
+        if !capability.restore() {
             return Err(new_unsupported_error(Operation::Restore, ""));
         }
-        if self.version().is_some() && !capability.restore_with_version {
+        if self.version().is_some() && !capability.restore_with_version() {
             return Err(new_unsupported_error(Operation::Restore, "version"));
         }
-        if self.if_not_exists() && !capability.restore_with_if_not_exists {
+        if self.if_not_exists() && !capability.restore_with_if_not_exists() {
             return Err(new_unsupported_error(Operation::Restore, "if_not_exists"));
         }
 
         Ok(())
     }
-}
 
-impl From<options::RestoreOptions> for OpRestore {
-    fn from(value: options::RestoreOptions) -> Self {
-        Self {
+    fn encode_options(value: options::RestoreOptions) -> Result<Self> {
+        Ok(Self {
             flags: if value.if_not_exists {
                 OP_RESTORE_IF_NOT_EXISTS
             } else {
                 0
             },
-            values: CompactValues::encode(&[value.version.as_deref().map(str::as_bytes)]),
-        }
+            values: CompactValues::try_encode(&[value.version.as_deref().map(str::as_bytes)])?,
+        })
+    }
+}
+
+impl From<options::RestoreOptions> for OpRestore {
+    fn from(value: options::RestoreOptions) -> Self {
+        Self::encode_options(value).expect("restore options fit in compact storage")
     }
 }
 
@@ -2418,16 +2588,15 @@ mod tests {
     fn write_options_preserve_owned_views() {
         let expires = Duration::new(u64::MAX, 123_456_789);
         let (args, _) = OpWrite::from_options(
-            &Capability {
-                write_can_append: true,
-                write_with_expires: true,
-                write_with_if_match: true,
-                write_with_if_none_match: true,
-                write_with_if_version_match: true,
-                write_with_if_version_not_match: true,
-                write_with_if_not_exists: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_write_can_append(true)
+                .with_write_with_expires(true)
+                .with_write_with_user_metadata(true)
+                .with_write_with_if_match(true)
+                .with_write_with_if_none_match(true)
+                .with_write_with_if_version_match(true)
+                .with_write_with_if_version_not_match(true)
+                .with_write_with_if_not_exists(true),
             options::WriteOptions {
                 append: true,
                 expires: Some(expires),
@@ -2472,16 +2641,67 @@ mod tests {
     }
 
     #[test]
-    fn write_checksum_checks_capability_and_append() {
-        let supported = Capability {
-            write_with_checksum: true,
-            write_can_append: true,
+    fn write_options_preserve_subsecond_expiration() {
+        let expires = Duration::from_nanos(1);
+        let (args, _) = OpWrite::from_options(
+            &Capability::new().with_write_with_expires(true),
+            options::WriteOptions {
+                expires: Some(expires),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(args.expires(), Some(expires));
+    }
+
+    #[test]
+    fn presign_rejects_options_that_require_direct_execution() {
+        let cap = Capability::new()
+            .with_presign_write(true)
+            .with_presign_delete(true)
+            .with_presign_read(true)
+            .with_write_can_append(true)
+            .with_write_with_expires(true)
+            .with_delete_with_recursive(true);
+        let expire = Duration::from_secs(60);
+        let append = options::WriteOptions {
+            append: true,
             ..Default::default()
         };
-        let unsupported = Capability {
-            write_with_checksum: false,
-            ..supported
+        let expires = options::WriteOptions {
+            expires: Some(expire),
+            ..Default::default()
         };
+        let recursive = options::DeleteOptions {
+            recursive: true,
+            ..Default::default()
+        };
+        let suffix = options::ReadOptions {
+            range: BytesRange::suffix(3),
+            content_length_hint: Some(10),
+            ..Default::default()
+        };
+        assert!(OpWrite::from_options(&cap, append.clone()).is_ok());
+        assert!(OpWrite::from_options(&cap, expires.clone()).is_ok());
+        assert!(OpDelete::from_options(&cap, recursive.clone()).is_ok());
+        for (result, option) in [
+            (OpPresign::from_write(&cap, append, expire), "append"),
+            (OpPresign::from_write(&cap, expires, expire), "expires"),
+            (OpPresign::from_delete(&cap, recursive, expire), "recursive"),
+            (OpPresign::from_read(&cap, suffix, expire), "suffix range"),
+        ] {
+            let err = result.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+            assert!(err.message().contains(option));
+        }
+    }
+
+    #[test]
+    fn write_checksum_checks_capability_and_append() {
+        let supported = Capability::new()
+            .with_write_with_checksum(true)
+            .with_write_can_append(true);
+        let unsupported = supported.with_write_with_checksum(false);
         for (intent, append_allowed) in [
             (WriteChecksum::Any, true),
             (WriteChecksum::Fast, true),
@@ -2520,11 +2740,9 @@ mod tests {
 
     #[test]
     fn write_checksum_injection_preserves_other_fields_and_checks_options() {
-        let capability = Capability {
-            write_with_checksum: true,
-            write_with_if_not_exists: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_write_with_checksum(true)
+            .with_write_with_if_not_exists(true);
         let (args, _) = OpWrite::from_options(
             &capability,
             options::WriteOptions {
@@ -2570,20 +2788,14 @@ mod tests {
     #[test]
     fn compose_options_preserve_owned_views() {
         let args = OpCompose::from_options(
-            &Capability {
-                compose: true,
-                compose_with_content_type: true,
-                compose_with_content_disposition: true,
-                compose_with_content_encoding: true,
-                compose_with_cache_control: true,
-                compose_with_if_match: true,
-                compose_with_if_none_match: true,
-                compose_with_if_version_match: true,
-                compose_with_if_version_not_match: true,
-                compose_with_if_not_exists: true,
-                compose_with_user_metadata: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_compose(true)
+                .with_compose_with_if_match(true)
+                .with_compose_with_if_none_match(true)
+                .with_compose_with_if_version_match(true)
+                .with_compose_with_if_version_not_match(true)
+                .with_compose_with_if_not_exists(true)
+                .with_compose_with_user_metadata(true),
             options::ComposeOptions {
                 concurrent: 4,
                 content_type: Some("text/plain".to_owned()),
@@ -2618,16 +2830,14 @@ mod tests {
     #[test]
     fn options_lower_if_not_changed_before_freeze() {
         let condition = condition_metadata();
-        let capability = Capability {
-            write_with_if_match: true,
-            write_with_if_version_match: true,
-            delete_with_if_match: true,
-            copy_with_if_match: true,
-            compose: true,
-            compose_with_if_match: true,
-            compose_with_source_if_match: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_write_with_if_match(true)
+            .with_write_with_if_version_match(true)
+            .with_delete_with_if_match(true)
+            .with_copy_with_if_match(true)
+            .with_compose(true)
+            .with_compose_with_if_match(true)
+            .with_compose_with_source_if_match(true);
         let (write, _) = OpWrite::from_options(
             &capability,
             options::WriteOptions {
@@ -2684,10 +2894,7 @@ mod tests {
         assert_eq!(compose_source.version(), None);
 
         let compose_source = OpRead::from_compose_source_options(
-            &Capability {
-                compose_with_source_version: true,
-                ..Default::default()
-            },
+            &Capability::new().with_compose_with_source_version(true),
             options::ComposeSourceOptions {
                 if_not_changed: Some(condition),
                 ..Default::default()
@@ -2758,15 +2965,13 @@ mod tests {
 
     #[test]
     fn if_not_changed_falls_back_to_version_for_a_weak_etag() {
-        let capability = Capability {
-            write_with_if_version_match: true,
-            delete_with_if_version_match: true,
-            copy_with_if_version_match: true,
-            compose: true,
-            compose_with_if_version_match: true,
-            compose_with_source_version: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_write_with_if_version_match(true)
+            .with_delete_with_if_version_match(true)
+            .with_copy_with_if_version_match(true)
+            .with_compose(true)
+            .with_compose_with_if_version_match(true)
+            .with_compose_with_source_version(true);
         let mut metadata = MetadataBuilder::unknown();
         metadata.etag(r#"W/"tag""#).version("v1");
         let condition = Some(metadata.build());
@@ -2830,12 +3035,10 @@ mod tests {
     #[test]
     fn delete_copy_list_and_restore_options_roundtrip() {
         let delete = OpDelete::from_options(
-            &Capability {
-                delete_with_version: true,
-                delete_with_recursive: true,
-                delete_with_if_match: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_delete_with_version(true)
+                .with_delete_with_recursive(true)
+                .with_delete_with_if_match(true),
             options::DeleteOptions {
                 version: Some("version".to_owned()),
                 recursive: true,
@@ -2850,12 +3053,10 @@ mod tests {
         assert!(delete.is_conditional());
 
         let copy = OpCopy::from_options(
-            &Capability {
-                copy_with_if_not_exists: true,
-                copy_with_if_version_match: true,
-                copy_with_source_version: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_copy_with_if_not_exists(true)
+                .with_copy_with_if_version_match(true)
+                .with_copy_with_source_version(true),
             options::CopyOptions {
                 if_not_exists: true,
                 if_version_match: Some("destination-version".to_owned()),
@@ -2871,13 +3072,11 @@ mod tests {
         assert!(copy.user_metadata().is_none());
 
         let copy = OpCopy::from_options(
-            &Capability {
-                copy_with_if_match: true,
-                copy_with_content_type: true,
-                copy_with_content_language: true,
-                copy_with_user_metadata: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_copy_with_if_match(true)
+                .with_copy_with_content_type(true)
+                .with_copy_with_content_language(true)
+                .with_copy_with_user_metadata(true),
             options::CopyOptions {
                 if_match: Some("etag".to_owned()),
                 content_type: Some("text/plain".to_owned()),
@@ -2925,12 +3124,184 @@ mod tests {
     }
 
     #[test]
-    fn test_op_list_from_options_compact_size_bounds() {
-        let cap = Capability {
-            list_with_start_after: true,
-            list_with_glob: true,
+    fn read_and_stat_options_compact_size_bounds() {
+        let capability = Capability::new()
+            .with_read_with_if_match(true)
+            .with_read_with_version(true)
+            .with_stat_with_version(true)
+            .with_compose_with_source_version(true);
+        // Version and the empty checksum flag each have an offset.
+        let version = "v".repeat(u16::MAX as usize - 6);
+        let mut stat_options = options::StatOptions {
+            version: Some(version.clone()),
+            checksum: true,
             ..Default::default()
         };
+        let stat = OpStat::from_options(&capability, stat_options.clone()).unwrap();
+        assert_eq!(stat.version(), Some(version.as_str()));
+        assert!(stat.checksum());
+        stat_options.version.as_mut().unwrap().push('v');
+        let err = OpStat::from_options(&capability, stat_options).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let mut read_options = options::ReadOptions {
+            version: Some(version),
+            checksum: true,
+            ..Default::default()
+        };
+        let (_, read, _) = OpRead::from_options(&capability, read_options.clone()).unwrap();
+        assert_eq!(read.version(), read_options.version.as_deref());
+        assert!(read.checksum());
+        read_options.if_match = Some("etag".to_owned());
+        let err = OpRead::from_options(&capability, read_options).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let oversized_version = "v".repeat(u16::MAX as usize - 3);
+        let err = OpRead::from_reader_options(
+            &capability,
+            options::ReaderOptions {
+                version: Some(oversized_version.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let err = OpRead::from_compose_source_options(
+            &capability,
+            options::ComposeSourceOptions {
+                version: Some(oversized_version),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[test]
+    fn delete_and_restore_options_compact_size_bounds() {
+        let capability = Capability::new()
+            .with_delete_with_version(true)
+            .with_restore(true)
+            .with_restore_with_version(true);
+        let mut version = "v".repeat(u16::MAX as usize - 4);
+        let restore = OpRestore::from_options(
+            &capability,
+            options::RestoreOptions {
+                version: Some(version.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(restore.version(), Some(version.as_str()));
+
+        version.push('v');
+        let err = OpRestore::from_options(
+            &capability,
+            options::RestoreOptions {
+                version: Some(version.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let err = OpDelete::from_options(
+            &capability,
+            options::DeleteOptions {
+                version: Some(version),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[test]
+    fn write_user_metadata_compact_size_bounds() {
+        let capability = Capability::new().with_write_with_user_metadata(true);
+        let key = "owner";
+        // One field has a 4-byte outer index and one pair has a 6-byte inner index.
+        let max_value_len = u16::MAX as usize - key.len() - 10;
+        let value = "v".repeat(max_value_len);
+        let (write, _) = OpWrite::from_options(
+            &capability,
+            options::WriteOptions {
+                user_metadata: Some(HashMap::from([(key.to_owned(), value.clone())])),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            write.user_metadata().unwrap().get(key),
+            Some(value.as_str())
+        );
+
+        // The first value exceeds the outer block limit, the second exceeds the inner limit.
+        for value_len in [max_value_len + 1, max_value_len + 5] {
+            let err = OpWrite::from_options(
+                &capability,
+                options::WriteOptions {
+                    user_metadata: Some(HashMap::from([(key.to_owned(), "v".repeat(value_len))])),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+    }
+
+    #[test]
+    fn copy_and_compose_user_metadata_compact_size_bounds() {
+        let capability = Capability::new()
+            .with_copy_with_user_metadata(true)
+            .with_compose(true)
+            .with_compose_with_user_metadata(true);
+        let user_metadata = Some(HashMap::from([(
+            "owner".to_owned(),
+            "v".repeat(u16::MAX as usize),
+        )]));
+        let err = OpCopy::from_options(
+            &capability,
+            options::CopyOptions {
+                user_metadata: user_metadata.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
+        let err = OpCompose::from_options(
+            &capability,
+            options::ComposeOptions {
+                user_metadata,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    }
+
+    #[test]
+    fn if_not_changed_conflict_precedes_compact_size_check() {
+        let capability = Capability::new().with_write_with_if_match(true);
+        let err = OpWrite::from_options(
+            &capability,
+            options::WriteOptions {
+                if_match: Some("v".repeat(u16::MAX as usize)),
+                if_not_changed: Some(condition_metadata()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConditionNotMatch);
+    }
+
+    #[test]
+    fn test_op_list_from_options_compact_size_bounds() {
+        let cap = Capability::new()
+            .with_list_with_start_after(true)
+            .with_list_with_glob(true);
 
         // Single field header is u16 bitmap + u16 offset = 4 bytes.
         let max_single_len = u16::MAX as usize - 2 * size_of::<u16>();

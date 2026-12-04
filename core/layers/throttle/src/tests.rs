@@ -23,41 +23,67 @@ use std::time::Duration;
 use super::*;
 use opendal_core::raw::oio::{Read as _, ReadStream as _};
 
-fn test_limiter(burst: u32) -> SharedRateLimiter {
-    Arc::new(RateLimiter::direct(
-        Quota::with_period(Duration::from_secs(3600))
+fn test_limiter(burst: u32) -> Arc<BandwidthLimiter> {
+    Arc::new(BandwidthLimiter::new(
+        Quota::with_period(Duration::from_secs(60))
             .unwrap()
             .allow_burst(NonZeroU32::new(burst).unwrap()),
     ))
 }
 
+async fn poll_once<F: IntoFuture>(future: F) -> Poll<F::Output> {
+    let mut future = std::pin::pin!(future.into_future());
+    poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx))).await
+}
+
+#[derive(Default)]
+struct ReadCalls {
+    exact: AtomicUsize,
+    open: AtomicUsize,
+    body: AtomicUsize,
+}
+
 struct CountingReader {
-    calls: Arc<AtomicUsize>,
+    calls: Arc<ReadCalls>,
 }
 
 impl CountingReader {
-    fn data(range: BytesRange) -> Buffer {
-        let start = range.offset() as usize;
-        let end = range.size().map_or(6, |size| start + size as usize);
-        Buffer::from("abcdef").slice(start..end)
+    fn data(range: BytesRange) -> Result<Buffer> {
+        let data = Buffer::from("abcdef");
+        Ok(data.slice(range.to_content_range(data.len())?))
     }
 }
 
 impl oio::Read for CountingReader {
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.open.fetch_add(1, Ordering::Relaxed);
         Ok((
             RpRead::new(MetadataBuilder::file(6).build()),
-            Box::new(Self::data(range)),
+            Box::new(CountingStream {
+                chunks: vec![Self::data(range)?].into_iter(),
+                calls: self.calls.clone(),
+            }),
         ))
     }
 
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.exact.fetch_add(1, Ordering::Relaxed);
         Ok((
             RpRead::new(MetadataBuilder::file(6).build()),
-            Self::data(range),
+            Self::data(range)?,
         ))
+    }
+}
+
+struct CountingStream {
+    chunks: std::vec::IntoIter<Buffer>,
+    calls: Arc<ReadCalls>,
+}
+
+impl oio::ReadStream for CountingStream {
+    async fn read(&mut self) -> Result<Buffer> {
+        self.calls.body.fetch_add(1, Ordering::Relaxed);
+        Ok(self.chunks.next().unwrap_or_default())
     }
 }
 
@@ -99,74 +125,127 @@ async fn registered_throttle_enforces_burst_with_independent_quotas() -> Result<
     assert_eq!(err.kind(), ErrorKind::RateLimited);
     first.write("object", "abcd").await?;
 
-    let mut write = std::pin::pin!(second.write("object", "1234"));
-    poll_fn(|cx| {
-        let Poll::Ready(result) = write.as_mut().poll(cx) else {
-            panic!("a separately loaded operator should have its own full burst");
-        };
-        Poll::Ready(result)
-    })
-    .await?;
+    let Poll::Ready(result) = poll_once(second.write("object", "1234")).await else {
+        panic!("a separately loaded operator should have its own full burst");
+    };
+    result?;
     assert_eq!(second.stat("object").await?.content_length(), 4);
     Ok(())
 }
 
 #[tokio::test]
-async fn bounded_reads_check_quota_before_inner_io() {
-    let calls = Arc::new(AtomicUsize::new(0));
+async fn exact_reads_acquire_quota_before_dispatch() -> Result<()> {
+    let calls = Arc::new(ReadCalls::default());
     let reader = ThrottleWrapper::new(
         CountingReader {
             calls: calls.clone(),
         },
         test_limiter(4),
     );
-    let error = reader
-        .read(BytesRange::new(0, Some(5)))
-        .await
-        .expect_err("oversized read must fail");
-    assert_eq!(error.kind(), ErrorKind::RateLimited);
-    let error = reader
-        .open(BytesRange::new(0, Some(5)))
-        .await
-        .err()
-        .expect("oversized stream must fail");
-    assert_eq!(error.kind(), ErrorKind::RateLimited);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    for size in [5, u64::from(u32::MAX), u64::from(u32::MAX) + 1] {
+        let Poll::Ready(result) = poll_once(reader.read(BytesRange::new(0, Some(size)))).await
+        else {
+            panic!("oversized exact read must fail immediately");
+        };
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::RateLimited);
+        assert_eq!(calls.exact.load(Ordering::Relaxed), 0);
+    }
 
-    let (_, data) = reader.read(BytesRange::new(0, Some(4))).await.unwrap();
+    let Poll::Ready(result) = poll_once(reader.read(BytesRange::from(0..4))).await else {
+        panic!("an exact range equal to the burst must fit in the initial quota");
+    };
+    let (_, data) = result?;
     assert_eq!(data.to_vec(), b"abcd");
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.exact.load(Ordering::Relaxed), 1);
 
-    let mut request = Box::pin(reader.open(BytesRange::new(0, Some(1))));
-    poll_fn(|cx| {
-        assert!(std::future::Future::poll(request.as_mut(), cx).is_pending());
-        Poll::Ready(())
-    })
-    .await;
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(
+        poll_once(reader.read(BytesRange::from(4..5)))
+            .await
+            .is_pending()
+    );
+    assert_eq!(calls.exact.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.open.load(Ordering::Relaxed), 0);
+    Ok(())
 }
 
 #[tokio::test]
-async fn unbounded_streams_remain_unthrottled() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let limiter = test_limiter(4);
+async fn streams_open_before_waiting_for_delivery_quota() -> Result<()> {
+    let calls = Arc::new(ReadCalls::default());
     let reader = ThrottleWrapper::new(
         CountingReader {
             calls: calls.clone(),
         },
-        limiter.clone(),
+        test_limiter(4),
     );
-    let (_, mut stream) = reader.open(BytesRange::new(0, Some(4))).await.unwrap();
-    assert_eq!(stream.read_all().await.unwrap().to_vec(), b"abcd");
-    assert!(limiter.check().is_err());
+    reader.limiter.acquire(4).await?;
 
-    let (_, mut stream) = reader.open(BytesRange::default()).await.unwrap();
-    assert_eq!(stream.read_all().await.unwrap().to_vec(), b"abcdef");
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    for (index, range) in [
+        BytesRange::default(),
+        BytesRange::from(0..4),
+        BytesRange::from(0..6),
+        BytesRange::new(0, Some(u64::from(u32::MAX) + 1)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Poll::Ready(result) = poll_once(reader.open(range)).await else {
+            panic!("stream open must succeed with an exhausted delivery quota");
+        };
+        let (_, mut stream) = result?;
+        assert_eq!(calls.open.load(Ordering::Relaxed), index + 1);
+        assert_eq!(calls.body.load(Ordering::Relaxed), index);
+        assert!(poll_once(stream.read()).await.is_pending());
+        assert_eq!(calls.body.load(Ordering::Relaxed), index + 1);
+    }
+    assert_eq!(calls.exact.load(Ordering::Relaxed), 0);
+    Ok(())
 }
 
 #[tokio::test]
-async fn public_memory_bounded_and_chunked_reads_share_quota() {
+async fn stream_delivers_buffered_bytes_after_cancelling_quota_wait() -> Result<()> {
+    let calls = Arc::new(ReadCalls::default());
+    let limiter = test_limiter(4);
+    limiter.acquire(4).await?;
+    let large_buffer = [Buffer::from("abc"), Buffer::from("def")]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut stream = ThrottleReadStream {
+        inner: Box::new(CountingStream {
+            chunks: vec![large_buffer, Buffer::from("XY")].into_iter(),
+            calls: calls.clone(),
+        }),
+        limiter,
+        pending: Buffer::new(),
+    };
+
+    assert!(poll_once(stream.read()).await.is_pending());
+    assert_eq!(calls.body.load(Ordering::Relaxed), 1);
+
+    // Replenish quota without waiting for the real clock.
+    stream.limiter = test_limiter(4);
+    let Poll::Ready(result) = poll_once(stream.read()).await else {
+        panic!("the first part of the buffered data must fit within the refreshed burst");
+    };
+    assert_eq!(result?.to_vec(), b"abcd");
+    assert_eq!(calls.body.load(Ordering::Relaxed), 1);
+    assert!(poll_once(stream.read()).await.is_pending());
+    assert_eq!(calls.body.load(Ordering::Relaxed), 1);
+
+    stream.limiter = test_limiter(4);
+    for (expected, body_reads) in [(b"ef".as_slice(), 1), (b"XY", 2), (b"", 3)] {
+        let Poll::Ready(result) = poll_once(stream.read()).await else {
+            panic!("remaining data and EOF must fit within the refreshed burst");
+        };
+        assert_eq!(result?.to_vec(), expected);
+        assert_eq!(calls.body.load(Ordering::Relaxed), body_reads);
+    }
+    assert!(stream.limiter.inner.check().is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_memory_streaming_and_chunked_reads_share_quota() {
     let base = Operator::new(services::Memory::default()).unwrap();
     base.write("data", "abcdef").await.unwrap();
     let limiter = test_limiter(20);
@@ -187,24 +266,59 @@ async fn public_memory_bounded_and_chunked_reads_share_quota() {
             .to_vec(),
         b"abcdef"
     );
-    for _ in 0..10 {
-        assert!(limiter.check().is_ok());
+    assert_eq!(op.read("data").await.unwrap().to_vec(), b"abcdef");
+    for _ in 0..4 {
+        assert!(limiter.inner.check().is_ok());
     }
-    assert!(limiter.check().is_err());
+    assert!(limiter.inner.check().is_err());
 }
 
 #[tokio::test]
-async fn public_memory_rejects_oversized_bounded_reads() {
-    let base = Operator::new(services::Memory::default()).unwrap();
-    base.write("data", "abcdef").await.unwrap();
-    assert_eq!(base.read("data").await.unwrap().to_vec(), b"abcdef");
+async fn public_memory_large_range_streams_but_exact_fetch_rejects() -> Result<()> {
+    let base = Operator::new(services::Memory::default())?;
+    base.write("data", "abcdef").await?;
     let op = base.layer(ThrottleLayer::new(1024, 4));
-    let error = op
-        .read_with("data")
-        .range(0..6)
+    assert_eq!(op.read_with("data").range(0..6).await?.to_vec(), b"abcdef");
+
+    let reader = op.reader("data").await?;
+    let error = reader
+        .fetch(vec![0..3, 3..6])
         .await
-        .expect_err("oversized range must fail");
+        .expect_err("a merged exact range larger than the burst must fail");
     assert_eq!(error.kind(), ErrorKind::RateLimited);
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_memory_limit_charges_only_bytes_delivered() -> Result<()> {
+    let base = Operator::new(services::Memory::default())?;
+    base.write("data", "abcdefghij").await?;
+    let burst = 32 * 1024;
+    let limiter = test_limiter(burst);
+    let op = base.layer(ThrottleLayer {
+        rate_limiter: limiter.clone(),
+    });
+
+    let Poll::Ready(result) = poll_once(op.read_with("data").limit(10 * 1024 * 1024)).await else {
+        panic!("a 10-byte object must fit in the initial quota");
+    };
+    assert_eq!(result?.to_vec(), b"abcdefghij");
+
+    assert!(
+        limiter
+            .inner
+            .check_n(NonZeroU32::new(burst - 9).unwrap())
+            .unwrap()
+            .is_err()
+    );
+    assert!(
+        limiter
+            .inner
+            .check_n(NonZeroU32::new(burst - 10).unwrap())
+            .unwrap()
+            .is_ok()
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -219,7 +333,7 @@ async fn public_memory_writes_keep_buffer_quota() {
     assert_eq!(base.read("data").await.unwrap().to_vec(), b"abcd");
     assert!(base.read("empty").await.unwrap().is_empty());
     for _ in 0..16 {
-        assert!(limiter.check().is_ok());
+        assert!(limiter.inner.check().is_ok());
     }
-    assert!(limiter.check().is_err());
+    assert!(limiter.inner.check().is_err());
 }

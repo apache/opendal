@@ -71,6 +71,10 @@ def test_range_not_satisfied_is_catchable():
         raise exceptions.RangeNotSatisfied(msg)
 
 
+def test_checksum_mismatch_inherits_directly_from_exception():
+    assert exceptions.ChecksumMismatch.__bases__ == (builtins.Exception,)
+
+
 def test_exceptions_are_distinct():
     """RateLimited and RangeNotSatisfied must not accidentally catch each other."""
     assert not issubclass(exceptions.RateLimited, exceptions.RangeNotSatisfied)

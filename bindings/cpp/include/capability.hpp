@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include <cstddef>
+#include <cstdint>
 
 namespace opendal {
 
@@ -36,9 +36,8 @@ namespace opendal {
  * even when the C++ binding does not expose the matching method (for example,
  * `restore`).
  *
- * Members that existed before this class was generated come first, in their
- * original order, so positional brace-initialization keeps its meaning. Newer
- * members are appended at the end in a fixed order.
+ * Retained members keep their relative order. Read and assign members by name
+ * when migrating from an earlier version.
  */
 class Capability {
  public:
@@ -56,15 +55,6 @@ class Capability {
   /// Indicates if conditional read operations using If-None-Match are
   /// supported.
   bool read_with_if_none_match{false};
-  /// Indicates if Cache-Control header override is supported during read
-  /// operations.
-  bool read_with_override_cache_control{false};
-  /// Indicates if Content-Disposition header override is supported during read
-  /// operations.
-  bool read_with_override_content_disposition{false};
-  /// Indicates if Content-Type header override is supported during read
-  /// operations.
-  bool read_with_override_content_type{false};
   /// Indicates if the operator supports write operations.
   bool write{false};
   /// Indicates if multiple write operations can be performed on the same
@@ -74,21 +64,15 @@ class Capability {
   bool write_can_empty{false};
   /// Indicates if append operations are supported.
   bool write_can_append{false};
-  /// Indicates if Content-Type can be specified during write operations.
-  bool write_with_content_type{false};
-  /// Indicates if Content-Disposition can be specified during write operations.
-  bool write_with_content_disposition{false};
-  /// Indicates if Cache-Control can be specified during write operations.
-  bool write_with_cache_control{false};
   /// Maximum size supported for multipart uploads. For example, AWS S3 supports
   /// up to 5GiB per part in multipart uploads.
-  size_t write_multi_max_size{0};
+  std::uint64_t write_multi_max_size{0};
   /// Minimum size required for multipart uploads (except for the last part).
   /// For example, AWS S3 requires at least 5MiB per part.
-  size_t write_multi_min_size{0};
+  std::uint64_t write_multi_min_size{0};
   /// Maximum total size supported for write operations. For example, Cloudflare
   /// D1 has a 1MB total size limit.
-  size_t write_total_max_size{0};
+  std::uint64_t write_total_max_size{0};
   /// Indicates if directory creation is supported.
   bool create_dir{false};
   /// Indicates if delete operations are supported.
@@ -99,13 +83,11 @@ class Capability {
   bool rename{false};
   /// Indicates if list operations are supported.
   bool list{false};
-  /// Indicates if list operations support result limiting.
-  bool list_with_limit{false};
   /// Indicates if list operations support continuation from a specific point.
   bool list_with_start_after{false};
   /// Indicates if recursive listing is supported.
   bool list_with_recursive{false};
-  /// Indicates if presigned URL generation is supported.
+  /// Indicates if any operation supports presigned URL generation.
   bool presign{false};
   /// Indicates if presigned URLs for read operations are supported.
   bool presign_read{false};
@@ -113,8 +95,6 @@ class Capability {
   bool presign_stat{false};
   /// Indicates if presigned URLs for write operations are supported.
   bool presign_write{false};
-  /// Indicate if the operator supports shared access.
-  bool shared{false};
   /// Indicates if conditional stat operations using version match are
   /// supported.
   bool stat_with_if_version_match{false};
@@ -127,15 +107,6 @@ class Capability {
   /// Indicates if conditional stat operations using If-Unmodified-Since are
   /// supported.
   bool stat_with_if_unmodified_since{false};
-  /// Indicates if Cache-Control header override is supported during stat
-  /// operations.
-  bool stat_with_override_cache_control{false};
-  /// Indicates if Content-Disposition header override is supported during stat
-  /// operations.
-  bool stat_with_override_content_disposition{false};
-  /// Indicates if Content-Type header override is supported during stat
-  /// operations.
-  bool stat_with_override_content_type{false};
   /// Indicates if versions stat operations are supported.
   bool stat_with_version{false};
   /// Indicates if conditional read operations using version match are
@@ -154,19 +125,10 @@ class Capability {
   bool read_with_version{false};
   /// Indicates if suffix read operations are supported.
   bool read_with_suffix{false};
-  /// Indicates if the operator supports requesting stored full-file checksum
-  /// metadata. Stat and read responses may include that metadata when
-  /// requested.
-  bool read_with_checksum{false};
   /// Indicates if an open, non-append writer can copy eligible byte ranges from
   /// existing objects without transferring the copied bytes through the client.
   /// Whole-object copy is a separate capability.
   bool write_can_copy_from{false};
-  /// Indicates if Content-Encoding can be specified during write operations.
-  bool write_with_content_encoding{false};
-  /// Indicates if a write can store Content-Language and a subsequent stat can
-  /// retrieve it.
-  bool write_with_content_language{false};
   /// Indicates if conditional write operations using If-Match are supported.
   bool write_with_if_match{false};
   /// Indicates if conditional write operations using If-None-Match are
@@ -207,7 +169,7 @@ class Capability {
   /// supported.
   bool delete_with_if_version_not_match{false};
   /// Maximum size supported for single delete operations.
-  size_t delete_max_size{0};
+  std::uint64_t delete_max_size{0};
   /// Indicates if conditional copy operations with if-not-exists are supported.
   bool copy_with_if_not_exists{false};
   /// Indicates if conditional copy operations with if-match are supported.
@@ -232,19 +194,11 @@ class Capability {
   /// Indicates if copy operations can be split into multiple server-side tasks.
   bool copy_can_multi{false};
   /// Maximum size supported for segmented copy tasks.
-  size_t copy_multi_max_size{0};
+  std::uint64_t copy_multi_max_size{0};
   /// Minimum size required for segmented copy tasks.
-  size_t copy_multi_min_size{0};
+  std::uint64_t copy_multi_min_size{0};
   /// Indicates if the operator supports composing complete source objects.
   bool compose{false};
-  /// Indicates if Content-Type can be specified during composition.
-  bool compose_with_content_type{false};
-  /// Indicates if Content-Disposition can be specified during composition.
-  bool compose_with_content_disposition{false};
-  /// Indicates if Content-Encoding can be specified during composition.
-  bool compose_with_content_encoding{false};
-  /// Indicates if Cache-Control can be specified during composition.
-  bool compose_with_cache_control{false};
   /// Indicates if custom user metadata can be attached during composition.
   bool compose_with_user_metadata{false};
   /// Indicates if composition supports a destination ETag match condition.
@@ -281,6 +235,17 @@ class Capability {
   bool list_with_glob{false};
   /// Indicates if presigned URLs for delete operations are supported.
   bool presign_delete{false};
+};
+
+/// Storage properties of the composed operator.
+struct Hints {
+  /// Independently constructed operators with the same configuration share
+  /// storage.
+  bool shared{false};
+  /// A file `a` and a directory prefix `a/b` can coexist.
+  bool file_and_dir_coexist{false};
+  /// Stat resolves existing directories and returns `NotFound` for absent ones.
+  bool dir_stat{false};
 };
 
 }  // namespace opendal

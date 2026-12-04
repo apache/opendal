@@ -28,7 +28,9 @@ use reqsign_azure_storage::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
 
 use super::AZDLS_SCHEME;
@@ -70,7 +72,7 @@ impl From<AzureConnectionConfig> for AzdlsConfig {
 #[derive(Default)]
 pub struct AzdlsBuilder {
     pub(super) config: AzdlsConfig,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for AzdlsBuilder {
@@ -189,13 +191,17 @@ impl AzdlsBuilder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_azure_storage`] so that its types match the ones this
-    /// service is built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    /// The last call wins. The custom provider replaces shared keys, SAS tokens,
+    /// client secrets, and default credential discovery.
+    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_azure_storage`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -281,8 +287,13 @@ impl AzdlsBuilder {
         let account_name = self
             .config
             .account_name
-            .clone()
-            .or_else(|| azure_account_name_from_endpoint(endpoint.as_str()));
+            .filter(|name| !name.is_empty())
+            .or_else(|| azure_account_name_from_endpoint(&endpoint));
+        let account_key = self
+            .config
+            .account_key
+            .as_deref()
+            .filter(|key| !key.is_empty());
 
         let ctx = opendal_core::raw::reqsign_context()
             .with_file_read(TokioFileRead)
@@ -333,9 +344,7 @@ impl AzdlsBuilder {
             )
         };
 
-        if let (Some(account_name), Some(account_key)) =
-            (account_name.as_deref(), self.config.account_key.as_deref())
-        {
+        if let (Some(account_name), Some(account_key)) = (account_name.as_deref(), account_key) {
             credential_providers = credential_providers.push_front(
                 StaticCredentialProvider::new_shared_key(account_name, account_key),
             );
@@ -352,49 +361,36 @@ impl AzdlsBuilder {
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
 
-        if let Some(customized_credential_chain) = self.credential_providers {
-            credential_providers = customized_credential_chain;
-        }
-
         let sign_ctx = ctx;
-        let credential_provider = Arc::new(credential_providers);
+        let credential_provider = self
+            .credential_provider
+            .unwrap_or_else(|| Arc::new(credential_providers));
         let request_signer = Arc::new(RequestSigner::new());
 
         let info = ServiceInfo::new(AZDLS_SCHEME, &root, filesystem);
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-
-            read: true,
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-
-            write: true,
-            write_can_append: true,
-            write_can_multi: true,
-            write_with_if_none_match: true,
-            write_with_if_not_exists: true,
-            write_with_user_metadata: true,
-
-            create_dir: true,
-
-            delete: true,
-            delete_with_if_match: true,
-            delete_with_recursive: true,
-
-            rename: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_read(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_write(true)
+            .with_write_can_append(true)
+            .with_write_can_multi(true)
+            .with_write_with_if_none_match(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_user_metadata(true)
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_delete_with_if_match(true)
+            .with_delete_with_recursive(true)
+            .with_rename(true)
+            .with_list(true);
 
         Ok(AzdlsBackend {
             core: Arc::new(AzdlsCore {
@@ -433,6 +429,10 @@ impl Service for AzdlsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -761,8 +761,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn placeholder_sas_token_falls_back_to_shared_key() {
-        for sas_token in ["", "?"] {
+    async fn sas_token_precedes_shared_key_only_when_present() {
+        for sas_token in ["", "?", "?sv=dummy&sig=dummy"] {
             let separate_key = AzdlsBuilder {
                 config: AzdlsConfig {
                     filesystem: "test".to_string(),
@@ -772,7 +772,7 @@ mod tests {
                     sas_token: Some(sas_token.to_string()),
                     ..Default::default()
                 },
-                credential_providers: None,
+                credential_provider: None,
             };
             let connection_string = AzdlsBuilder::from_connection_string(&format!(
                 "AccountName=account;AccountKey=a2V5;EndpointSuffix=core.windows.net;SharedAccessSignature={sas_token}"
@@ -793,15 +793,118 @@ mod tests {
                         .into_parts();
                 signer.sign(&mut parts, None).await.unwrap();
 
-                assert!(
-                    parts.headers[http::header::AUTHORIZATION]
-                        .to_str()
-                        .unwrap()
-                        .starts_with("SharedKey account:"),
-                    "{sas_token:?}"
-                );
+                if sas_token.len() > 1 {
+                    assert_eq!(parts.uri.query(), Some("sv=dummy&sig=dummy"));
+                    assert!(!parts.headers.contains_key(http::header::AUTHORIZATION));
+                } else {
+                    assert!(
+                        parts.headers[http::header::AUTHORIZATION]
+                            .to_str()
+                            .unwrap()
+                            .starts_with("SharedKey account:"),
+                        "{sas_token:?}"
+                    );
+                }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn invalid_nonempty_account_key_is_rejected_at_signing() -> Result<()> {
+        let backend = AzdlsBuilder::default()
+            .filesystem("test")
+            .endpoint("https://account.dfs.core.windows.net")
+            .account_key("*invalid*")
+            .build_backend()?;
+        let signer = backend.core.signer_with_context(
+            opendal_core::raw::reqsign_context().with_env(reqsign_core::StaticEnv::default()),
+        );
+        let (mut parts, ()) = http::Request::get("https://account.dfs.core.windows.net/test/a")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let error = signer.sign(&mut parts, None).await.unwrap_err();
+        assert_eq!(error.kind(), reqsign_core::ErrorKind::Unexpected);
+        assert!(!parts.headers.contains_key(http::header::AUTHORIZATION));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn empty_account_fields_follow_builder_credential_selection() -> Result<()> {
+        const ENDPOINT: &str = "https://account.dfs.core.windows.net";
+        let mut mismatches = Vec::new();
+        for (name, key, expected) in [
+            ("", "a2V5", "SharedKey account:"),
+            ("account", "", "Bearer azdls-bearer-token"),
+        ] {
+            let config = AzdlsConfig {
+                filesystem: "test".to_owned(),
+                endpoint: Some(ENDPOINT.to_owned()),
+                account_name: Some(name.to_owned()),
+                account_key: Some(key.to_owned()),
+                ..Default::default()
+            };
+            let options = [
+                ("filesystem", "test"),
+                ("endpoint", ENDPOINT),
+                ("account_name", name),
+                ("account_key", key),
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()));
+            let uri =
+                OperatorUri::new("azdls://account.dfs.core.windows.net/test", options.clone())?;
+            let connection =
+                format!("AccountName={name};AccountKey={key};EndpointSuffix=core.windows.net");
+            let mut connection_builder =
+                AzdlsBuilder::from_connection_string(&connection)?.filesystem("test");
+            if name.is_empty() {
+                connection_builder = connection_builder.endpoint(ENDPOINT);
+            }
+            let builders = [
+                (
+                    "builder",
+                    AzdlsBuilder::default()
+                        .filesystem("test")
+                        .endpoint(ENDPOINT)
+                        .account_name(name)
+                        .account_key(key),
+                ),
+                ("config", config.into_builder()),
+                ("map", AzdlsConfig::from_iter(options)?.into_builder()),
+                ("uri", AzdlsConfig::from_uri(&uri)?.into_builder()),
+                ("connection string", connection_builder),
+            ];
+            for (entry, builder) in builders {
+                let backend = builder
+                    .tenant_id("tenant-123")
+                    .client_id("client-123")
+                    .client_secret("dummy-client-secret")
+                    .build_backend()?;
+                let signer = backend.core.signer_with_context(
+                    opendal_core::raw::reqsign_context()
+                        .with_env(reqsign_core::StaticEnv::default())
+                        .with_http_send(MockTokenHttpSend::default()),
+                );
+                let (mut parts, ()) = http::Request::get(format!("{ENDPOINT}/test/a"))
+                    .body(())
+                    .unwrap()
+                    .into_parts();
+                let signed = signer.sign(&mut parts, None).await;
+                if signed.is_err()
+                    || !parts
+                        .headers
+                        .get(http::header::AUTHORIZATION)
+                        .is_some_and(|header| header.to_str().unwrap().starts_with(expected))
+                {
+                    mismatches.push((entry, expected, signed.err().map(|error| error.kind())));
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "credential selection mismatch: {mismatches:?}"
+        );
+        Ok(())
     }
 
     #[tokio::test]

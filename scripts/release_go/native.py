@@ -117,7 +117,7 @@ def build_library(target, directory):
         toolchain = mingw(target, directory)
         tools = toolchain / "bin"
         clang = compiler(target, directory)
-        build_env["PATH"] = str(tools) + os.pathsep + build_env["PATH"]
+        # Preserve the runner's PATH so ARM64 MSVC host builds can find its clang.
         target_var = triple.replace("-", "_")
         build_env[f"CARGO_TARGET_{target_var.upper()}_LINKER"] = clang
         build_env[f"CC_{target_var}"] = clang

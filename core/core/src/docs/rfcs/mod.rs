@@ -367,8 +367,8 @@ pub mod rfc_9061_unified_operator_config {}
 
 /// Checksum Intent and Layer
 ///
-/// See [Write checksum intents](crate::docs::upgrade#write-checksum-intents) for
-/// the current `WriteChecksumPolicy` import paths.
+/// See [Checksum layer configuration](crate::docs::upgrade#checksum-layer-configuration)
+/// for the current builder methods and migration from development snapshots.
 #[doc = include_str!("9166_checksum_intent_and_layer.md")]
 pub mod rfc_9166_checksum_intent_and_layer {}
 

@@ -939,7 +939,7 @@ pub mod layers {
     #[cfg(feature = "layers-chaos")]
     pub use opendal_layer_chaos::*;
     #[cfg(feature = "layers-checksum")]
-    pub use opendal_layer_checksum::{ChecksumLayer, WriteChecksumPolicy};
+    pub use opendal_layer_checksum::*;
     #[cfg(feature = "layers-concurrent-limit")]
     pub use opendal_layer_concurrent_limit::*;
     #[cfg(all(target_os = "linux", feature = "layers-dtrace"))]

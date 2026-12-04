@@ -96,3 +96,39 @@ impl oio::StreamRead for RemoteStorageReader {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use http::Method;
+    use http::Request;
+
+    use super::*;
+    use crate::RemoteStorage;
+
+    struct RateLimited;
+
+    impl HttpTransport for RateLimited {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            assert_eq!(req.method(), Method::GET);
+            assert_eq!(req.uri().path(), "/alice/docs/file.txt");
+            Ok(Response::builder()
+                .status(StatusCode::TOO_MANY_REQUESTS)
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn read_returns_temporary_rate_limited_error_for_http_429() -> Result<()> {
+        let op =
+            Operator::new(RemoteStorage::default().endpoint("https://storage.example.com/alice"))?
+                .with_context(
+                    OperationContext::new().with_http_transport(HttpTransporter::new(RateLimited)),
+                );
+
+        let err = op.read("docs/file.txt").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::RateLimited);
+        assert!(err.is_temporary());
+        Ok(())
+    }
+}

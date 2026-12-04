@@ -702,15 +702,29 @@ impl AzblobCore {
                 .finish();
         }
 
-        let source = Request::get(source_url)
-            .extension(Operation::Copy)
-            .extension(ServiceOperation("GetBlob"))
-            .body(Buffer::new())
-            .map_err(new_request_build_error)?;
-        let source = self
-            .sign_query(ctx, source, Duration::from_secs(3600))
-            .await?;
-        let source = source.uri().to_string();
+        let (mut source, ()) = Request::get(source_url)
+            .body(())
+            .map_err(new_request_build_error)?
+            .into_parts();
+        if !self.skip_signature {
+            let signer = self.signer(ctx);
+            let expires_in = Some(Duration::from_secs(3600));
+            let credential = signer
+                .credential_for(expires_in)
+                .await
+                .map_err(|err| new_request_sign_error(err.into()))?;
+            if matches!(credential, Credential::BearerToken { .. }) {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "azblob segmented copy with request signing requires Shared Key or SAS credentials",
+                ));
+            }
+            signer
+                .sign_with_credential(&mut source, &credential, expires_in)
+                .await
+                .map_err(|err| new_request_sign_error(err.into()))?;
+        }
+        let source = source.uri.to_string();
         let req = self.azblob_put_block_from_url_request(&source, to, block_id, range)?;
         let req = self.sign(ctx, req).await?;
         self.send(ctx, req).await
@@ -1187,6 +1201,72 @@ mod tests {
             copy_source(sas(), versioned).await,
             (format!("{url}?versionid=v1&sv=x&sig=y"), true)
         );
+    }
+
+    struct TokenOnlyTransport;
+
+    impl HttpTransport for TokenOnlyTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            assert_eq!(req.method(), http::Method::POST);
+            assert_eq!(req.uri().host(), Some("login.example.invalid"));
+            assert_eq!(req.uri().path(), "/dummy-tenant/oauth2/v2.0/token");
+            let token = Buffer::from(r#"{"access_token":"dummy-bearer","expires_in":3600}"#);
+            let size = token.len() as u64;
+            Ok(Response::new(HttpBody::new(
+                futures::stream::iter([Ok(token)]),
+                Some(size),
+            )))
+        }
+    }
+
+    #[tokio::test]
+    async fn segmented_copy_rejects_resolved_bearer_before_staging() -> Result<()> {
+        use crate::Azblob;
+
+        let builder = || {
+            Azblob::default()
+                .container("test")
+                .endpoint("https://account.blob.core.windows.net")
+        };
+        for (source, builder) in [
+            (
+                "client secret",
+                builder()
+                    .tenant_id("dummy-tenant")
+                    .client_id("dummy-client")
+                    .client_secret("dummy-secret")
+                    .authority_host("https://login.example.invalid"),
+            ),
+            (
+                "custom provider",
+                builder()
+                    .account_name("account")
+                    .account_key("a2V5")
+                    .credential_provider(StaticCredentialProvider::new_bearer_token(
+                        "dummy-bearer",
+                    )),
+            ),
+        ] {
+            let ctx = OperationContext::new()
+                .with_http_transport(HttpTransporter::new(TokenOnlyTransport))
+                .with_executor(Executor::with(
+                    opendal_executor_tokio::TokioExecutor::default(),
+                ));
+            let op = Operator::new(builder)?.with_context(ctx);
+            assert!(op.info().capability().copy_can_multi());
+            let mut copier = op
+                .copier_with("source", "target")
+                .chunk(1024)
+                .source_content_length_hint(2048)
+                .await?;
+            let err = copier
+                .next()
+                .await
+                .expect_err("bearer copy must be rejected");
+            assert_eq!(err.kind(), ErrorKind::Unsupported, "{source}");
+            assert!(err.is_permanent(), "{source}");
+        }
+        Ok(())
     }
 
     #[test]

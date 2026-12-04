@@ -20,7 +20,7 @@ use std::sync::Arc;
 use opendal_core::raw::*;
 use opendal_core::*;
 
-use crate::{Bucket, Buckets};
+use crate::bucket::{Bucket, Buckets};
 
 #[derive(Debug)]
 pub(crate) struct AimdService {
@@ -300,7 +300,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn deferred_errors_preserve_retry_status_and_feed_the_budget() {
         let layer = AimdLayer::builder()
             .window(Duration::from_millis(10))
@@ -314,7 +314,7 @@ mod tests {
         let error = lister.next().await.unwrap_err();
         assert_eq!(error.kind(), ErrorKind::RateLimited);
         assert!(error.is_temporary());
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::time::advance(Duration::from_millis(10)).await;
         bucket.acquire(&()).await.unwrap();
         assert_eq!(bucket.rate(), 1000.0);
     }

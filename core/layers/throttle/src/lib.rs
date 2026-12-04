@@ -19,15 +19,13 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![deny(missing_docs)]
+use std::mem;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+use governor::DefaultDirectRateLimiter;
 use governor::Quota;
 use governor::RateLimiter;
-use governor::clock::DefaultClock;
-use governor::middleware::NoOpMiddleware;
-use governor::state::InMemoryState;
-use governor::state::NotKeyed;
 use opendal_core::raw::*;
 use opendal_core::*;
 
@@ -69,15 +67,20 @@ pub fn register_throttle_layer(registry: &OperatorRegistry) {
 ///
 /// This layer uses the Generic Cell Rate Algorithm (GCRA) from
 /// [Governor](https://docs.rs/governor/latest/governor/index.html).
-/// Set `bandwidth` and `burst` to control the service's byte-flow rate.
-/// Reads with a bounded raw range acquire quota for the requested size before
-/// starting range I/O. Reads with an unbounded raw range are not throttled.
+/// Set `bandwidth` and `burst` to control the byte-flow rate.
+///
+/// Reads via [`oio::Read::open`], including unbounded reads and unchunked reads
+/// with a range or limit, acquire quota for the bytes they deliver. They split
+/// buffers larger than `burst` and charge only the bytes available before EOF.
+/// The inner reader can open the stream and fetch data before delivery quota
+/// is available. Use a transport-level limiter to control HTTP request admission
+/// for these reads.
+///
+/// Exact range requests via [`oio::Read::read`], such as those issued by
+/// [`Reader::fetch`], acquire quota for the requested size before dispatch.
 /// Writes acquire quota for each buffer before sending it to the service.
-///
-/// # Note
-///
-/// Set the burst size to at least the largest bounded read range or write buffer.
-/// A range or buffer larger than the burst fails with [`ErrorKind::RateLimited`].
+/// An exact range or write buffer larger than `burst` fails with
+/// [`ErrorKind::RateLimited`].
 ///
 /// Read more about [Quota](https://docs.rs/governor/latest/governor/struct.Quota.html#examples)
 ///
@@ -100,22 +103,21 @@ pub fn register_throttle_layer(registry: &OperatorRegistry) {
 /// ```
 #[derive(Clone, Debug)]
 pub struct ThrottleLayer {
-    rate_limiter: SharedRateLimiter,
+    rate_limiter: Arc<BandwidthLimiter>,
 }
 
 impl ThrottleLayer {
     /// Create a new `ThrottleLayer` with given bandwidth and burst.
     ///
-    /// - bandwidth: the maximum number of bytes allowed to pass through per second.
-    /// - burst: the maximum number of bytes allowed to pass through at once.
+    /// `bandwidth` sets the rate in bytes per second. `burst` sets the maximum
+    /// number of bytes for a single quota acquisition.
     pub fn new(bandwidth: u32, burst: u32) -> Self {
         assert!(bandwidth > 0);
         assert!(burst > 0);
+        let quota = Quota::per_second(NonZeroU32::new(bandwidth).unwrap())
+            .allow_burst(NonZeroU32::new(burst).unwrap());
         Self {
-            rate_limiter: Arc::new(RateLimiter::direct(
-                Quota::per_second(NonZeroU32::new(bandwidth).unwrap())
-                    .allow_burst(NonZeroU32::new(burst).unwrap()),
-            )),
+            rate_limiter: Arc::new(BandwidthLimiter::new(quota)),
         }
     }
 }
@@ -129,34 +131,51 @@ impl Layer for ThrottleLayer {
     }
 }
 
-/// Share an atomic RateLimiter instance across all threads in one operator.
-/// If want to add more observability in the future, replace the default NoOpMiddleware with other middleware types.
-/// Read more about [Middleware](https://docs.rs/governor/latest/governor/middleware/index.html)
-type SharedRateLimiter = Arc<RateLimiter<NotKeyed, InMemoryState, DefaultClock, NoOpMiddleware>>;
+#[derive(Debug)]
+struct BandwidthLimiter {
+    inner: DefaultDirectRateLimiter,
+    burst: usize,
+}
 
-async fn wait_for_quota(limiter: &SharedRateLimiter, len: u64) -> Result<()> {
-    let len = u32::try_from(len).map_err(|_| {
-        Error::new(
-            ErrorKind::RateLimited,
-            "request size exceeds throttle quota capacity",
-        )
-    })?;
-    let Some(len) = NonZeroU32::new(len) else {
-        return Ok(());
-    };
+impl BandwidthLimiter {
+    fn new(quota: Quota) -> Self {
+        Self {
+            inner: RateLimiter::direct(quota),
+            burst: quota.burst_size().get() as usize,
+        }
+    }
 
-    limiter.until_n_ready(len).await.map_err(|_| {
-        Error::new(
-            ErrorKind::RateLimited,
-            "burst size is smaller than the request size",
-        )
-    })
+    async fn acquire(&self, len: u64) -> Result<()> {
+        let len = u32::try_from(len).map_err(|_| {
+            Error::new(
+                ErrorKind::RateLimited,
+                "request size exceeds throttle quota capacity",
+            )
+        })?;
+        let Some(len) = NonZeroU32::new(len) else {
+            return Ok(());
+        };
+
+        // Governor multiplies the size by the refill interval before checking capacity.
+        if len.get() as usize > self.burst {
+            return Err(Error::new(
+                ErrorKind::RateLimited,
+                "burst size is smaller than the request size",
+            ));
+        }
+        self.inner.until_n_ready(len).await.map_err(|_| {
+            Error::new(
+                ErrorKind::RateLimited,
+                "burst size is smaller than the request size",
+            )
+        })
+    }
 }
 
 #[derive(Debug)]
 struct ThrottleService {
     inner: Servicer,
-    rate_limiter: SharedRateLimiter,
+    rate_limiter: Arc<BandwidthLimiter>,
 }
 
 impl Service for ThrottleService {
@@ -261,21 +280,12 @@ impl Service for ThrottleService {
 
 struct ThrottleWrapper<R> {
     inner: R,
-    limiter: SharedRateLimiter,
+    limiter: Arc<BandwidthLimiter>,
 }
 
 impl<R> ThrottleWrapper<R> {
-    fn new(inner: R, rate_limiter: SharedRateLimiter) -> Self {
-        Self {
-            inner,
-            limiter: rate_limiter,
-        }
-    }
-}
-
-impl<R: oio::ReadStream> oio::ReadStream for ThrottleWrapper<R> {
-    async fn read(&mut self) -> Result<Buffer> {
-        self.inner.read().await
+    fn new(inner: R, limiter: Arc<BandwidthLimiter>) -> Self {
+        Self { inner, limiter }
     }
 }
 
@@ -285,28 +295,50 @@ impl<R: oio::Read> oio::Read for ThrottleWrapper<R> {
     }
 
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
-        if let Some(size) = range.size() {
-            wait_for_quota(&self.limiter, size).await?;
-        }
         let (rp, stream) = self.inner.open(range).await?;
         Ok((
             rp,
-            Box::new(ThrottleWrapper::new(stream, self.limiter.clone()))
-                as Box<dyn oio::ReadStreamDyn>,
+            Box::new(ThrottleReadStream {
+                inner: stream,
+                limiter: self.limiter.clone(),
+                pending: Buffer::new(),
+            }),
         ))
     }
 
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
         if let Some(size) = range.size() {
-            wait_for_quota(&self.limiter, size).await?;
+            self.limiter.acquire(size).await?;
         }
         self.inner.read(range).await
     }
 }
 
+struct ThrottleReadStream {
+    inner: Box<dyn oio::ReadStreamDyn>,
+    limiter: Arc<BandwidthLimiter>,
+    pending: Buffer,
+}
+
+impl oio::ReadStream for ThrottleReadStream {
+    async fn read(&mut self) -> Result<Buffer> {
+        if self.pending.is_empty() {
+            self.pending = self.inner.read().await?;
+        }
+
+        // Keep undelivered bytes on the stream while waiting so a cancelled read can resume.
+        let len = self.pending.len().min(self.limiter.burst);
+        self.limiter.acquire(len as u64).await?;
+        if len == self.pending.len() {
+            return Ok(mem::take(&mut self.pending));
+        }
+        Ok(self.pending.split_to(len))
+    }
+}
+
 impl<R: oio::Write> oio::Write for ThrottleWrapper<R> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
-        wait_for_quota(&self.limiter, bs.len() as u64).await?;
+        self.limiter.acquire(bs.len() as u64).await?;
         self.inner.write(bs).await
     }
 

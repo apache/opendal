@@ -32,9 +32,8 @@ use opendal::{BytesRange, EntryMode, Error, ErrorKind, Metadata, MetadataBuilder
 use std::collections::HashMap;
 use std::ops::Bound;
 
-pub(crate) fn usize_to_jlong(n: Option<usize>) -> jlong {
-    // usize is always >= 0, so we can use -1 to identify the empty value.
-    n.map_or(-1, |v| v as jlong)
+pub(crate) fn limit_to_jlong(limit: Option<u64>) -> jlong {
+    limit.map_or(-1, |value| i64::try_from(value).unwrap_or(i64::MAX))
 }
 
 pub(crate) fn jmap_to_hashmap(env: &mut Env, params: &JObject) -> Result<HashMap<String, String>> {

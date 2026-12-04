@@ -82,7 +82,6 @@ pub struct GitConfig {
 impl std::fmt::Debug for GitConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GitConfig")
-            .field("repository", &self.repository)
             .field("reference", &self.reference)
             .field("root", &self.root)
             .field("username", &self.username)
@@ -101,5 +100,28 @@ impl opendal_core::Configurator for GitConfig {
 
     fn into_builder(self) -> Self::Builder {
         GitBuilder { config: self }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opendal_core::Builder;
+
+    use super::*;
+
+    #[test]
+    fn debug_omits_repository_url() {
+        let builder = GitBuilder::default()
+            .repository("https://repo-user-marker@repo.invalid/project?view=repo-query-marker")
+            .reference("refs/heads/diagnostics");
+        for rendered in [
+            format!("{:?}", builder.config),
+            format!("{builder:#?}"),
+            format!("{:#?}", builder.build().unwrap()),
+        ] {
+            assert!(rendered.contains("refs/heads/diagnostics"), "{rendered}");
+            assert!(!rendered.contains("repo-user-marker"), "{rendered}");
+            assert!(!rendered.contains("repo-query-marker"), "{rendered}");
+        }
     }
 }

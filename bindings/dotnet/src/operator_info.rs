@@ -17,7 +17,10 @@
 
 use std::os::raw::c_char;
 
-use crate::{capability::Capability, utils::into_string_ptr};
+use crate::{
+    capability::{Capability, Hints},
+    utils::into_string_ptr,
+};
 
 #[repr(C)]
 /// Operator info payload exposed to the .NET binding.
@@ -26,6 +29,7 @@ pub struct OpendalOperatorInfo {
     pub root: *mut c_char,
     pub name: *mut c_char,
     pub capability: Capability,
+    pub hints: Hints,
 }
 
 pub fn into_operator_info(info: opendal::OperatorInfo) -> OpendalOperatorInfo {
@@ -34,5 +38,6 @@ pub fn into_operator_info(info: opendal::OperatorInfo) -> OpendalOperatorInfo {
         root: into_string_ptr(info.root()),
         name: into_string_ptr(info.name()),
         capability: Capability::new(info.capability()),
+        hints: Hints::new(info.hints()),
     }
 }

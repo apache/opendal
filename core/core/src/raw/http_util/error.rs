@@ -40,27 +40,39 @@ pub fn new_request_credential_error(err: anyhow::Error) -> Error {
     .set_source(err)
 }
 
-/// Wrap a signing failure, preserving reqsign's retryability when available.
+/// Wrap a signing failure, mapping Reqsign's error kind and preserving its retryability.
 ///
-/// When `err` is the missing-provider error from reqsign, return
-/// [`ErrorKind::ConfigInvalid`] with the remedies described by
-/// [`new_crypto_provider_missing_error`].
+/// A missing crypto provider returns [`ErrorKind::ConfigInvalid`] with setup guidance.
 pub fn new_request_sign_error(err: anyhow::Error) -> Error {
+    let message = "signing http request";
     #[cfg(feature = "reqsign")]
-    if let Some(error) = err
-        .downcast_ref::<reqsign_core::Error>()
-        .and_then(new_crypto_provider_missing_error)
-    {
-        return error.with_operation("reqsign::Sign").set_source(err);
-    }
+    let error = if let Some(source) = err.downcast_ref::<reqsign_core::Error>() {
+        use reqsign_core::ErrorKind as ReqsignErrorKind;
 
-    let error = Error::new(ErrorKind::Unexpected, "signing http request");
-    #[cfg(feature = "reqsign")]
-    let error = error.with_temporary(
-        err.downcast_ref::<reqsign_core::Error>()
-            .is_some_and(reqsign_core::Error::is_retryable),
-    );
-    error.with_operation("reqsign::Sign").set_source(err)
+        let kind = match source.kind() {
+            ReqsignErrorKind::ConfigInvalid | ReqsignErrorKind::RequestInvalid => {
+                ErrorKind::ConfigInvalid
+            }
+            ReqsignErrorKind::PermissionDenied => ErrorKind::PermissionDenied,
+            ReqsignErrorKind::RateLimited => ErrorKind::RateLimited,
+            ReqsignErrorKind::CredentialInvalid | ReqsignErrorKind::Unexpected => {
+                ErrorKind::Unexpected
+            }
+        };
+
+        new_crypto_provider_missing_error(source)
+            .unwrap_or_else(|| Error::new(kind, message))
+            .with_temporary(source.is_retryable())
+    } else {
+        Error::new(ErrorKind::Unexpected, message)
+    };
+    #[cfg(not(feature = "reqsign"))]
+    let error = Error::new(ErrorKind::Unexpected, message);
+
+    error
+        .with_request_signing_failure()
+        .with_operation("reqsign::Sign")
+        .set_source(err)
 }
 
 /// Return a [`ErrorKind::ConfigInvalid`] error when a reqsign failure is caused
@@ -119,7 +131,96 @@ pub fn with_error_response_context(mut err: Error, mut parts: Parts) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use super::*;
+
+    #[cfg(feature = "reqsign")]
+    #[test]
+    fn request_sign_error_maps_reqsign_kind_and_retryability() {
+        use reqsign_core::ErrorKind as ReqsignErrorKind;
+
+        for (kind, expected) in [
+            (ReqsignErrorKind::ConfigInvalid, ErrorKind::ConfigInvalid),
+            (ReqsignErrorKind::RequestInvalid, ErrorKind::ConfigInvalid),
+            (
+                ReqsignErrorKind::PermissionDenied,
+                ErrorKind::PermissionDenied,
+            ),
+            (ReqsignErrorKind::RateLimited, ErrorKind::RateLimited),
+            (ReqsignErrorKind::CredentialInvalid, ErrorKind::Unexpected),
+            (ReqsignErrorKind::Unexpected, ErrorKind::Unexpected),
+        ] {
+            for retryable in [false, true] {
+                let source =
+                    reqsign_core::Error::new(kind, "signing failed").set_retryable(retryable);
+                let error = new_request_sign_error(source.into());
+
+                assert_eq!(
+                    error.kind(),
+                    expected,
+                    "Reqsign kind {kind:?}, retryable={retryable}"
+                );
+                assert_eq!(error.is_temporary(), retryable, "{error}");
+                assert_eq!(error.is_permanent(), !retryable, "{error}");
+            }
+        }
+    }
+
+    #[cfg(feature = "reqsign")]
+    #[test]
+    fn request_sign_error_preserves_outer_reqsign_error_and_source_chain() {
+        let cause = reqsign_core::Error::permission_denied("access denied");
+        let source = reqsign_core::Error::unexpected("credential lookup failed")
+            .with_source(cause)
+            .set_retryable(true);
+        let error = new_request_sign_error(anyhow::Error::new(source).context("signing context"));
+
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+        assert!(error.is_temporary());
+        assert!(error.to_string().contains("reqsign::Sign"));
+
+        let context = error.source().unwrap();
+        assert_eq!(context.to_string(), "signing context");
+        let outer = context
+            .source()
+            .unwrap()
+            .downcast_ref::<reqsign_core::Error>()
+            .unwrap();
+        assert_eq!(outer.kind(), reqsign_core::ErrorKind::Unexpected);
+        assert_eq!(outer.to_string(), "credential lookup failed");
+        let cause = outer
+            .source()
+            .unwrap()
+            .downcast_ref::<reqsign_core::Error>()
+            .unwrap();
+        assert_eq!(cause.kind(), reqsign_core::ErrorKind::PermissionDenied);
+        assert_eq!(cause.to_string(), "access denied");
+    }
+
+    #[test]
+    fn request_sign_error_keeps_non_reqsign_errors_permanent() {
+        let error = new_request_sign_error(anyhow::anyhow!("signing failed"));
+
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+        assert!(error.is_permanent());
+        assert_eq!(error.source().unwrap().to_string(), "signing failed");
+    }
+
+    #[cfg(feature = "reqsign")]
+    #[test]
+    fn request_credential_error_stays_temporary() {
+        let source = reqsign_core::Error::permission_denied("credential lookup failed");
+        let error = new_request_credential_error(source.into());
+
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+        assert!(error.is_temporary());
+        assert!(error.to_string().contains("reqsign::LoadCredential"));
+        assert_eq!(
+            error.source().unwrap().to_string(),
+            "credential lookup failed"
+        );
+    }
 
     #[test]
     fn redacts_request_and_location_in_response_error() {

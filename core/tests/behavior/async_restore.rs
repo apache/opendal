@@ -22,7 +22,7 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.restore && cap.read && cap.write && cap.delete {
+    if cap.restore() && cap.read() && cap.write() && cap.delete() {
         tests.extend(async_trials!(
             op,
             test_restore_deleted_file,
@@ -33,28 +33,28 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ));
     }
 
-    if cap.restore && cap.restore_with_version && cap.read && cap.write && cap.stat {
+    if cap.restore() && cap.restore_with_version() && cap.read() && cap.write() && cap.stat() {
         tests.extend(async_trials!(op, test_restore_with_version));
     }
 
     if op.info().scheme() == "tos"
-        && cap.restore
-        && cap.read
-        && cap.write
-        && cap.delete_with_version
-        && cap.list_with_versions
-        && cap.list_with_deleted
+        && cap.restore()
+        && cap.read()
+        && cap.write()
+        && cap.delete_with_version()
+        && cap.list_with_versions()
+        && cap.list_with_deleted()
     {
         tests.extend(async_trials!(op, test_tos_restore_adjacent_markers));
     }
 
-    if cap.restore
-        && cap.restore_with_version
-        && cap.restore_with_if_not_exists
-        && cap.read
-        && cap.write
-        && cap.delete
-        && cap.stat_with_version
+    if cap.restore()
+        && cap.restore_with_version()
+        && cap.restore_with_if_not_exists()
+        && cap.read()
+        && cap.write()
+        && cap.delete()
+        && cap.stat_with_version()
     {
         tests.extend(async_trials!(
             op,

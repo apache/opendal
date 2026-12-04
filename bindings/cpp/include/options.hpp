@@ -326,12 +326,12 @@ struct ReadOptions {
   /// chunks. Users can set chunk based on their own needs. `0` has the same
   /// behavior as `std::nullopt`.
   ///
-  /// A read with a positive `chunk` and an open-ended or nonempty suffix range
-  /// first stats the file to learn its length, unless `content_length_hint` is
-  /// set. That stat carries the read's version and conditions, so each of them
-  /// also needs its stat capability, such as
-  /// `opendal::Capability::stat_with_if_modified_since` for
-  /// `if_modified_since`; otherwise the read returns `Unsupported`.
+  /// A chunked open-ended or nonempty suffix read can stat the file to learn
+  /// its length. The stat carries the requested version and conditions and
+  /// requires their corresponding capabilities. A configured
+  /// `content_length_hint` supplies the length directly. If a native suffix
+  /// read cannot obtain a length, OpenDAL streams the requested suffix in a
+  /// single request.
   std::optional<std::size_t> chunk;
   /// Each call to `opendal::Operator::Read` reads a single byte range, so `gap`
   /// has no effect.
@@ -453,11 +453,8 @@ struct ReaderOptions {
   /// given chunk size. Without `chunk`, OpenDAL does not read concurrently. `0`
   /// has the same behavior as `1`.
   std::size_t concurrent{0};
-  /// Set `chunk` for the operation.
-  ///
-  /// By default, OpenDAL reads each range with a single request instead of in
-  /// chunks. Users can set chunk based on their own needs. `0` has the same
-  /// behavior as `std::nullopt`.
+  /// Set the chunk size in bytes. An omitted value or `0` reads the selected
+  /// range in a single request.
   ///
   /// `opendal::Reader::Read` and `opendal::Reader::ReadAt` read a range with an
   /// end, so a positive `chunk` does not make them stat the file.
@@ -523,11 +520,6 @@ struct WriteOptions {
   bool append{false};
   /// Sets Cache-Control header for this write operation.
   ///
-  /// ### Capability
-  ///
-  /// Check `opendal::Capability::write_with_cache_control` before using this
-  /// feature.
-  ///
   /// ### Behavior
   ///
   /// - If supported, sets Cache-Control as system metadata on the target file
@@ -552,11 +544,6 @@ struct WriteOptions {
   std::optional<std::string> cache_control;
   /// Sets `Content-Type` header for this write operation.
   ///
-  /// ## Capability
-  ///
-  /// Check `opendal::Capability::write_with_content_type` before using this
-  /// feature.
-  ///
   /// ### Behavior
   ///
   /// - If supported, sets Content-Type as system metadata on the target file
@@ -568,11 +555,6 @@ struct WriteOptions {
   /// written.
   std::optional<std::string> content_type;
   /// Sets Content-Disposition header for this write request.
-  ///
-  /// ### Capability
-  ///
-  /// Check `opendal::Capability::write_with_content_disposition` before using
-  /// this feature.
   ///
   /// ### Behavior
   ///
@@ -590,11 +572,6 @@ struct WriteOptions {
   /// downloaded.
   std::optional<std::string> content_disposition;
   /// Sets Content-Encoding header for this write request.
-  ///
-  /// ### Capability
-  ///
-  /// Check `opendal::Capability::write_with_content_encoding` before using this
-  /// feature.
   ///
   /// ### Behavior
   ///
@@ -615,25 +592,16 @@ struct WriteOptions {
   ///
   /// ### Capability
   ///
-  /// Check `opendal::Capability::write_with_user_metadata` before using this
-  /// feature.
+  /// Supplying a map, including an empty one, requires
+  /// `opendal::Capability::write_with_user_metadata`. The write returns
+  /// `Unsupported` when the operator lacks this capability.
   ///
-  /// ### Behavior
+  /// Keys and values are strings. Services may limit their sizes or restrict
+  /// which characters keys can contain. Some services, such as `s3`, return
+  /// keys in lowercase.
   ///
-  /// - If supported, the user metadata will be attached to the object during
-  /// write
-  /// - Accepts key-value pairs where both key and value are strings
-  /// - Some services, such as `s3`, return keys in lowercase
-  /// - Services may have limitations for user metadata, for example:
-  ///   - Key length is typically limited (e.g., 1024 bytes)
-  ///   - Value length is typically limited (e.g., 4096 bytes)
-  ///   - Total metadata size might be limited
-  ///   - Some characters might be forbidden in keys
-  /// - If not supported, the metadata will be ignored
-  ///
-  /// User metadata provides a way to attach custom metadata to objects during
-  /// write operations. A later `opendal::Operator::Stat` returns this metadata
-  /// when the service exposes user metadata.
+  /// A later `opendal::Operator::Stat` returns this metadata when the service
+  /// exposes it.
   std::optional<std::unordered_map<std::string, std::string>> user_metadata;
   /// Write only when the file at the write path has this exact ETag.
   ///

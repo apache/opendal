@@ -253,6 +253,7 @@ pub struct Error {
     message: String,
 
     status: ErrorStatus,
+    request_signing_failure: bool,
     operation: &'static str,
     context: Vec<(&'static str, String)>,
 
@@ -347,6 +348,7 @@ impl Error {
             message: message.into(),
 
             status: ErrorStatus::Permanent,
+            request_signing_failure: false,
             operation: "",
             context: Vec::default(),
             source: None,
@@ -361,6 +363,15 @@ impl Error {
                 .filter(|bt| bt.status() == BacktraceStatus::Captured)
                 .map(Box::new),
         }
+    }
+
+    pub(crate) fn with_request_signing_failure(mut self) -> Self {
+        self.request_signing_failure = true;
+        self
+    }
+
+    pub(crate) fn is_request_signing_failure(&self) -> bool {
+        self.request_signing_failure
     }
 
     /// Update error's operation.
@@ -548,6 +559,7 @@ mod tests {
         kind: ErrorKind::Unexpected,
         message: "something wrong happened".to_string(),
         status: ErrorStatus::Permanent,
+        request_signing_failure: false,
         operation: "Read",
         context: vec![
             ("path", "/path/to/file".to_string()),

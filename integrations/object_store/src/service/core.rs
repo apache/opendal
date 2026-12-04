@@ -50,11 +50,12 @@ pub fn parse_op_stat(args: &OpStat) -> Result<GetOptions> {
         options.if_unmodified_since = timestamp_to_datetime(if_unmodified_since);
     }
 
+    check_get_conditions(&options)?;
     Ok(options)
 }
 
 /// Parse OpRead arguments to object_store GetOptions
-pub fn parse_op_read(args: &OpRead, range: BytesRange) -> Result<GetOptions> {
+pub fn parse_op_read(args: &OpRead) -> Result<GetOptions> {
     let mut options = GetOptions::default();
 
     if let Some(version) = args.version() {
@@ -77,30 +78,47 @@ pub fn parse_op_read(args: &OpRead, range: BytesRange) -> Result<GetOptions> {
         options.if_unmodified_since = timestamp_to_datetime(if_unmodified_since);
     }
 
-    match range {
+    check_get_conditions(&options)?;
+    Ok(options)
+}
+
+pub fn format_get_range(range: BytesRange) -> Result<Option<GetRange>> {
+    let range = match range {
         BytesRange::Range {
             offset: 0,
             size: None,
-        } => {}
-        BytesRange::Range { offset, size } => match size {
-            Some(size) => {
-                let end = offset.checked_add(size).ok_or_else(|| {
-                    Error::new(ErrorKind::RangeNotSatisfied, "range exceeds content length")
-                        .with_context("offset", offset)
-                        .with_context("size", size)
-                })?;
-                options.range = Some(GetRange::Bounded(offset..end));
-            }
-            None => {
-                options.range = Some(GetRange::Offset(offset));
-            }
-        },
-        BytesRange::Suffix { size } => {
-            options.range = Some(GetRange::Suffix(size));
+        } => None,
+        BytesRange::Range {
+            offset,
+            size: Some(size),
+        } => {
+            let end = offset.checked_add(size).ok_or_else(|| {
+                Error::new(ErrorKind::RangeNotSatisfied, "range exceeds content length")
+                    .with_context("offset", offset)
+                    .with_context("size", size)
+            })?;
+            Some(GetRange::Bounded(offset..end))
         }
-    }
+        BytesRange::Range { offset, size: None } => Some(GetRange::Offset(offset)),
+        BytesRange::Suffix { size } => Some(GetRange::Suffix(size)),
+    };
+    Ok(range)
+}
 
-    Ok(options)
+fn check_get_conditions(options: &GetOptions) -> Result<()> {
+    // GetOptions follows HTTP precedence and skips time conditions in these pairs.
+    let pair = if options.if_match.is_some() && options.if_unmodified_since.is_some() {
+        "if_match and if_unmodified_since"
+    } else if options.if_none_match.is_some() && options.if_modified_since.is_some() {
+        "if_none_match and if_modified_since"
+    } else {
+        return Ok(());
+    };
+    Err(Error::new(
+        ErrorKind::Unsupported,
+        "object_store cannot enforce both conditions",
+    )
+    .with_context("conditions", pair))
 }
 
 /// Parse OpWrite arguments to object_store PutOptions
@@ -179,10 +197,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_op_read_suffix_range() -> Result<()> {
-        let opts = parse_op_read(&OpRead::new(), BytesRange::suffix(8))?;
-
-        assert_eq!(opts.range, Some(GetRange::Suffix(8)));
+    fn test_format_get_suffix_range() -> Result<()> {
+        assert_eq!(
+            format_get_range(BytesRange::suffix(8))?,
+            Some(GetRange::Suffix(8))
+        );
         Ok(())
     }
 }

@@ -190,17 +190,13 @@ impl<C: MultipartCopy> MultipartCopier<C> {
     fn validate_part_count(&self, source_size: u64) -> Result<()> {
         let capability = self.capability;
         let (Some(max_total_size), Some(max_part_size)) = (
-            capability.write_total_max_size,
-            capability.write_multi_max_size,
+            capability.write_total_max_size(),
+            capability.write_multi_max_size(),
         ) else {
             return Ok(());
         };
 
-        if max_part_size == 0 {
-            return Ok(());
-        }
-
-        let max_parts = (max_total_size as u64).div_ceil(max_part_size as u64);
+        let max_parts = max_total_size.div_ceil(max_part_size);
         let part_count = source_size.div_ceil(self.part_size);
         if part_count > max_parts {
             return Err(Error::new(
@@ -520,11 +516,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_validate_part_count_rejects_before_initiate() -> Result<()> {
-        let capability = Capability {
-            write_total_max_size: Some(2),
-            write_multi_max_size: Some(1),
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_write_total_max_size(Some(2))
+            .with_write_multi_max_size(Some(1));
 
         // source_size=10, part_size=1, copy_once_threshold=0 -> 10 parts needed, only 2 allowed.
         let inner = TestCopy::new(10);

@@ -287,13 +287,15 @@ TEST_F(OpendalWriteOptionsMemoryTest, SupportedOptionsWrite)
 
 TEST_F(OpendalWriteOptionsMemoryTest, OwnsInputsAndSnapshotsWriterOptions)
 {
+    // Spell out the UTF-8 bytes to keep the fixture portable across source encodings.
+    constexpr char utf8_value[] = { 'c', 'a', 'f', '\xc3', '\xa9', '\0' };
     auto content_type = std::make_unique<char[]>(sizeof("text/plain"));
     auto key = std::make_unique<char[]>(sizeof("key"));
-    auto value = std::make_unique<char[]>(sizeof("caf\xc3\xa9"));
+    auto value = std::make_unique<char[]>(sizeof(utf8_value));
     auto pairs = std::make_unique<opendal_write_user_metadata_pair[]>(1);
     std::strcpy(content_type.get(), "text/plain");
     std::strcpy(key.get(), "key");
-    std::strcpy(value.get(), "caf\xc3\xa9");
+    std::strcpy(value.get(), utf8_value);
     pairs[0] = { key.get(), value.get() };
 
     opendal_write_options* opts = opendal_write_options_new();
@@ -306,7 +308,7 @@ TEST_F(OpendalWriteOptionsMemoryTest, OwnsInputsAndSnapshotsWriterOptions)
     value[0] = 'X';
     EXPECT_EQ(write_with("edited-strings", opts), "ok");
     expect_content_type("edited-strings", "text/plain");
-    const std::map<std::string, std::string> expected = { { "key", "caf\xc3\xa9" } };
+    const std::map<std::string, std::string> expected = { { "key", utf8_value } };
     EXPECT_EQ(user_metadata("edited-strings"), expected);
     pairs[0] = { "other", "pair" };
     EXPECT_EQ(write_with("edited-pairs", opts), "ok");

@@ -584,12 +584,15 @@ mod tests {
         }
 
         fn capability(&self) -> core::Capability {
-            let mut cap = self.inner.capability();
-            cap.presign = true;
-            cap.presign_write = true;
-            cap.presign_read = true;
-            cap.presign_stat = true;
-            cap
+            self.inner
+                .capability()
+                .with_presign_write(true)
+                .with_presign_read(true)
+                .with_presign_stat(true)
+        }
+
+        fn hints(&self) -> core::Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(

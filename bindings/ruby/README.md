@@ -17,6 +17,7 @@ version.
 - [User guide](https://opendal.apache.org/docs/bindings/ruby)
 - [Services & configuration](https://opendal.apache.org/services)
 - [API reference](https://opendal.apache.org/docs/ruby/)
+- [Upgrade guide](./upgrade.md)
 - [Rust core documentation](https://docs.rs/opendal/latest/opendal/index.html)
 
 ## Installation

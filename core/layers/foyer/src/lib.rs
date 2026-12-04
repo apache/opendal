@@ -920,25 +920,15 @@ impl Service for FoyerService {
     }
 
     fn capability(&self) -> Capability {
-        let mut capability = self.inner.capability();
-        capability.write_can_copy_from = false;
-        capability.compose = false;
-        capability.compose_with_content_type = false;
-        capability.compose_with_content_disposition = false;
-        capability.compose_with_content_encoding = false;
-        capability.compose_with_cache_control = false;
-        capability.compose_with_user_metadata = false;
-        capability.compose_with_if_match = false;
-        capability.compose_with_if_none_match = false;
-        capability.compose_with_if_version_match = false;
-        capability.compose_with_if_version_not_match = false;
-        capability.compose_with_if_not_exists = false;
-        capability.compose_with_source_version = false;
-        capability.compose_with_source_if_match = false;
-        capability.restore = false;
-        capability.restore_with_version = false;
-        capability.restore_with_if_not_exists = false;
-        capability
+        self.inner
+            .capability()
+            .with_write_can_copy_from(false)
+            .without_compose()
+            .without_restore()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
@@ -1243,16 +1233,18 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                read: true,
-                read_with_version: true,
-                stat: true,
-                stat_with_version: true,
-                restore: true,
-                restore_with_version: true,
-                restore_with_if_not_exists: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_read(true)
+                .with_read_with_version(true)
+                .with_stat(true)
+                .with_stat_with_version(true)
+                .with_restore(true)
+                .with_restore_with_version(true)
+                .with_restore_with_if_not_exists(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -1411,13 +1403,13 @@ mod tests {
     async fn test_restore_is_not_supported() {
         let cache = memory_cache().await;
         let source = Arc::new(MockReadService::new("0123456789"));
-        assert!(source.capability().restore);
+        assert!(source.capability().restore());
 
         let service = FoyerLayer::new(cache).apply_service(source);
         let capability = service.capability();
-        assert!(!capability.restore);
-        assert!(!capability.restore_with_version);
-        assert!(!capability.restore_with_if_not_exists);
+        assert!(!capability.restore());
+        assert!(!capability.restore_with_version());
+        assert!(!capability.restore_with_if_not_exists());
 
         let err = service
             .restore(&OperationContext::new(), "test", OpRestore::new())
@@ -1796,8 +1788,13 @@ mod tests {
         assert!(op.list("/").await.unwrap().is_empty());
 
         for i in 0..64 {
-            let res = op.read(&key(i)).await;
-            assert!(res.is_err(), "should fail to read deleted file");
+            let path = key(i);
+            let err = op.read(&path).await.unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::NotFound,
+                "reading deleted {path}: {err:?}"
+            );
         }
     }
 
@@ -2107,6 +2104,10 @@ mod tests {
             self.inner.capability()
         }
 
+        fn hints(&self) -> Hints {
+            self.inner.hints()
+        }
+
         async fn create_dir(
             &self,
             ctx: &OperationContext,
@@ -2311,6 +2312,10 @@ mod tests {
 
             fn capability(&self) -> Capability {
                 self.inner.capability()
+            }
+
+            fn hints(&self) -> Hints {
+                self.inner.hints()
             }
 
             async fn create_dir(
@@ -2782,11 +2787,11 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                read: true,
-                stat: true,
-                ..Default::default()
-            }
+            Capability::new().with_read(true).with_stat(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

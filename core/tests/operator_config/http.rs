@@ -15,6 +15,45 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#[cfg(feature = "layers-aimd")]
+#[tokio::test]
+async fn configured_aimd_enforces_the_overridden_burst_per_operator() -> anyhow::Result<()> {
+    use http::{Request, Response};
+    use opendal::{Buffer, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter};
+    use opendal::{Operator, Result};
+
+    struct EmptyObject;
+
+    impl HttpTransport for EmptyObject {
+        async fn fetch(&self, _: Request<Buffer>) -> Result<Response<HttpBody>> {
+            Ok(Response::builder()
+                .header(http::header::CONTENT_LENGTH, "0")
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap())
+        }
+    }
+
+    opendal::init_default_registry();
+    let uri = "http://127.0.0.1:9/?layers=aimd&layer.aimd.burst=2&layer.aimd.min_rate=0.000001&layer.aimd.max_rate=0.000001";
+    let build = || -> Result<Operator> {
+        let op = Operator::from_uri((uri, [("layer.aimd.burst", "1")]))?;
+        let ctx = op
+            .base_context()
+            .with_http_transport(HttpTransporter::new(EmptyObject))
+            .with_executor(Executor::with(()));
+        Ok(op.with_context(ctx))
+    };
+
+    let first = build()?;
+    let second = build()?;
+    first.stat("file").await?;
+    let error = first.stat("file").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+    assert!(error.message().contains("executor with timer support"));
+    second.stat("file").await?;
+    Ok(())
+}
+
 #[cfg(all(feature = "layers-retry", feature = "layers-timeout"))]
 #[tokio::test]
 async fn configured_timeout_retry_order_matches_typed_layers() -> anyhow::Result<()> {

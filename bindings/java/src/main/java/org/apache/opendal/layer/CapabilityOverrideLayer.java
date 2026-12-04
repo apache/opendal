@@ -22,7 +22,7 @@ package org.apache.opendal.layer;
 import org.apache.opendal.Layer;
 
 /**
- * Layer that overrides the full capability exposed by an operator.
+ * Layer that overrides the capabilities and storage hints exposed by an operator.
  */
 public class CapabilityOverrideLayer extends Layer {
 

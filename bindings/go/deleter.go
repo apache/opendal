@@ -122,21 +122,18 @@ func (d *Deleter) Delete(ctx context.Context, path string, opts ...WithDeleteFn)
 	}
 
 	var cOpts *opendalDeleteOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseDeleteOptions(opts...)
 		var err error
-		cOpts, keepAlive, err = newOpendalDeleteOptions(d.ffi, o)
+		cOpts, err = newOpendalDeleteOptions(d.ffi, o)
 		if err != nil {
 			return err
 		}
 		defer d.ffi.cDeleteOptionsFree(cOpts)
 	}
-	err := withCancelToken(d.ffi, ctx, func(token *opendalCancelToken) error {
+	return withCancelToken(d.ffi, ctx, func(token *opendalCancelToken) error {
 		return d.ffi.deleterDelete(d.inner, path, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
-	return err
 }
 
 // deleteMany queues every path in one crossing of the FFI boundary.

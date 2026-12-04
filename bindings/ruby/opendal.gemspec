@@ -17,7 +17,7 @@
 
 # frozen_string_literal: true
 
-tracked_files_or_glob = lambda do |dir|
+tracked_files_or_glob = lambda do |dir, excluded_entries|
   git_files = begin
     IO.popen(["git", "-C", dir, "ls-files", "-z"], err: File::NULL, &:read).split("\x0")
   rescue Errno::ENOENT
@@ -25,13 +25,17 @@ tracked_files_or_glob = lambda do |dir|
   end
 
   if git_files.empty?
-    Dir.chdir(dir) do
-      Dir.glob("**/*", File::FNM_DOTMATCH).reject do |f|
-        File.directory?(f)
+    (Dir.children(dir) - excluded_entries).flat_map do |entry|
+      entry_path = File.join(dir, entry)
+      next entry unless File.directory?(entry_path)
+      next [] if File.symlink?(entry_path)
+
+      Dir.glob("**/*", File::FNM_DOTMATCH, base: entry_path).filter_map do |path|
+        File.join(entry, path) unless File.directory?(File.join(entry_path, path))
       end
     end
   else
-    git_files
+    git_files.reject { |path| excluded_entries.include?(path.split("/", 2).first) }
   end
 end
 
@@ -43,9 +47,6 @@ Gem::Specification.new do |spec|
   #
   # OpenDAL relies on "version" in `Cargo.toml` for the release process. You can read this gem spec with:
   # `bundle exec ruby -e 'puts Gem::Specification.load("opendal.gemspec")'`
-  #
-  # Read from Cargo.toml directly so Bundler can evaluate this gemspec from an
-  # unpacked native gem without requiring the Rust workspace or network access.
   cargo_toml = File.read(File.join(__dir__, "Cargo.toml"))
   spec.version = cargo_toml.match(/^\s*version\s*=\s*"([^"]+)"/)[1]
   spec.authors = ["OpenDAL Contributors"]
@@ -65,39 +66,23 @@ Gem::Specification.new do |spec|
   }
 
   # Specify which files should be added to a source release gem when we release OpenDAL Ruby gem.
-  # Prefer git-tracked files while building from a checkout, and fall back to
-  # the unpacked files when Bundler loads this gemspec from an installed gem.
+  # Release archives and the staged core workspace have no Git index.
   spec.files = Dir.chdir(__dir__) do
-    git_files = tracked_files_or_glob.call(__dir__).reject do |f|
-      f.start_with?(*%w[.bundle/ gems/ pkg/ target/ tmp/ .git/ vendor/]) ||
-        f.end_with?(*%w[.log .tmp .bak]) ||
-        (f.end_with?(".lock") && f != "Cargo.lock") ||
-        f == "."
+    files = tracked_files_or_glob.call(__dir__, %w[.bundle .git core gems pkg target tmp vendor]).reject do |path|
+      path.end_with?(*%w[.log .tmp .bak]) ||
+        (path.end_with?(".lock") && path != "Cargo.lock") ||
+        path.match?(%r{\Alib/(?:opendal_ruby/\d+\.\d+/)?opendal_ruby\.(?:so|bundle)\z})
     end
-    git_files |= ["Cargo.lock"] if File.file?("Cargo.lock")
+    files |= ["Cargo.lock"] if File.file?("Cargo.lock")
 
-    # When building release package, include core directory files for rake build
-    distributed_core_dir = "core"
-
-    if Dir.exist?(distributed_core_dir)
-      # Core files should already be copied by the Rakefile's copy_core task
-      core_files = tracked_files_or_glob.call(File.expand_path(distributed_core_dir, __dir__)).map do |f|
-        "#{distributed_core_dir}/#{f}"
-      end
-
-      git_files + core_files
-    else
-      git_files
+    if Dir.exist?("core")
+      files += tracked_files_or_glob.call(File.expand_path("core"), ["target"]).map { |path| "core/#{path}" }
     end
+    files
   end
 
   spec.require_paths = ["lib"]
-
-  # A development build writes an unversioned library into lib/. The native
-  # packaging task adds versioned libraries to the platform gem instead.
-  spec.files -= %w[lib/opendal_ruby.so lib/opendal_ruby.bundle]
-  native_extension = spec.files.any? { |path| path.match?(%r{\Alib/opendal_ruby/\d+\.\d+/opendal_ruby\.(so|bundle)\z}) }
-  spec.extensions = native_extension ? [] : ["./Cargo.toml"]
+  spec.extensions = ["./Cargo.toml"]
 
   # Exclude non-Ruby files from RDoc to prevent parsing errors
   spec.rdoc_options = ["--exclude", "Cargo\\..*", "--exclude", "core/", "--exclude", "\\.rs$"]

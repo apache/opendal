@@ -21,7 +21,6 @@ use jni::objects::JByteArray;
 use jni::objects::JClass;
 use jni::objects::JObject;
 use jni::objects::JString;
-use jni::sys::jboolean;
 use jni::sys::jint;
 use jni::sys::jlong;
 use opendal::blocking;
@@ -65,32 +64,19 @@ fn intern_construct_write(
 
 /// # Safety
 ///
-/// This function should not be called before the Operator is ready.
+/// `writer` must be a live pointer from `Box::into_raw` and must not be used after this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_org_apache_opendal_OperatorOutputStream_disposeWriter<'local>(
+pub unsafe extern "system" fn Java_org_apache_opendal_OperatorOutputStream_closeWriter<'local>(
     mut env: EnvUnowned<'local>,
     _: JClass<'local>,
     writer: *mut blocking::Writer,
-    commit: jboolean,
 ) {
-    env.with_env(|_env| {
+    env.with_env(|_| -> crate::Result<()> {
         let mut writer = unsafe { Box::from_raw(writer) };
-        intern_dispose_write(&mut writer, commit)
+        writer.close()?;
+        Ok(())
     })
     .resolve::<ThrowException>()
-}
-
-/// Release the native writer, committing the object only when `commit` is set.
-///
-/// Releasing without `blocking::Writer::close()` drops the writer instead of
-/// closing it, so staged or buffered writes are not committed. `blocking::Writer`
-/// commits on `close` and never on drop, and dropping it inside the runtime
-/// handle keeps the async writer's cleanup in the runtime context.
-fn intern_dispose_write(writer: &mut blocking::Writer, commit: bool) -> crate::Result<()> {
-    if commit {
-        writer.close()?;
-    }
-    Ok(())
 }
 
 /// # Safety

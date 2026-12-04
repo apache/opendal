@@ -1808,6 +1808,74 @@ fn operator_output_stream_close_async_inner(
     Ok(())
 }
 
+/// Abort the unfinished output stream write.
+/// # Safety
+/// - `stream` must be a valid pointer returned by `operator_output_stream_create`.
+#[unsafe(no_mangle)]
+pub extern "C" fn operator_output_stream_abort(stream: *mut c_void) -> OpendalResult {
+    match operator_output_stream_abort_inner(stream) {
+        Ok(()) => OpendalResult::ok(),
+        Err(error) => OpendalResult::from_error(error),
+    }
+}
+
+fn operator_output_stream_abort_inner(stream: *mut c_void) -> Result<(), OpenDALError> {
+    let stream = require_output_stream(stream)?;
+    let inner = stream.inner.clone();
+    stream
+        .executor
+        .block_on(async move { inner.lock().await.abort().await })
+        .map_err(OpenDALError::from_opendal_error)
+}
+
+/// Abort the unfinished output stream write asynchronously.
+///
+/// The callback receives the backend cleanup result. After it fires, the
+/// handle can be freed or, if cleanup failed, used to retry abort.
+/// # Safety
+/// - `stream` must be a valid pointer returned by `operator_output_stream_create`.
+/// - `callback` must be a valid function pointer and remain callable until invoked.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn operator_output_stream_abort_async(
+    stream: *mut c_void,
+    callback: Option<VoidCallback>,
+    context: i64,
+) -> OpendalResult {
+    match operator_output_stream_abort_async_inner(stream, callback, context) {
+        Ok(()) => OpendalResult::ok(),
+        Err(error) => OpendalResult::from_error(error),
+    }
+}
+
+fn operator_output_stream_abort_async_inner(
+    stream: *mut c_void,
+    callback: Option<VoidCallback>,
+    context: i64,
+) -> Result<(), OpenDALError> {
+    let stream = require_output_stream(stream)?;
+    let callback = require_callback(callback)?;
+
+    let inner = stream.inner.clone();
+    stream.executor.spawn(async move {
+        let result = inner
+            .lock()
+            .await
+            .abort()
+            .await
+            .map_err(OpenDALError::from_opendal_error);
+
+        callback(
+            context,
+            match result {
+                Ok(()) => OpendalResult::ok(),
+                Err(error) => OpendalResult::from_error(error),
+            },
+        );
+    });
+
+    Ok(())
+}
+
 /// # Safety
 ///
 /// - `stream` must be null or a pointer returned by `operator_output_stream_create`.
@@ -2816,6 +2884,10 @@ mod tests {
 
         fn capability(&self) -> opendal::Capability {
             self.inner.capability()
+        }
+
+        fn hints(&self) -> opendal::Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(

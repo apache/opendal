@@ -15,8 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Generate `website/data/capabilities.json` from core's `Capability` struct
-//! and each service crate's native `Capability { ... }` initializer.
+//! Generate the website capability matrix from the manifest and service declarations.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -28,12 +27,12 @@ use serde::Serialize;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, BinOp, Expr, ExprBinary, ExprCall, ExprCast, ExprField, ExprGroup, ExprIf, ExprLit,
-    ExprMacro, ExprMethodCall, ExprParen, ExprPath, ExprStruct, ExprUnary, Item, ItemConst,
-    ItemMod, Lit, Member, Meta, Stmt, Type, TypePath, UnOp,
+    Attribute, BinOp, Expr, ExprBinary, ExprCall, ExprCast, ExprField, ExprGroup, ExprLit,
+    ExprMacro, ExprMethodCall, ExprParen, ExprPath, ExprUnary, Item, ItemConst, ItemMod, Lit,
+    Member, Meta, Type, TypePath, UnOp,
 };
 
-use super::capability::{self, CapabilityField};
+use super::capability::{self, ManifestEntry, ManifestKind};
 use super::parser::Services;
 
 const SUMMARY_FIELDS: &[&str] = &[
@@ -55,27 +54,27 @@ const GROUPS: &[CapabilityGroupDoc] = &[
     CapabilityGroupDoc {
         id: "summary",
         label: "Summary",
-        description: "Core storage operations and concurrency support declared by each service.",
+        description: "Core storage operations and shared storage declared by each service.",
     },
     CapabilityGroupDoc {
         id: "stat",
         label: "Stat",
-        description: "Metadata retrieval, conditional stat checks, and response header overrides.",
+        description: "Metadata retrieval and conditional stat checks.",
     },
     CapabilityGroupDoc {
         id: "read",
         label: "Read",
-        description: "Object reads, suffix ranges, conditional reads, versioning, and header overrides.",
+        description: "Object reads, suffix ranges, conditional reads, and versioning.",
     },
     CapabilityGroupDoc {
         id: "write",
         label: "Write",
-        description: "Single and multipart writes, append, metadata headers, conditional writes, and size limits.",
+        description: "Single and multipart writes, append, conditional writes, and size limits.",
     },
     CapabilityGroupDoc {
         id: "list",
         label: "List",
-        description: "Directory and prefix listing, pagination, native recursion, versions, deleted entries, and native glob.",
+        description: "Directory and prefix listing, start-after, native recursion, versions, deleted entries, and native glob.",
     },
     CapabilityGroupDoc {
         id: "delete",
@@ -98,9 +97,14 @@ const GROUPS: &[CapabilityGroupDoc] = &[
         description: "Presigned HTTP URL generation for client-side stat, read, write, and delete.",
     },
     CapabilityGroupDoc {
+        id: "hints",
+        label: "Hints",
+        description: "Native directory stat, shared storage, and whether a file and directory can coexist.",
+    },
+    CapabilityGroupDoc {
         id: "other",
         label: "Other",
-        description: "Directory creation, rename, object restoration, and shared operator access.",
+        description: "Directory creation, rename, and object restoration.",
     },
 ];
 
@@ -139,8 +143,6 @@ pub enum NativeBoolDoc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LimitValueDoc {
     pub display: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub condition: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -152,27 +154,10 @@ pub struct ServiceCapabilityDoc {
     pub limits: BTreeMap<String, LimitValueDoc>,
 }
 
-#[derive(Debug, Clone)]
 struct ConstDef {
     rel_path: String,
-    line: usize,
     name: String,
-    /// `None` = all targets, `Some(true)` = 64-bit only, `Some(false)` = non-64-bit only.
-    is_64bit_only: Option<bool>,
     expr: Expr,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EvalLimit {
-    Exact(u64),
-    UsizeMax,
-}
-
-#[derive(Debug, Default)]
-struct RawLimit {
-    v64: Option<EvalLimit>,
-    v32: Option<EvalLimit>,
-    platform_cond: Option<String>,
 }
 
 pub fn generate(workspace_dir: &Path, services: &Services) -> Result<()> {
@@ -195,18 +180,35 @@ pub fn generate(workspace_dir: &Path, services: &Services) -> Result<()> {
 }
 
 pub fn extract_all(workspace_dir: &Path, services: &Services) -> Result<CapabilitiesOutput> {
-    let raw_fields = capability::parse(&workspace_dir.join("core/core/src/types/capability.rs"))?;
-    let fields: Vec<CapabilityFieldDoc> = raw_fields.iter().map(build_field_doc).collect();
-    let field_types: HashMap<&str, bool> = raw_fields
+    let manifest =
+        capability::parse_manifest(&workspace_dir.join("core/core/src/types/capability.rs"))?;
+    let fields = manifest
+        .fields
         .iter()
-        .map(|f| (f.name.as_str(), f.is_bool))
+        .chain(&manifest.hints)
+        .map(build_field_doc)
+        .collect();
+    let capabilities: HashMap<&str, &ManifestKind> = manifest
+        .fields
+        .iter()
+        .map(|field| (field.name.as_str(), &field.kind))
+        .collect();
+    let hints: HashMap<&str, &ManifestKind> = manifest
+        .hints
+        .iter()
+        .map(|field| (field.name.as_str(), &field.kind))
         .collect();
 
     let mut service_docs = Vec::with_capacity(services.len());
     for (name, service) in services {
-        let doc =
-            extract_service_capability(workspace_dir, name, &service.source_dir, &field_types)
-                .with_context(|| format!("failed to extract capability for service `{name}`"))?;
+        let doc = extract_service_capability(
+            workspace_dir,
+            name,
+            &service.source_dir,
+            &capabilities,
+            &hints,
+        )
+        .with_context(|| format!("failed to extract capability for service `{name}`"))?;
         service_docs.push(doc);
     }
     service_docs.sort_by(|a, b| a.scheme.cmp(&b.scheme));
@@ -218,49 +220,29 @@ pub fn extract_all(workspace_dir: &Path, services: &Services) -> Result<Capabili
     })
 }
 
-fn build_field_doc(field: &CapabilityField) -> CapabilityFieldDoc {
-    let mut group = "other";
-    let mut short = field.name.clone();
-    for (g, prefix) in [
-        ("stat", "stat_"),
-        ("read", "read_"),
-        ("write", "write_"),
-        ("list", "list_"),
-        ("delete", "delete_"),
-        ("copy", "copy_"),
-        ("compose", "compose_"),
-        ("presign", "presign_"),
-    ] {
-        if field.name == g {
-            group = g;
-            break;
-        }
-        if let Some(stripped) = field.name.strip_prefix(prefix) {
-            group = g;
-            short = stripped.to_string();
-            break;
-        }
-    }
-
-    let kind = if field.is_bool {
-        "bool"
-    } else if field.name == "delete_max_size" {
-        "count"
-    } else {
-        "bytes"
+fn build_field_doc(field: &ManifestEntry) -> CapabilityFieldDoc {
+    let group = GROUPS
+        .iter()
+        .find(|group| group.id == field.domain)
+        .map_or("other", |group| group.id);
+    let short = field
+        .name
+        .strip_prefix(group)
+        .and_then(|name| name.strip_prefix('_'))
+        .unwrap_or(&field.name);
+    let kind = match field.kind {
+        ManifestKind::Limit { .. } if field.domain == "delete" => "count",
+        ManifestKind::Limit { .. } => "bytes",
+        _ => "bool",
     };
-
-    // Strip trailing sentences that reference Rust-only `Type::method` APIs
-    // (such as `Writer::copy_from`) so cross-language pages stay binding-neutral.
-    let doc = sanitize_website_doc(&field.doc);
 
     CapabilityFieldDoc {
         summary: SUMMARY_FIELDS.contains(&field.name.as_str()),
         name: field.name.clone(),
-        short,
+        short: short.to_string(),
         group,
         kind,
-        doc,
+        doc: sanitize_website_doc(&field.doc),
     }
 }
 
@@ -277,130 +259,25 @@ fn extract_service_capability(
     workspace_dir: &Path,
     name: &str,
     src_dir: &Path,
-    field_types: &HashMap<&str, bool>,
+    capabilities: &HashMap<&str, &ManifestKind>,
+    hints: &HashMap<&str, &ManifestKind>,
 ) -> Result<ServiceCapabilityDoc> {
     let mut consts = Vec::new();
     collect_consts_in_dir(workspace_dir, src_dir, &mut consts)?;
-    let (cap_rel_path, expr_struct) = find_service_capability_struct(workspace_dir, src_dir, name)?;
+    let (cap_path, cap_expr) = find_service_declaration(workspace_dir, src_dir, "Capability")?;
+    let (hint_path, hint_expr) = find_service_declaration(workspace_dir, src_dir, "Hints")?;
 
-    parse_capability_literal(name, &cap_rel_path, &expr_struct, field_types, &consts)
-}
-
-fn parse_capability_literal(
-    name: &str,
-    rel_path: &str,
-    expr_struct: &ExprStruct,
-    field_types: &HashMap<&str, bool>,
-    consts: &[ConstDef],
-) -> Result<ServiceCapabilityDoc> {
-    if let Some(rest) = &expr_struct.rest
-        && !is_default_expr(rest)
-    {
-        bail!(
-            "{}: unsupported Capability struct update base; expected `..Default::default()`",
-            loc(rel_path, rest.span())
-        );
-    }
-
-    let mut seen_64 = HashSet::new();
-    let mut seen_32 = HashSet::new();
-    let mut native = BTreeMap::new();
-    let mut raw_limits: BTreeMap<String, RawLimit> = BTreeMap::new();
-
-    for fv in &expr_struct.fields {
-        let Member::Named(ident) = &fv.member else {
-            bail!(
-                "{}: tuple member in Capability struct is unsupported",
-                loc(rel_path, fv.span())
-            );
-        };
-        let field_name = ident.to_string();
-        let Some(&is_bool) = field_types.get(field_name.as_str()) else {
-            bail!(
-                "{}: unknown Capability field `{field_name}`",
-                loc(rel_path, ident.span())
-            );
-        };
-
-        let (ptr_cfg, platform_cond) = parse_cfgs(&fv.attrs, rel_path)?;
-        if ptr_cfg != Some(false) && !seen_64.insert(field_name.clone()) {
-            bail!(
-                "{}: duplicate Capability field `{field_name}`",
-                loc(rel_path, ident.span())
-            );
-        }
-        if ptr_cfg != Some(true) && !seen_32.insert(field_name.clone()) {
-            bail!(
-                "{}: duplicate Capability field `{field_name}`",
-                loc(rel_path, ident.span())
-            );
-        }
-
-        if is_bool {
-            if ptr_cfg.is_some() {
-                bail!(
-                    "{}: pointer-width cfg on boolean capability `{field_name}` is unsupported",
-                    loc(rel_path, fv.span())
-                );
-            }
-            // S3 presets share the S3 capability literal but have separate checksum support.
-            if rel_path == "core/services/s3/src/backend.rs"
-                && name != "s3"
-                && matches!(
-                    field_name.as_str(),
-                    "read_with_checksum" | "write_with_checksum"
-                )
-            {
-                if field_name == "write_with_checksum"
-                    && matches!(
-                        name,
-                        "ceph-rgw" | "garage" | "minio" | "rustfs" | "seaweedfs" | "swift-s3api"
-                    )
-                {
-                    native.insert(field_name, NativeBoolDoc::Supported(true));
-                }
-                continue;
-            }
-            if let Some(doc) = eval_bool_field(&fv.expr, platform_cond, rel_path)? {
-                native.insert(field_name, doc);
-            }
-        } else {
-            if ptr_cfg.is_some() && platform_cond.is_some() {
-                bail!(
-                    "{}: combining platform and pointer-width #[cfg] on limit `{field_name}` is unsupported",
-                    loc(rel_path, fv.span())
-                );
-            }
-            let entry = raw_limits.entry(field_name).or_default();
-            if ptr_cfg != Some(false) {
-                entry.v64 = eval_limit_branch(&fv.expr, true, rel_path, consts)?;
-            }
-            if ptr_cfg != Some(true) {
-                entry.v32 = eval_limit_branch(&fv.expr, false, rel_path, consts)?;
-            }
-            if let Some(cond) = platform_cond {
-                entry.platform_cond = Some(cond);
-            }
-        }
-    }
-
-    let mut limits = BTreeMap::new();
-    for (field_name, raw) in raw_limits {
-        if let Some(limit) = build_limit_doc(&field_name, raw.v64, raw.v32, raw.platform_cond) {
-            limits.insert(field_name, limit);
-        }
-    }
-
-    if expr_struct.rest.is_none()
-        && (seen_64.len() != field_types.len() || seen_32.len() != field_types.len())
-    {
-        bail!(
-            "{}: Capability literal initializes {}/{} fields without `..Default::default()`",
-            loc(rel_path, expr_struct.span()),
-            seen_64.len().min(seen_32.len()),
-            field_types.len()
-        );
-    }
+    let (mut native, limits) = parse_declaration(
+        name,
+        &cap_path,
+        &cap_expr,
+        "Capability",
+        capabilities,
+        &consts,
+    )?;
+    let (hint_values, _) =
+        parse_declaration(name, &hint_path, &hint_expr, "Hints", hints, &consts)?;
+    native.extend(hint_values);
 
     Ok(ServiceCapabilityDoc {
         name: name.to_string(),
@@ -410,7 +287,125 @@ fn parse_capability_literal(
     })
 }
 
-fn is_default_expr(expr: &Expr) -> bool {
+type NativeDeclaration = (
+    BTreeMap<String, NativeBoolDoc>,
+    BTreeMap<String, LimitValueDoc>,
+);
+
+fn parse_declaration(
+    service: &str,
+    rel_path: &str,
+    expr: &Expr,
+    ty: &str,
+    fields: &HashMap<&str, &ManifestKind>,
+    consts: &[ConstDef],
+) -> Result<NativeDeclaration> {
+    let mut seen = HashSet::new();
+    let mut native = BTreeMap::new();
+    let mut limits = BTreeMap::new();
+    let mut expr = strip_parens(expr);
+    while let Expr::MethodCall(call) = expr {
+        let method = call.method.to_string();
+        let Some(field) = method.strip_prefix("with_") else {
+            bail!("{}: expected a {ty} setter", loc(rel_path, call.span()));
+        };
+        let Some(kind) = fields.get(field) else {
+            bail!(
+                "{}: unknown {ty} field `{field}`",
+                loc(rel_path, call.span())
+            );
+        };
+        if call.args.len() != 1 || !seen.insert(field.to_string()) {
+            bail!(
+                "{}: expected one call to `{method}` with one value",
+                loc(rel_path, call.span())
+            );
+        }
+        let value = &call.args[0];
+        match kind {
+            ManifestKind::Bit { index } => {
+                debug_assert!(*index < 128);
+                let doc = match (rel_path, field, service) {
+                    ("core/services/s3/src/backend.rs", "write_with_checksum", preset)
+                        if preset != "s3" =>
+                    {
+                        matches!(
+                            preset,
+                            "ceph-rgw"
+                                | "garage"
+                                | "minio"
+                                | "rustfs"
+                                | "seaweedfs"
+                                | "swift-s3api"
+                        )
+                        .then_some(NativeBoolDoc::Supported(true))
+                    }
+                    ("core/services/s3/src/backend.rs", "file_and_dir_coexist", "s3") => Some(
+                        NativeBoolDoc::Conditional("General-purpose S3 buckets".to_string()),
+                    ),
+                    ("core/services/s3/src/backend.rs", "file_and_dir_coexist", preset) => {
+                        (!matches!(preset, "minio" | "seaweedfs"))
+                            .then_some(NativeBoolDoc::Supported(true))
+                    }
+                    _ => eval_bool_field(value, rel_path)?,
+                };
+                if let Some(doc) = doc {
+                    native.insert(field.to_string(), doc);
+                }
+            }
+            ManifestKind::Limit { slot } => {
+                debug_assert!(*slot < 6);
+                if let Some(value) = eval_limit(value, rel_path, consts)? {
+                    let display = if field == "delete_max_size" {
+                        format_with_commas(value)
+                    } else {
+                        format_bytes(value)
+                    };
+                    limits.insert(field.to_string(), LimitValueDoc { display });
+                }
+            }
+            ManifestKind::Derived { .. } => bail!(
+                "{}: cannot set derived field `{field}`",
+                loc(rel_path, call.span())
+            ),
+        }
+        expr = strip_parens(&call.receiver);
+    }
+    if !is_constructor(expr, ty) {
+        bail!(
+            "{}: expected `{ty}::new()` at the start of the declaration",
+            loc(rel_path, expr.span())
+        );
+    }
+
+    for (name, kind) in fields {
+        if let ManifestKind::Derived { index, inputs } = kind {
+            debug_assert!(*index < 128);
+            let values: Vec<_> = inputs.iter().filter_map(|name| native.get(name)).collect();
+            if values.contains(&&NativeBoolDoc::Supported(true)) {
+                native.insert((*name).to_string(), NativeBoolDoc::Supported(true));
+                continue;
+            }
+            let mut conditions = Vec::new();
+            for value in values {
+                if let NativeBoolDoc::Conditional(condition) = value
+                    && !conditions.contains(&condition.as_str())
+                {
+                    conditions.push(condition.as_str());
+                }
+            }
+            if !conditions.is_empty() {
+                native.insert(
+                    (*name).to_string(),
+                    NativeBoolDoc::Conditional(conditions.join(" or ")),
+                );
+            }
+        }
+    }
+    Ok((native, limits))
+}
+
+fn is_constructor(expr: &Expr, ty: &str) -> bool {
     let Expr::Call(ExprCall { func, args, .. }) = strip_parens(expr) else {
         return false;
     };
@@ -418,16 +413,15 @@ fn is_default_expr(expr: &Expr) -> bool {
         && matches!(
             strip_parens(func),
             Expr::Path(ExprPath { path, .. })
-                if path.segments.iter().map(|s| s.ident.to_string()).eq(["Default", "default"])
-                    || path.segments.iter().map(|s| s.ident.to_string()).eq(["Capability", "default"])
+                if path.segments.iter().map(|s| s.ident.to_string()).eq([ty, "new"])
         )
 }
 
-fn find_service_capability_struct(
+fn find_service_declaration(
     workspace_dir: &Path,
     src_dir: &Path,
-    service_name: &str,
-) -> Result<(String, ExprStruct)> {
+    ty: &str,
+) -> Result<(String, Expr)> {
     for rel in ["backend.rs", "core.rs"] {
         let file_path = src_dir.join(rel);
         if !file_path.is_file() {
@@ -442,48 +436,51 @@ fn find_service_capability_struct(
             .with_context(|| format!("failed to read {rel_display}"))?;
         let ast =
             syn::parse_file(&content).with_context(|| format!("failed to parse {rel_display}"))?;
-
-        let mut finder = CapabilityStructFinder { found: Vec::new() };
+        let mut finder = DeclarationFinder {
+            ty,
+            found: Vec::new(),
+        };
         finder.visit_file(&ast);
 
         if finder.found.len() > 1 {
             bail!(
-                "{rel_display}: found {} Capability struct literals; expected 1",
+                "{rel_display}: found {} {ty} declarations; expected 1",
                 finder.found.len()
             );
         }
-        if let Some(expr) = finder.found.into_iter().next() {
+        if let Some(expr) = finder.found.pop() {
             return Ok((rel_display, expr));
         }
     }
 
     bail!(
-        "no Capability struct literal found in {}/{{backend.rs,core.rs}} for `{service_name}`",
+        "no {ty} declaration in {}/{{backend.rs,core.rs}}",
         src_dir.display()
     )
 }
 
-struct CapabilityStructFinder {
-    found: Vec<ExprStruct>,
+struct DeclarationFinder<'a> {
+    ty: &'a str,
+    found: Vec<Expr>,
 }
 
-impl<'ast> Visit<'ast> for CapabilityStructFinder {
+impl<'ast> Visit<'ast> for DeclarationFinder<'_> {
     fn visit_item(&mut self, item: &'ast Item) {
         if !has_cfg_test(item_attrs(item)) {
             visit::visit_item(self, item);
         }
     }
 
-    fn visit_expr_struct(&mut self, node: &'ast ExprStruct) {
-        if node
-            .path
-            .segments
-            .last()
-            .is_some_and(|seg| seg.ident == "Capability")
-        {
-            self.found.push(node.clone());
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        let mut root = strip_parens(expr);
+        while let Expr::MethodCall(call) = root {
+            root = strip_parens(&call.receiver);
         }
-        visit::visit_expr_struct(self, node);
+        if is_constructor(root, self.ty) {
+            self.found.push(expr.clone());
+        } else {
+            visit::visit_expr(self, expr);
+        }
     }
 }
 
@@ -503,77 +500,31 @@ fn collect_consts_in_dir(workspace_dir: &Path, dir: &Path, out: &mut Vec<ConstDe
                 .to_string();
             let ast = syn::parse_file(&fs::read_to_string(&path)?)
                 .with_context(|| format!("failed to parse {rel_display}"))?;
-            collect_consts_in_items(&ast.items, &rel_display, None, out)?;
+            collect_consts_in_items(&ast.items, &rel_display, out)?;
         }
     }
     Ok(())
 }
 
-fn collect_consts_in_items(
-    items: &[Item],
-    rel_path: &str,
-    inherited_ptr_cfg: Option<bool>,
-    out: &mut Vec<ConstDef>,
-) -> Result<()> {
+fn collect_consts_in_items(items: &[Item], rel_path: &str, out: &mut Vec<ConstDef>) -> Result<()> {
     for item in items {
-        let attrs = item_attrs(item);
-        if has_cfg_test(attrs) {
+        if has_cfg_test(item_attrs(item)) {
             continue;
         }
         match item {
             Item::Mod(ItemMod {
-                ident,
                 content: Some((_, inner_items)),
                 ..
             }) => {
-                let (mod_ptr, mod_plat) = parse_cfgs(attrs, rel_path)?;
-                if mod_plat.is_some() {
-                    bail!(
-                        "{}: unsupported platform #[cfg] on module `{ident}` containing constants",
-                        loc(rel_path, ident.span())
-                    );
-                }
-                let combined = merge_ptr_cfg(inherited_ptr_cfg, mod_ptr, rel_path, ident.span())?;
-                collect_consts_in_items(inner_items, rel_path, combined, out)?;
+                collect_consts_in_items(inner_items, rel_path, out)?;
             }
             Item::Const(ItemConst {
-                attrs,
-                ident,
-                ty,
-                expr,
-                ..
-            }) => {
-                if !matches!(&**ty, Type::Path(TypePath { path, .. }) if path.is_ident("usize")) {
-                    continue;
-                }
-                let (const_ptr, const_plat) = parse_cfgs(attrs, rel_path)?;
-                if const_plat.is_some() {
-                    bail!(
-                        "{}: unsupported platform #[cfg] on usize constant `{ident}`",
-                        loc(rel_path, ident.span())
-                    );
-                }
-                let is_64bit_only =
-                    merge_ptr_cfg(inherited_ptr_cfg, const_ptr, rel_path, ident.span())?;
-                let name = ident.to_string();
-                let line = ident.span().start().line;
-                if let Some(existing) = out.iter().find(|c| {
-                    c.name == name
-                        && (c.is_64bit_only.is_none()
-                            || is_64bit_only.is_none()
-                            || c.is_64bit_only == is_64bit_only)
-                }) {
-                    bail!(
-                        "{rel_path}:{line}: duplicate usize constant `{name}` (collides with {}:{})",
-                        existing.rel_path,
-                        existing.line
-                    );
-                }
+                ident, ty, expr, ..
+            }) if matches!(&**ty, Type::Path(TypePath { path, .. }) if path.is_ident("usize") || path.is_ident("u64")) =>
+            {
                 out.push(ConstDef {
                     rel_path: rel_path.to_string(),
-                    line,
-                    name,
-                    is_64bit_only,
+                    name: ident.to_string(),
                     expr: (**expr).clone(),
                 });
             }
@@ -583,46 +534,17 @@ fn collect_consts_in_items(
     Ok(())
 }
 
-fn merge_ptr_cfg(
-    a: Option<bool>,
-    b: Option<bool>,
-    rel_path: &str,
-    span: Span,
-) -> Result<Option<bool>> {
-    match (a, b) {
-        (None, x) | (x, None) => Ok(x),
-        (Some(x), Some(y)) if x == y => Ok(Some(x)),
-        _ => bail!(
-            "{}: contradictory pointer-width cfg attributes",
-            loc(rel_path, span)
-        ),
-    }
-}
-
-fn eval_bool_field(
-    expr: &Expr,
-    attr_cond: Option<String>,
-    rel_path: &str,
-) -> Result<Option<NativeBoolDoc>> {
-    let expr = strip_parens(expr);
+fn eval_bool_field(expr: &Expr, rel_path: &str) -> Result<Option<NativeBoolDoc>> {
     if let Expr::Lit(ExprLit {
-        lit: Lit::Bool(b), ..
-    }) = expr
+        lit: Lit::Bool(value),
+        ..
+    }) = strip_parens(expr)
     {
-        if !b.value {
-            return Ok(None);
-        }
-        return Ok(Some(match attr_cond {
-            None => NativeBoolDoc::Supported(true),
-            Some(cond) => NativeBoolDoc::Conditional(cond),
-        }));
+        return Ok(value.value.then_some(NativeBoolDoc::Supported(true)));
     }
-
-    let expr_cond = describe_bool_condition(expr, rel_path)?;
-    Ok(Some(NativeBoolDoc::Conditional(match attr_cond {
-        None => expr_cond,
-        Some(attr) => format!("{attr}; {expr_cond}"),
-    })))
+    Ok(Some(NativeBoolDoc::Conditional(describe_bool_condition(
+        expr, rel_path,
+    )?)))
 }
 
 fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
@@ -643,16 +565,19 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
             }
         }
         Expr::Macro(ExprMacro { mac, .. }) if mac.path.is_ident("cfg") => {
-            let (ptr_cfg, plat_cond) =
-                parse_cfg_tokens(&mac.tokens.to_string(), rel_path, mac.span())?;
-            if let (None, Some(label)) = (ptr_cfg, plat_cond) {
-                Ok(label.to_string())
-            } else {
-                bail!(
+            match mac
+                .tokens
+                .to_string()
+                .replace(char::is_whitespace, "")
+                .as_str()
+            {
+                "unix" => Ok("Unix only".to_string()),
+                r#"target_os="linux""# => Ok("Linux only".to_string()),
+                _ => bail!(
                     "{}: unsupported `cfg!({})` in capability boolean field",
                     loc(rel_path, mac.span()),
                     mac.tokens
-                )
+                ),
             }
         }
         Expr::MethodCall(ExprMethodCall {
@@ -686,14 +611,17 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                     loc(rel_path, inner.span())
                 );
             };
-            if ident == "is_s3_express" {
-                Ok("Standard S3 buckets (not S3 Express One Zone)".to_string())
-            } else {
-                Ok(format!("When `{ident}` is disabled"))
+            match ident.as_str() {
+                "is_s3_express" => Ok("Standard S3 buckets (not S3 Express One Zone)".to_string()),
+                "is_bucket" => Ok("Git-backed Hugging Face repositories".to_string()),
+                _ => Ok(format!("When `{ident}` is disabled")),
             }
         }
         Expr::Path(ExprPath { path, .. }) => {
             if let Some(ident) = path.get_ident().map(ToString::to_string) {
+                if ident == "is_bucket" {
+                    return Ok("Hugging Face buckets".to_string());
+                }
                 if ident == "oss_can_checksum" {
                     return Ok(
                         "Standard OSS regional HTTPS endpoints for signed, non-append Any and Fast writes"
@@ -739,12 +667,6 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
                 if ident == "s3_write_can_multi" {
                     return Ok("When `checksum_algorithm` is not `md5`".to_string());
                 }
-                if ident == "read_checksum_mode" {
-                    return Ok(
-                        "Signed requests to standard AWS S3 endpoints for general-purpose buckets"
-                            .to_string(),
-                    );
-                }
                 if ident == "s3_can_checksum" {
                     return Ok(
                         "General-purpose S3 buckets, or signed non-append CRC32C writes to S3 Express One Zone directory buckets"
@@ -767,137 +689,25 @@ fn describe_bool_condition(expr: &Expr, rel_path: &str) -> Result<String> {
     }
 }
 
-fn eval_limit_branch(
-    expr: &Expr,
-    is_64bit: bool,
-    rel_path: &str,
-    consts: &[ConstDef],
-) -> Result<Option<EvalLimit>> {
-    let expr = strip_parens(expr);
-    match expr {
+fn eval_limit(expr: &Expr, rel_path: &str, consts: &[ConstDef]) -> Result<Option<u64>> {
+    match strip_parens(expr) {
         Expr::Path(ExprPath { path, .. }) if path.is_ident("None") => Ok(None),
         Expr::Call(ExprCall { func, args, .. })
             if args.len() == 1
-                && matches!(
-                    strip_parens(func),
-                    Expr::Path(ExprPath { path, .. })
-                        if path.segments.last().is_some_and(|s| s.ident == "Some")
-                ) =>
+                && matches!(strip_parens(func), Expr::Path(ExprPath { path, .. }) if path.is_ident("Some")) =>
         {
-            let inner = strip_parens(&args[0]);
-            if matches!(
-                inner,
-                Expr::Path(ExprPath { path, .. })
-                    if path.segments.iter().map(|s| s.ident.to_string()).eq(["usize", "MAX"])
-            ) {
-                return Ok(Some(EvalLimit::UsizeMax));
-            }
-            let raw = eval_u64_expr(inner, is_64bit, rel_path, consts, &mut HashSet::new())?;
-            if !is_64bit && raw > u32::MAX as u64 {
-                bail!(
-                    "{}: limit value {raw} overflows 32-bit usize without target_pointer_width guard",
-                    loc(rel_path, inner.span())
-                );
-            }
-            Ok(Some(EvalLimit::Exact(raw)))
-        }
-        Expr::If(ExprIf {
-            cond,
-            then_branch,
-            else_branch,
-            ..
-        }) => {
-            let Expr::Macro(ExprMacro { mac, .. }) = strip_parens(cond) else {
-                bail!(
-                    "{}: unsupported conditional limit expression",
-                    loc(rel_path, cond.span())
-                );
-            };
-            if !mac.path.is_ident("cfg") {
-                bail!(
-                    "{}: unsupported macro in limit condition",
-                    loc(rel_path, mac.span())
-                );
-            }
-            let (Some(cfg_64), None) =
-                parse_cfg_tokens(&mac.tokens.to_string(), rel_path, mac.span())?
-            else {
-                bail!(
-                    "{}: unsupported `cfg!({})` in limit expression",
-                    loc(rel_path, mac.span()),
-                    mac.tokens
-                );
-            };
-            if cfg_64 == is_64bit {
-                let [Stmt::Expr(then_expr, None)] = then_branch.stmts.as_slice() else {
-                    bail!(
-                        "{}: expected single tail expression in `if` branch",
-                        loc(rel_path, then_branch.span())
-                    );
-                };
-                eval_limit_branch(then_expr, is_64bit, rel_path, consts)
-            } else {
-                let Some((_, else_expr)) = else_branch else {
-                    bail!(
-                        "{}: `if cfg!(...)` limit expression must have an `else` branch",
-                        loc(rel_path, expr.span())
-                    );
-                };
-                let Expr::Block(else_block) = strip_parens(else_expr) else {
-                    return eval_limit_branch(else_expr, is_64bit, rel_path, consts);
-                };
-                let [Stmt::Expr(tail, None)] = else_block.block.stmts.as_slice() else {
-                    bail!(
-                        "{}: expected single tail expression in `else` branch",
-                        loc(rel_path, else_block.span())
-                    );
-                };
-                eval_limit_branch(tail, is_64bit, rel_path, consts)
-            }
+            let value = eval_u64_expr(&args[0], rel_path, consts, &mut HashSet::new())?;
+            Ok((value != 0).then_some(value))
         }
         _ => bail!(
-            "{}: unsupported limit expression",
+            "{}: expected `Some(value)` or `None` for the limit",
             loc(rel_path, expr.span())
         ),
     }
 }
 
-fn build_limit_doc(
-    field_name: &str,
-    v64: Option<EvalLimit>,
-    v32: Option<EvalLimit>,
-    platform_cond: Option<String>,
-) -> Option<LimitValueDoc> {
-    let fmt = |v: EvalLimit| match v {
-        EvalLimit::UsizeMax => "`usize::MAX`".to_string(),
-        EvalLimit::Exact(raw) if field_name == "delete_max_size" => format_with_commas(raw),
-        EvalLimit::Exact(raw) => format_bytes(raw),
-    };
-
-    let (display, ptr_note) = match (v64, v32) {
-        (None, None) => return None,
-        (Some(a), Some(b)) if a == b => (fmt(a), None),
-        (Some(a), Some(b)) => (
-            fmt(a),
-            Some(format!("64-bit targets ({} on 32-bit)", fmt(b))),
-        ),
-        (Some(a), None) => (fmt(a), Some("64-bit targets (unset on 32-bit)".to_string())),
-        (None, Some(b)) => (fmt(b), Some("32-bit targets (unset on 64-bit)".to_string())),
-    };
-
-    let condition = match (platform_cond, ptr_note) {
-        (None, None) => None,
-        (Some(p), None) => Some(p),
-        (None, Some(n)) => Some(n),
-        (Some(p), Some(n)) => Some(format!("{p}; {n}")),
-    };
-
-    Some(LimitValueDoc { display, condition })
-}
-
 fn eval_u64_expr(
     expr: &Expr,
-    is_64bit: bool,
     rel_path: &str,
     consts: &[ConstDef],
     visiting: &mut HashSet<String>,
@@ -910,18 +720,21 @@ fn eval_u64_expr(
         Expr::Cast(ExprCast {
             expr: inner, ty, ..
         }) => {
-            if !matches!(&**ty, Type::Path(TypePath { path, .. }) if path.is_ident("usize")) {
+            if !matches!(&**ty, Type::Path(TypePath { path, .. }) if path.is_ident("u64")) {
                 bail!(
                     "{}: unsupported cast in constant expression",
                     loc(rel_path, expr.span())
                 );
             }
-            eval_u64_expr(inner, is_64bit, rel_path, consts, visiting)
+            eval_u64_expr(inner, rel_path, consts, visiting)
         }
         Expr::Path(ExprPath { path, .. }) => {
             let segments: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
             if segments == ["usize", "MAX"] {
-                return Ok(if is_64bit { u64::MAX } else { u32::MAX as u64 });
+                bail!(
+                    "{}: use a platform-independent limit",
+                    loc(rel_path, expr.span())
+                );
             }
             if segments == ["u64", "MAX"] {
                 return Ok(u64::MAX);
@@ -932,31 +745,35 @@ fn eval_u64_expr(
             let Some(name) = segments.last() else {
                 bail!("{}: empty constant path", loc(rel_path, expr.span()));
             };
-            let Some(def) = consts.iter().find(|c| {
-                &c.name == name && c.is_64bit_only.is_none_or(|only64| only64 == is_64bit)
-            }) else {
+            let mut matches = consts.iter().filter(|constant| &constant.name == name);
+            let Some(def) = matches.next() else {
                 bail!(
-                    "{}: unknown usize constant `{}`",
+                    "{}: unknown integer constant `{}`",
                     loc(rel_path, expr.span()),
                     segments.join("::")
                 );
             };
-            if !visiting.insert(name.clone()) {
+            if matches.next().is_some() {
                 bail!(
-                    "{}:{}: cyclic usize constant `{name}`",
-                    def.rel_path,
-                    def.line
+                    "{}: ambiguous integer constant `{name}`",
+                    loc(rel_path, expr.span())
                 );
             }
-            let val = eval_u64_expr(&def.expr, is_64bit, &def.rel_path, consts, visiting)?;
+            if !visiting.insert(name.clone()) {
+                bail!(
+                    "{}: cyclic integer constant `{name}`",
+                    loc(&def.rel_path, def.expr.span())
+                );
+            }
+            let val = eval_u64_expr(&def.expr, &def.rel_path, consts, visiting)?;
             visiting.remove(name);
             Ok(val)
         }
         Expr::Binary(ExprBinary {
             left, op, right, ..
         }) => {
-            let l = eval_u64_expr(left, is_64bit, rel_path, consts, visiting)?;
-            let r = eval_u64_expr(right, is_64bit, rel_path, consts, visiting)?;
+            let l = eval_u64_expr(left, rel_path, consts, visiting)?;
+            let r = eval_u64_expr(right, rel_path, consts, visiting)?;
             match op {
                 BinOp::Mul(_) => l.checked_mul(r).ok_or_else(|| {
                     anyhow!("{}: overflow in {l} * {r}", loc(rel_path, expr.span()))
@@ -1099,43 +916,6 @@ fn has_cfg_test(attrs: &[Attribute]) -> bool {
     })
 }
 
-fn parse_cfgs(attrs: &[Attribute], rel_path: &str) -> Result<(Option<bool>, Option<String>)> {
-    let mut ptr_cfg = None;
-    let mut conds = Vec::new();
-    for attr in attrs {
-        if !attr.path().is_ident("cfg") {
-            continue;
-        }
-        let Meta::List(list) = &attr.meta else {
-            bail!("{}: malformed #[cfg] attribute", loc(rel_path, attr.span()));
-        };
-        let (next_ptr, plat) = parse_cfg_tokens(&list.tokens.to_string(), rel_path, attr.span())?;
-        ptr_cfg = merge_ptr_cfg(ptr_cfg, next_ptr, rel_path, attr.span())?;
-        if let Some(label) = plat {
-            conds.push(label.to_string());
-        }
-    }
-    Ok((ptr_cfg, (!conds.is_empty()).then(|| conds.join("; "))))
-}
-
-fn parse_cfg_tokens(
-    tokens: &str,
-    rel_path: &str,
-    span: Span,
-) -> Result<(Option<bool>, Option<&'static str>)> {
-    match tokens.replace(char::is_whitespace, "").as_str() {
-        "unix" => Ok((None, Some("Unix only"))),
-        r#"target_os="linux""# => Ok((None, Some("Linux only"))),
-        r#"target_pointer_width="64""# => Ok((Some(true), None)),
-        r#"not(target_pointer_width="64")"# => Ok((Some(false), None)),
-        _ => bail!(
-            "{}: unsupported cfg predicate `cfg({})`",
-            loc(rel_path, span),
-            tokens.trim()
-        ),
-    }
-}
-
 fn loc(rel_path: &str, span: Span) -> String {
     format!("{rel_path}:{}", span.start().line)
 }
@@ -1157,9 +937,13 @@ mod tests {
 
         let out = extract_all(&workspace, &services).expect("all service capabilities must parse");
         assert_eq!(out.services.len(), services.len());
-        let core_fields =
-            capability::parse(&workspace.join("core/core/src/types/capability.rs")).unwrap();
-        assert_eq!(out.fields.len(), core_fields.len());
+        let manifest =
+            capability::parse_manifest(&workspace.join("core/core/src/types/capability.rs"))
+                .unwrap();
+        assert_eq!(
+            out.fields.len(),
+            manifest.fields.len() + manifest.hints.len()
+        );
         for f in &out.fields {
             assert!(
                 !f.doc.contains("::"),
@@ -1171,10 +955,10 @@ mod tests {
 
         let s3 = out.services.iter().find(|s| s.scheme == "s3").unwrap();
         assert_eq!(s3.native.get("read"), Some(&NativeBoolDoc::Supported(true)));
-        assert!(matches!(
-            s3.native.get("read_with_checksum"),
-            Some(NativeBoolDoc::Conditional(_))
-        ));
+        assert_eq!(
+            s3.native.get("shared"),
+            Some(&NativeBoolDoc::Supported(true))
+        );
         assert_eq!(
             s3.native.get("stat_with_version"),
             Some(&NativeBoolDoc::Conditional(
@@ -1203,42 +987,60 @@ mod tests {
             "swift-s3api",
         ] {
             let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
-            assert!(
-                !preset.native.contains_key("read_with_checksum"),
-                "{scheme}"
-            );
             assert_eq!(
                 preset.native.get("write_with_checksum"),
                 Some(&NativeBoolDoc::Supported(true)),
                 "{scheme}"
             );
         }
-        assert!(!s3.native.contains_key("create_dir"));
+        assert_eq!(
+            s3.native.get("create_dir"),
+            Some(&NativeBoolDoc::Supported(true))
+        );
+        assert_eq!(
+            s3.native.get("file_and_dir_coexist"),
+            Some(&NativeBoolDoc::Conditional(
+                "General-purpose S3 buckets".to_string()
+            ))
+        );
+        for scheme in ["minio", "seaweedfs"] {
+            let preset = out.services.iter().find(|s| s.scheme == scheme).unwrap();
+            assert!(
+                !preset.native.contains_key("file_and_dir_coexist"),
+                "{scheme}"
+            );
+        }
         assert_eq!(
             s3.limits.get("write_multi_min_size"),
             Some(&LimitValueDoc {
                 display: "5 MiB".to_string(),
-                condition: None,
             })
         );
         assert_eq!(
             s3.limits.get("write_multi_max_size"),
             Some(&LimitValueDoc {
                 display: "5 GiB".to_string(),
-                condition: Some("64-bit targets (`usize::MAX` on 32-bit)".to_string()),
             })
         );
         assert_eq!(
             s3.limits.get("write_total_max_size"),
             Some(&LimitValueDoc {
                 display: "50,000 GiB".to_string(),
-                condition: Some("64-bit targets (unset on 32-bit)".to_string()),
             })
         );
         assert_eq!(
             s3.limits.get("delete_max_size").map(|l| l.display.as_str()),
             Some("1,000")
         );
+
+        let ipmfs = out.services.iter().find(|s| s.scheme == "ipmfs").unwrap();
+        for flag in ["create_dir", "dir_stat"] {
+            assert_eq!(
+                ipmfs.native.get(flag),
+                Some(&NativeBoolDoc::Supported(true))
+            );
+        }
+        assert!(!ipmfs.native.contains_key("file_and_dir_coexist"));
 
         let fs_srv = out.services.iter().find(|s| s.scheme == "fs").unwrap();
         assert_eq!(
@@ -1283,7 +1085,6 @@ mod tests {
             gcs.limits.get("copy_multi_max_size"),
             Some(&LimitValueDoc {
                 display: "~8 EiB".to_string(),
-                condition: Some("64-bit targets (4,095 MiB on 32-bit)".to_string()),
             })
         );
 
@@ -1296,7 +1097,6 @@ mod tests {
             onedrive.limits.get("write_total_max_size"),
             Some(&LimitValueDoc {
                 display: "250 GiB".to_string(),
-                condition: Some("64-bit targets (unset on 32-bit)".to_string()),
             })
         );
 
@@ -1310,7 +1110,9 @@ mod tests {
 
         let azblob = out.services.iter().find(|s| s.scheme == "azblob").unwrap();
         let delegation = azblob.native.get("presign_read").unwrap();
-        assert_eq!(azblob.native.get("presign"), Some(delegation));
+        assert!(
+            matches!(azblob.native.get("presign"), Some(NativeBoolDoc::Conditional(value)) if value.contains("service principal") && value.contains("account_key"))
+        );
         assert!(
             matches!(delegation, NativeBoolDoc::Conditional(value) if value.contains("service principal"))
         );
@@ -1326,96 +1128,39 @@ mod tests {
     }
 
     #[test]
-    fn test_rejects_non_default_struct_update() {
-        let expr: ExprStruct =
-            syn::parse_str("Capability {\n    read: true,\n    ..base_cap\n}").unwrap();
-        let fields = HashMap::from([("read", true), ("write", true)]);
-        let err = parse_capability_literal(
-            "mock",
-            "core/services/mock/src/backend.rs",
-            &expr,
-            &fields,
-            &[],
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("core/services/mock/src/backend.rs:3"), "{msg}");
-        assert!(msg.contains("..Default::default()"), "{msg}");
+    fn test_rejects_non_constructor_declaration() {
+        let expr = syn::parse_str("base_cap.with_read(true)").unwrap();
+        let fields = HashMap::from([("read", &ManifestKind::Bit { index: 12 })]);
+        let err =
+            parse_declaration("mock", "mock.rs", &expr, "Capability", &fields, &[]).unwrap_err();
+        assert!(err.to_string().contains("mock.rs:1"));
+        assert!(err.to_string().contains("Capability::new()"));
     }
 
     #[test]
     fn test_rejects_unrecognized_bool_expression() {
-        let expr: ExprStruct =
-            syn::parse_str("Capability {\n    read: can_read(),\n    ..Default::default()\n}")
-                .unwrap();
-        let fields = HashMap::from([("read", true)]);
-        let err = parse_capability_literal(
-            "mock",
-            "core/services/mock/src/backend.rs",
-            &expr,
-            &fields,
-            &[],
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("core/services/mock/src/backend.rs:2"), "{msg}");
+        let expr = syn::parse_str("Capability::new()\n    .with_read(can_read())").unwrap();
+        let fields = HashMap::from([("read", &ManifestKind::Bit { index: 12 })]);
+        let err =
+            parse_declaration("mock", "mock.rs", &expr, "Capability", &fields, &[]).unwrap_err();
+        assert!(err.to_string().contains("mock.rs:2"));
         assert!(
-            msg.contains("unsupported capability boolean expression"),
-            "{msg}"
+            err.to_string()
+                .contains("unsupported capability boolean expression")
         );
     }
 
     #[test]
-    fn test_rejects_duplicate_usize_constants() {
-        let file = syn::parse_file("const LIMIT: usize = 10;\nconst LIMIT: usize = 20;\n").unwrap();
-        let mut out = Vec::new();
-        let err = collect_consts_in_items(
-            &file.items,
-            "core/services/mock/src/core.rs",
-            None,
-            &mut out,
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("core/services/mock/src/core.rs:2"), "{msg}");
-        assert!(msg.contains("duplicate usize constant `LIMIT`"), "{msg}");
-    }
-
-    #[test]
-    fn test_merges_complementary_cfg_limit_fields() {
-        let fields = HashMap::from([("write_multi_max_size", false)]);
-        for snippet in [
-            r#"Capability {
-                #[cfg(target_pointer_width = "64")]
-                write_multi_max_size: Some(5 * 1024 * 1024 * 1024),
-                #[cfg(not(target_pointer_width = "64"))]
-                write_multi_max_size: Some(usize::MAX),
-                ..Default::default()
-            }"#,
-            r#"Capability {
-                #[cfg(not(target_pointer_width = "64"))]
-                write_multi_max_size: Some(usize::MAX),
-                #[cfg(target_pointer_width = "64")]
-                write_multi_max_size: Some(5 * 1024 * 1024 * 1024),
-                ..Default::default()
-            }"#,
-        ] {
-            let expr: ExprStruct = syn::parse_str(snippet).unwrap();
-            let doc = parse_capability_literal(
-                "mock",
-                "core/services/mock/src/backend.rs",
-                &expr,
-                &fields,
-                &[],
-            )
-            .unwrap();
-            assert_eq!(
-                doc.limits.get("write_multi_max_size"),
-                Some(&LimitValueDoc {
-                    display: "5 GiB".to_string(),
-                    condition: Some("64-bit targets (`usize::MAX` on 32-bit)".to_string()),
-                })
-            );
-        }
+    fn test_rejects_ambiguous_limit_constants() {
+        let file = syn::parse_file("const LIMIT: usize = 10;\nconst LIMIT: u64 = 20;\n").unwrap();
+        let mut consts = Vec::new();
+        collect_consts_in_items(&file.items, "core.rs", &mut consts).unwrap();
+        let expr = syn::parse_str("Some(LIMIT as u64)").unwrap();
+        let err = eval_limit(&expr, "backend.rs", &consts).unwrap_err();
+        assert!(err.to_string().contains("backend.rs:1"));
+        assert!(
+            err.to_string()
+                .contains("ambiguous integer constant `LIMIT`")
+        );
     }
 }

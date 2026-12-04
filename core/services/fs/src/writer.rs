@@ -807,10 +807,7 @@ mod tests {
         });
 
         let expected = HashMap::from([("key".to_string(), "value".to_string())]);
-        let capability = Capability {
-            write_with_user_metadata: true,
-            ..Default::default()
-        };
+        let capability = Capability::new().with_write_with_user_metadata(true);
         let (op_write, _) = OpWrite::from_options(
             &capability,
             options::WriteOptions {

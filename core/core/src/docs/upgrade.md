@@ -1,5 +1,111 @@
 # Unreleased
 
+This guide covers the upgrade from OpenDAL core 0.59.5 to 0.60.0. Bindings and
+integrations have their own package versions.
+
+## Capability accessors and storage hints
+
+Replace capability field reads such as `cap.read` with `cap.read()`. Replace
+`op.info().capability().shared` with `op.info().hints().shared()`. The same
+hints also report directory stat and file and directory coexistence.
+`presign()` reports whether any of the four operation-specific presign
+capabilities is set.
+
+Capability limits return `Option<u64>` in place of `Option<usize>`. Keep
+limits as `u64` for comparisons and check the range before converting one
+for a buffer allocation. Use `None` to clear a limit. `Some(0)` also clears
+it. In OpenDAL 0.60.0, Rust's `Capability` uses a private `u128` and six
+`u64` slots. `Hints` uses a private `u8`. The types occupy 64 bytes and one
+byte, respectively, on 32-bit and 64-bit targets.
+
+Service authors construct capabilities with `Capability::new().with_read(true)`
+and declare storage properties in `Service::hints()`. Layer wrappers implement
+`hints()` and forward their inner hints for properties they preserve. Use the
+`without_*` methods to clear an operation's capabilities and associated limits.
+
+Pass presentation headers on write and compose, response overrides on stat
+and read, checksum metadata hints, and listing page size hints directly.
+Any reported presentation metadata follows the service's header policy. For
+example, RSilo stat can return its default `Cache-Control: no-cache` after a
+write with a different requested value. See the
+[metadata specification][crate::docs::specs::metadata#presentation-headers].
+
+Check `write_with_user_metadata()` and `compose_with_user_metadata()` before
+supplying a user metadata map, including an explicitly empty one. Each of
+the three copy options for replacing metadata requires its own capability.
+
+Remove `CapabilityCheckLayer` and the `layers-capability-check` feature from
+applications that used them. Core validates strict options at the operation
+entry points. If your application required a best-effort option to take
+effect, verify that behavior on the storage endpoint you use.
+
+`CapabilityOverrideLayer::from_overrides` accepts capability and hint names.
+Remove overrides for the deleted best-effort flags. Use `presign=false` to
+clear the presign capabilities or set the individual `presign_*` entries to
+enable them. Programmatic overrides can set storage hints with `with_hints`.
+
+## Suffix reads and presigned operations
+
+For a nonempty suffix read without a content length hint, check
+`read_with_suffix()` on the configured operator. When OpenDAL simulates the
+range, it needs `stat` to obtain the length, and `stat_with_version` if the
+read specifies a version. To avoid the lookup, supply the full length of
+the object being read as the content length hint or use a forward byte range.
+
+Check the matching `presign_*` capability before presigning. Presigned
+suffix reads require native support. Use an ordinary write for append or
+object expiration and an ordinary delete for recursive deletion.
+
+## C ABI 2 and Go v0.2.0
+
+When upgrading the C binding from v0.47.8 to v0.48.0, rebuild native callers
+with the matching ABI 2 header and library. The capability getter writes a
+72-byte snapshot into a caller-provided buffer. The snapshot carries two
+64-bit flag words and six 64-bit limits. Query storage hints through the
+separate hints getter. See the
+[C ABI migration guide](https://github.com/apache/opendal/blob/main/bindings/c/upgrade.md#opendal_capability-abi-change)
+for the buffer and limit rules.
+
+When upgrading the Go binding from v0.1.16 to v0.2.0, use
+`GetCapability()` in place of `GetFullCapability()` for the effective
+capabilities and use `GetHints().Shared()` to check shared storage.
+`GetNativeCapability()` is removed. If you supply your own native library,
+rebuild it with ABI 2 from the matching source. See the
+[Go upgrade guide](https://github.com/apache/opendal/blob/main/bindings/go/upgrade.md#opendal_capability-layout)
+for the loader and API changes.
+
+## Storage hints in other bindings
+
+Use your binding's hints API to check shared storage, directory stat, and
+file and directory coexistence. The binding guides describe the capability
+accessors and limit types.
+
+| Binding | Hints access | Upgrade guide |
+| --- | --- | --- |
+| C++ | `op.GetHints()` | [C++](https://github.com/apache/opendal/blob/main/bindings/cpp/upgrade.md#capabilities-and-storage-hints) |
+| Java | `operator.info.hints` | [Java](https://github.com/apache/opendal/blob/main/bindings/java/upgrade.md#capabilities-storage-hints-and-best-effort-options) |
+| Node.js | `op.hints()` | [Node.js](https://github.com/apache/opendal/blob/main/bindings/nodejs/upgrade.md#capabilities-and-storage-hints) |
+| Python | `op.hints()` | [Python](https://github.com/apache/opendal/blob/main/bindings/python/upgrade.md#capabilities-and-storage-hints) |
+| Ruby | `op.hints` | [Ruby](https://github.com/apache/opendal/blob/main/bindings/ruby/upgrade.md#capabilities-and-storage-hints) |
+| .NET | `op.Info.Hints` | [.NET](https://github.com/apache/opendal/blob/main/bindings/dotnet/upgrade.md#capabilities-and-storage-hints) |
+| OCaml | `Operator.OperatorInfo.hints (Operator.info op)` | [OCaml](https://github.com/apache/opendal/blob/main/bindings/ocaml/upgrade.md#capabilities-and-storage-hints) |
+
+## Rust storage integrations
+
+Upgrade the OpenDAL dependency alongside an integration that accepts its
+public types. When upgrading the `object_store_opendal`, `dav-server-opendalfs`,
+`parquet_opendal`, or `unftp-sbe-opendal` integration built on OpenDAL 0.60,
+use `opendal` or `opendal-core` 0.60 for the types you pass to it.
+
+The generic `ObjectStoreBuilder` advertises empty file writes. Directory
+creation returns `Unsupported`, including for the root, because an injected
+`ObjectStore` can map `report/` and `report` to the same key. With directory
+stat simulation enabled, a prefix with children can still stat as a directory.
+The generic builder leaves file and directory coexistence and write user
+metadata support unset. When your injected store supports them, use
+`CapabilityOverrideLayer::with_hints` to declare coexistence or override
+`write_with_user_metadata` to enable explicit user metadata.
+
 ## Native Alluxio service removal
 
 OpenDAL removes the native Alluxio REST service, including the
@@ -32,9 +138,32 @@ let cache = Operator::new(services::Foyer::new().cache(hybrid_cache))?;
 let op = source.layer(CacheLayer::new(cache)?);
 ```
 
+Foyer reports `shared()` as false for operators built with independent default
+caches. To share resident entries across operators with the same root, pass
+clones of the same live `HybridCache` to their builders. Foyer allows a file
+and a child key to coexist and reports `dir_stat()` as false in both modes.
+
+## Deprecation of `OperatorFactory`
+
+OpenDAL 0.60.0 deprecates the `OperatorFactory` type alias in both `opendal`
+and `opendal-core`. Replace `opendal::OperatorFactory` or
+`opendal_core::OperatorFactory` with `fn(&OperatorUri) -> Result<Operator>`
+and import `OperatorUri`, `Result`, and `Operator` from the same crate.
+
 ## Minimum supported Rust version
 
 OpenDAL now requires Rust 1.95 or later (up from 1.91).
+
+## `MetricsLayer` recorder compatibility
+
+`MetricsLayer` now uses `metrics` 0.25. Cargo resolves `metrics` 0.24 and
+0.25 as separate crates with separate global recorders.
+
+If your application enables `layers-metrics` or uses `opendal-layer-metrics`
+directly, update any direct `metrics` dependency to `0.25` and use a recorder
+or exporter built with `metrics` 0.25. For Prometheus, upgrade to
+`metrics-exporter-prometheus` 0.19. Use `PrometheusBuilder::new().install_recorder()`
+when your application renders the metrics itself.
 
 ## Path normalization
 
@@ -45,6 +174,18 @@ trim user input, call `trim()` before passing the input to OpenDAL.
 Operation paths and service roots remove components equal to `.`. For example,
 `./data/./file` addresses `data/file`. Operation paths still use a trailing `/`
 to mark directories.
+
+## Tokio runtime for blocking presign methods
+
+The four Rust methods `blocking::Operator::presign_stat`, `presign_read`,
+`presign_write`, and `presign_delete` now spawn tasks on the captured Tokio
+runtime, like their `_options` variants. The runtime must stay alive and
+advance those tasks while the caller waits.
+
+If your code uses an idle current-thread runtime, create the blocking
+operator with a multi-thread Tokio runtime. To keep using a current-thread
+runtime, drive it with `Runtime::block_on` on a separate thread during the
+blocking call. In async code, use the async `Operator` presign methods.
 
 ## Write checksum intents
 
@@ -60,12 +201,17 @@ Convert a checksum with `.into()` when assigning it directly to
 caller-supplied digest from `OpWrite::checksum()`. `Metadata::checksum()` still
 returns a verified full-file `Checksum` when available.
 
+If you used `opendal::WriteChecksumPolicy` or `opendal_core::WriteChecksumPolicy`
+in a development snapshot, enable the `layers-checksum` feature and import
+`opendal::layers::WriteChecksumPolicy` alongside `ChecksumLayer`. With a direct
+dependency on `opendal-layer-checksum`, use `opendal_layer_checksum::WriteChecksumPolicy`.
+A policy still converts to `WriteChecksum` through `.into()`.
+
 ## Per-write expiration
 
-`WriteOptions` and `Capability` now have `expires` and `write_with_expires`
-fields, respectively. For exhaustive struct literals, add `expires: None` or
-`write_with_expires: false` to preserve the previous behavior, or use
-`..Default::default()` to pick up the new defaults.
+`WriteOptions` now has an `expires` field. Use `expires: None` or
+`..Default::default()` to preserve the previous behavior. Check support through
+`Capability::write_with_expires()`.
 
 ## `ReadOptions` gains `limit`
 
@@ -80,6 +226,37 @@ and accept EOF after a valid starting byte.
 that defaults to `false`. In exhaustive struct literals, set `checksum: false`
 or use `..Default::default()` to preserve the previous behavior. In exhaustive
 patterns, include `checksum` or ignore the new field with `..`.
+
+## Checksum layer configuration
+
+The `ChecksumLayer` setters in development snapshots now use the `with_*` prefix.
+Keep the same arguments when updating calls.
+
+| Previous call | Current call |
+| --- | --- |
+| `write(policy)` | `with_write(policy)` |
+| `require_write(required)` | `with_require_write(required)` |
+| `verify_read(enabled)` | `with_verify_read(enabled)` |
+| `require_read(required)` | `with_require_read(required)` |
+
+For example, require a supported checksum on whole-object reads and disable
+write checksum injection.
+
+```rust,ignore
+use opendal::Operator;
+use opendal::layers::ChecksumLayer;
+
+fn require_read_checksums(op: Operator) -> Operator {
+    op.layer(
+        ChecksumLayer::new()
+            .with_write(None)
+            .with_require_read(true),
+    )
+}
+```
+
+Enable the `layers-checksum` feature to import `opendal::layers::ChecksumLayer`.
+With a direct layer dependency, import `opendal_layer_checksum::ChecksumLayer`.
 
 ## Automatic capability simulation
 
@@ -96,6 +273,26 @@ ensure that no dependency enables `auto-simulate`. To apply simulation to
 individual operators, see the runnable
 [`SimulateLayer` example][crate::layers::SimulateLayer#examples].
 
+## Directory operations
+
+Remove calls to `SimulateLayer::with_create_dir`. Check
+[`Capability::create_dir`][crate::Capability::create_dir] before creating
+directories. Services without this capability return `Unsupported` for
+`create_dir`, including for `/`. Marker-based implementations such as Memory
+treat `create_dir("/")` as a successful no-op.
+
+Check [`Hints::dir_stat`][crate::Hints::dir_stat] for directory stat support.
+Services can resolve directory paths directly. With directory stat simulation
+enabled, `SimulateLayer` resolves unconditional, unversioned stat on a non-root
+directory by asking for a listing page of one entry. This requires stat and
+list support and an inner directory stat hint of false. Conditional and
+versioned stat on non-root directories goes to the inner stack.
+
+The remoteStorage service supports empty document writes and resolves folders
+through native stat. With RSilo, a folder reports `NotFound` after its last
+document is removed. To establish a folder, write a child document.
+`create_dir` returns `Unsupported` for both the root and other paths.
+
 ## WebDAV recursive listing
 
 WebDAV now sends `Depth: infinity` for recursive listings by default. The
@@ -111,9 +308,9 @@ deletion still uses one native `DELETE` request.
 
 ## Glob listing
 
-`ListOptions` and `Capability` now have `glob` and `list_with_glob` fields,
-respectively. For exhaustive struct literals, add `glob: None` or
-`list_with_glob: false`, or use `..Default::default()`.
+`ListOptions` now has a `glob` field. In exhaustive struct literals, add
+`glob: None` or use `..Default::default()`. Check support through
+`Capability::list_with_glob()`.
 
 For services without native `list_with_glob`, client-side glob simulation is
 provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
@@ -122,11 +319,30 @@ provided by [`SimulateLayer`][crate::layers::SimulateLayer] (controlled by
 
 ## Timeout, retry, and AIMD layers
 
+Remove explicit imports of `TimeoutService` and `TimeoutWrapper` from
+`opendal::layers` or `opendal_layer_timeout`. Attach the public `TimeoutLayer`
+with `Operator::layer`. When composing raw layers directly, use
+`raw::Servicer` for the value returned by `raw::Layer::apply_service`.
+
 `TimeoutLayer::with_operation_timeout` takes `opendal::layers::TimeoutOperation`.
 Replace `raw::Operation` variants with their `TimeoutOperation` equivalents,
 for example `TimeoutOperation::Write` or `TimeoutOperation::Compose`. Remove
 any overrides for `raw::Operation::Info` since retrieving operator info is
 synchronous and has no deadline.
+
+```rust,ignore
+use std::time::Duration;
+
+use opendal::Operator;
+use opendal::layers::{TimeoutLayer, TimeoutOperation};
+
+fn with_read_timeout(op: Operator) -> Operator {
+    op.layer(TimeoutLayer::new().with_operation_timeout(
+        TimeoutOperation::Read,
+        Duration::from_secs(5),
+    ))
+}
+```
 
 Use `opendal::layers::RetryOperation` in `RetryBudget::deposit`,
 `try_reserve`, and `release` and when matching `RetryEvent::op`. The variant
@@ -338,6 +554,24 @@ its process-wide defaults. If you disable `auto-register-services` or your
 linker omits the process constructor, call `opendal::install_default()` to
 install the enabled defaults and register the `http` context factory when
 Reqwest is enabled.
+
+## Reqwest Rustls feature alias removal
+
+In the published `opendal` 0.59.5, `reqwest-rustls-tls` enabled both
+`http-transport-reqwest` and `http-transport-reqwest-rustls`.
+`reqwest-rustls-no-provider-tls` enabled both `http-transport-reqwest` and
+`http-transport-reqwest-rustls-no-provider`. Both aliases enabled Reqwest's
+bundled `aws-lc-rs` provider even with `default-features = false` on `opendal`.
+
+Replace either alias with `http-transport-reqwest` to keep the bundled provider.
+This feature already enables `http-transport-reqwest-rustls`.
+
+To switch to an application-supplied Rustls provider, enable
+`http-transport-reqwest-rustls-no-provider` with `default-features = false` on
+`opendal`. Cargo features are additive, so ensure no dependency enables
+Reqwest's `rustls` feature. Install your provider with
+`rustls::crypto::CryptoProvider::install_default` before constructing a
+Reqwest client.
 
 If reqwest selects Rustls without a built-in crypto provider, install a
 process-wide provider before making a request with the default transport or

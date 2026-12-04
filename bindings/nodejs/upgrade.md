@@ -2,17 +2,28 @@
 
 ## Breaking change
 
+### Capabilities and storage hints
+
+Read `op.hints().shared` in place of `op.capability().shared`. The `Hints`
+snapshot also exposes `fileAndDirCoexist` and `dirStat`. Wrappers that
+implement `Operator` structurally can forward `hints()` to the wrapped
+operator.
+
+Capability size limits are `bigint | null` and preserve the full unsigned
+64-bit range. Submit presentation headers, response overrides, and listing
+page limits directly through their options. Services can ignore these options,
+and their capability getters have been removed. A write with `userMetadata`,
+including an empty map, requires `writeWithUserMetadata`.
+
 ### Structural `Metadata` and `Capability` implementations
 
 `Metadata` and `Capability` are now generated from OpenDAL core and gain
-members that the hand-written classes lacked. Code that only uses the
-instances returned by `Operator`, such as `await op.stat(path)` and
-`op.capability()`, needs no change.
+members that the hand-written classes lacked. Callers can read the new members
+from the objects returned by `await op.stat(path)` and `op.capability()`.
 
 TypeScript classes and test doubles that implement these classes structurally,
 such as `class CachedMetadata implements Metadata`, fail to compile (`TS2720`)
-until they declare the new members. The added members also compile against
-v0.49.13, so you can add them before upgrading.
+until they declare the new members.
 
 `Metadata` gains `contentLanguage`, `isCurrent()`, and `checksum`. Each can
 return `null` when the value is unknown:

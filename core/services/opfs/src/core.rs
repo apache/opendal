@@ -29,26 +29,16 @@ pub struct OpfsCore {
 impl OpfsCore {
     pub fn new(root: String) -> Self {
         let info = ServiceInfo::new(OPFS_SCHEME, &root, "opfs");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-
-            list: true,
-
-            create_dir: true,
-
-            write: true,
-            write_can_empty: true,
-            write_can_multi: true,
-
-            delete: true,
-            delete_with_recursive: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_list(true)
+            .with_create_dir(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_delete(true)
+            .with_delete_with_recursive(true);
 
         Self {
             root,

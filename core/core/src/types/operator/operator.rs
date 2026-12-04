@@ -351,7 +351,7 @@ impl Operator {
     /// # }
     /// ```
     pub fn info(&self) -> OperatorInfo {
-        OperatorInfo::new(self.srv.info(), self.srv.capability())
+        OperatorInfo::new(self.srv.info(), self.srv.capability(), self.srv.hints())
     }
 
     /// Replace the base operation context and rebuild composed state.
@@ -418,6 +418,10 @@ impl Operator {
     }
 
     /// Retrieve the metadata for the specified path.
+    ///
+    /// Check [`Hints::dir_stat`] on [`OperatorInfo::hints`] for directory stat support.
+    /// An operator with this hint resolves existing directories and returns
+    /// [`ErrorKind::NotFound`] for missing directories.
     ///
     /// When checking for a directory, pass a path with a trailing slash, such as `"dir/"`.
     /// Without the trailing slash, the backend may return metadata with mode
@@ -589,6 +593,10 @@ impl Operator {
 
     /// Create a directory at the specified path.
     ///
+    /// Requires [`Capability::create_dir`]. If the service cannot create
+    /// directories, the operation returns [`ErrorKind::Unsupported`], including
+    /// for the root path `/`.
+    ///
     /// # Notes
     ///
     /// To specify that a path is a directory, you must include a trailing slash (/).
@@ -742,7 +750,10 @@ impl Operator {
             ));
         }
 
-        let (mut range, args, opts) = OpRead::from_options(&srv.capability(), opts)
+        let capability = srv.capability();
+        let (mut range, args, opts) = OpRead::from_options(&capability, opts)
+            .map_err(|err| err.with_context("service", srv.info().scheme()))?;
+        args.check_range(&capability, range)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
         let reader = srv.read(&ctx, &path, args.clone())?;
         if limit == Some(0) || range.size() == Some(0) {
@@ -2589,9 +2600,8 @@ impl Operator {
         path: String,
         (opts, expire): (options::StatOptions, Duration),
     ) -> Result<PresignedRequest> {
-        let op_stat = OpStat::from_options(&srv.capability(), opts)
+        let op = OpPresign::from_stat(&srv.capability(), opts, expire)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        let op = OpPresign::new(op_stat, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }
@@ -2723,16 +2733,8 @@ impl Operator {
         path: String,
         (opts, expire): (options::ReadOptions, Duration),
     ) -> Result<PresignedRequest> {
-        if opts.limit.is_some() {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "read limit cannot be used with presigned reads",
-            ));
-        }
-
-        let (range, op_read, _) = OpRead::from_options(&srv.capability(), opts)
+        let op = OpPresign::from_read(&srv.capability(), opts, expire)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        let op = OpPresign::new(PresignOperation::Read(range, op_read), expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }
@@ -2869,9 +2871,8 @@ impl Operator {
         path: String,
         (opts, expire): (options::WriteOptions, Duration),
     ) -> Result<PresignedRequest> {
-        let (op_write, _) = OpWrite::from_options(&srv.capability(), opts)
+        let op = OpPresign::from_write(&srv.capability(), opts, expire)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        let op = OpPresign::new(op_write, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }
@@ -2980,9 +2981,8 @@ impl Operator {
         path: String,
         (opts, expire): (options::DeleteOptions, Duration),
     ) -> Result<PresignedRequest> {
-        let op_delete = OpDelete::from_options(&srv.capability(), opts)
+        let op = OpPresign::from_delete(&srv.capability(), opts, expire)
             .map_err(|err| err.with_context("service", srv.info().scheme()))?;
-        let op = OpPresign::new(op_delete, expire);
         let rp = srv.presign(&ctx, &path, op).await?;
         Ok(rp.into_presigned_request())
     }
@@ -3036,7 +3036,7 @@ mod tests {
     #[tokio::test]
     async fn test_empty_limited_read_validates_conditions() -> Result<()> {
         let op = Operator::new(services::Memory::default())?;
-        assert!(!op.info().capability().read_with_if_match);
+        assert!(!op.info().capability().read_with_if_match());
 
         let err = op
             .read_with("missing")
@@ -3207,12 +3207,14 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                write: true,
-                write_can_multi: true,
-                write_can_empty: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_write(true)
+                .with_write_can_multi(true)
+                .with_write_can_empty(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(

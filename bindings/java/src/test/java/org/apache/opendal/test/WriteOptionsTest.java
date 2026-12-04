@@ -41,13 +41,11 @@ import org.apache.opendal.OperatorOutputStream;
 import org.apache.opendal.PresignedRequest;
 import org.apache.opendal.ServiceConfig;
 import org.apache.opendal.WriteOptions;
-import org.apache.opendal.layer.CapabilityCheckLayer;
 import org.apache.opendal.test.condition.OpenDALExceptionCondition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -65,7 +63,6 @@ public class WriteOptionsTest {
         try (AsyncOperator async =
                         AsyncOperator.of(ServiceConfig.Memory.builder().build());
                 Operator op = async.blocking()) {
-            assertThat(op.info.capability.writeWithContentLanguage).isTrue();
             WriteOptions options =
                     WriteOptions.builder().contentLanguage(CONTENT_LANGUAGE).build();
 
@@ -81,40 +78,54 @@ public class WriteOptionsTest {
     }
 
     @Test
-    void testContentLanguageIsUnsupportedOnFilesystem() {
+    void testContentLanguageIsBestEffortOnFilesystem() {
         try (AsyncOperator fs = AsyncOperator.of(
                         ServiceConfig.Fs.builder().root(root.toString()).build());
-                AsyncOperator checked = fs.layer(new CapabilityCheckLayer());
-                Operator op = checked.blocking()) {
-            assertThat(fs.info.capability.writeWithContentLanguage).isFalse();
+                Operator op = fs.blocking()) {
             WriteOptions options =
                     WriteOptions.builder().contentLanguage(CONTENT_LANGUAGE).build();
-            assertThatThrownBy(() -> op.write("file", CONTENT, options))
-                    .is(OpenDALExceptionCondition.ofSync(Code.Unsupported));
+            op.write("file", CONTENT, options);
+            assertThat(op.read("file")).containsExactly(CONTENT);
         }
     }
 
-    static Stream<Arguments> invalidOptions() {
+    static Stream<WriteOptions> invalidOptions() {
         return Stream.of(
-                Arguments.of(WriteOptions.builder().concurrent(0).build(), Code.Unexpected),
-                Arguments.of(WriteOptions.builder().concurrent(-2).build(), Code.Unexpected),
-                Arguments.of(WriteOptions.builder().chunk(0).build(), Code.Unexpected),
-                Arguments.of(WriteOptions.builder().chunk(-2).build(), Code.Unexpected),
-                Arguments.of(WriteOptions.builder().expires(Duration.ZERO).build(), Code.ConfigInvalid),
-                Arguments.of(
-                        WriteOptions.builder().expires(Duration.ofSeconds(-1)).build(), Code.ConfigInvalid),
-                Arguments.of(
-                        WriteOptions.builder().expires(Duration.ofNanos(-1)).build(), Code.ConfigInvalid));
+                WriteOptions.builder().concurrent(0).build(),
+                WriteOptions.builder().concurrent(-1).build(),
+                WriteOptions.builder().concurrent(-2).build(),
+                WriteOptions.builder().chunk(0).build(),
+                WriteOptions.builder().chunk(-2).build(),
+                WriteOptions.builder().expires(Duration.ZERO).build(),
+                WriteOptions.builder().expires(Duration.ofSeconds(-1)).build(),
+                WriteOptions.builder().expires(Duration.ofNanos(-1)).build());
     }
 
     @ParameterizedTest
     @MethodSource("invalidOptions")
-    void testInvalidOptions(WriteOptions options, Code code) {
+    void testInvalidOptionsThrowAtCallTime(WriteOptions options) {
         try (AsyncOperator async =
                         AsyncOperator.of(ServiceConfig.Memory.builder().build());
                 Operator op = async.blocking()) {
-            assertThatThrownBy(() -> op.write("file", CONTENT, options)).is(OpenDALExceptionCondition.ofSync(code));
-            assertThatThrownBy(() -> async.write("file", CONTENT, options)).is(OpenDALExceptionCondition.ofSync(code));
+            assertThatThrownBy(() -> op.write("file", CONTENT, options))
+                    .is(OpenDALExceptionCondition.ofSync(Code.ConfigInvalid));
+            assertThatThrownBy(() -> async.write("file", CONTENT, options))
+                    .is(OpenDALExceptionCondition.ofSync(Code.ConfigInvalid));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 4})
+    void testValidChunkAndConcurrent(long chunk) {
+        try (AsyncOperator async =
+                        AsyncOperator.of(ServiceConfig.Memory.builder().build());
+                Operator op = async.blocking()) {
+            WriteOptions options =
+                    WriteOptions.builder().concurrent(2).chunk(chunk).build();
+            op.write("blocking", CONTENT, options);
+            async.write("async", CONTENT, options).join();
+            assertThat(op.read("blocking")).containsExactly(CONTENT);
+            assertThat(async.read("async").join()).containsExactly(CONTENT);
         }
     }
 
@@ -298,6 +309,7 @@ public class WriteOptionsTest {
         assertThat(updated.expires).isEqualTo(original.expires);
         assertThat(updated.chunk).isEqualTo(1024);
         assertThat(original.chunk).isEqualTo(-1);
+        assertThat(original.concurrent).isEqualTo(1);
         assertThat(original).isNotEqualTo(original.toBuilder().build());
     }
 }

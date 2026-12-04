@@ -95,15 +95,12 @@ pub struct FoundationdbBackend {
 impl FoundationdbBackend {
     pub fn new(core: FoundationdbCore) -> Self {
         let info = ServiceInfo::new(FOUNDATIONDB_SCHEME, "/", "foundationdb");
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -134,6 +131,12 @@ impl Service for FoundationdbBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

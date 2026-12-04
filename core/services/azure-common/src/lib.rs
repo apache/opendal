@@ -47,11 +47,6 @@ pub struct AzureStorageConfig {
     pub authority_host: Option<String>,
 }
 
-enum AzureStorageCredential {
-    SharedAccessSignature(String),
-    SharedKey(String, String),
-}
-
 /// Parses an [Azure connection string][1] into a configuration object.
 ///
 /// The connection string doesn't have to specify all required parameters
@@ -65,7 +60,12 @@ pub fn azure_config_from_connection_string(
     conn_str: &str,
     storage: AzureStorageService,
 ) -> Result<AzureStorageConfig> {
-    let key_values = parse_connection_string(conn_str)?;
+    let mut key_values = parse_connection_string(conn_str)?;
+    for key in ["AccountName", "AccountKey"] {
+        if key_values.get(key).is_some_and(String::is_empty) {
+            key_values.remove(key);
+        }
+    }
 
     if storage == AzureStorageService::Blob {
         // Try to read development storage configuration.
@@ -79,17 +79,24 @@ pub fn azure_config_from_connection_string(
         }
     }
 
-    let mut config = AzureStorageConfig {
-        account_name: key_values.get("AccountName").cloned(),
-        endpoint: collect_endpoint(&key_values, &storage)?,
+    // An empty SAS placeholder must not hide the key. Keep a key without an
+    // account name so the builder can infer the name from its endpoint.
+    let sas_token = key_values
+        .remove("SharedAccessSignature")
+        .filter(|token| !token.trim_start_matches('?').is_empty());
+    let account_key = if sas_token.is_none() {
+        key_values.remove("AccountKey")
+    } else {
+        None
+    };
+    let endpoint = collect_endpoint(&key_values, &storage)?;
+    Ok(AzureStorageConfig {
+        account_name: key_values.remove("AccountName"),
+        account_key,
+        sas_token,
+        endpoint,
         ..Default::default()
-    };
-
-    if let Some(creds) = collect_credentials(&key_values) {
-        set_credentials(&mut config, creds);
-    };
-
-    Ok(config)
+    })
 }
 
 /// The service that a connection string refers to. The type influences
@@ -126,7 +133,9 @@ pub fn azure_account_name_from_endpoint(endpoint: &str) -> Option<String> {
     let (account_name, service_endpoint) = endpoint.split_once('.')?;
     let (_storage_service, endpoint_suffix) = service_endpoint.split_once('.')?;
 
-    if KNOWN_ENDPOINT_SUFFIXES.contains(&endpoint_suffix.trim_end_matches('/')) {
+    if !account_name.is_empty()
+        && KNOWN_ENDPOINT_SUFFIXES.contains(&endpoint_suffix.trim_end_matches('/'))
+    {
         Some(account_name.to_string())
     } else {
         None
@@ -217,43 +226,6 @@ fn collect_endpoint(
             } else {
                 Ok(None)
             }
-        }
-    }
-}
-
-fn collect_credentials(key_values: &HashMap<String, String>) -> Option<AzureStorageCredential> {
-    // An empty placeholder such as `SharedAccessSignature=` must not hide the account key.
-    if let Some(sas_token) = key_values
-        .get("SharedAccessSignature")
-        .filter(|token| !token.trim_start_matches('?').is_empty())
-    {
-        Some(AzureStorageCredential::SharedAccessSignature(
-            sas_token.clone(),
-        ))
-    } else if let (Some(account_name), Some(account_key)) =
-        (key_values.get("AccountName"), key_values.get("AccountKey"))
-    {
-        Some(AzureStorageCredential::SharedKey(
-            account_name.clone(),
-            account_key.clone(),
-        ))
-    } else {
-        // We default to no authentication. This is not an error because e.g.
-        // Azure Active Directory configuration is typically not passed via
-        // connection strings.
-        // Users may also set credentials manually on the configuration.
-        None
-    }
-}
-
-fn set_credentials(config: &mut AzureStorageConfig, creds: AzureStorageCredential) {
-    match creds {
-        AzureStorageCredential::SharedAccessSignature(sas_token) => {
-            config.sas_token = Some(sas_token);
-        }
-        AzureStorageCredential::SharedKey(account_name, account_key) => {
-            config.account_name = Some(account_name);
-            config.account_key = Some(account_key);
         }
     }
 }
@@ -426,6 +398,37 @@ mod tests {
                     ..Default::default()
                 }),
             ),
+            ("empty key is absent",
+                (AzureStorageService::Blob, "AccountName=account;AccountKey=;EndpointSuffix=core.windows.net"),
+                Some(AzureStorageConfig{
+                    account_name: Some("account".to_string()),
+                    endpoint: Some("https://account.blob.core.windows.net".to_string()),
+                    ..Default::default()
+                }),
+            ),
+            ("empty name with explicit endpoint retains the key",
+                (AzureStorageService::Blob, "AccountName=;AccountKey=a2V5;BlobEndpoint=https://account.blob.core.windows.net"),
+                Some(AzureStorageConfig{
+                    account_key: Some("a2V5".to_string()),
+                    endpoint: Some("https://account.blob.core.windows.net".to_string()),
+                    ..Default::default()
+                }),
+            ),
+            ("missing name with explicit endpoint retains the key",
+                (AzureStorageService::Blob, "AccountKey=a2V5;BlobEndpoint=https://account.blob.core.windows.net"),
+                Some(AzureStorageConfig{
+                    account_key: Some("a2V5".to_string()),
+                    endpoint: Some("https://account.blob.core.windows.net".to_string()),
+                    ..Default::default()
+                }),
+            ),
+            ("empty name does not construct a DFS endpoint",
+                (AzureStorageService::Adls, "AccountName=;AccountKey=a2V5;EndpointSuffix=core.windows.net"),
+                Some(AzureStorageConfig{
+                    account_key: Some("a2V5".to_string()),
+                    ..Default::default()
+                }),
+            ),
             ("development storage",
                 (AzureStorageService::Blob, "UseDevelopmentStorage=true",),
                 Some(AzureStorageConfig{
@@ -548,6 +551,7 @@ mod tests {
     fn test_azure_account_name_from_endpoint() {
         let test_cases = vec![
             ("https://account.blob.core.windows.net", Some("account")),
+            ("https://.blob.core.windows.net", None),
             (
                 "https://account.blob.core.usgovcloudapi.net",
                 Some("account"),

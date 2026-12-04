@@ -60,7 +60,7 @@ pub struct R2Config {
     ///
     /// <!-- @group General -->
     pub jurisdiction: Option<String>,
-    /// Explicit R2-compatible endpoint.
+    /// Explicit HTTP(S) base URL for R2.
     ///
     /// Use this field for a proxy, gateway, or test server. Set exactly one of
     /// `endpoint` and `account_id`.
@@ -100,9 +100,6 @@ impl Debug for R2Config {
         f.debug_struct("R2Config")
             .field("root", &self.root)
             .field("bucket", &self.bucket)
-            .field("account_id", &self.account_id)
-            .field("jurisdiction", &self.jurisdiction)
-            .field("endpoint", &self.endpoint)
             .finish_non_exhaustive()
     }
 }
@@ -148,9 +145,10 @@ mod tests {
     }
 
     #[test]
-    fn debug_redacts_credentials() {
+    fn debug_redacts_credentials_and_endpoint() {
         let config = R2Config {
             bucket: "bucket".to_string(),
+            endpoint: Some("https://private-endpoint.example.test?token=endpoint-token".to_owned()),
             access_key_id: Some("access-value".to_string()),
             secret_access_key: Some("secret-value".to_string()),
             session_token: Some("token-value".to_string()),
@@ -161,5 +159,7 @@ mod tests {
         assert!(!output.contains("access-value"));
         assert!(!output.contains("secret-value"));
         assert!(!output.contains("token-value"));
+        assert!(!output.contains("private-endpoint"));
+        assert!(!output.contains("endpoint-token"));
     }
 }

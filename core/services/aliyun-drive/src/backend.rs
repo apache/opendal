@@ -142,29 +142,21 @@ impl Builder for AliyunDriveBuilder {
         Ok(AliyunDriveBackend {
             core: Arc::new(AliyunDriveCore {
                 info: ServiceInfo::new(ALIYUN_DRIVE_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-                    create_dir: true,
-                    read: true,
-                    read_with_suffix: true,
-                    write: true,
-                    write_can_multi: true,
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_create_dir(true)
+                    .with_read(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_write_can_multi(true)
                     // The min multipart size of AliyunDrive is 100 KiB.
-                    write_multi_min_size: Some(100 * 1024),
+                    .with_write_multi_min_size(Some(100 * 1024))
                     // The max multipart size of AliyunDrive is 5 GiB.
-                    write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                        Some(5 * 1024 * 1024 * 1024)
-                    } else {
-                        Some(usize::MAX)
-                    },
-                    delete: true,
-                    copy: true,
-                    rename: true,
-                    list: true,
-                    list_with_limit: true,
-                    shared: true,
-                    ..Default::default()
-                },
+                    .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+                    .with_delete(true)
+                    .with_copy(true)
+                    .with_rename(true)
+                    .with_list(true),
                 endpoint: "https://openapi.alipan.com".to_string(),
                 root,
                 drive_type,
@@ -197,6 +189,10 @@ impl Service for AliyunDriveBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

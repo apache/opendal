@@ -29,6 +29,12 @@ Use [`crate::AzdlsConfig`] for serializable configuration and this builder's
 methods for direct construction. The field and method documentation defines
 accepted values, defaults, and environment interaction.
 
+An empty `account_name` or `account_key` is treated as unset. When the
+endpoint identifies the storage account, OpenDAL can infer the name and use
+a supplied key. Without a key, other configured or default credentials can
+sign requests. A connection string with an empty account name requires
+an explicit endpoint on the builder.
+
 ## Example
 
 ### Via Builder

@@ -306,7 +306,7 @@ async fn unsupported_checksum_options_fail_before_io() {
     let op = Operator::new(builder())
         .unwrap()
         .with_context(context(&transport));
-    assert!(op.info().capability().write_with_checksum);
+    assert!(op.info().capability().write_with_checksum());
     for checksum in [
         WriteChecksum::Algo(ChecksumAlgo::Crc64Ecma),
         WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Crc64Ecma, [0; 8])),
@@ -338,7 +338,7 @@ async fn unsupported_checksum_options_fail_before_io() {
     let unsigned = Operator::new(builder().skip_signature())
         .unwrap()
         .with_context(context(&transport));
-    assert!(!unsigned.info().capability().write_with_checksum);
+    assert!(!unsigned.info().capability().write_with_checksum());
     assert_error(
         unsigned
             .writer_with("test.bin")

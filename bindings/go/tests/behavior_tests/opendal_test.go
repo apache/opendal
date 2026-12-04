@@ -59,7 +59,8 @@ type behaviorTest = func(ctx context.Context, assert *require.Assertions, op *op
 func TestBehavior(t *testing.T) {
 	assert := require.New(t)
 
-	cap := op.Info().GetCapability()
+	info := op.Info()
+	cap := info.GetCapability()
 
 	var tests []behaviorTest
 
@@ -68,7 +69,7 @@ func TestBehavior(t *testing.T) {
 	tests = append(tests, testsDelete(cap)...)
 	tests = append(tests, testsList(cap)...)
 	tests = append(tests, testsRead(cap)...)
-	tests = append(tests, testsPresign(cap)...)
+	tests = append(tests, testsPresign(cap, info.GetScheme())...)
 	tests = append(tests, testsRename(cap)...)
 	tests = append(tests, testsStat(cap)...)
 	tests = append(tests, testsWrite(cap)...)
@@ -254,10 +255,10 @@ func (f *fixture) NewFileWithRange(path string, min, max uint) (string, []byte, 
 
 func contentMaxSize(cap *opendal.Capability) uint {
 	maxSize := cap.WriteTotalMaxSize()
-	if maxSize == 0 || maxSize > defaultContentMaxSize {
+	if maxSize == 0 || maxSize > uint64(defaultContentMaxSize) {
 		return defaultContentMaxSize
 	}
-	return maxSize
+	return uint(maxSize)
 }
 
 func (f *fixture) Cleanup(assert *require.Assertions) {

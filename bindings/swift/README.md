@@ -43,6 +43,12 @@ first run `swift package clean` in `bindings/swift/OpenDAL`.
 
 ## Installation
 
+Build the ABI 2 C library before using `op.capability()` and `op.hints()`.
+For example, `op.capability().read` reports read support and
+`op.hints().shared` reports shared backing storage. Capability limits are
+`UInt64?` properties with `nil` for an unset limit. See the
+[C ABI upgrade guide](../c/upgrade.md#opendal_capability-abi-change).
+
 The package is not published to any registry. In your project's `Package.swift`,
 use the local path to `bindings/swift/OpenDAL` in the checkout where you ran
 `make build-c`.

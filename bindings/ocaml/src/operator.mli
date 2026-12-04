@@ -12,6 +12,7 @@ type metadata
 type entry
 type operator_info
 type capability
+type hints
 type presigned_request
 
 (* file: capability.rs *)
@@ -23,9 +24,6 @@ external capability_stat_with_if_version_match: capability -> bool  = "capabilit
 external capability_stat_with_if_version_not_match: capability -> bool  = "capability_stat_with_if_version_not_match"
 external capability_stat_with_if_modified_since: capability -> bool  = "capability_stat_with_if_modified_since"
 external capability_stat_with_if_unmodified_since: capability -> bool  = "capability_stat_with_if_unmodified_since"
-external capability_stat_with_override_cache_control: capability -> bool  = "capability_stat_with_override_cache_control"
-external capability_stat_with_override_content_disposition: capability -> bool  = "capability_stat_with_override_content_disposition"
-external capability_stat_with_override_content_type: capability -> bool  = "capability_stat_with_override_content_type"
 external capability_stat_with_version: capability -> bool  = "capability_stat_with_version"
 external capability_read: capability -> bool  = "capability_read"
 external capability_read_with_if_match: capability -> bool  = "capability_read_with_if_match"
@@ -34,22 +32,13 @@ external capability_read_with_if_version_match: capability -> bool  = "capabilit
 external capability_read_with_if_version_not_match: capability -> bool  = "capability_read_with_if_version_not_match"
 external capability_read_with_if_modified_since: capability -> bool  = "capability_read_with_if_modified_since"
 external capability_read_with_if_unmodified_since: capability -> bool  = "capability_read_with_if_unmodified_since"
-external capability_read_with_override_cache_control: capability -> bool  = "capability_read_with_override_cache_control"
-external capability_read_with_override_content_disposition: capability -> bool  = "capability_read_with_override_content_disposition"
-external capability_read_with_override_content_type: capability -> bool  = "capability_read_with_override_content_type"
 external capability_read_with_version: capability -> bool  = "capability_read_with_version"
 external capability_read_with_suffix: capability -> bool  = "capability_read_with_suffix"
-external capability_read_with_checksum: capability -> bool  = "capability_read_with_checksum"
 external capability_write: capability -> bool  = "capability_write"
 external capability_write_can_multi: capability -> bool  = "capability_write_can_multi"
 external capability_write_can_empty: capability -> bool  = "capability_write_can_empty"
 external capability_write_can_append: capability -> bool  = "capability_write_can_append"
 external capability_write_can_copy_from: capability -> bool  = "capability_write_can_copy_from"
-external capability_write_with_content_type: capability -> bool  = "capability_write_with_content_type"
-external capability_write_with_content_disposition: capability -> bool  = "capability_write_with_content_disposition"
-external capability_write_with_content_encoding: capability -> bool  = "capability_write_with_content_encoding"
-external capability_write_with_content_language: capability -> bool  = "capability_write_with_content_language"
-external capability_write_with_cache_control: capability -> bool  = "capability_write_with_cache_control"
 external capability_write_with_if_match: capability -> bool  = "capability_write_with_if_match"
 external capability_write_with_if_none_match: capability -> bool  = "capability_write_with_if_none_match"
 external capability_write_with_if_version_match: capability -> bool  = "capability_write_with_if_version_match"
@@ -58,10 +47,9 @@ external capability_write_with_if_not_exists: capability -> bool  = "capability_
 external capability_write_with_user_metadata: capability -> bool  = "capability_write_with_user_metadata"
 external capability_write_with_expires: capability -> bool  = "capability_write_with_expires"
 external capability_write_with_checksum: capability -> bool  = "capability_write_with_checksum"
-external capability_write_multi_max_size: capability -> int64 option  = "capability_write_multi_max_size"
 external capability_write_multi_min_size: capability -> int64 option  = "capability_write_multi_min_size"
+external capability_write_multi_max_size: capability -> int64 option  = "capability_write_multi_max_size"
 external capability_write_total_max_size: capability -> int64 option  = "capability_write_total_max_size"
-external capability_create_dir: capability -> bool  = "capability_create_dir"
 external capability_delete: capability -> bool  = "capability_delete"
 external capability_delete_with_version: capability -> bool  = "capability_delete_with_version"
 external capability_delete_with_recursive: capability -> bool  = "capability_delete_with_recursive"
@@ -81,13 +69,9 @@ external capability_copy_with_user_metadata: capability -> bool  = "capability_c
 external capability_copy_with_content_type: capability -> bool  = "capability_copy_with_content_type"
 external capability_copy_with_content_language: capability -> bool  = "capability_copy_with_content_language"
 external capability_copy_can_multi: capability -> bool  = "capability_copy_can_multi"
-external capability_copy_multi_max_size: capability -> int64 option  = "capability_copy_multi_max_size"
 external capability_copy_multi_min_size: capability -> int64 option  = "capability_copy_multi_min_size"
+external capability_copy_multi_max_size: capability -> int64 option  = "capability_copy_multi_max_size"
 external capability_compose: capability -> bool  = "capability_compose"
-external capability_compose_with_content_type: capability -> bool  = "capability_compose_with_content_type"
-external capability_compose_with_content_disposition: capability -> bool  = "capability_compose_with_content_disposition"
-external capability_compose_with_content_encoding: capability -> bool  = "capability_compose_with_content_encoding"
-external capability_compose_with_cache_control: capability -> bool  = "capability_compose_with_cache_control"
 external capability_compose_with_user_metadata: capability -> bool  = "capability_compose_with_user_metadata"
 external capability_compose_with_if_match: capability -> bool  = "capability_compose_with_if_match"
 external capability_compose_with_if_none_match: capability -> bool  = "capability_compose_with_if_none_match"
@@ -102,24 +86,29 @@ external capability_restore_with_if_not_exists: capability -> bool  = "capabilit
 external capability_rename: capability -> bool  = "capability_rename"
 external capability_rename_with_if_not_exists: capability -> bool  = "capability_rename_with_if_not_exists"
 external capability_list: capability -> bool  = "capability_list"
-external capability_list_with_limit: capability -> bool  = "capability_list_with_limit"
 external capability_list_with_start_after: capability -> bool  = "capability_list_with_start_after"
 external capability_list_with_recursive: capability -> bool  = "capability_list_with_recursive"
 external capability_list_with_versions: capability -> bool  = "capability_list_with_versions"
 external capability_list_with_deleted: capability -> bool  = "capability_list_with_deleted"
 external capability_list_with_glob: capability -> bool  = "capability_list_with_glob"
-external capability_presign: capability -> bool  = "capability_presign"
 external capability_presign_read: capability -> bool  = "capability_presign_read"
 external capability_presign_stat: capability -> bool  = "capability_presign_stat"
 external capability_presign_write: capability -> bool  = "capability_presign_write"
 external capability_presign_delete: capability -> bool  = "capability_presign_delete"
-external capability_shared: capability -> bool  = "capability_shared"
+external capability_create_dir: capability -> bool  = "capability_create_dir"
+external capability_presign: capability -> bool  = "capability_presign"
 
 (* file: entry.rs *)
 
 external entry_path: entry -> string  = "entry_path"
 external entry_name: entry -> string  = "entry_name"
 external entry_metadata: entry -> metadata  = "entry_metadata"
+
+(* file: hints.rs *)
+
+external hints_shared: hints -> bool  = "hints_shared"
+external hints_file_and_dir_coexist: hints -> bool  = "hints_file_and_dir_coexist"
+external hints_dir_stat: hints -> bool  = "hints_dir_stat"
 
 (* file: lister.rs *)
 
@@ -165,6 +154,7 @@ external blocking_remove_all: operator -> string -> (unit, string) Result.t  = "
 external blocking_check: operator -> (unit, string) Result.t  = "blocking_check"
 external operator_info: operator -> operator_info  = "operator_info"
 external operator_info_capability: operator_info -> capability  = "operator_info_capability"
+external operator_info_hints: operator_info -> hints  = "operator_info_hints"
 
 (* file: operator_info.rs *)
 

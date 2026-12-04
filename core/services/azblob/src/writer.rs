@@ -463,8 +463,8 @@ mod tests {
         )
         .unwrap()
         .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(transport)));
-        assert!(op.info().capability().write_with_checksum);
-        assert!(op.info().capability().presign_write);
+        assert!(op.info().capability().write_with_checksum());
+        assert!(op.info().capability().presign_write());
 
         let algorithm = WriteChecksum::Algo(ChecksumAlgo::Crc64Nvme);
         let expected = WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8]));

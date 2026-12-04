@@ -65,13 +65,13 @@ jobs:
         id: test
         continue-on-error: ${{ env.RETRY_ENABLED == 'true' }}
         uses: ./.github/actions/test_behavior_core
-        with:
+        with: &test-inputs
           setups: ${{ join(matrix.cases.setups, ',') }}
           service: ${{ matrix.cases.service }}
           feature: ${{ matrix.cases.feature }}
           op-connect-host: ${{ inputs.enable_secrets && secrets.OP_CONNECT_HOST || '' }}
           op-connect-token: ${{ inputs.enable_secrets && secrets.OP_CONNECT_TOKEN || '' }}
-        env:
+        env: &test-env
           # Forward the workflow token only for live/secret-enabled runs so
           # deterministic local runs never inject external API tokens.
           GITHUB_TOKEN: ${{ inputs.enable_secrets && secrets.GITHUB_TOKEN || '' }}
@@ -79,14 +79,8 @@ jobs:
       - name: Retry Test Core
         if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
         uses: ./.github/actions/test_behavior_core
-        with:
-          setups: ${{ join(matrix.cases.setups, ',') }}
-          service: ${{ matrix.cases.service }}
-          feature: ${{ matrix.cases.feature }}
-          op-connect-host: ${{ inputs.enable_secrets && secrets.OP_CONNECT_HOST || '' }}
-          op-connect-token: ${{ inputs.enable_secrets && secrets.OP_CONNECT_TOKEN || '' }}
-        env:
-          GITHUB_TOKEN: ${{ inputs.enable_secrets && secrets.GITHUB_TOKEN || '' }}
+        with: *test-inputs
+        env: *test-env
 
       - name: Stop 3FS
         if: always() && matrix.cases.service == 'hf3fs'

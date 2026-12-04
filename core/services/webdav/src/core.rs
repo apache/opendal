@@ -110,7 +110,6 @@ pub struct WebdavCore {
 impl Debug for WebdavCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WebdavCore")
-            .field("endpoint", &self.endpoint)
             .field("root", &self.root)
             .field("user_metadata_prefix", &self.user_metadata_prefix)
             .field("user_metadata_uri", &self.user_metadata_uri)

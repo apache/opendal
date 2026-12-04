@@ -20,9 +20,6 @@
 //! This crate intentionally does not depend on `libfuzzer-sys` so that its
 //! unit tests can run with the standard test harness.
 
-#[path = "../../tests/behavior/logging.rs"]
-pub mod logging;
-
 use arbitrary::Arbitrary;
 use arbitrary::Unstructured;
 use opendal::Operator;
@@ -108,8 +105,8 @@ pub async fn fuzz_writer(op: Operator, input: FuzzWriterInput) -> Result<()> {
     let mut writer = op.writer_with(&path);
     if let Some(buffer) = input.buffer {
         writer = writer.chunk(buffer);
-    } else if let Some(min_size) = op.info().capability().write_multi_min_size {
-        writer = writer.chunk(min_size);
+    } else if let Some(min_size) = op.info().capability().write_multi_min_size() {
+        writer = writer.chunk(usize::try_from(min_size).unwrap_or(usize::MAX));
     }
     if let Some(concurrent) = input.concurrent {
         writer = writer.concurrent(concurrent);

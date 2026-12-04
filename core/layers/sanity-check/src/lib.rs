@@ -25,7 +25,16 @@ use std::sync::Arc;
 
 use opendal_core::raw::oio::List;
 use opendal_core::raw::*;
-use opendal_core::{Capability, Error, ErrorKind, OperationContext, Result};
+use opendal_core::{
+    Capability, Error, ErrorKind, Hints, OperationContext, OperatorRegistry, Result,
+};
+
+/// Register the `sanity_check` layer with an operator registry.
+///
+/// The layer takes no options.
+pub fn register_sanity_check_layer(registry: &OperatorRegistry) {
+    registry.register_layer("sanity_check", |_| Ok(SanityCheckLayer));
+}
 
 /// Detects duplicate entries during a listing.
 ///
@@ -65,6 +74,10 @@ impl Service for SanityCheckService {
 
     fn capability(&self) -> Capability {
         self.inner.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(

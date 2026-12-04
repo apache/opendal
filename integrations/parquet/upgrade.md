@@ -6,6 +6,20 @@ When upgrading to a `parquet_opendal` release built on OpenDAL 0.60, update
 your direct `opendal` dependency to `0.60`. `AsyncReader::new` and
 `AsyncWriter::new` expect the `Reader` and `Writer` types from that version.
 
+## Throttled range reads
+
+When the `Reader` uses `ThrottleLayer`, `AsyncReader::get_byte_ranges`
+acquires quota before dispatching each exact request after merging ranges.
+An exact request larger than `burst` fails with `ParquetError::External`
+wrapping OpenDAL `RateLimited`. Set a `chunk` size at most `burst` on the
+reader passed to `AsyncReader::new` to split merged ranges, or increase
+`burst` to fit the largest request.
+
+For sequential single-range reads, call `AsyncReader::get_bytes` with an
+unchunked `Reader`. That path acquires quota as it delivers bytes and can
+stream ranges larger than `burst`.
+See the [core throttle migration](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md#throttlelayer-read-admission).
+
 ## Upgrade Arrow and Parquet to v60.2
 
 `parquet_opendal` now requires `parquet` 60.2 or later in the 60.x series.

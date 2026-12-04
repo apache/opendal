@@ -277,7 +277,7 @@ macro_rules! provider_preset {
             fn build(self) -> opendal_core::Result<impl opendal_core::raw::Service> {
                 let connection = self.config.connection()?;
                 let config = crate::config::S3Config {
-                    root: self.config.root,
+                    root: self.config.root.into(),
                     bucket: self.config.bucket,
                     access_key_id: self.config.access_key_id,
                     secret_access_key: self.config.secret_access_key,

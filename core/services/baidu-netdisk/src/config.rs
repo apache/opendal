@@ -45,6 +45,13 @@ impl fmt::Debug for BaiduNetdiskConfig {
 impl Configurator for BaiduNetdiskConfig {
     type Builder = BaiduNetdiskBuilder;
     fn from_uri(uri: &OperatorUri) -> Result<Self> {
+        if uri.authority().is_some() {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "Baidu Netdisk URI requires an empty authority. Use baidu-netdisk:///apps/MyApp/data",
+            ));
+        }
+
         let mut map = uri.options().clone();
         if let Some(root) = uri.root() {
             map.insert("root".into(), root.into());

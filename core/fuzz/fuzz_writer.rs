@@ -39,10 +39,10 @@ static OPERATOR: LazyLock<Operator> = LazyLock::new(|| {
 });
 
 fuzz_target!(|input: FuzzWriterInput| {
-    opendal_fuzz::logging::init(logforth::starter_log::stderr());
+    let _ = logforth::starter_log::stderr().try_install();
 
     let op = OPERATOR.clone();
-    if !op.info().capability().write_can_multi {
+    if !op.info().capability().write_can_multi() {
         log::warn!("service doesn't support write multi, skip fuzzing");
         return;
     }

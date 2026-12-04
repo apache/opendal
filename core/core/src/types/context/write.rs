@@ -90,8 +90,12 @@ impl WriteContext {
     /// Returns the chunk size and if the chunk size is exact.
     fn calculate_chunk_size(&self) -> (Option<usize>, bool) {
         let cap = self.srv.capability();
-        let min_size = cap.write_multi_min_size.filter(|&v| v > 0);
-        let max_size = cap.write_multi_max_size.filter(|&v| v > 0);
+        let min_size = cap
+            .write_multi_min_size()
+            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
+        let max_size = cap
+            .write_multi_max_size()
+            .map(|size| usize::try_from(size).unwrap_or(usize::MAX));
         let option_chunk = self.options().chunk();
 
         let exact = option_chunk.is_some();
@@ -183,7 +187,7 @@ impl WriteState {
         // A native copy assembles the source range on the service without
         // passing it through the writer, so a full-file checksum write streams
         // copied ranges like any other content.
-        let can_copy_from = ctx.service().capability().write_can_copy_from
+        let can_copy_from = ctx.service().capability().write_can_copy_from()
             && !ctx.args().append()
             && ctx.args().checksum().is_none();
         let w = ctx.srv.write(&ctx.ctx, ctx.path(), ctx.args().clone())?;
@@ -648,7 +652,6 @@ impl WriteState {
 
 #[cfg(test)]
 mod tests {
-    use std::io::IsTerminal;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering;
@@ -658,8 +661,6 @@ mod tests {
     use bytes::BufMut;
     use bytes::Bytes;
     use log::debug;
-    use logforth::filter::rustlog::RustLogFilterBuilder;
-    use logforth::layout::TextLayout;
     use pretty_assertions::assert_eq;
     use rand::{Rng, RngExt, rng};
     use sha2::Digest;
@@ -759,13 +760,16 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                write_can_multi: true,
-                write_multi_min_size: Some(10),
-                write_can_copy_from: self.faults.can_copy_from,
-                read_with_if_match: self.faults.read_with_if_match,
-                ..self.inner.capability()
-            }
+            self.inner
+                .capability()
+                .with_write_can_multi(true)
+                .with_write_multi_min_size(Some(10))
+                .with_write_can_copy_from(self.faults.can_copy_from)
+                .with_read_with_if_match(self.faults.read_with_if_match)
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(
@@ -1330,7 +1334,7 @@ mod tests {
         let (fault_op, copy_ranges, _) = with_write_faults(&op, WriteFaults::default());
         // Override checksum admission to exercise copy dispatch with the Memory writer.
         let fault_op = fault_op.layer(layers::CapabilityOverrideLayer::new(|mut capability| {
-            capability.write_with_checksum = true;
+            capability = capability.with_write_with_checksum(true);
             capability
         }));
         let mut writer = fault_op
@@ -2223,31 +2227,7 @@ mod tests {
     }
 
     fn setup() {
-        let starter = logforth::starter_log::testing();
-
-        let spec = std::env::var("RUST_LOG").unwrap_or_default();
-        // Keep valid directives when Logforth rejects part of the specification.
-        let filter = RustLogFilterBuilder::from_spec(&spec).unwrap_or_else(|_| {
-            let mut directives = Vec::new();
-            for directive in spec.split(',') {
-                match RustLogFilterBuilder::from_spec(directive) {
-                    Ok(_) => directives.push(directive),
-                    Err(err) => eprintln!("warning: {err}, ignoring it"),
-                }
-            }
-            RustLogFilterBuilder::from_spec(directives.join(",")).expect("validated log directives")
-        });
-
-        // Logforth 0.30 used stdout to detect color support, including for stderr logs.
-        let force_color = std::env::var("CLICOLOR_FORCE").is_ok_and(|value| value != "0");
-        let color = force_color
-            || (std::io::stdout().is_terminal()
-                && std::env::var("NO_COLOR").is_err()
-                && !std::env::var("CLICOLOR").is_ok_and(|value| value == "0"));
-        let layout = TextLayout::default();
-        let layout = if color { layout } else { layout.no_color() };
-
-        let _ = starter.filter(filter.build()).layout(layout).try_install();
+        let _ = logforth::starter_log::testing().try_install();
     }
 
     #[tokio::test]
@@ -2387,6 +2367,12 @@ mod tests {
                 make_ctx("write_multi_min_size=8,write_multi_max_size=0", Some(4))?
                     .calculate_chunk_size(),
                 (Some(8), true)
+            );
+
+            let five_gib_chunk = usize::try_from(5_u64 << 30).unwrap_or(usize::MAX);
+            assert_eq!(
+                make_ctx("write_multi_min_size=5368709120", None)?.calculate_chunk_size(),
+                (Some(five_gib_chunk), false)
             );
 
             let op = Operator::new(services::Memory::default())?.layer(

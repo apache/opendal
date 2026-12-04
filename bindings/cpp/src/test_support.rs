@@ -23,7 +23,8 @@ use bytes::Bytes;
 use od::raw::oio;
 use od::raw::*;
 use od::{
-    Buffer, BytesRange, Capability, Error, ErrorKind, MetadataBuilder, OperationContext, Result,
+    Buffer, BytesRange, Capability, Error, ErrorKind, Hints, MetadataBuilder, OperationContext,
+    Result,
 };
 use opendal as od;
 
@@ -99,11 +100,11 @@ impl Service for HangingService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            read: true,
-            stat: true,
-            ..Default::default()
-        }
+        Capability::new().with_read(true).with_stat(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(
@@ -204,11 +205,11 @@ impl Service for RetryableService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            read: true,
-            stat: true,
-            ..Default::default()
-        }
+        Capability::new().with_read(true).with_stat(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

@@ -66,9 +66,6 @@ from __future__ import annotations
 import os
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal, TypedDict
-{%- if not layers %}
-from typing import Never
-{%- endif %}
 
 if TYPE_CHECKING:
     from typing import NotRequired, Required
@@ -106,7 +103,10 @@ class {{ service_to_pascal(name) }}LayerConfig(TypedDict):
 
     name: Required[Literal["{{ name }}"]]
     """The layer name, fixed to ``{{ name }}``."""
-{%- if name == "concurrent_limit" %}
+{%- if name == "capability_override" %}
+    overrides: Required[str]
+    """Comma-separated capability and storage hint assignments."""
+{%- elif name == "concurrent_limit" %}
     permits: Required[int]
     """Default number of permits. All configured limits must be positive."""
     read_permits: NotRequired[int]
@@ -136,15 +136,11 @@ class {{ service_to_pascal(name) }}LayerConfig(TypedDict):
 {%- endif %}
 
 {% endfor %}
-{%- if layers %}
 LayerConfig = (
 {%- for name in layers %}
 {% if loop.first %}    {{ service_to_pascal(name) }}LayerConfig{% else %}    | {{ service_to_pascal(name) }}LayerConfig{% endif %}
 {%- endfor %}
 )
-{%- else %}
-LayerConfig = Never
-{%- endif %}
 """Discriminated union of supported declarative layer configs, keyed on `name`."""
 
 {% for name in srvs %}

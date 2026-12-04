@@ -61,19 +61,13 @@ pub struct ReaderOptions {
     /// The value must be an integer between 0 and 4294967295.
     pub concurrent: Option<f64>,
 
-    /// Set `chunk` for the operation.
+    /// Set the chunk size in bytes. An omitted value or `0` reads the file in a single request.
     ///
-    /// By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
-    /// chunk based on their own needs.
-    /// `0` has the same behavior as omitting it.
-    ///
-    /// `reader()` and `readerSync()` with a positive `chunk` first stat the file
-    /// to learn its length, unless `contentLengthHint` is set.
-    /// That stat carries the reader's version and conditions, so each of them
-    /// also needs its stat capability, such as
-    /// `Capability.statWithIfModifiedSince` for
-    /// `ifModifiedSince`; otherwise creating the reader fails with
-    /// an error whose message includes `Unsupported`.
+    /// `reader()` and `readerSync()` with a positive `chunk` first stat the file to learn
+    /// its length, unless `contentLengthHint` is set. That stat carries the version and
+    /// conditions. Missing stat support for any of them fails reader creation with an
+    /// error whose message includes `Unsupported`. For example, `ifModifiedSince`
+    /// requires `Capability.statWithIfModifiedSince`.
     pub chunk: Option<u32>,
 
     /// Controls read-ahead during concurrent range reads.

@@ -130,21 +130,20 @@ jobs:
         shell: bash
         working-directory: core
         run: |
-          for feature in http-transport-reqwest-rustls-no-provider reqwest-rustls-no-provider-tls; do
-            tree=$(cargo tree --frozen -p opendal \
-              --no-default-features \
-              --features "services-s3,services-azblob,services-gcs,$feature" \
-              --edges normal,build \
-              --prefix none)
-            if grep -E '^(ring|aws-lc-rs|aws-lc-sys)( |$)' <<< "$tree"; then
-              echo "::error::Unexpected TLS crypto provider for $feature"
-              exit 1
-            fi
-            if grep -E '^reqsign-crypto-rustcrypto( |$)' <<< "$tree"; then
-              echo "::error::Unexpected Reqsign RustCrypto provider for $feature"
-              exit 1
-            fi
-          done
+          feature=http-transport-reqwest-rustls-no-provider
+          tree=$(cargo tree --frozen -p opendal \
+            --no-default-features \
+            --features "services-s3,services-azblob,services-gcs,$feature" \
+            --edges normal,build \
+            --prefix none)
+          if grep -E '^(ring|aws-lc-rs|aws-lc-sys)( |$)' <<< "$tree"; then
+            echo "::error::Unexpected TLS crypto provider for $feature"
+            exit 1
+          fi
+          if grep -E '^reqsign-crypto-rustcrypto( |$)' <<< "$tree"; then
+            echo "::error::Unexpected Reqsign RustCrypto provider for $feature"
+            exit 1
+          fi
 
   build_default_features:
     runs-on: ${{ matrix.os }}
@@ -366,6 +365,16 @@ jobs:
           cargo nextest run --locked --no-default-features \
             -p opendal --features http-transport-reqwest-rustls,layers-retry \
             --test http_context_init
+
+      - name: Test reqwest provider selection
+        working-directory: core
+        run: |
+          cargo nextest run --locked --no-default-features \
+            -p opendal-http-transport-reqwest --features rustls-no-provider \
+            --test provider_free
+          cargo nextest run --locked --no-default-features \
+            -p opendal --features http-transport-reqwest-rustls-no-provider \
+            --test reqwest_feature_unification
 
       - name: Test signing without a crypto provider
         working-directory: core

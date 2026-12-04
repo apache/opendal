@@ -21,7 +21,7 @@ use std::time::Duration;
 use asyncband::event::ManualResetEvent;
 use asyncband::mutex::Mutex as AsyncMutex;
 use futures::future::select;
-use opendal_core::raw::Instant;
+use opendal_core::raw::{Instant, Operation};
 use opendal_core::{Error, ErrorKind, Execute, Result};
 
 use crate::{AimdConfig, monotonic_now};
@@ -29,6 +29,86 @@ use crate::{AimdConfig, monotonic_now};
 // Browser timers use a signed 32-bit millisecond delay. Long cooldowns can
 // use several timer intervals without changing the admission deadline.
 const MAX_COOLDOWN_TIMER: Duration = Duration::from_millis(i32::MAX as u64);
+
+#[derive(Debug)]
+pub(crate) struct Buckets {
+    pub(crate) read: Arc<Bucket>,
+    pub(crate) write: Arc<Bucket>,
+    pub(crate) delete: Arc<Bucket>,
+    pub(crate) list: Arc<Bucket>,
+    // Admission and feedback take this lock before touching a bucket state.
+    cooldown_until: Arc<RwLock<Option<Instant>>>,
+}
+
+impl Buckets {
+    pub(crate) fn new(config: AimdConfig, initial_rate: f64) -> Self {
+        let cooldown_until = Arc::new(RwLock::new(None));
+        Self {
+            read: Arc::new(Bucket::new(
+                config.clone(),
+                initial_rate,
+                cooldown_until.clone(),
+            )),
+            write: Arc::new(Bucket::new(
+                config.clone(),
+                initial_rate,
+                cooldown_until.clone(),
+            )),
+            delete: Arc::new(Bucket::new(
+                config.clone(),
+                initial_rate,
+                cooldown_until.clone(),
+            )),
+            list: Arc::new(Bucket::new(config, initial_rate, cooldown_until.clone())),
+            cooldown_until,
+        }
+    }
+
+    pub(crate) fn for_operation(&self, op: Operation) -> Option<&Bucket> {
+        match op {
+            Operation::Read | Operation::Stat => Some(&self.read),
+            Operation::Write
+            | Operation::Copy
+            | Operation::Compose
+            | Operation::Rename
+            | Operation::CreateDir
+            | Operation::Restore => Some(&self.write),
+            Operation::Delete => Some(&self.delete),
+            Operation::List => Some(&self.list),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn record_http_throttle(&self, bucket: &Bucket, retry_after: Option<Duration>) {
+        let Some(delay) = retry_after else {
+            bucket.record_feedback(Feedback::Throttled);
+            return;
+        };
+
+        let mut cooldown_until = self.cooldown_until.write().expect("AIMD cooldown poisoned");
+        let now = monotonic_now();
+        if let Some(deadline) = now.checked_add(delay)
+            && cooldown_until.is_none_or(|current| deadline > current)
+        {
+            // Settle every balance now, including budgets that may not be
+            // polled until after cooldown. Extending a pause adds no credit.
+            for budget in [&self.read, &self.write, &self.delete, &self.list] {
+                let mut state = budget.state.lock().expect("AIMD state poisoned");
+                state.refill(&budget.config, now);
+                state.tokens = state.tokens.min(1.0);
+                state.refill = Refill::PausedUntil(deadline);
+            }
+            *cooldown_until = Some(deadline);
+        }
+        bucket
+            .state
+            .lock()
+            .expect("AIMD state poisoned")
+            .record_feedback(&bucket.config, now, Feedback::Throttled);
+        drop(cooldown_until);
+        bucket.changed.set();
+    }
+}
 
 /// One feedback window and token bucket share a lock so rate changes cannot
 /// race with token refill or overwrite a newer rate.
@@ -47,20 +127,46 @@ pub(crate) struct Bucket {
 struct State {
     rate: f64,
     tokens: f64,
-    last_refill: Instant,
+    refill: Refill,
     window_start: Instant,
     active: bool,
     throttled: bool,
 }
 
-impl State {
-    fn advance(&mut self, config: &AimdConfig, now: Instant) {
-        // Settle elapsed time at the old rate before adjusting it.
-        self.tokens = (self.tokens
-            + now.duration_since(self.last_refill).as_secs_f64() * self.rate)
-            .min(f64::from(config.burst));
-        self.last_refill = now;
+#[derive(Debug)]
+enum Refill {
+    Running(Instant),
+    PausedUntil(Instant),
+}
 
+pub(crate) enum Feedback {
+    Active,
+    Throttled,
+}
+
+impl State {
+    fn refill(&mut self, config: &AimdConfig, now: Instant) {
+        let since = match self.refill {
+            Refill::Running(since) if now > since => since,
+            Refill::PausedUntil(deadline) if now >= deadline => {
+                // Use the rate at the deadline even if the first poll is late.
+                self.advance_window(config, deadline);
+                deadline
+            }
+            Refill::Running(_) | Refill::PausedUntil(_) => return,
+        };
+        self.tokens = (self.tokens + now.duration_since(since).as_secs_f64() * self.rate)
+            .min(f64::from(config.burst));
+        self.refill = Refill::Running(now);
+    }
+
+    fn advance(&mut self, config: &AimdConfig, now: Instant) {
+        // Settle elapsed time before adjusting the rate for the current window.
+        self.refill(config, now);
+        self.advance_window(config, now);
+    }
+
+    fn advance_window(&mut self, config: &AimdConfig, now: Instant) {
         if now.duration_since(self.window_start) >= config.window {
             if self.throttled {
                 self.rate = (self.rate * config.decrease_factor).max(config.min_rate);
@@ -73,10 +179,18 @@ impl State {
             self.throttled = false;
         }
     }
+
+    fn record_feedback(&mut self, config: &AimdConfig, now: Instant, feedback: Feedback) {
+        self.advance(config, now);
+        match feedback {
+            Feedback::Active => self.active = true,
+            Feedback::Throttled => self.throttled = true,
+        }
+    }
 }
 
 impl Bucket {
-    pub(crate) fn new(
+    fn new(
         config: AimdConfig,
         initial_rate: f64,
         cooldown_until: Arc<RwLock<Option<Instant>>>,
@@ -86,7 +200,7 @@ impl Bucket {
             state: Mutex::new(State {
                 rate: initial_rate,
                 tokens: f64::from(config.burst),
-                last_refill: now,
+                refill: Refill::Running(now),
                 window_start: now,
                 active: false,
                 throttled: false,
@@ -105,11 +219,11 @@ impl Bucket {
             // state so feedback between the read and the wait remains signalled.
             self.changed.reset();
             let wait = {
+                // Hold the shared deadline stable through token deduction.
+                let cooldown = self.cooldown_until.read().expect("AIMD cooldown poisoned");
                 let mut state = self.state.lock().expect("AIMD state poisoned");
                 let now = monotonic_now();
                 state.advance(&self.config, now);
-                // Hold the shared deadline stable through token deduction.
-                let cooldown = self.cooldown_until.read().expect("AIMD cooldown poisoned");
                 if let Some(deadline) = *cooldown
                     && deadline > now
                 {
@@ -119,7 +233,6 @@ impl Bucket {
                         state.tokens -= 1.0;
                         return Ok(());
                     }
-                    drop(cooldown);
                     let mut wait = Duration::from_secs_f64((1.0 - state.tokens) / state.rate)
                         .max(Duration::from_nanos(1));
                     if state.active || state.throttled {
@@ -141,17 +254,12 @@ impl Bucket {
         }
     }
 
-    pub(crate) fn complete_http(&self, retry_after: Option<Duration>) {
-        if let Some(deadline) = retry_after.and_then(|delay| monotonic_now().checked_add(delay)) {
-            let mut cooldown_until = self.cooldown_until.write().expect("AIMD cooldown poisoned");
-            // Waiters recheck the deadline before consuming a token. A later
-            // deadline cannot require any of them to wake sooner.
-            *cooldown_until = (*cooldown_until).max(Some(deadline));
+    pub(crate) fn record_feedback(&self, feedback: Feedback) {
+        {
+            let _cooldown = self.cooldown_until.read().expect("AIMD cooldown poisoned");
+            let mut state = self.state.lock().expect("AIMD state poisoned");
+            state.record_feedback(&self.config, monotonic_now(), feedback);
         }
-        let mut state = self.state.lock().expect("AIMD state poisoned");
-        state.advance(&self.config, monotonic_now());
-        state.active = true;
-        drop(state);
         self.changed.set();
     }
 
@@ -160,11 +268,7 @@ impl Bucket {
             .as_ref()
             .is_err_and(|err| err.kind() == ErrorKind::RateLimited)
         {
-            let mut state = self.state.lock().expect("AIMD state poisoned");
-            state.advance(&self.config, monotonic_now());
-            state.throttled = true;
-            drop(state);
-            self.changed.set();
+            self.record_feedback(Feedback::Throttled);
         }
     }
 }

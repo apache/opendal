@@ -18,20 +18,29 @@
  */
 
 #include <cstddef>
-#include <utility>
-#include <vector>
+#include <cstdint>
 
 #include "gtest/gtest.h"
-
-extern "C" {
 #include "opendal.h"
-}
+#include "opendal.h"
 
 namespace {
 
+static_assert(sizeof(opendal_capability) == 72, "snapshot size");
+static_assert(offsetof(opendal_capability, struct_size) == 0, "size offset");
+static_assert(offsetof(opendal_capability, reserved) == 4, "reserved offset");
+static_assert(offsetof(opendal_capability, flags[0]) == 8, "low flags offset");
+static_assert(offsetof(opendal_capability, flags[1]) == 16, "high flags offset");
+static_assert(offsetof(opendal_capability, write_multi_min_size) == 24, "write min offset");
+static_assert(offsetof(opendal_capability, write_multi_max_size) == 32, "write max offset");
+static_assert(offsetof(opendal_capability, write_total_max_size) == 40, "write total offset");
+static_assert(offsetof(opendal_capability, copy_multi_min_size) == 48, "copy min offset");
+static_assert(offsetof(opendal_capability, copy_multi_max_size) == 56, "copy max offset");
+static_assert(offsetof(opendal_capability, delete_max_size) == 64, "delete max offset");
+
 TEST(CapabilityTest, LibraryHandshake)
 {
-    EXPECT_EQ(opendal_c_abi_version(), 1u);
+    EXPECT_EQ(opendal_c_abi_version(), 2u);
     EXPECT_EQ(opendal_c_capability_size(), sizeof(opendal_capability));
     const char* version = opendal_c_version();
     ASSERT_NE(version, nullptr);
@@ -39,162 +48,34 @@ TEST(CapabilityTest, LibraryHandshake)
     EXPECT_EQ(version, opendal_c_version());
 }
 
-// A positional initializer written against the C binding 0.47.8 header
-// (OpenDAL v0.59.5) must keep its meaning: the 57 fields released there come
-// first, in their released order.
-TEST(CapabilityTest, PositionalInitializerKeepsReleasedOrder)
+TEST(CapabilityTest, FlagWordBoundaries)
 {
-    // stat .. stat_with_version are the first 9 fields, followed by read.
-    opendal_capability cap = { true, false, false, false, false, false, false, false, false, true };
-    EXPECT_TRUE(cap.stat);
-    EXPECT_FALSE(cap.stat_with_if_match);
-    EXPECT_FALSE(cap.stat_with_version);
-    EXPECT_TRUE(cap.read);
-    EXPECT_FALSE(cap.stat_with_if_version_match);
+    opendal_capability cap = {};
+    cap.flags[0] = UINT64_C(1) << 63;
+    cap.flags[1] = (UINT64_C(1) << 63) | 1;
+
+    cap.struct_size = 15;
+    EXPECT_FALSE(opendal_capability_has(&cap, 63));
+    cap.struct_size = 16;
+    EXPECT_TRUE(opendal_capability_has(&cap, 63));
+    EXPECT_FALSE(opendal_capability_has(&cap, 64));
+    cap.struct_size = 23;
+    EXPECT_FALSE(opendal_capability_has(&cap, 64));
+    EXPECT_FALSE(opendal_capability_has(&cap, 127));
+    cap.struct_size = 24;
+    EXPECT_TRUE(opendal_capability_has(&cap, 64));
+    EXPECT_TRUE(opendal_capability_has(&cap, 127));
+    EXPECT_FALSE(opendal_capability_has(&cap, 65));
+    EXPECT_FALSE(opendal_capability_has(&cap, 128));
+    EXPECT_FALSE(opendal_capability_has(nullptr, 63));
 }
 
-TEST(CapabilityTest, PositionalInitializerReachesReleasedLimits)
+TEST(CapabilityTest, HintsWordBoundaries)
 {
-    // write .. write_with_user_metadata are fields 18 to 29, followed by
-    // write_multi_max_size, write_multi_min_size, and write_total_max_size.
-    opendal_capability cap = { false, false, false, false, false, false, false, false, false,
-        false, false, false, false, false, false, false, false, false,
-        true, false, false, false, false, false, false, false, false, false, false, false,
-        1, 2, 3, true };
-    EXPECT_TRUE(cap.write);
-    EXPECT_EQ(cap.write_multi_max_size, 1u);
-    EXPECT_EQ(cap.write_multi_min_size, 2u);
-    EXPECT_EQ(cap.write_total_max_size, 3u);
-    EXPECT_TRUE(cap.create_dir);
-    EXPECT_FALSE(cap.delete_);
-}
-
-constexpr std::size_t kFrozenFields = 98;
-
-// Reads every frozen opendal_capability field by name, in declaration order.
-// The first 57 are the fields released in C binding 0.47.8 (OpenDAL v0.59.5);
-// the rest were added after that release. New fields are only appended after
-// these.
-std::vector<std::size_t> FrozenFields(const opendal_capability& c)
-{
-    return {
-        c.stat,
-        c.stat_with_if_match,
-        c.stat_with_if_none_match,
-        c.stat_with_if_modified_since,
-        c.stat_with_if_unmodified_since,
-        c.stat_with_override_cache_control,
-        c.stat_with_override_content_disposition,
-        c.stat_with_override_content_type,
-        c.stat_with_version,
-        c.read,
-        c.read_with_if_match,
-        c.read_with_if_none_match,
-        c.read_with_override_cache_control,
-        c.read_with_override_content_disposition,
-        c.read_with_override_content_type,
-        c.read_with_if_modified_since,
-        c.read_with_if_unmodified_since,
-        c.read_with_version,
-        c.write,
-        c.write_can_multi,
-        c.write_can_empty,
-        c.write_can_append,
-        c.write_with_content_type,
-        c.write_with_content_disposition,
-        c.write_with_content_encoding,
-        c.write_with_cache_control,
-        c.write_with_if_match,
-        c.write_with_if_none_match,
-        c.write_with_if_not_exists,
-        c.write_with_user_metadata,
-        c.write_multi_max_size,
-        c.write_multi_min_size,
-        c.write_total_max_size,
-        c.create_dir,
-        c.delete_,
-        c.delete_with_version,
-        c.delete_with_recursive,
-        c.copy,
-        c.copy_with_if_not_exists,
-        c.copy_with_if_match,
-        c.copy_with_source_version,
-        c.copy_can_multi,
-        c.copy_multi_max_size,
-        c.copy_multi_min_size,
-        c.rename,
-        c.list,
-        c.list_with_limit,
-        c.list_with_start_after,
-        c.list_with_recursive,
-        c.list_with_versions,
-        c.list_with_deleted,
-        c.presign,
-        c.presign_read,
-        c.presign_stat,
-        c.presign_write,
-        c.presign_delete,
-        c.shared,
-        c.stat_with_if_version_match,
-        c.stat_with_if_version_not_match,
-        c.read_with_if_version_match,
-        c.read_with_if_version_not_match,
-        c.read_with_suffix,
-        c.read_with_checksum,
-        c.write_can_copy_from,
-        c.write_with_content_language,
-        c.write_with_if_version_match,
-        c.write_with_if_version_not_match,
-        c.write_with_expires,
-        c.write_with_checksum,
-        c.delete_with_if_match,
-        c.delete_with_if_none_match,
-        c.delete_with_if_version_match,
-        c.delete_with_if_version_not_match,
-        c.delete_max_size,
-        c.copy_with_if_none_match,
-        c.copy_with_if_version_match,
-        c.copy_with_if_version_not_match,
-        c.copy_with_user_metadata,
-        c.copy_with_content_type,
-        c.copy_with_content_language,
-        c.compose,
-        c.compose_with_content_type,
-        c.compose_with_content_disposition,
-        c.compose_with_content_encoding,
-        c.compose_with_cache_control,
-        c.compose_with_user_metadata,
-        c.compose_with_if_match,
-        c.compose_with_if_none_match,
-        c.compose_with_if_version_match,
-        c.compose_with_if_version_not_match,
-        c.compose_with_if_not_exists,
-        c.compose_with_source_version,
-        c.compose_with_source_if_match,
-        c.restore,
-        c.restore_with_version,
-        c.restore_with_if_not_exists,
-        c.rename_with_if_not_exists,
-        c.list_with_glob
-    };
-}
-
-// Positionally initializes the first `sizeof...(I)` fields; only the one at
-// `pos` is nonzero.
-template <std::size_t... I>
-opendal_capability OnlyTrueAt(std::size_t pos, std::index_sequence<I...>)
-{
-    return opendal_capability { (I == pos)... };
-}
-
-TEST(CapabilityTest, PositionalInitializerSetsEachFrozenField)
-{
-    for (std::size_t pos = 0; pos < kFrozenFields; ++pos) {
-        std::vector<std::size_t> expected(kFrozenFields, 0);
-        expected[pos] = 1;
-        EXPECT_EQ(FrozenFields(OnlyTrueAt(pos, std::make_index_sequence<kFrozenFields>())), expected)
-            << "only positional initializer " << pos << " is set";
-    }
+    const uint64_t hints = UINT64_C(1) << 63;
+    EXPECT_TRUE(opendal_hints_has(hints, 63));
+    EXPECT_FALSE(opendal_hints_has(hints, 62));
+    EXPECT_FALSE(opendal_hints_has(hints, 64));
 }
 
 } // namespace

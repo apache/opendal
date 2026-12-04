@@ -29,7 +29,7 @@ use futures::FutureExt;
 #[cfg(not(target_arch = "wasm32"))]
 use futures::future::{Either, select};
 
-use super::SimulateService;
+use super::{SimulateService, is_directory_permission_denied};
 use crate::raw::oio::{self, List};
 use crate::raw::*;
 use crate::*;
@@ -73,7 +73,7 @@ pub(super) fn simulate_list(
         // A recursive service listing can return versions of directory markers
         // that a delimiter listing would fold into a common prefix.
         let recursive = pattern.spans_directories();
-        if recursive && !cap.list_with_recursive && !service.config.list_recursive {
+        if recursive && !cap.list_with_recursive() && !service.config.list_recursive {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "recursive listing is required to simulate glob with start_after, versions, or deleted",
@@ -116,7 +116,7 @@ pub(super) fn simulate_list(
 
     // A recursive listing reads every key below `root`. It costs no more
     // requests than the walk only if the walk lists every directory too.
-    if can_match && cap.list_with_recursive && pattern.walks_whole_subtree(position) {
+    if can_match && cap.list_with_recursive() && pattern.walks_whole_subtree(position) {
         args.set_recursive(true);
         let root = if directory.starts_with(prefix) {
             directory
@@ -317,7 +317,7 @@ impl Directory {
         // All viable positions travel with the same child. Overlapping
         // recursive matches therefore visit and emit each entry only once.
         if is_dir && walk.pattern.can_descend(&positions) {
-            let recursive = walk.inner.capability().list_with_recursive
+            let recursive = walk.inner.capability().list_with_recursive()
                 && positions
                     .iter()
                     .any(|&position| walk.pattern.walks_whole_subtree(position));
@@ -428,7 +428,7 @@ impl List for GuidedLister {
                     if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
                 // Like recursive listings, skip discovered directories that cannot
                 // be read. The starting directory still reports the error.
-                Err(err) if err.kind() == ErrorKind::PermissionDenied && directory.discovered => {
+                Err(err) if directory.discovered && is_directory_permission_denied(&err) => {
                     log::warn!("glob listing skipped directory {}: {err}", directory.path);
                 }
                 Err(err) => return Err(err),

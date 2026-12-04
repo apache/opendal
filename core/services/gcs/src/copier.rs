@@ -36,7 +36,7 @@ pub struct GcsCopier {
     args: OpCopy,
     operation: Operation,
 
-    chunk: Option<usize>,
+    chunk: Option<u64>,
     rewrite_token: Option<String>,
     total_bytes_rewritten: u64,
     completed: bool,
@@ -52,7 +52,7 @@ impl GcsCopier {
         args: OpCopy,
     ) -> Self {
         let chunk = args.chunk().map(|v| {
-            let v = v.clamp(GCS_REWRITE_MIN_CHUNK_SIZE, GCS_REWRITE_MAX_CHUNK_SIZE);
+            let v = (v as u64).clamp(GCS_REWRITE_MIN_CHUNK_SIZE, GCS_REWRITE_MAX_CHUNK_SIZE);
             v / GCS_REWRITE_MIN_CHUNK_SIZE * GCS_REWRITE_MIN_CHUNK_SIZE
         });
 

@@ -55,8 +55,8 @@ export default function ServicesIndex({ data }) {
               Service capability matrix
             </span>
             <span className={styles.matrixBannerDesc}>
-              Compare {capabilityFieldCount || "all"} native operations,
-              conditional features, and size limits across {services.length}{" "}
+              Compare {capabilityFieldCount || "all"} fields for operations,
+              options, limits, and storage hints across {services.length}{" "}
               services.
             </span>
           </div>

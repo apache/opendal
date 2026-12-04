@@ -1,24 +1,21 @@
 # Unreleased
 
-## `opendal::Capability` exposes every core capability
+## Capabilities and storage hints
 
-`opendal::Capability` is now generated from core and gains every capability
-that core defines (for example `compose`, `restore`, `list_with_glob`, and the
-`*_with_if_version_match` flags).
+`Operator::Info()` returns the supported operations and their constraints as
+`opendal::Capability`. Read `op.GetHints().shared` in place of
+`op.Info().shared`. `opendal::Hints` also reports `file_and_dir_coexist`
+and `dir_stat`.
 
-The 32 members that existed before (`stat` through `shared`) keep their names,
-types, and declaration order, so positional brace-initialization such as
-`opendal::Capability caps{false, false, false, true};` still sets `caps.read`.
-New members are appended after `shared`.
+Read and assign capability members by name. Removing best-effort flags and
+moving `shared` changes the positions of some members in brace initializers.
+Size limits use `std::uint64_t`, with zero for an unset limit. Rebuild all C++
+objects against the headers and library from the same OpenDAL source version.
 
-The object layout changed. On 64-bit targets `sizeof(opendal::Capability)` grew
-from 56 to 152 bytes.
-
-**Migration:**
-
-Rebuild every C++ object that includes OpenDAL headers against the headers and
-library from the same OpenDAL source version. Mixing objects compiled against
-the old headers with the new library is unsupported.
+Submit presentation headers, response overrides, and page-size hints directly
+through their operation options. Services can ignore these options, and their
+capability flags have been removed. A write with `user_metadata`, including
+an empty map, requires `write_with_user_metadata`.
 
 ## `opendal::Metadata` gains `content_language` and `user_metadata`
 

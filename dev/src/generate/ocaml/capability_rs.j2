@@ -22,14 +22,14 @@ use super::*;
 /// {{ f.doc }}
 #[ocaml::func]
 {%- if f.is_bool %}
-#[ocaml::sig("capability -> bool ")]
-pub fn capability_{{ f.name }}(cap: &Capability) -> bool {
-    cap.0.{{ f.name }}
+#[ocaml::sig("{{ name }} -> bool ")]
+pub fn {{ name }}_{{ f.name }}(cap: &{{ rust_type }}) -> bool {
+    cap.0.{{ f.name }}()
 }
 {%- else %}
 #[ocaml::sig("capability -> int64 option ")]
 pub fn capability_{{ f.name }}(cap: &Capability) -> Option<i64> {
-    cap.0.{{ f.name }}.map(|v| v as i64)
+    cap.0.{{ f.name }}().map(|value| value as i64)
 }
 {%- endif %}
 {% endfor -%}

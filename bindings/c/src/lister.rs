@@ -30,8 +30,9 @@ struct ListerInner {
 
 impl Drop for ListerInner {
     fn drop(&mut self) {
-        if let Some(v) = self.lister.take() {
-            self.handle.block_on(async move { drop(v) });
+        if let Some(lister) = self.lister.take() {
+            let _guard = self.handle.enter();
+            drop(lister);
         }
     }
 }

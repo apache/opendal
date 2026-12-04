@@ -24,13 +24,13 @@ using System.Runtime.InteropServices;
 namespace OpenDAL.Interop.NativeObject;
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct OpenDALCapability
+internal struct OpenDAL{{ name }}
 {
 {%- for f in fields %}
 {%- if f.is_bool %}
     [MarshalAs(UnmanagedType.U1)] internal byte {{ f.camel }};
 {%- else %}
-    internal nuint {{ f.camel }};
+    internal ulong {{ f.camel }};
 {%- endif %}
 {%- endfor %}
 }

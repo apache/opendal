@@ -32,6 +32,21 @@ LANGUAGE = "fr-CA, en"
 EXPIRES = timedelta(minutes=1)
 
 
+@pytest.mark.asyncio
+async def test_empty_user_metadata_requires_capability():
+    async_op = opendal.AsyncOperator("memory").layer(
+        opendal.layers.CapabilityOverrideLayer("write_with_user_metadata=false")
+    )
+    op = async_op.to_operator()
+    op.write("file", b"existing")
+
+    with pytest.raises(Unsupported, match="user_metadata"):
+        op.write("file", b"new", user_metadata={})
+    with pytest.raises(Unsupported, match="user_metadata"):
+        await async_op.write("file", b"new", user_metadata={})
+    assert op.read("file") == b"existing"
+
+
 @pytest.mark.need_capability("write", "delete", "stat")
 def test_sync_write(service_name, operator, async_operator):
     size = randint(1, 1024)
@@ -418,22 +433,27 @@ def test_sync_writer_preserves_bytes_only_input(operator):
     operator.delete(filename)
 
 
-@pytest.mark.need_capability("write", "stat", "delete", "write_with_content_language")
-def test_sync_write_with_content_language(operator):
+@pytest.mark.need_capability("write", "read", "stat", "delete")
+def test_sync_write_with_content_language(service_name, operator):
     path = f"test_file_{uuid4()}"
     opened = f"test_file_{uuid4()}"
     operator.write(path, b"bonjour", content_language=LANGUAGE)
     with operator.open(opened, "wb", content_language=LANGUAGE) as file:
         file.write(b"bonjour")
-    assert operator.stat(path).content_language == LANGUAGE
-    assert operator.stat(opened).content_language == LANGUAGE
+    for name in (path, opened):
+        metadata = operator.stat(name)
+        assert metadata.is_file
+        assert operator.read(name) == b"bonjour"
+        assert metadata.content_length == len(b"bonjour")
+        if service_name == "memory":
+            assert metadata.content_language == LANGUAGE
     operator.delete(path)
     operator.delete(opened)
 
 
 @pytest.mark.asyncio
-@pytest.mark.need_capability("write", "stat", "delete", "write_with_content_language")
-async def test_async_write_with_content_language(async_operator):
+@pytest.mark.need_capability("write", "read", "stat", "delete")
+async def test_async_write_with_content_language(service_name, async_operator):
     path = f"test_file_{uuid4()}"
     opened = f"test_file_{uuid4()}"
     await async_operator.write(path, b"bonjour", content_language=LANGUAGE)
@@ -441,8 +461,13 @@ async def test_async_write_with_content_language(async_operator):
         opened, "wb", content_language=LANGUAGE
     ) as file:
         await file.write(b"bonjour")
-    assert (await async_operator.stat(path)).content_language == LANGUAGE
-    assert (await async_operator.stat(opened)).content_language == LANGUAGE
+    for name in (path, opened):
+        metadata = await async_operator.stat(name)
+        assert metadata.is_file
+        assert await async_operator.read(name) == b"bonjour"
+        assert metadata.content_length == len(b"bonjour")
+        if service_name == "memory":
+            assert metadata.content_language == LANGUAGE
     await async_operator.delete(path)
     await async_operator.delete(opened)
 

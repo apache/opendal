@@ -36,6 +36,8 @@ use pyo3::types::PyTuple;
 use pyo3::types::PyTupleMethods;
 use pyo3::types::PyTypeMethods;
 
+use crate::errors::RangeNotSatisfied;
+
 mod generated;
 pub use generated::*;
 
@@ -171,6 +173,19 @@ impl ReadOptions {
         BytesRange::new(offset, self.size)
     }
 
+    /// Reject bounded ranges that cannot be sent as an HTTP Range header.
+    pub fn validate_presign_range(&self) -> PyResult<()> {
+        if let Some(size) = self.size {
+            let offset = self.offset.unwrap_or_default();
+            if size == 0 || offset.checked_add(size - 1).is_none() {
+                return Err(RangeNotSatisfied::new_err(
+                    "presigned read range must have a positive size and an end offset that fits in u64",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Validate the options before selecting the reader path for prefetching.
     pub fn use_prefetch_reader(&self) -> PyResult<bool> {
         let enabled = self.prefetch.unwrap_or_default() > 0;
@@ -252,9 +267,8 @@ fn parse_checksum_algorithm(name: &str) -> PyResult<ocore::ChecksumAlgo> {
         .ok_or_else(|| PyValueError::new_err(format!("unknown checksum algorithm {name:?}")))
 }
 
-/// Convert the `checksum` argument of `write()` and `open()`: a name in
-/// `WRITE_CHECKSUM_NAMES`, a checksum algorithm name, or an
-/// `(algorithm, digest)` tuple.
+/// Parse a write checksum from a name in `WRITE_CHECKSUM_NAMES`, a checksum
+/// algorithm name, or an `(algorithm, digest)` tuple.
 pub(crate) fn parse_write_checksum(value: &Bound<'_, PyAny>) -> PyResult<ocore::WriteChecksum> {
     if let Ok(name) = value.cast::<PyString>() {
         let name = name.to_str()?;

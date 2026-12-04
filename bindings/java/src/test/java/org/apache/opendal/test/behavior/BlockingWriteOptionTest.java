@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.opendal.Metadata;
 import org.apache.opendal.WriteOptions;
 import org.junit.jupiter.api.Test;
 
@@ -31,7 +32,7 @@ public class BlockingWriteOptionTest extends BehaviorTestBase {
 
     @Test
     void testWriteWithCacheControl() {
-        assumeTrue(op().info.capability.writeWithCacheControl);
+        assumeTrue(op().info.capability.write && op().info.capability.stat && op().info.capability.read);
 
         final String path = UUID.randomUUID().toString();
         final byte[] content = generateBytes();
@@ -40,13 +41,18 @@ public class BlockingWriteOptionTest extends BehaviorTestBase {
         WriteOptions options = WriteOptions.builder().cacheControl(cacheControl).build();
         op().write(path, content, options);
 
-        String actualCacheControl = op().stat(path).getCacheControl();
-        assertThat(actualCacheControl).isEqualTo(cacheControl);
+        Metadata metadata = op().stat(path);
+        assertThat(metadata.isFile()).isTrue();
+        assertThat(op().read(path)).isEqualTo(content);
+        assertThat(metadata.contentLength).isEqualTo(content.length);
+        if ("memory".equals(scheme())) {
+            assertThat(metadata.getCacheControl()).isEqualTo(cacheControl);
+        }
     }
 
     @Test
     void testWriteWithContentType() {
-        assumeTrue(op().info.capability.writeWithContentType);
+        assumeTrue(op().info.capability.write && op().info.capability.stat && op().info.capability.read);
 
         final String path = UUID.randomUUID().toString();
         final byte[] content = generateBytes();
@@ -55,13 +61,18 @@ public class BlockingWriteOptionTest extends BehaviorTestBase {
         WriteOptions options = WriteOptions.builder().contentType(contentType).build();
         op().write(path, content, options);
 
-        String actualContentType = op().stat(path).getContentType();
-        assertThat(actualContentType).isEqualTo(contentType);
+        Metadata metadata = op().stat(path);
+        assertThat(metadata.isFile()).isTrue();
+        assertThat(op().read(path)).isEqualTo(content);
+        assertThat(metadata.contentLength).isEqualTo(content.length);
+        if ("memory".equals(scheme())) {
+            assertThat(metadata.getContentType()).isEqualTo(contentType);
+        }
     }
 
     @Test
     void testWriteWithContentDisposition() {
-        assumeTrue(op().info.capability.writeWithContentDisposition);
+        assumeTrue(op().info.capability.write && op().info.capability.stat && op().info.capability.read);
 
         final String path = UUID.randomUUID().toString();
         final byte[] content = generateBytes();
@@ -71,8 +82,13 @@ public class BlockingWriteOptionTest extends BehaviorTestBase {
                 WriteOptions.builder().contentDisposition(disposition).build();
         op().write(path, content, options);
 
-        String actualDisposition = op().stat(path).getContentDisposition();
-        assertThat(actualDisposition).isEqualTo(disposition);
+        Metadata metadata = op().stat(path);
+        assertThat(metadata.isFile()).isTrue();
+        assertThat(op().read(path)).isEqualTo(content);
+        assertThat(metadata.contentLength).isEqualTo(content.length);
+        if ("memory".equals(scheme())) {
+            assertThat(metadata.getContentDisposition()).isEqualTo(disposition);
+        }
     }
 
     @Test

@@ -69,7 +69,11 @@ module OperatorInfo = struct
   let scheme = Opendal_core.Operator.operator_info_scheme
   let root = Opendal_core.Operator.operator_info_root
   let capability = Opendal_core.Operator.operator_info_capability
+  let hints = Opendal_core.Operator.operator_info_hints
 end
 
 module Capability = Capability
 (** Capability module for checking supported operations *)
+
+module Hints = Hints
+(** Storage properties of the composed operator. *)

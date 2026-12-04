@@ -3273,7 +3273,11 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>MinIO endpoint.</p>
+         * <p>Use virtual-hosted-style addressing with a DNS endpoint configured in <code>MINIO_DOMAIN</code>.</p>
+         */
+        public final Boolean enableVirtualHostStyle;
+        /**
+         * <p>HTTP(S) base URL of the MinIO server.</p>
          * <p>This field is required because MinIO deployments do not share a
          * universal endpoint.</p>
          */
@@ -3319,6 +3323,9 @@ public interface ServiceConfig {
             map.put("bucket", bucket);
             if (disableConfigLoad != null) {
                 map.put("disable_config_load", String.valueOf(disableConfigLoad));
+            }
+            if (enableVirtualHostStyle != null) {
+                map.put("enable_virtual_host_style", String.valueOf(enableVirtualHostStyle));
             }
             map.put("endpoint", endpoint);
             if (region != null) {
@@ -4575,7 +4582,7 @@ public interface ServiceConfig {
          */
         public final Boolean disableConfigLoad;
         /**
-         * <p>Explicit R2-compatible endpoint.</p>
+         * <p>Explicit HTTP(S) base URL for R2.</p>
          * <p>Use this field for a proxy, gateway, or test server. Set exactly one of
          * <code>endpoint</code> and <code>account_id</code>.</p>
          */

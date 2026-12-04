@@ -136,9 +136,9 @@
 //!     [`Attribute::Metadata`](object_store::Attribute::Metadata).
 //!     [`Attribute::StorageClass`](object_store::Attribute::StorageClass) (and
 //!     unknown future variants) is ignored on writes and never populated on
-//!     reads. OpenDAL's default correctness checks do not reject unsupported
-//!     non-critical write attributes; add `CapabilityCheckLayer` to the
-//!     `Operator` when strict rejection is required.
+//!     reads. Presentation headers such as `ContentType` are best-effort.
+//!     `Attribute::Metadata` requires write user metadata support and
+//!     returns `NotSupported` when the backend lacks that capability.
 //!   - [`PutOptions::tags`](object_store::PutOptions::tags),
 //!     [`PutMultipartOptions::tags`](object_store::PutMultipartOptions::tags),
 //!     and request `extensions` are ignored; response `extensions` are always

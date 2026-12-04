@@ -38,10 +38,14 @@ retries, modify errors, or replace bandwidth and concurrency limits. Place a
 bandwidth throttle outside AIMD so locally generated `RateLimited` errors do
 not reduce the backend budget.
 
-When using an HTTP concurrency limit, add `ConcurrentLimitLayer` first, then
-`AimdLayer`, then `RetryLayer`. Requests then wait for AIMD admission before
-acquiring an HTTP concurrency permit. To exclude this wait from HTTP latency
-metrics, also add the HTTP metrics layer before AIMD.
+Add `ConcurrentLimitLayer::new(N).with_http_concurrent_limit(M)` first, then
+`AimdLayer`, then `RetryLayer`. HTTP requests wait for AIMD admission before
+acquiring an HTTP concurrency permit, which the response body holds until
+dropped. The `http_permits` configuration key sets this HTTP limit. The
+default operation limit set by `new(N)` applies at the service boundary, where
+an operation can hold its permit during AIMD admission in either layer order.
+To exclude the admission wait from HTTP latency metrics, also add the HTTP
+metrics layer before AIMD.
 
 One layer represents one shared quota. Clones share the budgets and cooldown
 across operators. Build separate layers for separate accounts, credentials, or
@@ -58,37 +62,35 @@ not consume extra tokens. Requests without this extension, presigning, and
 non-HTTP I/O bypass admission. Requests hidden inside a custom transport, such
 as automatic retries or redirects, are outside this boundary.
 
-Parsed `ErrorKind::RateLimited` errors observed by the service and I/O wrappers
-mark a feedback window as throttled. At the next window transition, its rate is
-multiplied by `decrease_factor`, bounded by `min_rate`. Otherwise, a window with
-HTTP responses adds `additive_increment`, bounded by `max_rate`. Empty windows
-do not change the rate. Defaults are 2000 requests/s initially, a range of
-1–5000 requests/s, a one-second window, an increment of 300 requests/s, a
-multiplier of 0.5, and a burst of 100 requests per category.
+Marked HTTP 429 and 503 responses and parsed `ErrorKind::RateLimited` errors
+mark a budget's feedback window as throttled. At the next window transition,
+its rate is multiplied by `decrease_factor` once, bounded by `min_rate`. This
+applies even if the budget sees several throttle signals and successful
+responses in that window. Otherwise, a window with other marked HTTP responses
+adds `additive_increment`, bounded by `max_rate`. Empty windows leave the rate
+unchanged. Defaults are 2000 requests/s initially, a range of 1–5000 requests/s,
+a one-second window, an increment of 300 requests/s, a multiplier of 0.5, and a
+burst of 100 requests per category.
 
-HTTP completion and parsed errors occur at different boundaries. Feedback may
-be delayed until an operation propagates its error, and errors consumed by an
-inner layer are not visible. The controller uses the presence of a throttle
-signal, not a ratio of HTTP requests to operation errors. Other errors do not
-reduce the rate; an HTTP error response still establishes activity. A failed
-connection alone does not establish activity.
-
-Feedback belongs to the enclosing storage operation's budget. A composite
-operation may send requests in other categories, such as stat requests during
-a copy. Admission follows each request's marker, while semantic feedback follows
-the enclosing operation; errors are not correlated with individual HTTP requests.
+HTTP feedback follows each request's operation marker, even when an inner
+layer retries or consumes the error. Service and I/O wrappers can observe
+`RateLimited` when an operation propagates it, including body-encoded errors.
+That feedback belongs to the enclosing operation's budget. For example, a
+copy can send stat requests in the read category and report a parsed throttle
+error in the write category.
 
 A marked HTTP 429 or 503 response with a usable `Retry-After` pauses new
 admissions across all four categories. The value may be a delay in seconds or
 an HTTP date. For an HTTP date, AIMD uses the response's `Date` header when
-available and valid, and the local clock otherwise. An overlapping response can
-extend the deadline. AIMD returns each response as soon as it arrives and lets
+available and valid, and the local clock otherwise. Each bucket keeps at most
+one existing token and stops refilling during the pause. A later deadline can
+extend the pause. AIMD returns each response as soon as it arrives and lets
 already admitted requests finish.
 
-Waiters use a FIFO queue within each category, including when the cooldown
-ends. Cancelling a waiter removes its queue position without leaving token
-debt, and rate changes update pending waits. Buckets start full, and only a
-request admitted to the next transport consumes a token.
+Each category applies feedback due by the deadline before refilling at its
+own rate. Waiters use a FIFO queue within each category, and cancelling a
+waiter removes its queue position without spending a token. Buckets start
+full, and only a request admitted to the next transport consumes a token.
 
 A request needs a timer only if it reaches the head of its budget's FIFO queue
 and still has to wait for a token or for the cooldown to end. The wait runs

@@ -1,5 +1,19 @@
 # Unreleased
 
+## Capabilities and storage hints
+
+Use `op.hints().shared` in place of `op.capability().shared` on both
+`Operator` and `AsyncOperator`. `Hints` also reports
+`file_and_dir_coexist` and `dir_stat` and is importable from
+`opendal.capability`.
+
+Capability size limits remain `int | None` and cover the full unsigned
+64-bit range. Submit presentation headers, response overrides, and listing
+page limits directly through their options. Services can ignore these options,
+and their capability properties have been removed. A write with
+`user_metadata`, including an empty dictionary, requires
+`op.capability().write_with_user_metadata`.
+
 ## Python 3.11 minimum version
 
 Upgrade to Python 3.11 or later before installing the new binding. If you

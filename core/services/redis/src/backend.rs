@@ -238,20 +238,17 @@ impl Builder for RedisBuilder {
             )
         };
 
-        let capability = Capability {
-            read: true,
-            write: true,
-            delete: true,
-            stat: true,
+        let capability = Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_delete(true)
+            .with_stat(true)
             // A cluster SCAN cursor only covers the node that issued it.
-            list: self.config.cluster_endpoints.is_none(),
-            list_with_limit: self.config.cluster_endpoints.is_none(),
-            list_with_recursive: self.config.cluster_endpoints.is_none(),
-            write_can_empty: true,
-            write_with_expires: true,
-            shared: true,
-            ..Default::default()
-        };
+            .with_list(self.config.cluster_endpoints.is_none())
+            .with_list_with_recursive(self.config.cluster_endpoints.is_none())
+            .with_create_dir(self.config.cluster_endpoints.is_none())
+            .with_write_can_empty(true)
+            .with_write_with_expires(true);
 
         Ok(RedisBackend {
             info: ServiceInfo::new(REDIS_SCHEME, &root, core.addr()),
@@ -401,16 +398,25 @@ impl Service for RedisBackend {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        if !self.capability.create_dir() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "directory creation is unavailable with Redis Cluster endpoints",
+            ));
+        }
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
@@ -420,10 +426,14 @@ impl Service for RedisBackend {
             Ok(RpStat::new(MetadataBuilder::dir().build()))
         } else {
             match self.core.len(&p).await? {
-                Some(len) => Ok(RpStat::new({
-                    let metadata = MetadataBuilder::file(len as u64);
-                    metadata.build()
-                })),
+                Some(len) => {
+                    let metadata = if p.ends_with('/') {
+                        MetadataBuilder::dir()
+                    } else {
+                        MetadataBuilder::file(len as u64)
+                    };
+                    Ok(RpStat::new(metadata.build()))
+                }
                 None => Err(Error::new(ErrorKind::NotFound, "key not found in redis")),
             }
         }
@@ -458,7 +468,7 @@ impl Service for RedisBackend {
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        if !self.capability.list {
+        if !self.capability.list() {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "listing is unavailable with Redis Cluster endpoints",
@@ -531,16 +541,15 @@ mod tests {
     async fn list_capabilities_depend_on_connection_mode() -> Result<()> {
         let standalone = RedisBuilder::default().build()?;
         let capability = standalone.capability();
-        assert!(capability.list && capability.list_with_recursive && capability.list_with_limit);
-        assert!(!capability.list_with_glob);
+        assert!(capability.list() && capability.list_with_recursive());
+        assert!(!capability.list_with_glob());
 
         let cluster = RedisBuilder::default().cluster_endpoints("redis://localhost:6379");
         let op = Operator::new(cluster)?;
         let capability = op.info().capability();
-        assert!(!capability.list);
-        assert!(!capability.list_with_recursive);
-        assert!(!capability.list_with_limit);
-        assert!(!capability.list_with_glob);
+        assert!(!capability.list());
+        assert!(!capability.list_with_recursive());
+        assert!(!capability.list_with_glob());
         let err = op
             .list("/")
             .await

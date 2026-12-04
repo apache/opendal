@@ -35,7 +35,7 @@ use magnus::prelude::*;
 use magnus::scan_args::get_kwargs;
 use magnus::scan_args::scan_args;
 
-use crate::capability::Capability;
+use crate::capability::{Capability, Hints};
 use crate::io::Io;
 use crate::lister::Lister;
 use crate::metadata::Metadata;
@@ -142,6 +142,14 @@ impl Operator {
     fn capability(&self) -> Result<Capability, Error> {
         let capability = self.blocking_op.info().capability();
         Ok(Capability::new(capability))
+    }
+
+    /// @yard
+    /// @def hints
+    /// Gets the storage properties of the composed operator.
+    /// @return [OpenDal::Hints]
+    fn hints(&self) -> Hints {
+        Hints::new(self.blocking_op.info().hints())
     }
 
     /// @yard
@@ -302,6 +310,7 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     class.define_method("write", method!(Operator::write, 2))?;
     class.define_method("stat", method!(Operator::stat, 1))?;
     class.define_method("capability", method!(Operator::capability, 0))?;
+    class.define_method("hints", method!(Operator::hints, 0))?;
     class.define_method("create_dir", method!(Operator::create_dir, 1))?;
     class.define_method("delete", method!(Operator::delete, 1))?;
     class.define_method("exist?", method!(Operator::exists, 1))?;

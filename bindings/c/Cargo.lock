@@ -3580,6 +3580,7 @@ dependencies = [
  "reqsign-oauth2",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

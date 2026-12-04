@@ -1,0 +1,470 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Compact Capability, Hints, and Simulation Boundaries"><title>opendal::docs::rfcs::rfc_9605_compact_capability_hints_and_simulation_boundaries - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="opendal" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0-nightly (1303417c4 2026-09-21)" data-channel="nightly" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js"><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer="" src="../sidebar-items.js"></script><script defer="" src="../../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc mod"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Module rfc_9605_compact_capability_hints_and_simulation_boundaries</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="../../../../opendal/index.html"><img src="/img/logo.svg" alt="logo"></a><h2><a href="../../../../opendal/index.html">opendal</a><span class="version">0.59.5</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">Module rfc_<wbr>9605_<wbr>compact_<wbr>capability_<wbr>hints_<wbr>and_<wbr>simulation_<wbr>boundaries</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#summary" title="Summary">Summary</a></li><li><a href="#motivation" title="Motivation">Motivation</a></li><li><a href="#guide-level-explanation" title="Guide-level explanation">Guide-level explanation</a><ul><li><a href="#two-clear-laws-capability-contracts-vs-hints-backend-behavior" title="Two clear laws: `Capability` (contracts) vs. `Hints` (backend behavior)">Two clear laws: <code>Capability</code> (contracts) vs. <code>Hints</code> (backend behavior)</a></li><li><a href="#querying-capability-and-hints-in-rust" title="Querying `Capability` and `Hints` in Rust">Querying <code>Capability</code> and <code>Hints</code> in Rust</a></li><li><a href="#declaring-and-transforming-in-services-and-layers" title="Declaring and transforming in services and layers">Declaring and transforming in services and layers</a></li><li><a href="#simplified-simulatelayer" title="Simplified `SimulateLayer`">Simplified <code>SimulateLayer</code></a></li><li><a href="#consistent-option-validation" title="Consistent option validation">Consistent option validation</a></li><li><a href="#c-and-multi-language-bindings-abi-v2" title="C and multi-language bindings (ABI v2)">C and multi-language bindings (ABI v2)</a></li></ul></li><li><a href="#reference-level-explanation" title="Reference-level explanation">Reference-level explanation</a><ul><li><a href="#1-capability-representation-single-manifest-and-rust-api" title="1. `Capability` representation, single manifest, and Rust API">1. <code>Capability</code> representation, single manifest, and Rust API</a></li><li><a href="#2-public-opaque-hints-type-and-rawservicehints" title="2. Public opaque `Hints` type and `raw::Service::hints()`">2. Public opaque <code>Hints</code> type and <code>raw::Service::hints()</code></a></li><li><a href="#3-maximally-simplified-simulatelayer-and-directory-contracts-9541" title="3. Maximally simplified `SimulateLayer` and directory contracts (#9541)">3. Maximally simplified <code>SimulateLayer</code> and directory contracts (#9541)</a></li><li><a href="#4-single-track-option-validation-and-removal-of-capabilitychecklayer" title="4. Single-track option validation and removal of `CapabilityCheckLayer`">4. Single-track option validation and removal of <code>CapabilityCheckLayer</code></a></li><li><a href="#5-c-abi-v2-snapshot-and-multi-language-bindings-9264-9352-9353" title="5. C ABI v2 snapshot and multi-language bindings (#9264, #9352, #9353)">5. C ABI v2 snapshot and multi-language bindings (#9264, #9352, #9353)</a></li><li><a href="#6-compatibility-and-migration" title="6. Compatibility and migration">6. Compatibility and migration</a></li><li><a href="#7-validation" title="7. Validation">7. Validation</a></li></ul></li><li><a href="#drawbacks" title="Drawbacks">Drawbacks</a></li><li><a href="#rationale-and-alternatives" title="Rationale and alternatives">Rationale and alternatives</a></li><li><a href="#prior-art" title="Prior art">Prior art</a></li><li><a href="#unresolved-questions" title="Unresolved questions">Unresolved questions</a></li><li><a href="#future-possibilities" title="Future possibilities">Future possibilities</a></li></ul></section><div id="rustdoc-modnav"><h2><a href="../index.html">In opendal::<wbr>docs::<wbr>rfcs</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../../index.html">opendal</a>::<wbr><a href="../../index.html">docs</a>::<wbr><a href="../index.html">rfcs</a></div><h1>Module <span>rfc_<wbr>9605_<wbr>compact_<wbr>capability_<wbr>hints_<wbr>and_<wbr>simulation_<wbr>boundaries</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"></span></div><details class="toggle top-doc" open=""><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Compact Capability, Hints, and Simulation Boundaries</p>
+<ul>
+<li>Proposal Name: <code>compact_capability_hints_and_simulation_boundaries</code></li>
+<li>Start Date: 2026-12-03</li>
+<li>RFC PR: <a href="https://github.com/apache/opendal/pull/9605">apache/opendal#9605</a></li>
+<li>Tracking Issues: <a href="https://github.com/apache/opendal/issues/9541">apache/opendal#9541</a>, <a href="https://github.com/apache/opendal/issues/9352">apache/opendal#9352</a>, <a href="https://github.com/apache/opendal/issues/9264">apache/opendal#9264</a></li>
+<li>Supersedes: <code>create_dir</code> simulation section of <a href="6678_simulate_layer.md">RFC-6678: SimulateLayer</a></li>
+</ul>
+<h2 id="summary"><a class="doc-anchor" href="#summary">§</a>Summary</h2>
+<p>This RFC separates strict storage contracts from behavioral hints by introducing a public opaque <code>Hints</code> type alongside an opaque, bitset-backed <code>Capability</code> type with 64-bit limits. It removes 17 best-effort hint flags from <code>Capability</code>, eliminates all implicit directory probing in <code>SimulateLayer</code> (returning <code>create_dir</code> to services and driving <code>stat("dir/")</code> simulation explicitly via <code>Hints::dir_stat</code>), unifies pre-dispatch option validation into <code>raw::ops</code> while removing <code>CapabilityCheckLayer</code>, and upgrades the C ABI capability snapshot to an explicit-capacity, fixed-width layout (ABI v2).</p>
+<p>Rust callers, service and layer authors, and all language bindings gain a clean 1:1 rule between contract options and <code>Capability</code>, zero false negatives on best-effort headers, leak-proof domain masking across layers, an explicit non-heuristic <code>SimulateLayer</code>, and forward-compatible FFI snapshots.</p>
+<h2 id="motivation"><a class="doc-anchor" href="#motivation">§</a>Motivation</h2>
+<p>In the <code>v0.60</code> development cycle, OpenDAL refactored operator composition (RFC #7740), compacted <code>Metadata</code> and <code>Op*</code> arguments (#8194, #8196), and consolidated core option validation into <code>raw::ops</code> (#8898). <code>Capability</code> remains the last flat, all-public struct from the prior architecture, and four structural failures have surfaced at once:</p>
+<ol>
+<li><strong>Flat public struct lock-in and ABI growth (#9264, #9352, #9353):</strong> <code>Capability</code> grew from 57 to 98 public fields in one cycle (152 bytes on 64-bit, with <code>Option&lt;usize&gt;</code> limits requiring <code>cfg!(target_pointer_width = "64")</code> workarounds on 5 GiB S3 limits). Because service crates construct <code>Capability { ..Default::default() }</code> across crate boundaries, Rust forbids <code>#[non_exhaustive]</code>. Layers such as <code>RouteLayer</code>, <code>FoyerLayer</code>, and <code>ImmutableIndexLayer</code> must clear 10–15 individual fields manually, and C/Go/Zig bindings face a choice between an ever-growing field-by-field struct or 98 FFI calls.</li>
+<li><strong>Conflation of strict contracts with best-effort hints:</strong> 17 flags in <code>Capability</code> describe best-effort HTTP presentation headers (<code>write_with_content_type</code>, <code>compose_with_*</code>, <code>{stat,read}_with_override_*</code>), pagination hints (<code>list_with_limit</code>), or backend-specific header quirks (<code>read_with_checksum</code>, set only by <code>s3</code> even though GCS/AzBlob/OSS/COS/B2 return checksums natively). Because core never rejects these options, 16 services silently send write presentation headers across 28 call sites while declaring <code>false</code>, causing <code>MimeGuessLayer</code> to fail silently on 10 services (including <code>webdav</code>, <code>vercel-blob</code>, <code>azfile</code>, <code>gdrive</code>, and <code>onedrive</code>).</li>
+<li><strong>Implicit probing in <code>SimulateLayer</code> (#9443, #9541):</strong> <code>SimulateLayer</code> infers <code>create_dir</code> from <code>list &amp;&amp; write_can_empty</code> by issuing <code>srv.write(ctx, "dir/", OpWrite::default())</code>. Protocols where folders exist only while non-empty (<code>remotestorage</code>, <code>hf</code>, <code>lakefs</code>) reject <code>PUT dir/</code> with HTTP 400, forcing <code>remotestorage</code> to falsely advertise <code>write_can_empty = false</code>. Simultaneously, <code>SimulateLayer::simulate_stat</code> uses <code>!inner.capability().create_dir</code> as an implicit proxy for “needs <code>list(limit=1)</code>”, hijacking native <code>stat("dir/")</code> in <code>remotestorage</code>, <code>hf</code> (repo mode), and <code>webdav</code> with <code>disable_create_dir = true</code>. Separately, <code>SimulateLayer</code> advertises <code>read_with_suffix = true</code> even when <code>stat</code> is unavailable, and <code>BufferStream</code> / <code>FuturesAsyncReader</code> bypass <code>with_read_with_suffix(false)</code>.</li>
+<li><strong>Split-brain validation (<code>raw::ops</code> vs. <code>CapabilityCheckLayer</code>) and coupled <code>OpPresign</code> checks:</strong> Pre-dispatch validation in <code>raw::ops</code> rejects unsupported presentation headers on <code>compose</code> while silently ignoring them on <code>write</code> unless <code>CapabilityCheckLayer</code> (which duplicates 17 checks from <code>raw::ops</code>) is mounted. All four <code>Operator::presign_*</code> entrypoints validate through non-presign <code>Op*::from_options</code> without checking <code>presign_*</code> base flags or rejecting non-presignable options (<code>append</code>, <code>expires</code>, <code>delete_with_recursive</code>, simulated suffix ranges).</li>
+</ol>
+<h2 id="guide-level-explanation"><a class="doc-anchor" href="#guide-level-explanation">§</a>Guide-level explanation</h2><h3 id="two-clear-laws-capability-contracts-vs-hints-backend-behavior"><a class="doc-anchor" href="#two-clear-laws-capability-contracts-vs-hints-backend-behavior">§</a>Two clear laws: <code>Capability</code> (contracts) vs. <code>Hints</code> (backend behavior)</h3>
+<p>OpenDAL draws one unambiguous line across all operations, options, and backends:</p>
+<ol>
+<li><strong><code>Capability</code> is for strict contracts and planning limits (1:1 symmetric with contract options).</strong>
+<ul>
+<li>Every option whose absence causes core pre-dispatch validation to fail fast with <code>ErrorKind::Unsupported</code> has a 1:1 matching method on <code>Capability</code> (for example, <code>StatOptions::if_modified_since</code> ↔ <code>cap.stat_with_if_modified_since()</code>, <code>RestoreOptions::version</code> ↔ <code>cap.restore_with_version()</code>, <code>CopyOptions::content_type</code> ↔ <code>cap.copy_with_content_type()</code>).</li>
+<li>Best-effort hints (<code>write</code>/<code>compose</code> HTTP presentation headers, <code>stat</code>/<code>read</code> <code>override_*</code> headers, read/stat <code>checksum(true)</code> hints, and <code>list</code> <code>limit</code>) remain on <code>Options</code> as always, are never rejected by core pre-dispatch validation (<code>Op*::check</code>), and do <strong>not</strong> appear on <code>Capability</code>. (A backend may still return <code>ErrorKind::Unsupported</code> only when attaching a query parameter would invalidate a protocol signature, such as <code>azblob</code> presigning with an existing SAS token.)</li>
+</ul>
+</li>
+<li><strong><code>Hints</code> is a public opaque type for non-erroring backend and stack properties.</strong>
+<ul>
+<li>Accessible via <code>op.info().hints()</code> (alongside <code>op.info().capability()</code>) and propagated explicitly through <code>raw::Service::hints(&amp;self) -&gt; Hints</code>.</li>
+<li>Describes backend and composed-stack properties that never gate <code>Op*::check</code> <code>Unsupported</code> errors but inform layers, callers, and tests:
+<ul>
+<li><code>hints.shared()</code> — independently constructed operators with the same configuration share backing storage (false for in-process caches and exclusive-lock embedded engines such as <code>memory</code>, <code>dashmap</code>, <code>moka</code>, <code>mini_moka</code>, <code>rocksdb</code>, <code>redb</code>, <code>sled</code>, <code>persy</code>, <code>cacache</code>, <code>sqlite</code>, and non-injected <code>foyer</code>);</li>
+<li><code>hints.file_and_dir_coexist()</code> — a file <code>a</code> and a directory prefix <code>a/b</code> can coexist in the same path space;</li>
+<li><code>hints.dir_stat()</code> — on this composed operator stack, <code>stat("dir/")</code> resolves existing directories (including implicit prefix directories when simulated) and returns <code>ErrorKind::NotFound</code> when absent.</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<h3 id="querying-capability-and-hints-in-rust"><a class="doc-anchor" href="#querying-capability-and-hints-in-rust">§</a>Querying <code>Capability</code> and <code>Hints</code> in Rust</h3>
+<p>All fields on <code>Capability</code> and <code>Hints</code> are private and read via methods:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">let </span>info = op.info();
+<span class="kw">let </span>cap = info.capability();
+<span class="kw">let </span>hints = info.hints();
+
+<span class="kw">if </span>cap.write_can_multi() {
+    <span class="kw">let </span>min = cap.write_multi_min_size(); <span class="comment">// Option&lt;u64&gt;
+    </span><span class="kw">let </span>max = cap.write_multi_max_size(); <span class="comment">// Option&lt;u64&gt;
+</span>}
+
+<span class="kw">if </span>cap.stat_with_if_match() {
+    <span class="comment">// Forward If-Match natively.
+</span>}
+
+<span class="kw">if </span>cap.presign() {
+    <span class="comment">// Computed: presign_read() || presign_stat() || presign_write() || presign_delete().
+</span>}
+
+<span class="kw">if </span>hints.shared() {
+    <span class="comment">// Rebuilding the operator from config/URI observes the same storage.
+</span>}
+
+<span class="kw">if </span>hints.dir_stat() {
+    <span class="comment">// `stat("dir/")` works on this operator stack.
+</span>}</code></pre></div><h3 id="declaring-and-transforming-in-services-and-layers"><a class="doc-anchor" href="#declaring-and-transforming-in-services-and-layers">§</a>Declaring and transforming in services and layers</h3>
+<p>Services construct <code>Capability</code> and <code>Hints</code> with <code>const fn</code> fluent setters:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="comment">// remoteStorage: truthful empty-file support, native folder stat, no directory creation.
+</span><span class="kw">fn </span>capability(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Capability {
+    Capability::new()
+        .with_stat(<span class="bool-val">true</span>)
+        .with_read(<span class="bool-val">true</span>)
+        .with_read_with_suffix(<span class="bool-val">true</span>)
+        .with_read_with_if_none_match(<span class="bool-val">true</span>)
+        .with_write(<span class="bool-val">true</span>)
+        .with_write_can_empty(<span class="bool-val">true</span>)
+        .with_delete(<span class="bool-val">true</span>)
+        .with_list(<span class="bool-val">true</span>)
+}
+
+<span class="kw">fn </span>hints(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Hints {
+    Hints::new().with_shared(<span class="bool-val">true</span>).with_dir_stat(<span class="bool-val">true</span>)
+}</code></pre></div>
+<p>Layers mask whole operation domains in one call and forward <code>hints()</code>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="comment">// RouteLayer: no read_with_checksum cross-target intersection needed anymore.
+</span><span class="kw">fn </span>capability(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Capability {
+    <span class="self">self</span>.inner
+        .capability()
+        .with_write_can_copy_from(<span class="bool-val">false</span>)
+        .without_compose()
+}
+
+<span class="kw">fn </span>hints(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Hints {
+    <span class="self">self</span>.inner.hints()
+}
+
+<span class="comment">// ImmutableIndexLayer: clear the inner list domain, then re-enable exactly what it implements.
+</span><span class="kw">fn </span>capability(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Capability {
+    <span class="self">self</span>.inner
+        .capability()
+        .without_list()
+        .with_list(<span class="bool-val">true</span>)
+        .with_list_with_recursive(<span class="bool-val">true</span>)
+        .with_list_with_start_after(<span class="bool-val">true</span>)
+}</code></pre></div><h3 id="simplified-simulatelayer"><a class="doc-anchor" href="#simplified-simulatelayer">§</a>Simplified <code>SimulateLayer</code></h3>
+<ul>
+<li><code>SimulateLayer</code> <strong>no longer simulates <code>create_dir</code></strong> (<code>with_create_dir</code> is removed). Flat object/KV services that accept trailing-<code>/</code> empty markers implement <code>Service::create_dir</code> directly and set <code>create_dir = true</code>; services whose protocols forbid trailing-<code>/</code> writes (<code>remotestorage</code>, <code>hf</code>, <code>lakefs</code>) set <code>create_dir = false</code> while independently advertising <code>write_can_empty = true</code> when supported.</li>
+<li><code>SimulateLayer</code> <strong>no longer guesses whether to simulate <code>stat("dir/")</code></strong>: it simulates unconditional <code>stat("dir/")</code> via <code>list(limit=1)</code> <strong>if and only if</strong> <code>self.config.stat_dir &amp;&amp; !inner_hints.dir_stat() &amp;&amp; inner_cap.stat() &amp;&amp; inner_cap.list()</code>, and elevates <code>dir_stat</code> to <code>true</code> in its own <code>hints()</code>.</li>
+<li><code>MimeGuessLayer</code> sets inferred <code>Content-Type</code> whenever the caller did not supply one, without gating on a removed capability flag—restoring MIME support across 10 previously under-declared services.</li>
+</ul>
+<h3 id="consistent-option-validation"><a class="doc-anchor" href="#consistent-option-validation">§</a>Consistent option validation</h3>
+<p><code>CapabilityCheckLayer</code> (Rust and Java) is removed. Default <code>Operator</code> dispatch enforces one rule everywhere:</p>
+<ul>
+<li><strong>Strict (<code>ErrorKind::Unsupported</code> before I/O, 1:1 with <code>Capability</code>):</strong>
+<ul>
+<li>Conditional and version flags (<code>*_with_if_*</code>, <code>*_with_version</code>, <code>*_with_source_*</code>), <code>read_with_suffix</code> (when no <code>content_length_hint</code> is provided), <code>write_can_append</code>, <code>write_with_expires</code>, explicit <code>WriteChecksum</code> (<code>write_with_checksum</code>), <code>delete_with_recursive</code>, <code>list_with_{start_after,recursive,versions,deleted,glob}</code>, and existing <code>compose</code> / <code>restore</code> base gates.</li>
+<li><strong><code>user_metadata</code></strong> uniformly across <code>write</code>, <code>copy</code>, and <code>compose</code>.</li>
+<li><strong>All three <code>copy</code> metadata replacement options</strong> (<code>copy_with_user_metadata</code>, <code>copy_with_content_type</code>, <code>copy_with_content_language</code>), preserving the whole-metadata replacement and same-path copy contract in <code>core/core/src/docs/specs/metadata.md</code>.</li>
+<li><strong>Presign validation:</strong> dedicated <code>OpPresign</code> checks verify the matching <code>presign_*</code> base flag and reject non-presignable options (<code>append</code>, <code>expires</code>, <code>delete_with_recursive</code>, and simulated suffix ranges).</li>
+</ul>
+</li>
+<li><strong>Best-effort / Hints (never rejected by core <code>Op*::check</code>, absent from <code>Capability</code>):</strong>
+<ul>
+<li>New-object HTTP presentation headers on <code>write</code> and <code>compose</code> (<code>content_type</code>, <code>content_disposition</code>, <code>content_encoding</code>, <code>content_language</code>, <code>cache_control</code>) and response-override headers on <code>stat</code> and <code>read</code> (<code>override_*</code>).</li>
+<li>Read/stat checksum request hint (<code>OpStat::checksum(true)</code>, <code>OpRead::checksum(true)</code>, per <code>specs/checksum.md</code>) and pagination hint <code>list_with_limit</code>.</li>
+</ul>
+</li>
+</ul>
+<h3 id="c-and-multi-language-bindings-abi-v2"><a class="doc-anchor" href="#c-and-multi-language-bindings-abi-v2">§</a>C and multi-language bindings (ABI v2)</h3>
+<p>C exposes a fixed-size 88-byte <code>opendal_capability</code> snapshot populated via an explicit capacity parameter so callers never pass uninitialized input state, plus a compact <code>uint64_t</code> hints snapshot:</p>
+<div class="example-wrap"><pre class="language-c"><code>opendal_capability cap;
+size_t required = opendal_operator_info_get_capability(info, &amp;cap, sizeof(cap));
+(void)required;
+
+if (opendal_capability_has(&amp;cap, OPENDAL_CAP_WRITE_CAN_MULTI)) {
+    uint64_t min_size = cap.write_multi_min_size; // 0 when unset
+}
+
+uint64_t hints = opendal_operator_info_get_hints(info);
+if (opendal_hints_has(hints, OPENDAL_HINT_SHARED)) {
+    // Shared backing storage.
+}</code></pre></div><h2 id="reference-level-explanation"><a class="doc-anchor" href="#reference-level-explanation">§</a>Reference-level explanation</h2><h3 id="1-capability-representation-single-manifest-and-rust-api"><a class="doc-anchor" href="#1-capability-representation-single-manifest-and-rust-api">§</a>1. <code>Capability</code> representation, single manifest, and Rust API</h3><h4 id="internal-layout-and-single-source-of-truth"><a class="doc-anchor" href="#internal-layout-and-single-source-of-truth">§</a>Internal layout and single source of truth</h4>
+<p><code>Capability</code> in <code>core/core/src/types/capability.rs</code> becomes an opaque <code>Copy</code> struct:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="attr">#[derive(Copy, Clone, Default, PartialEq, Eq)]
+</span><span class="kw">pub struct </span>Capability {
+    bits: [u64; <span class="number">4</span>],
+    limits: [u64; <span class="number">6</span>],
+}</code></pre></div>
+<ul>
+<li><strong>Size:</strong> 80 bytes on all 32-bit and 64-bit targets (down from 152 bytes on 64-bit).</li>
+<li><strong>Single capability manifest:</strong> A declarative macro/table inside <code>core/core/src/types/capability.rs</code> is the sole source of truth for every capability’s canonical snake_case name, append-only stable bit index (<code>0..255</code>), domain membership, limit slot (<code>0..6</code>), doc comment, and derived status (<code>presign</code>). Both <code>opendal-core</code> and <code>dev/src/generate</code> (<code>capability.rs</code>, <code>c.rs</code>, <code>c/options.rs</code>, <code>capabilities_docs.rs</code>, and all binding templates) consume this manifest—eliminating struct-field AST scraping and preventing bit-index drift across Rust, C, Go, and other bindings.</li>
+<li><strong>10-year bit allocation:</strong> 256 append-only indices partitioned into domain ranges (<code>STAT</code>, <code>READ</code>, <code>WRITE</code>, <code>DELETE</code>, <code>COPY</code>, <code>COMPOSE</code>, <code>RESTORE</code>, <code>RENAME</code>, <code>LIST</code>, <code>PRESIGN</code>, <code>DIR</code>). Currently 73 stored contract bits are allocated, leaving 180+ unused bit slots for future operations without changing struct size or ABI. Each multi-flag domain defines a <code>const [u64; 4]</code> mask used by <code>without_&lt;domain&gt;()</code> so future flags added to a domain are masked automatically; <code>DIR</code> holds only <code>create_dir</code> and is cleared via <code>with_create_dir(false)</code>.</li>
+<li><strong>Limits encoding:</strong> Six <code>u64</code> slots (<code>write_multi_min_size</code>, <code>write_multi_max_size</code>, <code>write_total_max_size</code>, <code>copy_multi_min_size</code>, <code>copy_multi_max_size</code>, <code>delete_max_size</code>). <code>0</code> encodes <code>None</code> (unset); passing <code>Some(0)</code> normalizes to <code>None</code>. Getters return <code>Option&lt;u64&gt;</code>, eliminating 32-bit <code>usize</code> truncation on 5 GiB limits. Internal buffer allocation sites (such as <code>WriteContext</code> and <code>multipart_copy</code>) clamp <code>u64</code> limits to <code>usize::MAX</code> via <code>usize::try_from(v).unwrap_or(usize::MAX)</code> at the allocation boundary.</li>
+<li><strong>Field deltas relative to <code>origin/main</code> (98 -&gt; 79 stored entries: 73 bools + 6 limits, plus computed <code>presign()</code>):</strong>
+<ul>
+<li><strong>Removed (17 best-effort hint flags):</strong>
+<ul>
+<li><code>write_with_content_type</code>, <code>write_with_content_disposition</code>, <code>write_with_content_encoding</code>, <code>write_with_content_language</code>, <code>write_with_cache_control</code> (5)</li>
+<li><code>compose_with_content_type</code>, <code>compose_with_content_disposition</code>, <code>compose_with_content_encoding</code>, <code>compose_with_cache_control</code> (4)</li>
+<li><code>stat_with_override_content_type</code>, <code>stat_with_override_content_disposition</code>, <code>stat_with_override_cache_control</code> (3)</li>
+<li><code>read_with_override_content_type</code>, <code>read_with_override_content_disposition</code>, <code>read_with_override_cache_control</code> (3)</li>
+<li><code>list_with_limit</code> (1)</li>
+<li><code>read_with_checksum</code> (1)</li>
+</ul>
+</li>
+<li><strong>Moved to <code>Hints</code> (1):</strong> <code>shared</code>.</li>
+<li><strong>Changed to computed (1):</strong> <code>presign()</code> computes <code>self.presign_read() || self.presign_stat() || self.presign_write() || self.presign_delete()</code> (no stored bit in <code>Capability</code>, while <code>OPENDAL_CAP_PRESIGN</code> is synthesized into exported FFI <code>flags[4]</code>).</li>
+<li><strong>Retained with 1:1 symmetry (73 bools + 6 limits):</strong> all base operation bits, all contract option bits (including <code>if_modified_since</code> / <code>if_unmodified_since</code>, <code>if_version_match</code> / <code>if_version_not_match</code>, <code>restore_with_version</code>, <code>compose_with_*</code> contract flags, <code>copy_with_{user_metadata,content_type,content_language}</code>, <code>write_can_{multi,empty,append,copy_from}</code>, <code>copy_can_multi</code>), and all six numeric limits.</li>
+</ul>
+</li>
+</ul>
+<h4 id="public-methods-on-capability"><a class="doc-anchor" href="#public-methods-on-capability">§</a>Public methods on <code>Capability</code></h4>
+<ul>
+<li><strong>Construction:</strong> <code>pub const fn new() -&gt; Self</code> (same as <code>Default::default()</code>).</li>
+<li><strong>Readers:</strong> <code>pub const fn &lt;name&gt;(&amp;self) -&gt; bool</code>, <code>pub const fn presign(&amp;self) -&gt; bool</code>, and <code>pub const fn &lt;limit&gt;(&amp;self) -&gt; Option&lt;u64&gt;</code>.</li>
+<li><strong>Setters:</strong> <code>pub const fn with_&lt;name&gt;(self, v: bool) -&gt; Self</code> and <code>pub const fn with_&lt;limit&gt;(self, v: Option&lt;u64&gt;) -&gt; Self</code> (<code>Some(0)</code> normalizes to <code>None</code>).</li>
+<li><strong>Domain masking helpers</strong> (clear every flag in the domain AND clear that domain’s associated limits; <code>with_&lt;base&gt;(false)</code> clears only that single flag, whereas <code>without_&lt;domain&gt;()</code> clears the entire domain):
+<ul>
+<li><code>without_stat(self)</code>, <code>without_read(self)</code>, <code>without_write(self)</code> (also clears <code>write_*_size</code>), <code>without_delete(self)</code> (also clears <code>delete_max_size</code>), <code>without_copy(self)</code> (also clears <code>copy_multi_*_size</code>), <code>without_compose(self)</code>, <code>without_restore(self)</code>, <code>without_rename(self)</code>, <code>without_list(self)</code>, <code>without_presign(self)</code>.</li>
+<li>Concrete layer usage: <code>RouteLayer</code> calls <code>cap.with_write_can_copy_from(false).without_compose()</code>; <code>FoyerLayer</code> calls <code>cap.with_write_can_copy_from(false).without_compose().without_restore()</code>; <code>ChecksumLayer</code> clears <code>with_write_can_copy_from(false)</code> when its write policy is active (and unconditionally attaches the read checksum hint without checking a capability flag); <code>ImmutableIndexLayer</code> calls <code>cap.without_list().with_list(true).with_list_with_recursive(true).with_list_with_start_after(true)</code>.</li>
+<li><code>Capability::intersect</code> is omitted because no workspace caller requires capability intersection.</li>
+</ul>
+</li>
+<li><strong><code>Debug</code> formatting:</strong> Hand-implemented <code>Debug</code> formats only boolean flags set to <code>true</code> and limits set to <code>Some(v)</code>, keeping test assertion failures immediately diagnostic.</li>
+<li><strong>Raw FFI bridge (<code>opendal_core::raw</code>):</strong> <code>Capability::to_raw_bits(&amp;self) -&gt; [u64; 4]</code> (synthesizing <code>OPENDAL_CAP_PRESIGN</code> at its manifest index) and <code>Capability::to_raw_limits(&amp;self) -&gt; [u64; 6]</code>.</li>
+</ul>
+<h4 id="serialization-and-capabilityoverridelayer"><a class="doc-anchor" href="#serialization-and-capabilityoverridelayer">§</a>Serialization and <code>CapabilityOverrideLayer</code></h4>
+<ul>
+<li><strong><code>Serialize</code>:</strong> Flat map of canonical snake_case names: all boolean flags (including derived <code>presign</code>) as <code>bool</code>, and all six limits as <code>u64</code> or <code>null</code> (<code>None</code> always serializes as <code>null</code>).</li>
+<li><strong><code>Deserialize</code>:</strong> Defaults omitted boolean fields to <code>false</code> and omitted/<code>null</code> limits to <code>None</code>; ignores <code>presign</code> and unknown keys (including removed hint keys from older snapshots) for forward/backward tolerance.</li>
+<li><strong><code>CapabilityOverrideLayer</code> (supporting both <code>Capability</code> and <code>Hints</code>):</strong>
+<ul>
+<li>Keeps <code>CapabilityOverrideLayer::new(|cap| ...)</code> and adds <code>.with_hints(|hints| ...)</code> so callers and endpoints can override <code>Hints</code> (e.g., S3-compatible tree endpoints like SeaweedFS or Hierarchical Namespace GCS buckets overriding <code>file_and_dir_coexist = false</code>).</li>
+<li><code>CapabilityOverrideLayer::from_overrides(input)</code> parses comma-separated <code>key=value</code> tokens left-to-right against both the <code>Capability</code> and <code>Hints</code> manifests (their key sets are disjoint, zero ambiguity, no per-call <code>serde_json</code> round-trips):
+<ul>
+<li>Unknown keys or malformed values return <code>ErrorKind::ConfigInvalid</code> at layer construction.</li>
+<li>Duplicate keys apply left-to-right (last assignment wins).</li>
+<li>For limits, <code>none</code>/<code>null</code>/<code>unset</code> and <code>0</code> normalize to <code>None</code> (preserving compatibility with existing <code>write_multi_max_size=0</code> tests).</li>
+<li><code>presign=false</code> clears all four <code>presign_*</code> bits in sequence (<code>presign=false,presign_read=true</code> leaves only <code>presign_read = true</code>); <code>presign=true</code> returns <code>ErrorKind::ConfigInvalid</code>.</li>
+<li><code>Hints</code> keys (<code>shared</code>, <code>file_and_dir_coexist</code>, <code>dir_stat</code>) accept booleans, enabling <code>OPENDAL_TEST_CAPABILITY_OVERRIDES=file_and_dir_coexist=false</code> across Rust and all bindings.</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h4 id="static-capability-admission-invariant"><a class="doc-anchor" href="#static-capability-admission-invariant">§</a>Static capability admission invariant</h4>
+<p>Static bits in <code>Capability</code> represent <strong>planning-time atomic contracts</strong> only. OpenDAL will not add static bits for best-effort hints, cross-option combinations (e.g., <code>append</code> + full-file <code>checksum</code>), per-algorithm matrices, or per-path <code>RouteLayer</code> differences.</p>
+<h3 id="2-public-opaque-hints-type-and-rawservicehints"><a class="doc-anchor" href="#2-public-opaque-hints-type-and-rawservicehints">§</a>2. Public opaque <code>Hints</code> type and <code>raw::Service::hints()</code></h3><h4 id="representation-and-api"><a class="doc-anchor" href="#representation-and-api">§</a>Representation and API</h4>
+<p><code>Hints</code> in <code>core/core/src/types/hints.rs</code> (re-exported as <code>opendal::Hints</code>) is a public, opaque <code>Copy</code> struct with private storage and public methods (matching <code>Capability</code> and <code>Metadata</code> semver ergonomics):</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="attr">#[derive(Copy, Clone, Default, PartialEq, Eq)]
+</span><span class="kw">pub struct </span>Hints {
+    bits: u64,
+}</code></pre></div>
+<ul>
+<li><strong>Size:</strong> 8 bytes on all platforms (64 append-only hint slots defined in a single manifest alongside <code>Capability</code>).</li>
+<li><strong>Initial hints (3 predicate methods + fluent setters):</strong>
+<ul>
+<li><code>shared(&amp;self) -&gt; bool</code> / <code>with_shared(self, v: bool) -&gt; Self</code>: independently constructed operators with the same configuration observe the same underlying storage (persistent/remote services including <code>cloudflare-kv</code> set <code>true</code>; in-process caches and exclusive-lock embedded engines—<code>memory</code>, <code>dashmap</code>, <code>moka</code>, <code>mini_moka</code>, <code>cacache</code>, <code>persy</code>, <code>redb</code>, <code>rocksdb</code>, <code>sled</code>, <code>sqlite</code>, and <code>foyer</code> unless constructed from an externally shared handle—stay <code>false</code>).</li>
+<li><code>file_and_dir_coexist(&amp;self) -&gt; bool</code> / <code>with_file_and_dir_coexist(self, v: bool) -&gt; Self</code>: a file <code>a</code> and a directory prefix <code>a/b</code> can coexist simultaneously (flat object/KV stores including <code>etcd</code> and <code>sqlite</code> set <code>true</code>; tree/folder-model services—filesystems, WebDAV, cloud drives, <code>remotestorage</code>, <code>hf</code> repo mode, <code>git</code>, <code>github</code>, <code>ipfs</code>, <code>ipmfs</code>, <code>s3</code> Express directory buckets, and known POSIX/tree S3 presets such as <code>minio</code>—stay <code>false</code>).</li>
+<li><code>dir_stat(&amp;self) -&gt; bool</code> / <code>with_dir_stat(self, v: bool) -&gt; Self</code>: on this composed operator stack, <code>stat("dir/")</code> accurately resolves existing directories (including implicit prefix directories when simulated) and returns <code>ErrorKind::NotFound</code> when absent.</li>
+</ul>
+</li>
+<li><strong><code>Debug</code>, <code>Serialize</code>, <code>Deserialize</code>:</strong> Custom <code>Debug</code> prints set hint names; <code>Serialize</code>/<code>Deserialize</code> uses a flat map of canonical snake_case names with <code>#[serde(default)]</code> ignoring unknown keys.</li>
+<li><strong>Raw FFI bridge:</strong> <code>Hints::to_raw_bits(&amp;self) -&gt; u64</code> for <code>bindings/c</code> and other language bindings.</li>
+</ul>
+<h4 id="propagation-through-rawservice-servicedyn-and-operatorinfo"><a class="doc-anchor" href="#propagation-through-rawservice-servicedyn-and-operatorinfo">§</a>Propagation through <code>raw::Service</code>, <code>ServiceDyn</code>, and <code>OperatorInfo</code></h4>
+<ul>
+<li><strong><code>raw::Service</code>:</strong> adds required <code>fn hints(&amp;self) -&gt; Hints;</code> (no default implementation, parallel to <code>info(&amp;self)</code> and <code>capability(&amp;self)</code>). Every <code>Service</code> and <code>Layer</code> is compiler-enforced to declare or forward <code>hints()</code>, making silent dropping impossible by construction.</li>
+<li><strong><code>ServiceDyn</code> / blanket impls:</strong> add <code>fn hints_dyn(&amp;self) -&gt; Hints</code> on <code>ServiceDyn</code>, forward it in <code>impl&lt;T: ServiceDyn + ?Sized&gt; Service for Arc&lt;T&gt;</code>, implement <code>fn hints(&amp;self) -&gt; Hints { Hints::default() }</code> in <code>impl Service for ()</code>, store <code>hints: Hints</code> in <code>OperatorInfo</code>, and update internal layer docs (<code>core/core/src/docs/internals/layer.rs</code>).</li>
+<li><strong><code>OperatorInfo</code>:</strong> exposes <code>pub fn hints(&amp;self) -&gt; Hints</code> alongside <code>capability(&amp;self) -&gt; Capability</code>.</li>
+<li><strong><code>RouteLayer::hints(&amp;self)</code>:</strong> returns <code>self.inner.hints()</code> (matching <code>RouteLayer</code>’s documented contract that <code>OperatorInfo</code> describes the wrapped default operator).</li>
+<li><strong><code>SimulateLayer::hints(&amp;self)</code>:</strong> forwards <code>self.srv.hints()</code>, elevating <code>.with_dir_stat(true)</code> when <code>self.config.stat_dir &amp;&amp; inner_cap.stat() &amp;&amp; inner_cap.list()</code> so:
+<ul>
+<li>Double-stacking <code>SimulateLayer</code> is naturally idempotent (<code>!inner_hints.dir_stat()</code> is false on the outer layer);</li>
+<li>Pure KV/cache backends without <code>list</code> keep <code>hints().dir_stat() == false</code> truthfully;</li>
+<li>Callers disabling <code>SimulateLayer::with_stat_dir(false)</code> on S3/Memory observe <code>hints().dir_stat() == false</code> truthfully.</li>
+</ul>
+</li>
+</ul>
+<h3 id="3-maximally-simplified-simulatelayer-and-directory-contracts-9541"><a class="doc-anchor" href="#3-maximally-simplified-simulatelayer-and-directory-contracts-9541">§</a>3. Maximally simplified <code>SimulateLayer</code> and directory contracts (#9541)</h3><h4 id="ownership-boundaries"><a class="doc-anchor" href="#ownership-boundaries">§</a>Ownership boundaries</h4><div class="table"><table><thead><tr><th style="text-align: left">Operation</th><th style="text-align: left">Owner</th><th style="text-align: left">Rule</th></tr></thead><tbody>
+<tr><td style="text-align: left"><code>create_dir</code></td><td style="text-align: left"><code>Service</code></td><td style="text-align: left">Never simulated by <code>SimulateLayer</code>. Flat services accepting trailing-<code>/</code> empty marker objects implement <code>Service::create_dir</code> directly and set <code>create_dir = true</code>. Services whose protocol forbids trailing-<code>/</code> writes set <code>create_dir = false</code>.</td></tr>
+<tr><td style="text-align: left"><code>create_dir("/")</code></td><td style="text-align: left"><code>Service</code> (never bypassing <code>Servicer</code>)</td><td style="text-align: left">When <code>cap.create_dir() == false</code>, <code>op.create_dir("/")</code> continues to fail with <code>ErrorKind::Unsupported</code> and passes through all layers. Inside <code>raw::write_empty_dir_marker</code> and marker-based <code>Service::create_dir</code> implementations, when <code>path == "/"</code> (or when the rooted key is empty), return <code>Ok(RpCreateDir::default())</code> without issuing an empty-key wire PUT (preventing S3 <code>CreateBucket</code> or GCS/AzBlob <code>400</code>).</td></tr>
+<tr><td style="text-align: left"><code>stat("dir/")</code></td><td style="text-align: left"><code>Service</code> when <code>hints.dir_stat()</code>; <code>SimulateLayer</code> when <code>!hints.dir_stat() &amp;&amp; stat &amp;&amp; list</code></td><td style="text-align: left"><code>SimulateLayer</code> simulates unconditional <code>stat("dir/")</code> via <code>list(limit=1)</code> <strong>only</strong> when <code>self.config.stat_dir &amp;&amp; !inner_hints.dir_stat() &amp;&amp; inner_cap.stat() &amp;&amp; inner_cap.list()</code>, and elevates output <code>hints.dir_stat</code> to <code>true</code>. Zero implicit guessing from <code>!create_dir</code>.</td></tr>
+<tr><td style="text-align: left"><code>read_with_suffix</code></td><td style="text-align: left"><code>Service</code> if native; <code>SimulateLayer</code> if <code>read &amp;&amp; stat</code> (or <code>content_length_hint</code>)</td><td style="text-align: left">Advertised only when native or <code>read &amp;&amp; stat</code>; uniformly gated across <code>Operator::read_inner</code>, <code>BufferStream</code>, <code>FuturesAsyncReader</code>, and <code>RouteService</code>; runtime preserves native no-stat suffix reads, <code>content_length_hint</code>, and <code>stat_with_version</code> validation.</td></tr>
+<tr><td style="text-align: left"><code>list_with_recursive</code>, <code>list_with_glob</code>, <code>delete_with_recursive</code></td><td style="text-align: left">Unchanged</td><td style="text-align: left">Pure client-side composition over public <code>list</code> / <code>delete</code> contracts.</td></tr>
+</tbody></table>
+</div><h4 id="simulatelayer-deltas"><a class="doc-anchor" href="#simulatelayer-deltas">§</a><code>SimulateLayer</code> deltas</h4>
+<ol>
+<li><strong>Remove <code>create_dir</code> simulation:</strong> Delete <code>SimulateLayer::with_create_dir</code> and <code>SimulateService::simulate_create_dir</code>. <code>SimulateService::create_dir</code> forwards directly to <code>self.srv.create_dir(ctx, path, args)</code>.</li>
+<li><strong>Simplify <code>simulate_stat</code> (zero heuristics):</strong>
+<ul>
+<li><strong>Root <code>"/"</code>:</strong> When <code>path == "/" &amp;&amp; args.version().is_none()</code>, reject conditional requests with <code>ErrorKind::Unsupported</code>, otherwise return <code>Ok(RpStat::new(MetadataBuilder::dir().build()))</code>.</li>
+<li><strong>Trailing-<code>/</code> directories (<code>path.ends_with('/')</code>):</strong>
+<ul>
+<li>If <code>self.config.stat_dir &amp;&amp; !self.srv.hints().dir_stat() &amp;&amp; inner_cap.stat() &amp;&amp; inner_cap.list() &amp;&amp; args.version().is_none() &amp;&amp; !args.is_conditional()</code>: call <code>self.srv.list(ctx, path, OpList { recursive: inner_cap.list_with_recursive(), limit: Some(1) })</code>; return <code>Ok(RpStat::new(MetadataBuilder::dir().build()))</code> if non-empty, or <code>Err(ErrorKind::NotFound)</code> otherwise. (Preserves zero extra <code>HEAD</code> latency, S3 list-only IAM compatibility, and B2 single-item cost.)</li>
+<li>Otherwise (native <code>dir_stat == true</code> services—including <code>remotestorage</code>, <code>hf</code> repo mode, <code>webdav</code> with <code>disable_create_dir</code>—or conditional/versioned <code>stat("dir/")</code> on flat stores): forward directly to <code>self.srv.stat(ctx, path, args)</code>. If the returned metadata has <code>meta.is_file()</code>, return <code>ErrorKind::NotFound</code> (<code>"stat expected a directory, but found a file"</code>).</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>Fix <code>read_with_suffix</code> advertisement, entry gating, and versioned safety (#9541 part 2):</strong>
+<ul>
+<li><strong>Advertisement:</strong> set <code>read_with_suffix = true</code> only when <code>cap.read_with_suffix() || (self.config.read_with_suffix &amp;&amp; cap.read() &amp;&amp; cap.stat())</code>.</li>
+<li><strong>Uniform entry gating:</strong> In <code>Operator::read_inner</code>, <code>BufferStream::create</code>, <code>FuturesAsyncReader::new</code>, and <code>RouteService</code>’s reader <code>open</code> boundary, when a request specifies <code>BytesRange::Suffix</code> without <code>content_length_hint</code> and <code>!srv.capability().read_with_suffix()</code>, fail fast with <code>ErrorKind::Unsupported</code> before issuing <code>stat</code> or <code>read</code>—fixing <code>CapabilityOverrideLayer("read_with_suffix=false")</code>, <code>SimulateLayer::with_read_with_suffix(false)</code>, and <code>RouteLayer</code> bypasses.</li>
+<li><strong>Runtime (<code>SimulateService::read</code> and <code>SimulateReader::open</code> / <code>read</code>):</strong> keep <code>simulate_read_with_suffix = self.config.read_with_suffix &amp;&amp; inner_cap.read() &amp;&amp; !inner_cap.read_with_suffix()</code> so <code>content_length_hint</code> works even when <code>!inner_cap.stat()</code>.</li>
+<li>When resolving a suffix range without <code>content_length_hint</code>, <code>SimulateReader::stat_content_length</code> builds <code>OpStat</code> with <code>self.args.version()</code> and validates <code>inner_cap.stat()</code> and <code>op_stat.check(&amp;inner_cap)</code> before calling <code>self.srv.stat</code>, returning <code>ErrorKind::Unsupported</code> if <code>stat</code> or <code>stat_with_version</code> is absent.</li>
+</ul>
+</li>
+</ol>
+<h4 id="service-migration-rules-and-audited-classifications-all-69-core-services--memory--integrationsobject_store"><a class="doc-anchor" href="#service-migration-rules-and-audited-classifications-all-69-core-services--memory--integrationsobject_store">§</a>Service migration rules and audited classifications (all 69 core services + <code>memory</code> + <code>integrations/object_store</code>)</h4>
+<ol>
+<li><strong>Flat object/KV services with explicit marker <code>create_dir = true</code> and native <code>hints.dir_stat = false</code>:</strong>
+<ul>
+<li>Object stores: <code>s3</code> (<code>file_and_dir_coexist = !is_s3_express</code>, with tree-backed S3 presets such as <code>minio</code> setting <code>file_and_dir_coexist = false</code>), <code>gcs</code>, <code>gcs-grpc</code>, <code>azblob</code>, <code>oss</code>, <code>cos</code>, <code>obs</code>, <code>b2</code>, <code>swift</code>, <code>tos</code>, <code>vercel-blob</code>.</li>
+<li>Integration service: <code>integrations/object_store</code> (<code>Service</code> impl sets <code>dir_stat = false</code>, <code>file_and_dir_coexist = true</code>, and adds <code>write_with_user_metadata = true</code> to match its existing <code>core.rs</code> implementation and writer test).</li>
+<li>Local/KV stores: <code>memory</code>, <code>mysql</code>, <code>redis</code> (when standalone with <code>list = true</code>; cluster mode keeps <code>list = false</code>, <code>create_dir = false</code>, <code>dir_stat = false</code>), <code>redb</code>, <code>rocksdb</code>, <code>sled</code>. (<code>mysql</code> and <code>redis</code> also return <code>EntryMode::DIR</code> when <code>stat</code> hits a trailing-<code>/</code> marker key.)</li>
+<li><code>dashmap</code>, <code>moka</code>, <code>mini_moka</code>: either set <code>dir_stat = false</code> and remove their duplicated prefix scan in <code>stat()</code>, or retain their native scan with <code>dir_stat = true</code>.</li>
+<li>All implement <code>Service::create_dir</code> directly using <code>opendal_core::raw::write_empty_dir_marker</code> (which handles <code>path == "/"</code> / empty rooted key as <code>Ok(())</code>).</li>
+</ul>
+</li>
+<li><strong>Non-<code>create_dir</code> services relying on <code>SimulateLayer</code> for <code>stat("dir/")</code> (<code>create_dir = false</code>, native <code>hints.dir_stat = false</code>):</strong>
+<ul>
+<li><code>lakefs</code> (<code>file_and_dir_coexist = true</code>).</li>
+<li><code>hf</code> in bucket mode (<code>repo_type = "bucket"</code>, <code>file_and_dir_coexist = true</code>; remove its unconditional fake <code>Ok(DIR)</code> in <code>hf/src/backend.rs</code> so nonexistent directories return <code>NotFound</code>).</li>
+</ul>
+</li>
+<li><strong>Native directory-stat services (native <code>hints.dir_stat = true</code>, passed through untouched by <code>SimulateLayer</code>):</strong>
+<ul>
+<li>With <code>create_dir = true</code>, <code>file_and_dir_coexist = false</code>: all filesystems (<code>fs</code>, <code>compfs</code>, <code>monoiofs</code>, <code>opfs</code>), <code>webdav</code> (always <code>dir_stat = true</code>, decoupled from <code>disable_create_dir</code>), <code>sftp</code>, <code>ftp</code>, <code>hdfs</code>, <code>hdfs-native</code>, <code>webhdfs</code>, <code>hf3fs</code>, <code>azdls</code>, <code>azfile</code>, <code>dbfs</code>, <code>goosefs</code>, cloud drives (<code>dropbox</code>, <code>gdrive</code>, <code>onedrive</code>, <code>aliyun-drive</code>, <code>baidu-netdisk</code>, <code>koofr</code>, <code>pcloud</code>, <code>seafile</code>, <code>upyun</code>, <code>yandex-disk</code>), <code>ipmfs</code>, <code>github</code>.</li>
+<li>With <code>create_dir = true</code>, <code>file_and_dir_coexist = true</code>: <code>etcd</code>, <code>sqlite</code>, <code>cloudflare-kv</code> (fixing <code>cloudflare-kv</code>’s <code>stat("a/")</code> so a coexisting file <code>"a"</code> does not mask <code>"a/"</code> prefix listing, and setting <code>shared = true</code>).</li>
+<li>With <code>create_dir = false</code>, <code>file_and_dir_coexist = false</code>: <code>remotestorage</code> (restoring <code>write_can_empty = true</code>), <code>hf</code> in Git repo mode, and read-only <code>git</code> and <code>ipfs</code>.</li>
+</ul>
+</li>
+<li><strong>Pure flat KV/cache services without directory concepts (<code>create_dir = false</code>, <code>list = false</code>, <code>hints.dir_stat = false</code>):</strong>
+<ul>
+<li><code>cacache</code>, <code>d1</code>, <code>foundationdb</code>, <code>foyer</code> (<code>shared = false</code> unless externally shared handle is injected), <code>ghac</code>, <code>gridfs</code>, <code>http</code>, <code>memcached</code>, <code>mongodb</code>, <code>persy</code>, <code>postgresql</code>, <code>surrealdb</code>, <code>tikv</code>, <code>vercel-artifacts</code>.</li>
+</ul>
+</li>
+</ol>
+<h4 id="behavior-test-and-specification-updates"><a class="doc-anchor" href="#behavior-test-and-specification-updates">§</a>Behavior test and specification updates</h4>
+<ul>
+<li><strong><code>core/tests/behavior/async_stat.rs</code>:</strong> gate <code>test_stat_nested_parent_dir</code> and nonexistent-directory <code>stat</code> checks directly on <code>op.info().hints().dir_stat()</code> (accurate under both <code>auto-simulate</code> and <code>SimulateLayer::with_stat_dir(false)</code>, covering <code>remotestorage</code>/<code>hf</code>/<code>lakefs</code>/<code>git</code>/<code>ipfs</code> and skipping pure KV/cache backends).</li>
+<li><strong><code>core/tests/behavior/async_delete.rs</code>:</strong> gate <code>test_remove_all_with_prefix_exists</code> directly on <code>op.info().hints().file_and_dir_coexist()</code> (keeping <code>hf</code>’s existing <code>remove_all</code> exemption, and setting <code>OPENDAL_TEST_CAPABILITY_OVERRIDES=file_and_dir_coexist=false</code> in <code>seaweedfs_s3</code> CI), removing the broken <code>!cap.create_dir</code> gate and <code>remotestorage</code> scheme skip—restoring real test execution on <code>s3</code>, <code>gcs</code>, <code>oss</code>, <code>azblob</code>, and <code>memory</code>.</li>
+<li><strong>Two-tier migration for removed best-effort presentation/override header tests (Rust / Go / Python):</strong>
+<ul>
+<li>Generic behavior tests (<code>write &amp;&amp; stat</code>, <code>compose &amp;&amp; stat</code>, <code>presign_*</code>) verify that passing best-effort presentation or override headers <strong>does not fail with <code>ErrorKind::Unsupported</code></strong>, completes the write/read cleanly, and if <code>meta.&lt;field&gt;()</code> returns <code>Some(actual)</code> asserts <code>actual == expected</code>.</li>
+<li>Backend-specific strict round-trip persistence assertions (e.g., asserting S3/GCS returns <code>Cache-Control</code> / <code>Content-Type</code> / <code>Content-Language</code> and <code>presign + override_*</code> HTTP response headers) move to service-level integration tests or fixture-scoped expectations instead of generic capability-bit gates, avoiding failures on ~50 non-HTTP backends (<code>fs</code>, <code>sftp</code>, <code>redis</code>, etc.) and partial-override backends (<code>gcs</code>, <code>azblob</code>, <code>oss</code>, <code>cos</code>).</li>
+</ul>
+</li>
+<li><strong>Portable specifications:</strong> update <code>core/core/src/docs/specs/checksum.md</code> (remove <code>read_with_checksum</code> reference) and <code>core/core/src/docs/specs/metadata.md</code> (align presentation header best-effort note while preserving strict <code>copy</code> metadata replacement).</li>
+</ul>
+<h3 id="4-single-track-option-validation-and-removal-of-capabilitychecklayer"><a class="doc-anchor" href="#4-single-track-option-validation-and-removal-of-capabilitychecklayer">§</a>4. Single-track option validation and removal of <code>CapabilityCheckLayer</code></h3>
+<ol>
+<li><strong>Remove <code>CapabilityCheckLayer</code>:</strong> Remove <code>core/layers/capability-check</code>, the <code>layers-capability-check</code> facade feature, <code>bindings/java</code>’s <code>CapabilityCheckLayer</code>, and its documentation references.</li>
+<li><strong>Option vs. base-operation dispatch boundary:</strong>
+<ul>
+<li><code>Op*::check(&amp;self, cap: &amp;Capability)</code> validates contract options (plus existing <code>compose</code> and <code>restore</code> base gates). Base operation availability for <code>stat</code>, <code>read</code>, <code>write</code>, <code>create_dir</code>, <code>delete</code>, <code>copy</code>, <code>rename</code>, and <code>list</code> remains enforced at the executing <code>Service</code> (and <code>RouteLayer</code>’s selected target).</li>
+</ul>
+</li>
+<li><strong>Uniform contract vs. best-effort policy (1:1 aligned with <code>Capability</code>):</strong>
+<ul>
+<li><strong>Strict (<code>Op*::check</code> returns <code>ErrorKind::Unsupported</code> before I/O):</strong>
+<ul>
+<li>All conditional and version flags (<code>*_with_if_*</code>, <code>*_with_version</code>, <code>*_with_source_*</code>), unhinted <code>BytesRange::Suffix</code> (<code>read_with_suffix</code>), <code>write_can_append</code>, <code>write_with_expires</code>, explicit <code>WriteChecksum</code> (<code>write_with_checksum</code>), <code>delete_with_recursive</code>, <code>list_with_{start_after,recursive,versions,deleted,glob}</code>.</li>
+<li><code>write_with_user_metadata</code>, <code>copy_with_user_metadata</code>, <code>compose_with_user_metadata</code>.</li>
+<li><code>copy_with_content_type</code> and <code>copy_with_content_language</code> — <strong>preserved as Strict</strong> per <code>core/core/src/docs/specs/metadata.md</code> (whole-metadata replacement and same-path copy unlock).</li>
+</ul>
+</li>
+<li><strong>Best-effort / Hints (never rejected by core <code>Op*::check</code>; removed from <code>Capability</code>):</strong>
+<ul>
+<li><code>write</code> and <code>compose</code> HTTP presentation headers (<code>content_type</code>, <code>content_disposition</code>, <code>content_encoding</code>, <code>content_language</code>, <code>cache_control</code>).</li>
+<li><code>stat</code> and <code>read</code> response-override headers (<code>override_content_type</code>, <code>override_content_disposition</code>, <code>override_cache_control</code>). (A service may still reject an override only when appending query parameters would break a protocol signature, such as <code>azblob</code> presigning with an existing SAS token.)</li>
+<li>Read/stat checksum metadata hint (<code>OpStat::checksum(true)</code>, <code>OpRead::checksum(true)</code>, per <code>specs/checksum.md</code>) and <code>list</code> <code>limit</code> hint.</li>
+</ul>
+</li>
+<li><code>MimeGuessLayer</code> removes its <code>write_with_content_type</code> gate and injects inferred <code>Content-Type</code> whenever the caller omitted it; <code>ChecksumLayer</code> attaches the read checksum hint unconditionally without gating on <code>read_with_checksum</code> (S3 continues guarding <code>x-amz-checksum-mode: ENABLED</code> internally).</li>
+</ul>
+</li>
+<li><strong>Decoupled <code>OpPresign</code> validation:</strong>
+<ul>
+<li>Dedicated <code>OpPresign::from_stat/read/write/delete</code> + <code>OpPresign::check(&amp;cap)</code>, wired into all four <code>Operator::presign_*</code> entrypoints and revalidated on <code>RouteLayer</code> targets.</li>
+<li>Checks the matching <code>presign_{stat,read,write,delete}</code> bit independently of non-presign base bits (<code>read = false &amp;&amp; presign_read = true</code> succeeds).</li>
+<li>Rejects non-presignable options (<code>OpWrite::append()</code>, <code>OpWrite::expires()</code>, <code>OpDelete::recursive()</code>, and <code>BytesRange::Suffix</code> unless <code>cap.read_with_suffix()</code> is true) before validating shared contract option flags.</li>
+<li><code>SimulateService::presign</code> rejects <code>PresignOperation::Read(BytesRange::Suffix { .. }, _)</code> when <code>!inner_cap.read_with_suffix()</code>.</li>
+<li>Service-specific presign restrictions (e.g., S3 Express write checksums; GCS/OSS/AzBlob/COS presign checksum/delete) remain in <code>Service::presign</code>.</li>
+</ul>
+</li>
+</ol>
+<h3 id="5-c-abi-v2-snapshot-and-multi-language-bindings-9264-9352-9353"><a class="doc-anchor" href="#5-c-abi-v2-snapshot-and-multi-language-bindings-9264-9352-9353">§</a>5. C ABI v2 snapshot and multi-language bindings (#9264, #9352, #9353)</h3><h4 id="c-struct-and-safe-explicit-capacity-getter"><a class="doc-anchor" href="#c-struct-and-safe-explicit-capacity-getter">§</a>C struct and safe explicit-capacity getter</h4>
+<p>Bump <code>opendal_c_abi_version()</code> from <code>1</code> to <code>2</code>, replace <code>opendal_capability</code> with a fixed 88-byte struct (<code>sizeof == 88</code> and identical byte offsets on all 32-bit and 64-bit targets; <code>alignof == 8</code> on 64-bit, <code>alignof == 4</code> on System V i386 — no Rust-only <code>align(8)</code> override), and expose <code>Hints</code> as a single <code>uint64_t</code> bitmask:</p>
+<div class="example-wrap"><pre class="language-c"><code>typedef struct opendal_capability {
+    uint32_t struct_size;          // offset 0: bytes written by library
+    uint32_t _reserved;            // offset 4: always 0
+    uint64_t flags[4];             // offset 8..40: 256 append-only contract bits (host endian u64 words)
+    uint64_t write_multi_min_size; // offset 40: 0 when unset
+    uint64_t write_multi_max_size; // offset 48: 0 when unset
+    uint64_t write_total_max_size; // offset 56: 0 when unset
+    uint64_t copy_multi_min_size;  // offset 64: 0 when unset
+    uint64_t copy_multi_max_size;  // offset 72: 0 when unset
+    uint64_t delete_max_size;      // offset 80: 0 when unset
+} opendal_capability;              // total 88 bytes
+
+// Pure out-param with explicit caller buffer capacity; never reads uninitialized `*cap`.
+// If `info == NULL`, returns 0 without writing.
+// If `cap == NULL || cap_size == 0`, returns `sizeof(opendal_capability)` without writing.
+// Otherwise writes `written = min(cap_size, sizeof(opendal_capability))` bytes from a local
+// snapshot via `memcpy`, sets `cap-&gt;struct_size = (uint32_t)written` when `cap_size &gt;= 4`,
+// and returns `sizeof(opendal_capability)`.
+size_t opendal_operator_info_get_capability(
+    const opendal_operator_info *info,
+    opendal_capability *cap,
+    size_t cap_size
+);
+
+// Hints snapshot (returns 0 if `info == NULL`):
+uint64_t opendal_operator_info_get_hints(const opendal_operator_info *info);</code></pre></div>
+<p>And in <code>cbindgen.toml</code> <strong><code>trailer</code></strong> (emitted <em>after</em> all struct typedefs, with <code>opendal_capability_has</code> and <code>opendal_hints_has</code> listed in <code>[export] exclude</code> so the cdylib still exports them for dynamic FFI loaders without conflicting C11 <code>static inline</code> + <code>extern</code> declarations, and using constant offset <code>8u</code> verified in Rust via <code>const { assert!(core::mem::offset_of!(opendal_capability, flags) == 8); }</code> for Zig <code>translate-c</code> compatibility):</p>
+<div class="example-wrap"><pre class="language-c"><code>static inline bool opendal_capability_has(const opendal_capability *cap, uint16_t bit) {
+    if (cap == NULL || bit &gt;= 256) {
+        return false;
+    }
+    size_t word = (size_t)(bit / 64);
+    size_t end_offset = 8u + (word + 1u) * sizeof(uint64_t);
+    if (cap-&gt;struct_size &lt; end_offset) {
+        return false;
+    }
+    return ((cap-&gt;flags[word] &gt;&gt; (bit % 64)) &amp; 1ULL) != 0;
+}
+
+static inline bool opendal_hints_has(uint64_t hints, uint16_t bit) {
+    return bit &lt; 64 &amp;&amp; ((hints &gt;&gt; bit) &amp; 1ULL) != 0;
+}</code></pre></div>
+<ul>
+<li><strong>Buffer safety invariants:</strong> The library never reads uninitialized <code>*cap</code> (preventing UB in C/Zig callers such as <code>opendal_capability cap;</code> or <code>var cap = undefined</code>), and never writes past <code>cap_size</code> bytes. <code>opendal_capability_has</code> verifies <code>cap != NULL</code>, <code>bit &lt; 256</code>, and <code>cap-&gt;struct_size</code> prefix bounds.</li>
+<li><strong>Append-only bit indices:</strong> <code>OPENDAL_CAP_*</code> (<code>0..255</code>, including synthesized <code>OPENDAL_CAP_PRESIGN</code>) and <code>OPENDAL_HINT_*</code> (<code>0..63</code>) are generated directly from the <code>core</code> manifests; indices are never renumbered or reused.</li>
+<li><strong>Generator &amp; binding updates:</strong>
+<ul>
+<li><code>dev/src/generate/c/options.rs</code>: rewrite <code>`Capability::foo`</code> doc links to <code>`OPENDAL_CAP_FOO`</code> for booleans and <code>`opendal_capability.&lt;limit&gt;`</code> for limits; drop references to removed best-effort hint flags.</li>
+<li><code>dev/src/generate/capabilities_docs.rs</code>: parse <code>Capability::new().with_*()</code> chains and <code>Hints</code> for <code>website/data/capabilities.json</code>.</li>
+<li><strong>Go (<code>bindings/go</code>):</strong> check <code>opendal_c_abi_version() == 2</code>, check <code>opendal_c_capability_size() &gt;= unsafe.Sizeof(opendalCapability{})</code>, pass <code>unsafe.Sizeof(cap)</code>, decode <code>flags[4]</code> locally (1 FFI call for capability snapshot per <code>Info()</code>), upgrade limit accessors to <code>uint64</code>, expose <code>Hints</code>, and update <code>bindings/go/testdata/capability_layout.go</code>.</li>
+<li><strong>Python (<code>bindings/python</code>):</strong> expose <code>op.hints() -&gt; Hints</code> alongside <code>op.capability()</code> (matching Python’s direct operator methods without an <code>OperatorInfo</code> wrapper) and update <code>conftest.py</code> / <code>pickle</code> / <code>from_config</code> / <code>from_uri</code> tests from <code>capability().shared</code> to <code>hints().shared</code>.</li>
+<li><strong>Java (<code>bindings/java</code>):</strong> remove <code>CapabilityCheckLayer</code>, drop the 17 removed hints + <code>shared</code> from <code>Capability</code>, add <code>Hints</code>, and convert <code>Option&lt;u64&gt;</code> limits to <code>jlong</code> using saturating conversion <code>i64::try_from(v).unwrap_or(i64::MAX)</code> (preserving <code>-1L</code> as <code>None</code> without <code>u64::MAX -&gt; -1L</code> wraparound).</li>
+<li><strong>Node.js (<code>bindings/nodejs</code>):</strong> keep existing <code>bigint | null</code> mapping for the six <code>Option&lt;u64&gt;</code> limits (matching <code>Metadata.contentLength</code> in <code>bindings/nodejs/generated.d.ts</code>) and add <code>Hints</code>.</li>
+<li><strong>C++ / Zig / .NET / Ruby / Swift / OCaml:</strong> C++ upgrades limits to <code>uint64_t</code> and adds <code>Hints</code>; Zig (<code>bindings/zig/src/opendal.zig</code>) updates its <code>Capability</code> / <code>Hints</code> wrappers to <code>opendal_capability_has</code> / <code>opendal_operator_info_get_hints</code>; <code>.NET</code> (<code>bindings/dotnet/src/capability.rs</code>) updates limits to <code>u64</code> (sentinel <code>u64::MAX</code>) and adds <code>Hints</code>; Ruby/Swift/OCaml update to the new <code>Capability</code> and <code>Hints</code> surfaces.</li>
+</ul>
+</li>
+</ul>
+<h3 id="6-compatibility-and-migration"><a class="doc-anchor" href="#6-compatibility-and-migration">§</a>6. Compatibility and migration</h3>
+<ul>
+<li><strong>Target release:</strong> <code>v0.60.0</code> (before locking the 41 fields accumulated since <code>v0.59.5</code> and C ABI / Go <code>v0.2.0</code>), avoiding back-to-back breaking migrations in <code>v0.60</code> and <code>v0.61</code>.</li>
+<li><strong>Rust callers:</strong> mechanical migration <code>cap.foo</code> -&gt; <code>cap.foo()</code>, limit types <code>Option&lt;usize&gt;</code> -&gt; <code>Option&lt;u64&gt;</code>, <code>cap.shared</code> -&gt; <code>op.info().hints().shared()</code>, and remove checks on the 17 best-effort hint flags.</li>
+<li><strong>Rust service authors:</strong> implement <code>fn hints(&amp;self) -&gt; Hints</code>; replace <code>Capability</code> struct literals with <code>Capability::new().with_*</code> chains; flat object/KV services implement explicit <code>create_dir</code> and set <code>Hints::new().with_dir_stat(false)</code> (native directory services set <code>.with_dir_stat(true)</code>).</li>
+<li><strong>Rust layer authors:</strong> add <code>fn hints(&amp;self) -&gt; Hints { self.inner.hints() }</code> (compiler-enforced); replace manual field clearing with <code>without_&lt;domain&gt;()</code>; remove <code>SimulateLayer::with_create_dir</code> and <code>CapabilityCheckLayer</code>.</li>
+<li><strong>Bindings:</strong> C bumps to ABI v2 with explicit <code>cap_size</code> and <code>opendal_operator_info_get_hints</code>; Go upgrades limit getters to <code>uint64</code>; Java removes <code>CapabilityCheckLayer</code>; Python adds <code>op.hints()</code> and moves <code>shared</code> there; Zig / .NET / C++ / Node / Ruby / Swift / OCaml align with the manifest. All deltas are documented in <code>core/core/src/docs/upgrade.md</code> and per-binding <code>upgrade.md</code>.</li>
+</ul>
+<h3 id="7-validation"><a class="doc-anchor" href="#7-validation">§</a>7. Validation</h3>
+<p>Observable acceptance criteria:</p>
+<ol>
+<li><code>size_of::&lt;Capability&gt;() == 80</code> and <code>size_of::&lt;Hints&gt;() == 8</code> on 32-bit and 64-bit targets; S3 5 GiB limits do not truncate on 32-bit targets, and buffer allocations clamp <code>u64</code> safely to <code>usize</code>.</li>
+<li><code>remotestorage</code> advertises <code>write_can_empty() == true</code>, <code>create_dir() == false</code>, <code>hints().shared() == true</code>, <code>hints().dir_stat() == true</code>, <code>hints().file_and_dir_coexist() == false</code>; empty-file behavior tests pass against real RSilo while <code>create_dir("a/")</code> and <code>create_dir("/")</code> both return <code>ErrorKind::Unsupported</code>.</li>
+<li><code>SimulateLayer::simulate_stat</code> uses <code>list(limit=1)</code> strictly when <code>self.config.stat_dir &amp;&amp; !inner_hints.dir_stat() &amp;&amp; inner_cap.stat() &amp;&amp; inner_cap.list()</code> on unconditional, unversioned <code>stat("dir/")</code>, elevates <code>dir_stat</code> to <code>true</code> in its own <code>hints()</code>, leaves pure KV/cache backends (<code>!list</code>) at <code>dir_stat == false</code>, never hijacks <code>remotestorage</code> / <code>hf</code> repo / <code>webdav</code> (<code>disable_create_dir</code>), and preserves conditional/versioned <code>stat("dir/")</code> (including B2 versioned <code>NotFound</code>).</li>
+<li><code>create_dir("/")</code> succeeds as a no-op via <code>Service::create_dir</code> / <code>raw::write_empty_dir_marker</code> when <code>root == "/"</code> on S3/GCS/AzBlob/OSS/Memory without issuing an empty-key wire write, while returning <code>ErrorKind::Unsupported</code> on <code>create_dir == false</code> services and passing through all layers.</li>
+<li><code>SimulateLayer</code> advertises <code>read_with_suffix</code> only when native or <code>read &amp;&amp; stat</code>; <code>Operator::read_inner</code>, <code>BufferStream</code>, <code>FuturesAsyncReader</code>, and <code>RouteService</code> reject unhinted suffix reads with <code>ErrorKind::Unsupported</code> when <code>!cap.read_with_suffix()</code>, preserve native no-stat suffix reads and <code>content_length_hint</code> without <code>stat</code>, and reject unhinted versioned suffix reads with <code>ErrorKind::Unsupported</code> when <code>stat_with_version == false</code>.</li>
+<li><code>MimeGuessLayer</code> injects inferred <code>Content-Type</code> on <code>webdav</code>, <code>vercel-blob</code>, and <code>memory</code> without a capability flag gate; <code>ChecksumLayer</code> sends read checksum hints without <code>read_with_checksum</code>; <code>RouteLayer</code> no longer needs cross-target <code>read_with_checksum</code> intersection and masks <code>compose_*</code> via <code>without_compose()</code>; <code>ImmutableIndexLayer</code> preserves <code>list_with_start_after</code>; <code>integrations/object_store</code> passes user-metadata and directory stat tests.</li>
+<li><code>async_stat.rs</code> parent/nonexistent dir tests run via <code>hints().dir_stat()</code> on <code>remotestorage</code>/<code>hf</code>/<code>lakefs</code> (and accurately respect <code>SimulateLayer::with_stat_dir(false)</code>); <code>test_remove_all_with_prefix_exists</code> runs via <code>hints().file_and_dir_coexist()</code> on <code>memory</code>/<code>s3</code> and skips cleanly on <code>fs</code>/<code>webdav</code>/<code>remotestorage</code>/<code>minio</code>/<code>seaweedfs_s3</code>/<code>s3</code> Express; generic write/compose/presign header tests pass across all ~69 backends without <code>Unsupported</code>.</li>
+<li><code>Op*::check</code> enforces all strict contract options (including <code>user_metadata</code> on <code>write</code>/<code>copy</code>/<code>compose</code> and all three <code>copy</code> metadata replacement fields per <code>specs/metadata.md</code>), allows HTTP presentation/override headers as best-effort, and <code>OpPresign::check</code> validates <code>presign_*</code> base bits independently while rejecting <code>append</code>, <code>expires</code>, <code>delete_with_recursive</code>, and unsimulated suffix ranges. <code>CapabilityCheckLayer</code> is removed.</li>
+<li>C ABI v2 tests verify 88-byte <code>opendal_capability</code> layout (with <code>offset_of!(flags) == 8</code>), <code>opendal.h</code> compilation under C11/C++/Zig <code>translate-c</code>, <code>OPENDAL_CAP_*</code> checks (including synthesized <code>OPENDAL_CAP_PRESIGN</code>), short-buffer safety with trailing sentinel bytes untouched, <code>info == NULL</code> / <code>cap == NULL</code> / <code>cap_size == 0</code> guards, <code>opendal_operator_info_get_hints</code> / <code>OPENDAL_HINT_*</code>, Java <code>u64::MAX</code> saturation, Python <code>op.hints()</code>, and Go <code>Info()</code> reading the full capability snapshot in one FFI call with <code>uint64</code> limits.</li>
+</ol>
+<h2 id="drawbacks"><a class="doc-anchor" href="#drawbacks">§</a>Drawbacks</h2>
+<ul>
+<li><strong>Workspace-wide mechanical migration:</strong> Converting <code>Capability</code> fields to methods, adding <code>fn hints(&amp;self)</code> to <code>raw::Service</code>, removing 17 best-effort hint flags, and updating behavior tests touches all ~69 core services, <code>integrations/object_store</code>, layers, and language bindings.</li>
+<li><strong>One new public type (<code>Hints</code>):</strong> Adds a minimal 8-byte opaque struct (<code>Hints</code>) to the public surface alongside <code>Capability</code>, eliminating hidden-bit hacks and keeping <code>Capability</code> strictly aligned with <code>ErrorKind::Unsupported</code> contracts.</li>
+<li><strong>Behavior change for <code>compose</code> presentation headers and <code>CapabilityCheckLayer</code> removal:</strong> Callers relying on <code>compose_with_content_type</code> returning <code>ErrorKind::Unsupported</code> or on <code>CapabilityCheckLayer</code> rejecting <code>write_with_content_type</code> / stripping unsupported <code>list.limit</code> will now observe uniform best-effort behavior.</li>
+<li><strong>C ABI v2 bump:</strong> C, Go, and Zig callers upgrading to <code>v0.60.0</code> must update to the 3-argument <code>opendal_operator_info_get_capability</code>, <code>OPENDAL_CAP_*</code>, and <code>opendal_operator_info_get_hints</code>.</li>
+</ul>
+<h2 id="rationale-and-alternatives"><a class="doc-anchor" href="#rationale-and-alternatives">§</a>Rationale and alternatives</h2>
+<ul>
+<li><strong>Why separate <code>Hints</code> from <code>Capability</code> instead of hiding private bits inside <code>Capability</code>?</strong>
+Hiding private bits inside <code>Capability</code> breaks <code>Debug</code>/<code>PartialEq</code> equivalence, silently drops state across <code>Serialize</code>/<code>Deserialize</code>, bypasses <code>CapabilityOverrideLayer</code>, and preserves implicit probing under another name. A small, public, opaque <code>Hints</code> type propagated via a required <code>raw::Service::hints(&amp;self)</code> method is compiler-enforced across all layers, observable, overridable, and keeps <code>Capability</code> 100% dedicated to strict contracts.</li>
+<li><strong>Why positive <code>Hints::dir_stat()</code> instead of negative <code>stat_dir_needs_list()</code>?</strong>
+A negative <code>stat_dir_needs_list</code> cleared by default <code>SimulateLayer</code> would be <code>false</code> on 100% of default operators across all 11 languages, violating <code>DESIGN.md</code>’s rule that public methods serve real caller decisions. Positive <code>Hints::dir_stat()</code> cleanly distinguishes native/simulated directory-stat stacks (<code>true</code>) from pure KV/cache stacks and <code>with_stat_dir(false)</code> flat stacks (<code>false</code>), and drives both <code>SimulateLayer</code> and behavior tests without guessing.</li>
+<li><strong>Why remove the 17 best-effort hint flags instead of moving them into <code>Hints</code>?</strong>
+Because core never rejects unsupported best-effort headers, 16 services already diverged across 28 write header sites (and 10 override header sites), actively breaking <code>MimeGuessLayer</code>. Moving unvalidated hints into <code>Hints</code> would only relocate chronic false negatives. Keeping <code>Hints</code> restricted to verifiable behavioral properties (<code>shared</code>, <code>file_and_dir_coexist</code>, <code>dir_stat</code>) keeps it honest and compact.</li>
+<li><strong>Why preserve 1:1 symmetry on contract options instead of merging empirically co-occurring pairs?</strong>
+Empirical co-occurrence across today’s backends is accidental and breaks symmetry with <code>Options</code> (<code>StatOptions</code>, <code>ReadOptions</code>, <code>RestoreOptions</code>, <code>CopyOptions</code>, <code>ComposeOptions</code>). Maintaining strict 1:1 naming makes the API immediately predictable and future-proof at zero ABI size cost inside <code>[u64; 4]</code>.</li>
+<li><strong>Why not add a <code>write_can_create_dir_marker</code> flag to <code>Capability</code> or <code>ServiceInfo</code>?</strong>
+<code>SimulateLayer</code> should not fabricate backend-specific protocol conventions (<code>PUT dir/</code>) from unrelated flags; putting a marker hint on <code>ServiceInfo</code> violates <code>DESIGN.md</code> (<code>ServiceInfo</code> holds only immutable identity <code>scheme</code>/<code>root</code>/<code>name</code>).</li>
+<li><strong>Why not export 98 individual C accessor functions (#9353)?</strong>
+Exporting 98 symbols locks symbol compatibility forever and turns Go’s <code>op.Info()</code> into 98 FFI calls. The explicit-capacity 88-byte snapshot delivers both single-call performance and append-only binary compatibility.</li>
+</ul>
+<h2 id="prior-art"><a class="doc-anchor" href="#prior-art">§</a>Prior art</h2>
+<ul>
+<li><strong>OpenDAL RFC #8194 / #8196 (<code>Metadata</code> and <code>Op*</code> compaction):</strong> Established opaque value types with typed accessors and single-source code generation (<code>dev/src/generate/metadata.rs</code>).</li>
+<li><strong>Explicit-size C ABI snapshots (Linux <code>copy_struct_from_user</code> / <code>statx</code>, Win32 <code>cbSize</code>):</strong> Pairing an explicit caller buffer capacity parameter with a fixed-width bitset array prevents both uninitialized input reads and short-buffer overwrites across shared library upgrades.</li>
+</ul>
+<h2 id="unresolved-questions"><a class="doc-anchor" href="#unresolved-questions">§</a>Unresolved questions</h2>
+<p>None.</p>
+<h2 id="future-possibilities"><a class="doc-anchor" href="#future-possibilities">§</a>Future possibilities</h2>
+<ul>
+<li><strong>Zero-I/O <code>Operator::can_*</code> probing:</strong> Expose thin <code>can_write(path, &amp;WriteOptions)</code> / <code>can_stat(path, &amp;StatOptions)</code> probes reusing <code>Op*::from_options</code> and <code>RouteLayer</code> target selection for combination constraints and per-path routed capabilities without adding static bits.</li>
+<li><strong>Checksum algorithm discovery:</strong> If callers later need upfront discovery of supported checksum algorithms (<code>CRC32C</code>, <code>SHA256</code>, <code>MD5</code>), it can live inside <code>Capability</code> as a compact private bitmask without changing public struct layout.</li>
+<li><strong><code>github</code> <code>create_dir</code> <code>.gitkeep</code> behavior:</strong> Reassess whether <code>core/services/github</code> should stop committing <code>.gitkeep</code> files on <code>create_dir</code> in a separate service-specific PR.</li>
+</ul>
+</div></details></section></div></main></body></html>

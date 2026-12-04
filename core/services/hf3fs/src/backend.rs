@@ -179,6 +179,9 @@ impl Service for Hf3fsBackend {
             .with_write_can_multi(true)
             .with_create_dir(true)
             .with_list(true)
+            .with_list_with_recursive(true)
+            .with_list_with_start_after(true)
+            .with_list_with_glob(true)
             .with_delete(true)
             .with_delete_with_recursive(true)
             .with_rename(true)
@@ -197,11 +200,18 @@ impl Service for Hf3fsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        if args.is_conditional() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "3FS conditional writes are unsupported",
+            )
+            .with_operation(Operation::Write));
+        }
         Ok(Hf3fsWriter::new(
             self.core.clone(),
             self.core.path(path)?,
             ctx.executor().clone(),
-            args,
+            args.concurrent(),
         ))
     }
 
@@ -337,6 +347,44 @@ mod tests {
             cfg.library_path.as_deref(),
             Some("/opt/3fs/libhf3fs_api_shared.so")
         );
+    }
+
+    #[tokio::test]
+    async fn conditional_write_is_rejected_when_a_layer_overrides_capability() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = Api::noop();
+        let (read, _read_rx, _) = IoDriver::for_test(api.clone(), 2, 4096, true);
+        let (write, _write_rx, _) = IoDriver::for_test(api.clone(), 2, 4096, false);
+        let metadata = opendal_service_fs::Fs::default()
+            .root(dir.path().to_str().unwrap())
+            .build()
+            .unwrap();
+        let backend = Hf3fsBackend {
+            core: Arc::new(Hf3fsCore {
+                root: dir.path().to_path_buf(),
+                api,
+                read,
+                write,
+            }),
+            metadata: Arc::new(metadata),
+        };
+        let op = Operator::from_parts(OperationContext::new(), Arc::new(backend)).layer(
+            layers::CapabilityOverrideLayer::new(|cap| {
+                cap.with_write_with_if_not_exists(true)
+                    .with_write_with_if_none_match(true)
+            }),
+        );
+
+        for request in [
+            op.writer_with("file").if_not_exists(true),
+            op.writer_with("file").if_none_match("*"),
+        ] {
+            let Err(err) = request.await else {
+                panic!("HF3FS must reject conditional writes before constructing the writer");
+            };
+            assert_eq!(err.kind(), ErrorKind::Unsupported);
+        }
+        assert!(!dir.path().join("file").exists());
     }
 
     #[test]

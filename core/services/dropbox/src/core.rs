@@ -34,6 +34,7 @@ use reqsign_dropbox::RequestSigner;
 use reqsign_oauth2::AccessToken;
 use serde::Deserialize;
 use serde::Serialize;
+use url::form_urlencoded;
 
 use opendal_core::raw::*;
 use opendal_core::*;
@@ -70,21 +71,40 @@ impl DropboxCore {
 
         let mut session = self.session.lock().await;
         if session.access_token.is_empty() || session.expires_at <= Timestamp::now() {
-            // Keep the exchange on the operation's transport and preserve its response handling.
-            let content = format!(
-                "grant_type=refresh_token&refresh_token={}&client_id={}&client_secret={}",
-                session.refresh_token, session.client_id, session.client_secret
-            );
-            let bs = Bytes::from(content);
+            let form = form_urlencoded::Serializer::new(String::new())
+                .append_pair("grant_type", "refresh_token")
+                .append_pair("refresh_token", &session.refresh_token)
+                .append_pair("client_id", &session.client_id)
+                .append_pair("client_secret", &session.client_secret)
+                .finish();
             let request = Request::post("https://api.dropboxapi.com/oauth2/token")
                 .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header(CONTENT_LENGTH, bs.len())
-                .body(Buffer::from(bs))
+                .header(CONTENT_LENGTH, form.len())
+                .body(Buffer::from(form))
                 .map_err(new_request_build_error)?;
 
             let resp = ctx.http_transport().send(request).await?;
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "Dropbox OAuth token request failed",
+                )
+                .with_context("service_operation", "RefreshToken")
+                .with_context("status", status.as_u16()));
+            }
+
+            // The response body and JSON errors can contain credentials.
             let token: DropboxTokenResponse = serde_json::from_reader(resp.into_body().reader())
-                .map_err(new_json_deserialize_error)?;
+                .map_err(|err| {
+                    Error::new(
+                        ErrorKind::Unexpected,
+                        "deserialize Dropbox OAuth token response",
+                    )
+                    .with_context("service_operation", "RefreshToken")
+                    .with_context("line", err.line())
+                    .with_context("column", err.column())
+                })?;
 
             session.access_token = token.access_token;
             session.expires_at =
@@ -599,5 +619,150 @@ pub fn parse_dropbox_error_summary(summary: &str) -> Option<(ErrorKind, bool)> {
         Some((ErrorKind::RateLimited, true))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use http::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE};
+    use http::{Method, Request, Response, StatusCode};
+    use opendal_core::*;
+
+    use crate::Dropbox;
+
+    const REFRESH_TOKEN: &str = "refresh+/= &%";
+    const CLIENT_ID: &str = "client&=+ id";
+    const CLIENT_SECRET: &str = "secret%+&= é";
+    const TOKEN_RESPONSE: &str = r#"{"access_token":"fixture-access","expires_in":3600}"#;
+
+    type Requests = Arc<Mutex<Vec<Request<Buffer>>>>;
+
+    struct DropboxTransport {
+        token_status: StatusCode,
+        token_body: &'static str,
+        requests: Requests,
+    }
+
+    impl HttpTransport for DropboxTransport {
+        async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
+            let (status, body) = match req.uri().path() {
+                "/oauth2/token" => (self.token_status, self.token_body),
+                "/2/files/download" => (StatusCode::OK, "fixture-file"),
+                path => panic!("unexpected Dropbox request to {path}"),
+            };
+            self.requests.lock().unwrap().push(req);
+            Ok(Response::builder()
+                .status(status)
+                .header(CONTENT_LENGTH, body.len())
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(Buffer::from(body))]),
+                    Some(body.len() as u64),
+                ))
+                .unwrap())
+        }
+    }
+
+    fn operator(
+        token_status: StatusCode,
+        token_body: &'static str,
+    ) -> Result<(Operator, Requests)> {
+        let requests = Requests::default();
+        let op = Operator::new(
+            Dropbox::default()
+                .refresh_token(REFRESH_TOKEN)
+                .client_id(CLIENT_ID)
+                .client_secret(CLIENT_SECRET),
+        )?
+        .with_context(
+            OperationContext::new().with_http_transport(HttpTransporter::new(DropboxTransport {
+                token_status,
+                token_body,
+                requests: requests.clone(),
+            })),
+        );
+        Ok((op, requests))
+    }
+
+    #[tokio::test]
+    async fn refresh_form_encodes_credentials_and_caches_access_token() -> Result<()> {
+        let (op, requests) = operator(StatusCode::OK, TOKEN_RESPONSE)?;
+        op.read("file.txt").await?;
+        op.clone().read("other.txt").await?;
+
+        let requests = requests.lock().unwrap();
+        let [refresh, first_read, second_read] = requests.as_slice() else {
+            panic!("expected one token request and two download requests");
+        };
+        assert_eq!(refresh.method(), Method::POST);
+        assert_eq!(refresh.uri(), "https://api.dropboxapi.com/oauth2/token");
+        assert_eq!(
+            refresh.headers()[CONTENT_TYPE],
+            "application/x-www-form-urlencoded"
+        );
+        assert_eq!(
+            refresh.headers()[CONTENT_LENGTH],
+            refresh.body().len().to_string()
+        );
+        assert!(refresh.headers().get(AUTHORIZATION).is_none());
+        let body = refresh.body().to_bytes();
+        let form = std::str::from_utf8(&body).unwrap();
+        let fields: Vec<_> = form.split('&').map(|field| field.split_once('=')).collect();
+        assert_eq!(
+            fields,
+            [
+                Some(("grant_type", "refresh_token")),
+                Some(("refresh_token", "refresh%2B%2F%3D+%26%25")),
+                Some(("client_id", "client%26%3D%2B+id")),
+                Some(("client_secret", "secret%25%2B%26%3D+%C3%A9")),
+            ]
+        );
+        for read in [first_read, second_read] {
+            assert_eq!(
+                read.uri(),
+                "https://content.dropboxapi.com/2/files/download"
+            );
+            assert_eq!(read.headers()[AUTHORIZATION], "Bearer fixture-access");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refresh_rejects_non_success_status_before_reading_token_fields() -> Result<()> {
+        let (op, requests) = operator(StatusCode::SERVICE_UNAVAILABLE, TOKEN_RESPONSE)?;
+        let err = op.read("file.txt").await.unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+        assert!(err.to_string().contains("status: 503"));
+        assert!(!format!("{err}\n{err:#?}").contains("fixture-access"));
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_refresh_response_omits_credentials_from_error() -> Result<()> {
+        let (op, requests) = operator(
+            StatusCode::OK,
+            r#"{"access_token":"fixture-access","expires_in":"echoed-oauth-credential"}"#,
+        )?;
+        let err = op.read("file.txt").await.unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::Unexpected);
+        assert!(err.is_permanent());
+        let diagnostics = format!("{err}\n{err:#?}");
+        for secret in [
+            "fixture-access",
+            "echoed-oauth-credential",
+            REFRESH_TOKEN,
+            CLIENT_ID,
+            CLIENT_SECRET,
+        ] {
+            assert!(!diagnostics.contains(secret));
+        }
+        assert!(err.message().contains("OAuth token response"));
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        Ok(())
     }
 }

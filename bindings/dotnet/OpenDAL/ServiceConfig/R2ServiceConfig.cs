@@ -45,7 +45,7 @@ namespace OpenDAL.ServiceConfig
         /// </summary>
         public bool? DisableConfigLoad { get; init; }
         /// <summary>
-        /// Explicit R2-compatible endpoint. Use this field for a proxy, gateway, or test server. Set exactly one of `endpoint` and `account_id`.
+        /// Explicit HTTP(S) base URL for R2. Use this field for a proxy, gateway, or test server. Set exactly one of `endpoint` and `account_id`.
         /// </summary>
         public string? Endpoint { get; init; }
         /// <summary>

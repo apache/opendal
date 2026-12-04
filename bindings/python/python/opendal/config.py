@@ -982,8 +982,10 @@ class MinioConfig(TypedDict):
     """Bucket name.  This field is required."""
     disable_config_load: NotRequired[bool]
     """Disable loading credentials from AWS environment variables and shared profile files.  When enabled, signing requires both `access_key_id` and `secret_access_key`."""
+    enable_virtual_host_style: NotRequired[bool]
+    """Use virtual-hosted-style addressing with a DNS endpoint configured in `MINIO_DOMAIN`."""
     endpoint: Required[str]
-    """MinIO endpoint.  This field is required because MinIO deployments do not share a universal endpoint."""
+    """HTTP(S) base URL of the MinIO server.  This field is required because MinIO deployments do not share a universal endpoint."""
     region: NotRequired[str]
     """Signing region.  The default is `auto`. Set this field when the deployment requires a configured region."""
     root: NotRequired[str | os.PathLike[str]]
@@ -1326,7 +1328,7 @@ class R2Config(TypedDict):
     disable_config_load: NotRequired[bool]
     """Disable loading credentials from AWS environment variables and shared profile files.  Set both `access_key_id` and `secret_access_key` when enabled."""
     endpoint: NotRequired[str]
-    """Explicit R2-compatible endpoint.  Use this field for a proxy, gateway, or test server. Set exactly one of `endpoint` and `account_id`."""
+    """Explicit HTTP(S) base URL for R2.  Use this field for a proxy, gateway, or test server. Set exactly one of `endpoint` and `account_id`."""
     jurisdiction: NotRequired[str]
     """R2 jurisdiction.  Supported values are `eu`, `fedramp`, and `us`. This field requires `account_id` and cannot be used with `endpoint`."""
     root: NotRequired[str | os.PathLike[str]]

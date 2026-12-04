@@ -990,10 +990,6 @@ impl S3Builder {
         .credential_provider(credential_providers)
     }
 
-    pub(crate) fn build_with_scheme(self, scheme: &'static str) -> Result<S3Backend> {
-        self.build_inner(scheme)
-    }
-
     pub(crate) fn build_with_resolved_endpoint(
         self,
         scheme: &'static str,
@@ -1002,7 +998,7 @@ impl S3Builder {
         self.build_backend(scheme, Some(endpoint))
     }
 
-    fn build_inner(self, scheme: &'static str) -> Result<S3Backend> {
+    pub(crate) fn build_inner(self, scheme: &'static str) -> Result<S3Backend> {
         self.build_backend(scheme, None)
     }
 

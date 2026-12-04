@@ -243,7 +243,7 @@ impl S3Builder {
         self
     }
 
-    /// Set default storage_class for this backend.
+    /// Set the default storage class for objects created by writes and copies.
     ///
     /// Available values:
     /// - `DEEP_ARCHIVE`
@@ -2968,6 +2968,51 @@ mod tests {
             1,
             "session operations in multipart copy must share one session"
         );
+    }
+
+    #[tokio::test]
+    async fn test_s3_copy_paths_honor_default_storage_class() -> Result<()> {
+        const PART_SIZE: usize = 5 * 1024 * 1024;
+        for storage_class in [None, Some("GLACIER_IR")] {
+            let transport = S3ExpressMockTransport::new(CreateSessionOutcome::Success)
+                .with_source_content_length(2 * PART_SIZE as u64);
+            let mut builder = S3Builder::default()
+                .bucket("example")
+                .region("us-west-2")
+                .skip_signature();
+            if let Some(storage_class) = storage_class {
+                builder = builder.default_storage_class(storage_class);
+            }
+            let ctx = OperationContext::new()
+                .with_http_transport(HttpTransporter::new(transport.clone()));
+            let op = Operator::new(builder)?.with_context(ctx);
+
+            op.copy("source", "single").await?;
+            op.copy_with("source", "multipart").chunk(PART_SIZE).await?;
+
+            let requests = transport.requests();
+            let single = requests
+                .iter()
+                .find(|req| {
+                    req.uri.query().is_none()
+                        && req.headers.contains_key(constants::X_AMZ_COPY_SOURCE)
+                })
+                .expect("CopyObject request must be captured");
+            let multipart = requests
+                .iter()
+                .find(|req| req.uri.query() == Some("uploads"))
+                .expect("CreateMultipartUpload request must be captured");
+            for request in [single, multipart] {
+                assert_eq!(
+                    request.headers.get(constants::X_AMZ_STORAGE_CLASS),
+                    storage_class.map(HeaderValue::from_static).as_ref(),
+                    "{} {}",
+                    request.method,
+                    request.uri,
+                );
+            }
+        }
+        Ok(())
     }
 
     #[tokio::test]

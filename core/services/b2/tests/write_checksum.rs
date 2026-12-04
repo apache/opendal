@@ -24,9 +24,10 @@ use futures::stream;
 use http::{Request, Response, StatusCode, header};
 use opendal_core::options::WriteOptions;
 use opendal_core::{
-    Buffer, Checksum, ChecksumAlgo, ErrorKind, HttpBody, HttpTransport, HttpTransporter,
+    Buffer, Checksum, ChecksumAlgo, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter,
     OperationContext, Operator, Result, WriteChecksum, Writer,
 };
+use opendal_executor_tokio::TokioExecutor;
 use opendal_layer_retry::RetryLayer;
 use opendal_service_b2::B2;
 use serde_json::{Value, json};
@@ -137,8 +138,11 @@ fn operator(transport: impl HttpTransport) -> Result<Operator> {
             .application_key_id("test-key")
             .application_key("test-secret"),
     )?;
-    Ok(op
-        .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(transport))))
+    Ok(op.with_context(
+        OperationContext::new()
+            .with_http_transport(HttpTransporter::new(transport))
+            .with_executor(Executor::with(TokioExecutor::default())),
+    ))
 }
 
 fn scripted_operator(

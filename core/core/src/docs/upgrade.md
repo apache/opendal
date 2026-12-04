@@ -351,6 +351,19 @@ wildcard arm when matching either non-exhaustive enum. If you use split
 crates, import these types from `opendal_layer_timeout` and
 `opendal_layer_retry`, respectively.
 
+`RetryLayer` uses the operation executor's `Execute::sleep` for async backoff.
+If your application relied on the implicit Tokio or browser timer, configure a
+base `OperationContext` with a timer-capable executor. For Tokio, use the
+[Tokio adapter](#use-standalone-http-transport-and-executor-adapters) with the
+runtime's time driver enabled. For a browser runtime, supply an executor whose
+`Execute::sleep` uses the host's timers.
+If an async retry needs to wait and the executor supplies no timer, it returns
+`ErrorKind::ConfigInvalid` with the triggering error as its source. Synchronous
+factory retries still use blocking waits.
+
+`HedgeLayer`, `TimeoutLayer`, and `TailCutLayer` still fall back to Tokio when their
+executor supplies no timer for a wait.
+
 Previously, when no `AimdLayerBuilder::with_sleep` hook was configured and
 the context executor supplied no timer, AIMD fell back to Tokio's timer. AIMD
 now uses the context executor for timed admission waits. Remove any calls to
@@ -559,6 +572,14 @@ To switch to an application-supplied Rustls provider, enable
 Reqwest's `rustls` feature. Install your provider with
 `rustls::crypto::CryptoProvider::install_default` before constructing a
 Reqwest client.
+
+If reqwest selects Rustls without a built-in crypto provider, install a
+process-wide provider before making a request with the default transport or
+loading an operator whose `context.http.*` options build a client. Reqwest's
+missing-provider panic invokes the configured panic hook. With panic unwinding
+enabled, OpenDAL returns `ErrorKind::ConfigInvalid` and the same default
+transport can make requests after installation. A `panic = "abort"` build aborts
+if reqwest panics because the provider is missing.
 
 ## `PrometheusClientLayer` uses `prometheus-client` 0.26
 

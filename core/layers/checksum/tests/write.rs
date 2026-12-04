@@ -21,6 +21,7 @@ use std::time::Duration;
 use opendal_core::raw::oio::{self, ReadStreamDyn};
 use opendal_core::raw::*;
 use opendal_core::*;
+use opendal_executor_tokio::TokioExecutor;
 use opendal_layer_checksum::ChecksumLayer;
 use opendal_layer_checksum::WriteChecksumPolicy;
 use opendal_layer_retry::RetryLayer;
@@ -415,8 +416,12 @@ async fn retry_layer_replays_only_replayable_body_work_on_the_same_writer() -> R
         ),
     ] {
         let fixture = Fixture::new(true, Some(fault));
-        let op = fixture
-            .operator()?
+        let op = fixture.operator()?;
+        let context = op
+            .base_context()
+            .with_executor(Executor::with(TokioExecutor::default()));
+        let op = op
+            .with_context(context)
             .layer(
                 RetryLayer::new()
                     .with_min_delay(Duration::ZERO)

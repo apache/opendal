@@ -2875,7 +2875,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_temporary_error_on_cache_miss_preserves_status_and_retries() {
+        use opendal_executor_tokio::TokioExecutor;
         use opendal_layer_retry::RetryLayer;
+
+        let context =
+            OperationContext::new().with_executor(Executor::with(TokioExecutor::default()));
 
         // 1. Transient error from `stat` preserves `is_temporary()` and succeeds via `RetryLayer`.
         let cache = memory_cache().await;
@@ -2899,6 +2903,7 @@ mod tests {
         let stat_calls = builder.stat_calls.clone();
         let op = Operator::new(builder)
             .unwrap()
+            .with_context(context.clone())
             .layer(FoyerLayer::new(cache.clone()))
             .layer(RetryLayer::new().with_min_delay(Duration::from_millis(1)));
 
@@ -2917,6 +2922,7 @@ mod tests {
         let open_calls = builder.open_calls.clone();
         let op = Operator::new(builder)
             .unwrap()
+            .with_context(context.clone())
             .layer(FoyerLayer::new(cache.clone()))
             .layer(RetryLayer::new().with_min_delay(Duration::from_millis(1)));
 
@@ -2931,6 +2937,7 @@ mod tests {
         let stat_calls = builder.stat_calls.clone();
         let op = Operator::new(builder)
             .unwrap()
+            .with_context(context)
             .layer(FoyerLayer::new(cache))
             .layer(RetryLayer::new().with_min_delay(Duration::from_millis(1)));
 

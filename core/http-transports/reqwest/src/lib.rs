@@ -23,7 +23,7 @@
 use std::fmt::{Debug, Formatter};
 use std::future;
 use std::mem;
-use std::sync::LazyLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use futures::TryStreamExt;
 use http::Request;
@@ -45,24 +45,26 @@ mod config;
 
 pub use config::register_http_context;
 
-static DEFAULT_REQWEST_TRANSPORT: LazyLock<ReqwestTransport> =
-    LazyLock::new(|| ReqwestTransport::new(reqwest::Client::new()));
+static DEFAULT_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static DEFAULT_CLIENT_INIT: Mutex<()> = Mutex::new(());
 
-/// A HTTP transport with [`reqwest::Client`].
-#[derive(Clone)]
+/// An HTTP transport backed by [`reqwest::Client`].
+///
+/// The default transport shares a client initialized on the first request.
+/// Install a process-wide Rustls crypto provider before the first request if
+/// reqwest requires one. With panic unwinding enabled, the configured panic
+/// hook runs before OpenDAL converts the missing-provider panic to
+/// [`ErrorKind::ConfigInvalid`]. The same transport can initialize its client
+/// after provider installation. A `panic = "abort"` build aborts if reqwest
+/// panics because the provider is missing.
+#[derive(Clone, Default)]
 pub struct ReqwestTransport {
-    client: reqwest::Client,
+    client: Option<reqwest::Client>,
 }
 
 impl Debug for ReqwestTransport {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReqwestTransport").finish()
-    }
-}
-
-impl Default for ReqwestTransport {
-    fn default() -> Self {
-        DEFAULT_REQWEST_TRANSPORT.clone()
     }
 }
 
@@ -75,7 +77,29 @@ impl From<reqwest::Client> for ReqwestTransport {
 impl ReqwestTransport {
     /// Create a new transport from a [`reqwest::Client`].
     pub fn new(client: reqwest::Client) -> Self {
-        Self { client }
+        Self {
+            client: Some(client),
+        }
+    }
+
+    fn client(&self) -> Result<&reqwest::Client> {
+        if let Some(client) = self.client.as_ref().or_else(|| DEFAULT_CLIENT.get()) {
+            return Ok(client);
+        }
+
+        // Serialize fallible initialization without caching errors or taking
+        // the lock on requests after initialization succeeds.
+        let _initializing = DEFAULT_CLIENT_INIT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(client) = DEFAULT_CLIENT.get() {
+            return Ok(client);
+        }
+        let client = build_client(
+            reqwest::Client::builder(),
+            "failed to build default reqwest client",
+        )?;
+        Ok(DEFAULT_CLIENT.get_or_init(|| client))
     }
 }
 
@@ -124,7 +148,7 @@ impl HttpTransport for ReqwestTransport {
         }
 
         let mut req_builder = self
-            .client
+            .client()?
             .request(parts.method, url)
             .headers(parts.headers);
 
@@ -216,15 +240,44 @@ impl HttpTransport for ReqwestTransport {
 /// request.
 #[doc(hidden)]
 pub fn install_default() {
-    HttpTransporter::install_default(LazyReqwestTransport);
+    HttpTransporter::install_default(ReqwestTransport::default());
 }
 
-struct LazyReqwestTransport;
+fn build_client(
+    builder: reqwest::ClientBuilder,
+    error_message: &'static str,
+) -> Result<reqwest::Client> {
+    // Reqwest selects TLS from its unified Cargo features, which may include
+    // features enabled by other crates. Let it select the backend and provider.
+    // Reqwest 0.13 panics here if its Rustls backend needs an installed provider.
+    #[cfg(all(not(target_arch = "wasm32"), panic = "unwind"))]
+    let client = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| builder.build())) {
+        Ok(result) => result,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+            if message.is_some_and(|message| {
+                message.starts_with(
+                    "No rustls crypto provider is configured. \
+                     When using the `rustls-no-provider` feature",
+                )
+            }) {
+                return Err(Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "reqwest requires a Rustls crypto provider. Install a process-wide provider \
+                     or enable the rustls or native-tls transport feature",
+                ));
+            }
+            std::panic::resume_unwind(payload);
+        }
+    };
+    #[cfg(any(target_arch = "wasm32", panic = "abort"))]
+    let client = builder.build();
 
-impl HttpTransport for LazyReqwestTransport {
-    async fn fetch(&self, req: Request<Buffer>) -> Result<Response<HttpBody>> {
-        DEFAULT_REQWEST_TRANSPORT.fetch(req).await
-    }
+    // Reqwest build errors can include client configuration.
+    client.map_err(|_| Error::new(ErrorKind::Unexpected, error_message))
 }
 
 #[inline]
@@ -248,8 +301,13 @@ mod tests {
 
     #[cfg(any(feature = "rustls", feature = "native-tls"))]
     #[test]
-    fn test_default_transport_succeeds() {
-        let _ = ReqwestTransport::default();
+    fn default_transports_share_client() {
+        let first = ReqwestTransport::default();
+        let second = ReqwestTransport::default();
+        assert!(std::ptr::eq(
+            first.client().unwrap(),
+            second.client().unwrap()
+        ));
     }
 
     #[test]

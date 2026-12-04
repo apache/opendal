@@ -27,16 +27,19 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.opendal.AsyncExecutor;
 import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.OpenDALException;
 import org.apache.opendal.Operator;
 import org.apache.opendal.ServiceConfig;
+import org.apache.opendal.layer.RetryLayer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -80,6 +83,39 @@ public class HttpTransportTest {
                 final Operator blocking = async.blocking()) {
             assertThat(async.read("example.txt").join()).isEqualTo(content);
             assertThat(blocking.read("example.txt")).isEqualTo(content);
+        }
+    }
+
+    @ParameterizedTest(name = "dedicated executor={0}")
+    @ValueSource(booleans = {false, true})
+    void testAsyncStatRetriesWithJavaExecutor(boolean dedicatedExecutor) throws Exception {
+        final AtomicInteger attempts = new AtomicInteger();
+        server.createContext("/object", exchange -> {
+            try {
+                if (!"HEAD".equals(exchange.getRequestMethod())) {
+                    exchange.sendResponseHeaders(405, -1);
+                } else if (attempts.incrementAndGet() == 1) {
+                    exchange.sendResponseHeaders(503, -1);
+                } else {
+                    exchange.getResponseHeaders().set("Content-Length", "8");
+                    exchange.sendResponseHeaders(200, -1);
+                }
+            } finally {
+                exchange.close();
+            }
+        });
+        final ServiceConfig.Http config = ServiceConfig.Http.builder()
+                .endpoint("http://127.0.0.1:" + server.getAddress().getPort())
+                .build();
+        try (final AsyncExecutor executor = dedicatedExecutor ? AsyncExecutor.createTokioExecutor(1) : null;
+                final AsyncOperator base = AsyncOperator.of(config, executor);
+                final AsyncOperator retrying = base.layer(RetryLayer.builder()
+                        .minDelay(Duration.ofMillis(1))
+                        .maxTimes(1)
+                        .build())) {
+            assertThat(retrying.stat("object").get(5, TimeUnit.SECONDS).getContentLength())
+                    .isEqualTo(8);
+            assertThat(attempts.get()).isEqualTo(2);
         }
     }
 

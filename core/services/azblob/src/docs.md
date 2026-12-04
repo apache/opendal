@@ -29,6 +29,13 @@ account and read the blob. Set a positive expiration of at most seven days.
 Response content-disposition overrides return `Unsupported` with user
 delegation SAS. Supplied SAS and SharedKey credentials take precedence.
 
+### Segmented copy
+
+With request signing enabled, segmented copy uses Shared Key or SAS
+credentials. If the signer resolves a bearer credential, the copier returns
+`Unsupported` before sending the first block staging request. `copy_can_multi`
+reports segmented-copy support, with credential selection at execution time.
+
 ### Soft-deleted blobs
 
 Use `list_with(path).deleted(true)` to include soft-deleted blobs retained by

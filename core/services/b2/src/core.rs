@@ -1382,7 +1382,7 @@ pub(crate) mod tests {
                         assert_eq!(dispositions, [self.expected_disposition]);
                         assert_eq!(
                             headers["x-bz-info-application-validation"],
-                            "caf%C3%A9%20%2B%20%25"
+                            "r%C3%A9sum%C3%A9%20%2B%20%25"
                         );
                         assert_eq!(headers["x-bz-info-content-disposition"], "custom");
                         ""
@@ -1412,7 +1412,7 @@ pub(crate) mod tests {
                         [
                             ("B2-Content-Disposition", "inline"),
                             ("Content-Disposition", "custom"),
-                            ("Application-Validation", "café + %"),
+                            ("Application-Validation", "résumé + %"),
                         ]
                         .map(|(key, value)| (key.to_owned(), value.to_owned()))
                         .into(),

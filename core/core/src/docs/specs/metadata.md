@@ -19,9 +19,11 @@ supports lookup, length checks, and iteration without requiring a `HashMap`
 allocation. An absent user-metadata map and an explicitly supplied empty map
 remain distinguishable.
 
-Rust metadata and finalized operation arguments use compact blocks whose
-encoded size, including indexes, must not exceed `u16::MAX` bytes. Construction
-panics when a block exceeds this bound. Services and callers should enforce
+Rust metadata and finalized operation arguments use compact blocks limited to
+`u16::MAX` encoded bytes, including indexes. OpenDAL returns `ConfigInvalid` when
+public operation options exceed this bound during conversion.
+`MetadataBuilder::build` and infallible raw option constructors and setters panic
+if their encoded values exceed the bound. Services and callers should enforce
 their own smaller protocol limits before reaching this representation boundary.
 
 ## User metadata on write and compose

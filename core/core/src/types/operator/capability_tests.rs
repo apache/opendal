@@ -576,21 +576,46 @@ async fn test_write_requires_user_metadata_support_before_dispatch() -> Result<(
 #[tokio::test]
 async fn test_write_with_unsupported_expiration() {
     let op = Operator::new(crate::services::Memory::default()).unwrap();
-    let expires = Duration::from_secs(60);
+    for expires in [Duration::ZERO, Duration::from_secs(60)] {
+        let err = op
+            .write_with("path", "data")
+            .expires(expires)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+
+        let err = op
+            .writer_with("path")
+            .expires(expires)
+            .await
+            .expect_err("writer with expiration must fail");
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+    }
+    assert!(!op.exists("path").await.unwrap());
+}
+
+#[tokio::test]
+async fn test_writer_with_zero_expiration() {
+    let op = new_test_operator(
+        Capability::new()
+            .with_write(true)
+            .with_write_with_expires(true),
+    );
     let err = op
-        .write_with("path", "data")
-        .expires(expires)
+        .writer_with("path")
+        .expires(Duration::ZERO)
         .await
-        .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Unsupported);
+        .expect_err("zero expiration must fail when opening the writer");
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 
     let err = op
         .writer_with("path")
-        .expires(expires)
+        .if_match("etag")
+        .expires(Duration::ZERO)
         .await
-        .expect_err("writer with expiration must fail");
+        .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
-    assert!(!op.exists("path").await.unwrap());
+    assert!(err.message().contains("if_match"));
 }
 
 #[tokio::test]
@@ -1452,6 +1477,27 @@ async fn test_presign_delete_honors_capability_override() {
         .expect_err("mock service rejects presign");
     assert!(err.to_string().contains("operation is not supported"));
     op.delete_with("path").if_match("etag").await.unwrap();
+}
+
+#[tokio::test]
+async fn test_presign_read_compact_size_bounds() {
+    let op = new_test_operator(
+        Capability::new()
+            .with_presign_read(true)
+            .with_read_with_version(true),
+    );
+    let err = op
+        .presign_read_options(
+            "path",
+            Duration::from_secs(60),
+            options::ReadOptions {
+                version: Some("v".repeat(u16::MAX as usize - 3)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 }
 
 #[tokio::test]

@@ -933,8 +933,11 @@ pub struct WriteOptions {
     /// durations up to their supported precision.
     ///
     /// Raises `opendal.exceptions.Unsupported` when the service does not
-    /// advertise `op.capability().write_with_expires`. A zero or
-    /// unrepresentable duration raises `opendal.exceptions.ConfigInvalid`.
+    /// advertise `op.capability().write_with_expires`. With that capability,
+    /// `write()` and `open()` raise `opendal.exceptions.ConfigInvalid` for a
+    /// zero duration before accessing storage. A duration that the service cannot
+    /// represent raises the same exception during `write()` or when closing a file
+    /// returned by `open()`.
     pub expires: Option<std::time::Duration>,
     /// Request checksum verification for this write. See `WriteChecksum` for
     /// each form and its errors. `None` preserves the service default.

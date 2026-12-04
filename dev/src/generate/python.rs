@@ -1208,6 +1208,19 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 ),
                 "`write()` without `chunk` passes its bytes to the service writer as one\nwrite.",
             ),
+            (
+                concat!(
+                    "a zero duration raises `opendal.exceptions.ConfigInvalid` before the\n",
+                    "writer opens. Durations outside the service's supported range return\n",
+                    "the same error during the write.",
+                ),
+                concat!(
+                    "`write()` and `open()` raise `opendal.exceptions.ConfigInvalid` for a\n",
+                    "zero duration before accessing storage. A duration that the service cannot\n",
+                    "represent raises the same exception during `write()` or when closing a file\n",
+                    "returned by `open()`.",
+                ),
+            ),
         ],
     },
     PyOptions {
@@ -6859,12 +6872,16 @@ print(json.dumps(docs))
                         _ => format!("Check [`Capability::{name}`](crate::Capability::{name})."),
                     });
                 }
-                // The Python wording of `append` names its exception.
-                if field.name != "append" {
-                    for name in spans(&python.doc, "opendal.exceptions.") {
-                        doc.push("It returns".to_string());
-                        doc.push(format!("[`crate::ErrorKind::{name}`]."));
+                for name in spans(&python.doc, "opendal.exceptions.") {
+                    // The example text below supplies these exception references.
+                    if matches!(
+                        (field.name.as_str(), name),
+                        ("append", _) | ("expires", "ConfigInvalid")
+                    ) {
+                        continue;
                     }
+                    doc.push("It returns".to_string());
+                    doc.push(format!("[`crate::ErrorKind::{name}`]."));
                 }
             }
             let core_text: &[&str] = match field.name.as_str() {
@@ -6882,6 +6899,12 @@ print(json.dumps(docs))
                     "",
                     "A storage service can return the metadata on stat.",
                     "[`crate::Reader::metadata`] may omit it, for example on `fs`.",
+                ],
+                "expires" => &[
+                    "For services that support expiration,",
+                    "a zero duration returns [`crate::ErrorKind::ConfigInvalid`] before the",
+                    "writer opens. Durations outside the service's supported range return",
+                    "the same error during the write.",
                 ],
                 _ => &[],
             };

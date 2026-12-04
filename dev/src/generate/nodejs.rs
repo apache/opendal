@@ -664,10 +664,10 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
     renamed: &[],
     docs: &[],
     // JS writes go through `write()`, `writeSync()`, and the writers that
-    // `writer()` and `writerSync()` return. JS has no `if_not_changed` and no
-    // reader metadata, the write `chunk` is a `bigint`, and a zero `expires`
-    // fails in the binding before core sees it. JS has no `Writer::copy_from`
-    // and takes the checksum forms of `write_checksum_ts_type`.
+    // `writer()` and `writerSync()` return. The write `chunk` is a `bigint`,
+    // and the binding rejects invalid `expires` values before core validates
+    // capabilities. JS has no `Writer::copy_from` and takes the checksum forms
+    // of `write_checksum_ts_type`.
     rewrites: &[
         (
             concat!(
@@ -704,8 +704,18 @@ const WRITE_OPTIONS: JsOptions = JsOptions {
             "`0n` has the same behavior as omitting it\n- When chunk size is set:",
         ),
         (
-            "A zero or\nunrepresentable duration produces",
-            "A duration that\nthe service cannot represent produces",
+            concat!(
+                ". With that capability,\n",
+                "a zero duration produces an error whose message includes `ConfigInvalid` before the\n",
+                "writer opens. Durations outside the service's supported range return\n",
+                "the same error during the write.",
+            ),
+            concat!(
+                ".\nA duration that the service cannot represent produces an error whose message\n",
+                "includes `ConfigInvalid` during the write or when closing a writer.\n\n",
+                "Invalid values such as `0` fail with `InvalidArg` during argument validation,\n",
+                "before OpenDAL checks service capabilities.",
+            ),
         ),
         (
             concat!(

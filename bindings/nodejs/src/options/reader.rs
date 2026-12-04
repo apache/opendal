@@ -84,6 +84,8 @@ pub struct ReaderOptions {
 
     /// Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
     /// `gap`, which merges nearby ranges, has no effect.
+    ///
+    /// A negative value, or one above `2^64 - 1`, fails the operation.
     pub gap: Option<napi::bindgen_prelude::BigInt>,
 
     /// Read only when the file has this exact ETag.
@@ -205,7 +207,10 @@ impl TryFrom<ReaderOptions> for opendal::options::ReaderOptions {
                 .transpose()?
                 .unwrap_or_default(),
             chunk: value.chunk.map(|v| v as usize),
-            gap: value.gap.map(|v| v.get_u64().1 as usize),
+            gap: value
+                .gap
+                .map(|v| super::bigint_to_usize(&v, "gap"))
+                .transpose()?,
             prefetch: value.prefetch.unwrap_or_default() as usize,
             checksum: Default::default(),
         })

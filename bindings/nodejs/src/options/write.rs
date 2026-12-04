@@ -92,6 +92,8 @@ pub struct WriteOptions {
     /// - Improve overall throughput
     /// - Lower operation costs
     /// - Better utilize network bandwidth
+    ///
+    /// A negative value, or one above `2^64 - 1`, fails the operation.
     pub chunk: Option<napi::bindgen_prelude::BigInt>,
 
     /// Sets `Content-Type` header for this write operation.
@@ -374,7 +376,10 @@ impl TryFrom<WriteOptions> for opendal::options::WriteOptions {
                 .map(|v| crate::validate::parse_count(v, "concurrent", 0))
                 .transpose()?
                 .unwrap_or_default(),
-            chunk: value.chunk.map(|v| v.get_u64().1 as usize),
+            chunk: value
+                .chunk
+                .map(|v| super::bigint_to_usize(&v, "chunk"))
+                .transpose()?,
             checksum: value
                 .checksum
                 .map(crate::checksum::write_checksum)

@@ -106,7 +106,7 @@ describe('ReadOptions keeps its historical surface', () => {
   }
 
   for (const [method, read] of READS) {
-    test(`${method} converts each member as main did`, async () => {
+    test(`${method} converts each member`, async () => {
       assert.equal((await read(op, file, { chunk: 4, concurrent: 2 })).toString(), content)
       // `chunk` reaches core: only a chunked read checks an offset past the
       // end against the file size on memory, and a zero `chunk` reads as if
@@ -114,9 +114,9 @@ describe('ReadOptions keeps its historical surface', () => {
       assert.equal((await read(op, file, { offset: 100n })).length, 0)
       assert.equal((await read(op, file, { offset: 100n, chunk: 0 })).length, 0)
       await expect(read(op, file, { offset: 100n, chunk: 4 })).rejects.toThrowError(/^RangeNotSatisfied \(permanent\)/)
-      // `gap` ignores its sign and the bits above 64, as main did.
-      assert.equal((await read(op, file, { gap: -1n })).toString(), content)
-      assert.equal((await read(op, file, { gap: 1n << 64n })).toString(), content)
+      // Valid `gap` values leave this single-range read unchanged.
+      assert.equal((await read(op, file, { gap: 0n })).toString(), content)
+      assert.equal((await read(op, file, { gap: 1n })).toString(), content)
       // An empty range returns no bytes without accessing storage.
       assert.equal((await read(op, `${file}-missing`, { size: 0n })).length, 0)
     })

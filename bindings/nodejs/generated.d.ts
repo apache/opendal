@@ -1996,6 +1996,8 @@ export interface ReaderOptions {
   /**
    * Readers returned by `reader()` and `readerSync()` read the whole file as one range, so
    * `gap`, which merges nearby ranges, has no effect.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
    */
   gap?: bigint
   /**
@@ -2150,7 +2152,11 @@ export interface ReadOptions {
    * fails the read with an error whose message includes `Unsupported`.
    */
   chunk?: number
-  /** Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect. */
+  /**
+   * Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect.
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
+   */
   gap?: bigint
   /**
    * Read from this byte offset instead of from the start of the file.
@@ -2581,6 +2587,8 @@ export interface WriteOptions {
    * - Improve overall throughput
    * - Lower operation costs
    * - Better utilize network bandwidth
+   *
+   * A negative value, or one above `2^64 - 1`, fails the operation.
    */
   chunk?: bigint
   /**

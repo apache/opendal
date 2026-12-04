@@ -192,6 +192,7 @@ class AsyncOperator:
         if_version_not_match: str | None = None,
         if_not_changed: Metadata | None = None,
         source_version: str | None = None,
+        replace_metadata: bool | None = None,
         user_metadata: dict[str, str] | None = None,
         content_type: str | None = None,
         content_language: str | None = None,
@@ -225,13 +226,17 @@ class AsyncOperator:
             `Metadata` from `stat()` or `list()` recorded.
         source_version : str, optional
             The version of the source file to copy.
+        replace_metadata : bool, optional
+            Replace the target's metadata set and allow same-path copy. Defaults
+            to False. Set True to supply metadata options or to clear all copied
+            metadata. Requires `copy_with_replace_metadata`.
         user_metadata : dict, optional
-            The user metadata of the target. Setting it, `content_type`, or
-            `content_language` replaces all metadata of the target.
+            The complete user metadata of the target. Requires
+            `replace_metadata` and `copy_with_user_metadata`.
         content_type : str, optional
-            The content type of the target. See `user_metadata`.
+            The requested Content-Type when replacing metadata (best effort).
         content_language : str, optional
-            The content language of the target. See `user_metadata`.
+            The requested Content-Language when replacing metadata (best effort).
         source_content_length_hint : int, optional
             The known size of the source file. Set it only when the source
             cannot change, for example with `source_version`.
@@ -1393,6 +1398,7 @@ class Operator:
         if_version_not_match: str | None = None,
         if_not_changed: Metadata | None = None,
         source_version: str | None = None,
+        replace_metadata: bool | None = None,
         user_metadata: dict[str, str] | None = None,
         content_type: str | None = None,
         content_language: str | None = None,
@@ -1426,13 +1432,17 @@ class Operator:
             `Metadata` from `stat()` or `list()` recorded.
         source_version : str, optional
             The version of the source file to copy.
+        replace_metadata : bool, optional
+            Replace the target's metadata set and allow same-path copy. Defaults
+            to False. Set True to supply metadata options or to clear all copied
+            metadata. Requires `copy_with_replace_metadata`.
         user_metadata : dict, optional
-            The user metadata of the target. Setting it, `content_type`, or
-            `content_language` replaces all metadata of the target.
+            The complete user metadata of the target. Requires
+            `replace_metadata` and `copy_with_user_metadata`.
         content_type : str, optional
-            The content type of the target. See `user_metadata`.
+            The requested Content-Type when replacing metadata (best effort).
         content_language : str, optional
-            The content language of the target. See `user_metadata`.
+            The requested Content-Language when replacing metadata (best effort).
         source_content_length_hint : int, optional
             The known size of the source file. Set it only when the source
             cannot change, for example with `source_version`.

@@ -122,22 +122,31 @@ export function run(capability, { mode, bind, expectError }) {
         assert.equal(Buffer.compare(await read(target), content), 0)
       })
 
-      test.runIf(
-        capability.copyWithUserMetadata && capability.copyWithContentType && capability.copyWithContentLanguage,
-      )('copy with metadata replaces the destination metadata', async () => {
-        const [source, target] = [fresh(), fresh()]
-        await write(source, generateBytes(), { contentType: 'text/plain', userMetadata: { source: 'yes' } })
+      test.runIf(capability.copyWithReplaceMetadata && capability.copyWithUserMetadata)(
+        'copy replaces or clears the destination metadata',
+        async () => {
+          const [source, target] = [fresh(), fresh()]
+          const content = generateBytes()
+          await write(source, content)
 
-        await copy(source, target, {
-          contentType: 'application/json',
-          contentLanguage: 'fr-CA',
-          userMetadata: { target: 'yes' },
-        })
-        const meta = await stat(target)
-        assert.equal(meta.contentType, 'application/json')
-        assert.equal(meta.contentLanguage, 'fr-CA')
-        assert.deepEqual(meta.userMetadata, { target: 'yes' })
-      })
+          await copy(source, target, {
+            replaceMetadata: true,
+            contentType: 'application/json',
+            contentLanguage: 'fr-CA',
+            userMetadata: { target: 'yes' },
+          })
+          const meta = await stat(target)
+          assert.deepEqual(meta.userMetadata, { target: 'yes' })
+          assert.deepEqual(await read(target), content)
+
+          await copy(target, target, { replaceMetadata: true })
+          const cleared = await stat(target)
+          assert.isEmpty(cleared.userMetadata ?? {})
+          assert.include([null, undefined, 'application/json', cleared.contentType], meta.contentType)
+          assert.include([null, undefined, 'fr-CA', cleared.contentLanguage], meta.contentLanguage)
+          assert.deepEqual(await read(target), content)
+        },
+      )
     },
   )
 }

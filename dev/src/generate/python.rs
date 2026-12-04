@@ -1269,6 +1269,12 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
                 "Option<String>",
             ),
             (
+                "replace_metadata",
+                "replace_metadata",
+                OptionKind::Bool,
+                "Option<bool>",
+            ),
+            (
                 "user_metadata",
                 "user_metadata",
                 OptionKind::OptionStringMap,
@@ -1308,10 +1314,6 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
             (
                 "which error the copy\nreturns is unspecified",
                 "which exception the copy\nraises is unspecified",
-            ),
-            (
-                "allows `from` and `to` to be the same path",
-                "allows `source` and `target` to be the same path",
             ),
             (
                 "Sets concurrent copy operations for this copier.",
@@ -1519,6 +1521,7 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
     ("CopyOptions", "if_version_not_match"),
     ("CopyOptions", "if_not_changed"),
     ("CopyOptions", "source_version"),
+    ("CopyOptions", "replace_metadata"),
     ("CopyOptions", "user_metadata"),
     ("CopyOptions", "content_type"),
     ("CopyOptions", "content_language"),
@@ -2595,14 +2598,10 @@ mod tests {
 
     /// The Python wording of the `CopyOptions` docs for core text that does
     /// not hold for Python, as `(core, Python)`.
-    const COPY_REWRITES: [(&str, &str); 4] = [
+    const COPY_REWRITES: [(&str, &str); 3] = [
         (
             "which error the copy\nreturns is unspecified",
             "which exception the copy\nraises is unspecified",
-        ),
-        (
-            "allows `from` and `to` to be the same path",
-            "allows `source` and `target` to be the same path",
         ),
         (
             "Sets concurrent copy operations for this copier.",
@@ -2621,9 +2620,7 @@ mod tests {
     /// `Self::field` paths read as keyword arguments.
     fn copy_doc(core_doc: &[String], item: &str) -> Vec<String> {
         let renames = [
-            ("Self::content_type", "content_type"),
-            ("Self::content_language", "content_language"),
-            ("Self::user_metadata", "user_metadata"),
+            ("Self::replace_metadata", "replace_metadata"),
             ("Self::source_version", "source_version"),
         ];
         let text = py_doc(core_doc, item, &py_names(), &renames)
@@ -3190,6 +3187,7 @@ print(json.dumps(docs))
                 "if_version_not_match: Option<String>",
                 "if_not_changed: Option<ocore::Metadata>",
                 "source_version: Option<String>",
+                "replace_metadata: Option<bool>",
                 "user_metadata: Option<std::collections::HashMap<String, String>>",
                 "content_type: Option<String>",
                 "content_language: Option<String>",
@@ -3228,9 +3226,11 @@ print(json.dumps(docs))
                 format!("if_version_not_match: copy_with_if_version_not_match / {condition}"),
                 format!("if_not_changed:  / {condition} ConfigInvalid"),
                 "source_version: copy_with_source_version / ".to_string(),
+                "replace_metadata: copy_with_replace_metadata / Unsupported ConfigInvalid"
+                    .to_string(),
                 "user_metadata: copy_with_user_metadata / Unsupported".to_string(),
-                "content_type: copy_with_content_type / Unsupported".to_string(),
-                "content_language: copy_with_content_language / Unsupported".to_string(),
+                "content_type:  / ".to_string(),
+                "content_language:  / ".to_string(),
                 "source_content_length_hint:  / ".to_string(),
                 "concurrent:  / ".to_string(),
                 "chunk: copy_can_multi copy_multi_min_size copy_multi_max_size / ".to_string(),
@@ -4028,6 +4028,7 @@ print(json.dumps(docs))
                 "if_version_not_match: opts.if_version_not_match",
                 "if_not_changed: opts.if_not_changed",
                 "source_version: opts.source_version",
+                "replace_metadata: opts.replace_metadata.unwrap_or(false)",
                 "user_metadata: opts.user_metadata",
                 "content_type: opts.content_type",
                 "content_language: opts.content_language",
@@ -4530,6 +4531,7 @@ print(json.dumps(docs))
                 "if_version_not_match: str | None",
                 "if_not_changed: Metadata | None",
                 "source_version: str | None",
+                "replace_metadata: bool | None",
                 "user_metadata: dict[str, str] | None",
                 "content_type: str | None",
                 "content_language: str | None",
@@ -4951,7 +4953,7 @@ print(json.dumps(docs))
         let methods = operator_kwargs();
         let copy = "if_not_exists=None if_match=None if_none_match=None \
                     if_version_match=None if_version_not_match=None if_not_changed=None \
-                    source_version=None user_metadata=None content_type=None \
+                    source_version=None replace_metadata=None user_metadata=None content_type=None \
                     content_language=None source_content_length_hint=None concurrent=None \
                     chunk=None";
         for ty in ["Operator", "AsyncOperator"] {
@@ -5203,7 +5205,13 @@ print(json.dumps(docs))
                 "AsyncOperator",
                 "presign_write",
                 "WriteOptions",
-                &["append", "chunk", "concurrent", "if_version_not_match", "expires"][..],
+                &[
+                    "append",
+                    "chunk",
+                    "concurrent",
+                    "if_version_not_match",
+                    "expires",
+                ][..],
             ),
             ("Operator", "copy", "CopyOptions", &[][..]),
             ("AsyncOperator", "copy", "CopyOptions", &[][..]),
@@ -7039,10 +7047,7 @@ print(json.dumps(docs))
                 });
             }
             match field.name.as_str() {
-                "user_metadata" => {
-                    doc.push("It allows `from` and `to` to be the same path.".into())
-                }
-                "content_type" => doc.push("Pairs with [`Self::content_language`].".into()),
+                "content_type" => doc.push("Requires [`Self::replace_metadata`].".into()),
                 "concurrent" => doc.push("Sets concurrent copy operations for this copier.".into()),
                 "source_content_length_hint" => doc.extend(
                     [
@@ -7084,9 +7089,7 @@ print(json.dumps(docs))
         assert_eq!(
             docs["CopyKwargs.content_type"],
             "Reworded \"content_type\" doc, see the spec.\n\
-             Check `op.capability().copy_with_content_type`.\n\
-             It raises `opendal.exceptions.Unsupported`.\n\
-             Pairs with `content_language`."
+             Requires `replace_metadata`."
         );
         assert_eq!(
             docs["CopyKwargs.source_content_length_hint"],
@@ -7516,9 +7519,8 @@ print(json.dumps(docs))
                     "copy_with_if_version_match",
                     "copy_with_if_version_not_match",
                     "copy_with_source_version",
+                    "copy_with_replace_metadata",
                     "copy_with_user_metadata",
-                    "copy_with_content_type",
-                    "copy_with_content_language",
                     "copy_can_multi",
                     "copy_multi_min_size",
                     "copy_multi_max_size",

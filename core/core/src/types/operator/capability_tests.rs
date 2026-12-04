@@ -815,54 +815,81 @@ fn test_blocking_compose_forwards_inputs_and_options() {
 }
 
 #[tokio::test]
-async fn test_copy_with_metadata_replacement() {
-    let op = new_test_operator(Capability::new().with_copy(true));
+async fn test_copy_metadata_options_and_error_order() -> Result<()> {
+    let cap = Capability::new().with_copy(true);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let op = Operator::new(MockService {
+        capability: cap,
+        calls: calls.clone(),
+        ..Default::default()
+    })?;
 
-    let err = op
-        .copy_with("from", "to")
-        .user_metadata([("mtime".to_owned(), "42".to_owned())])
-        .await
-        .expect_err("user metadata must require a capability");
-    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    for options in [
+        options::CopyOptions {
+            user_metadata: Some(HashMap::new()),
+            ..Default::default()
+        },
+        options::CopyOptions {
+            content_type: Some(String::new()),
+            ..Default::default()
+        },
+        options::CopyOptions {
+            content_language: Some("en".to_owned()),
+            ..Default::default()
+        },
+    ] {
+        for to in ["same", "other"] {
+            let copy = op.copy_options("/same", to, options.clone()).await;
+            let copier = op.copier_options("/same", to, options.clone()).await;
+            assert_eq!(copy.unwrap_err().kind(), ErrorKind::ConfigInvalid);
+            assert_eq!(copier.unwrap_err().kind(), ErrorKind::ConfigInvalid);
+        }
+    }
 
-    let err = op
-        .copy_with("from", "to")
-        .content_type("text/plain")
-        .await
-        .expect_err("content type must require a capability");
-    assert_eq!(err.kind(), ErrorKind::Unsupported);
-
-    let err = op
-        .copy_with("from", "to")
-        .content_language("en")
-        .await
-        .expect_err("content language must require a capability");
-    assert_eq!(err.kind(), ErrorKind::Unsupported);
-
-    let op = new_test_operator(
-        Capability::new()
-            .with_copy(true)
-            .with_copy_with_user_metadata(true)
-            .with_copy_with_content_type(true)
-            .with_copy_with_content_language(true),
+    assert_eq!(
+        op.copy("/same", "same").await.unwrap_err().kind(),
+        ErrorKind::IsSameFile
     );
-
+    assert_eq!(
+        op.copier("/same", "same").await.unwrap_err().kind(),
+        ErrorKind::IsSameFile
+    );
     let err = op
-        .copy("same", "same")
+        .copy_with("same", "same")
+        .replace_metadata(true)
         .await
-        .expect_err("a plain copy onto itself must fail");
-    assert_eq!(err.kind(), ErrorKind::IsSameFile);
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(err.to_string().contains("replace_metadata"));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    let op = op.layer(crate::layers::CapabilityOverrideLayer::new(|cap| {
+        cap.with_copy_with_replace_metadata(true)
+            .with_copy_with_source_version(true)
+    }));
+    let err = op
+        .copier_with("same", "same")
+        .replace_metadata(true)
+        .user_metadata([])
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(err.to_string().contains("user_metadata"));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
 
     op.copy_with("same", "same")
-        .user_metadata([("mtime".to_owned(), "42".to_owned())])
+        .replace_metadata(true)
         .content_type("text/plain")
-        .await
-        .expect("replacing metadata in place must be forwarded");
-
-    op.copy_with("same", "same")
         .content_language("en")
-        .await
-        .expect("replacing content language in place must be forwarded");
+        .await?;
+    op.copier_with("same", "same")
+        .replace_metadata(true)
+        .await?
+        .close()
+        .await?;
+    op.copy_with("same", "same").source_version("v1").await?;
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    Ok(())
 }
 
 #[tokio::test]

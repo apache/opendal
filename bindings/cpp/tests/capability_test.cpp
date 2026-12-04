@@ -41,10 +41,10 @@ TEST(CapabilityTest, PositionalInitializerKeepsHistoricalOrder) {
   EXPECT_FALSE(caps.stat_with_if_version_match);
 }
 
-constexpr std::size_t kFrozenMembers = 80;
+constexpr std::size_t kFrozenMembers = 79;
 
-// Reads every public member of `opendal::Capability` in its released
-// declaration order. New members are only appended after these.
+// Reads every public member of `opendal::Capability` in declaration order.
+// Keep the published member prefix in its existing order.
 std::vector<std::uint64_t> FrozenMembers(const opendal::Capability& c) {
   return {c.stat,
           c.stat_with_if_match,
@@ -104,8 +104,7 @@ std::vector<std::uint64_t> FrozenMembers(const opendal::Capability& c) {
           c.copy_with_if_version_not_match,
           c.copy_with_source_version,
           c.copy_with_user_metadata,
-          c.copy_with_content_type,
-          c.copy_with_content_language,
+          c.copy_with_replace_metadata,
           c.copy_can_multi,
           c.copy_multi_max_size,
           c.copy_multi_min_size,

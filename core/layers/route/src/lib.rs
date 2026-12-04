@@ -977,7 +977,8 @@ mod tests {
             .with_list_with_start_after(true)
             .with_copy(true)
             .with_copy_with_if_not_exists(true)
-            .with_copy_with_content_type(true)
+            .with_copy_with_replace_metadata(true)
+            .with_copy_with_user_metadata(true)
             .with_rename(true)
             .with_rename_with_if_not_exists(true)
             .with_restore(true)
@@ -1001,7 +1002,8 @@ mod tests {
 
         let (default_op, default_calls) = build_cap_operator("default", full_cap);
         let (limited_op, limited_calls) = build_cap_operator("limited", minimal_cap);
-        let (capable_op, capable_calls) = build_cap_operator("capable", full_cap);
+        let (capable_op, capable_calls) =
+            build_cap_operator("capable", full_cap.with_copy_with_user_metadata(false));
 
         let routed = default_op.layer(
             RouteLayer::builder()
@@ -1047,9 +1049,10 @@ mod tests {
                     .map(drop),
             ),
             (
-                "copy_metadata",
+                "copy_replace_metadata",
                 routed
                     .copy_with("limited/a", "limited/b")
+                    .replace_metadata(true)
                     .content_type("text/plain")
                     .await
                     .map(drop),
@@ -1187,8 +1190,18 @@ mod tests {
             "0123456789"
         );
         let _ = routed.writer_with("capable/a").if_not_exists(true).await?;
+        let err = routed
+            .copier_with("capable/a", "capable/a")
+            .replace_metadata(true)
+            .user_metadata([])
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert!(err.to_string().contains("user_metadata"));
+        assert!(err.to_string().contains("service: capable"));
         routed
             .copy_with("capable/a", "capable/b")
+            .replace_metadata(true)
             .content_type("text/plain")
             .await?;
         routed

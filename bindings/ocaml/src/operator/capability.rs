@@ -362,18 +362,11 @@ pub fn capability_copy_with_user_metadata(cap: &Capability) -> bool {
     cap.0.copy_with_user_metadata()
 }
 
-/// Indicates if copy operations can replace the destination's Content-Type.
+/// Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
 #[ocaml::func]
 #[ocaml::sig("capability -> bool ")]
-pub fn capability_copy_with_content_type(cap: &Capability) -> bool {
-    cap.0.copy_with_content_type()
-}
-
-/// Indicates if copy operations can replace the destination's Content-Language.
-#[ocaml::func]
-#[ocaml::sig("capability -> bool ")]
-pub fn capability_copy_with_content_language(cap: &Capability) -> bool {
-    cap.0.copy_with_content_language()
+pub fn capability_copy_with_replace_metadata(cap: &Capability) -> bool {
+    cap.0.copy_with_replace_metadata()
 }
 
 /// Indicates if copy operations can be split into multiple server-side tasks.

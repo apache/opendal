@@ -55,6 +55,10 @@ The C list, stat, delete, read, reader, write, and copy options are now opaque
 handles that own their strings and write metadata. Go callers continue to use
 the existing functional options.
 
+Use `CopyWithReplaceMetadata(true)` with `Copy` or `Copier` to clear the
+copied metadata, including for a same-path copy. Check the operator's
+`CopyWithReplaceMetadata()` capability before enabling the option.
+
 #### `context.Context` parameter on I/O operations
 
 All `Operator` I/O methods and non-stdlib handle methods now accept `context.Context` as their first parameter to support cooperative cancellation and deadlines via `opendal_cancel_token`:

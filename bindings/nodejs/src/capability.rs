@@ -328,16 +328,10 @@ impl Capability {
         self.0.copy_with_user_metadata()
     }
 
-    /// Indicates if copy operations can replace the destination's Content-Type.
+    /// Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
     #[napi(getter)]
-    pub fn copy_with_content_type(&self) -> bool {
-        self.0.copy_with_content_type()
-    }
-
-    /// Indicates if copy operations can replace the destination's Content-Language.
-    #[napi(getter)]
-    pub fn copy_with_content_language(&self) -> bool {
-        self.0.copy_with_content_language()
+    pub fn copy_with_replace_metadata(&self) -> bool {
+        self.0.copy_with_replace_metadata()
     }
 
     /// Indicates if copy operations can be split into multiple server-side tasks.

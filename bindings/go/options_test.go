@@ -243,7 +243,7 @@ func TestCopyOptionsExportedSet(t *testing.T) {
 	options := exportedFuncs(t, "CopyWith")
 	want := []string{
 		"CopyWithChunk", "CopyWithConcurrent", "CopyWithIfMatch", "CopyWithIfNotExists",
-		"CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
+		"CopyWithReplaceMetadata", "CopyWithSourceContentLengthHint", "CopyWithSourceVersion",
 	}
 	if !slices.Equal(options, want) {
 		t.Fatalf("exported copy options = %v, want %v", options, want)
@@ -1545,7 +1545,7 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		})
 	}
 
-	// fs advertises none of if_not_exists, if_match, and source_version, so
+	// fs advertises none of these options, so
 	// each fails Operator.Copy and Operator.Copier before storage is
 	// accessed, even for a missing source.
 	for _, tc := range []struct {
@@ -1557,6 +1557,7 @@ func TestCopyOptionsOnFs(t *testing.T) {
 		{"empty_if_match", CopyWithIfMatch("")},
 		{"source_version", CopyWithSourceVersion("v1")},
 		{"empty_source_version", CopyWithSourceVersion("")},
+		{"replace_metadata", CopyWithReplaceMetadata(true)},
 	} {
 		for _, src := range []string{"file", "missing"} {
 			t.Run(tc.name+"_"+src, func(t *testing.T) {
@@ -1605,6 +1606,9 @@ func TestCopyOptionsReachC(t *testing.T) {
 	ffi.cCopyOptionsSetIfNotExists = func(_ *opendalCopyOptions, value bool) {
 		got["if_not_exists"] = value
 	}
+	ffi.cCopyOptionsSetReplaceMetadata = func(_ *opendalCopyOptions, value bool) {
+		got["replace_metadata"] = value
+	}
 	ffi.cCopyOptionsSetSourceContentLengthHint = func(_ *opendalCopyOptions, value uint64) {
 		got["source_content_length_hint"] = value
 	}
@@ -1624,6 +1628,7 @@ func TestCopyOptionsReachC(t *testing.T) {
 		CopyWithSourceContentLengthHint(4096),
 		CopyWithConcurrent(4),
 		CopyWithChunk(1024),
+		CopyWithReplaceMetadata(true),
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -1632,6 +1637,7 @@ func TestCopyOptionsReachC(t *testing.T) {
 		"if_not_exists":              true,
 		"if_match":                   `"m"`,
 		"source_version":             "v1",
+		"replace_metadata":           true,
 		"source_content_length_hint": uint64(4096),
 		"concurrent":                 uint(4),
 		"chunk":                      uint(1024),
@@ -1647,14 +1653,14 @@ func TestCopyOptionsReachC(t *testing.T) {
 		CopyWithConcurrent(0),
 		CopyWithChunk(0),
 	))
-	want = map[string]any{"if_not_exists": false, "if_match": "", "source_version": ""}
+	want = map[string]any{"if_not_exists": false, "replace_metadata": false, "if_match": "", "source_version": ""}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
 	_, err = newOpendalCopyOptions(ffi, parseCopyOptions())
-	want = map[string]any{"if_not_exists": false}
+	want = map[string]any{"if_not_exists": false, "replace_metadata": false}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("default options reached C setters %v, err %v, want %v", got, err, want)
 	}

@@ -1004,22 +1004,18 @@ impl S3Core {
             req = req.header(constants::X_AMZ_COPY_SOURCE_IF_MATCH, source_if_match);
         }
 
-        // Without REPLACE, S3 copies the source metadata and ignores these headers.
-        if args.content_type().is_some()
-            || args.content_language().is_some()
-            || args.user_metadata().is_some()
-        {
+        if args.replace_metadata() {
             req = req.header(constants::X_AMZ_METADATA_DIRECTIVE, "REPLACE");
-        }
-        if let Some(mime) = args.content_type() {
-            req = req.header(CONTENT_TYPE, mime);
-        }
-        if let Some(language) = args.content_language() {
-            req = req.header(CONTENT_LANGUAGE, language);
-        }
-        if let Some(user_metadata) = args.user_metadata() {
-            for (key, value) in user_metadata {
-                req = req.header(format!("{X_AMZ_META_PREFIX}{key}"), value);
+            if let Some(mime) = args.content_type() {
+                req = req.header(CONTENT_TYPE, mime);
+            }
+            if let Some(language) = args.content_language() {
+                req = req.header(CONTENT_LANGUAGE, language);
+            }
+            if let Some(user_metadata) = args.user_metadata() {
+                for (key, value) in user_metadata {
+                    req = req.header(format!("{X_AMZ_META_PREFIX}{key}"), value);
+                }
             }
         }
 
@@ -1279,16 +1275,18 @@ impl S3Core {
 
         let mut req = Request::post(&url);
 
-        // A multipart copy never inherits source metadata, so set it on creation.
-        if let Some(mime) = args.content_type() {
-            req = req.header(CONTENT_TYPE, mime);
-        }
-        if let Some(language) = args.content_language() {
-            req = req.header(CONTENT_LANGUAGE, language);
-        }
-        if let Some(user_metadata) = args.user_metadata() {
-            for (key, value) in user_metadata {
-                req = req.header(format!("{X_AMZ_META_PREFIX}{key}"), value);
+        // Multipart copies set destination metadata when creating the upload.
+        if args.replace_metadata() {
+            if let Some(mime) = args.content_type() {
+                req = req.header(CONTENT_TYPE, mime);
+            }
+            if let Some(language) = args.content_language() {
+                req = req.header(CONTENT_LANGUAGE, language);
+            }
+            if let Some(user_metadata) = args.user_metadata() {
+                for (key, value) in user_metadata {
+                    req = req.header(format!("{X_AMZ_META_PREFIX}{key}"), value);
+                }
             }
         }
 

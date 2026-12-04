@@ -189,6 +189,7 @@ ffi::options::FfiCopyOptions ToFfiOptions(const CopyOptions &options) {
       ToFfiOptionalU64(options.source_content_length_hint),
       options.concurrent,
       ToFfiOptionalUsize(options.chunk),
+      options.replace_metadata,
   };
 }
 

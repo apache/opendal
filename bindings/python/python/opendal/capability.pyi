@@ -76,12 +76,6 @@ class Capability:
     def copy_multi_min_size(self, /) -> int | None:
         """Minimum size required for segmented copy tasks."""
     @property
-    def copy_with_content_language(self, /) -> bool:
-        """Indicates if copy operations can replace the destination's Content-Language."""
-    @property
-    def copy_with_content_type(self, /) -> bool:
-        """Indicates if copy operations can replace the destination's Content-Type."""
-    @property
     def copy_with_if_match(self, /) -> bool:
         """Indicates if conditional copy operations with if-match are supported."""
     @property
@@ -96,6 +90,9 @@ class Capability:
     @property
     def copy_with_if_version_not_match(self, /) -> bool:
         """Indicates if conditional copy operations using version non-match are supported."""
+    @property
+    def copy_with_replace_metadata(self, /) -> bool:
+        """Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies."""
     @property
     def copy_with_source_version(self, /) -> bool:
         """Indicates if copy operations from a specific source version are supported."""

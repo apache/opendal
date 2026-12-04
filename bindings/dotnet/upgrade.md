@@ -11,6 +11,14 @@ and page-size hints directly. Their capability flags have been removed. A
 write with `UserMetadata`, including an empty dictionary, requires
 `WriteWithUserMetadata`.
 
+## Replacing metadata during copy
+
+Use `CopyOptions.ReplaceMetadata = true` with `Copy` or `CopyAsync` to replace
+the entire metadata set. Leave the metadata options unset to clear the copied
+metadata. Check `Capability.CopyWithReplaceMetadata` and, when supplying a
+user metadata map, `Capability.CopyWithUserMetadata`. `ContentType` and
+`ContentLanguage` are best effort. Stat the destination to verify their values.
+
 ## Operation options
 
 `Operator.Copy` and `Operator.CopyAsync` now take an optional `CopyOptions`

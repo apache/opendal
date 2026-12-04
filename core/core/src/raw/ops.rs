@@ -2044,6 +2044,7 @@ pub struct OpCopy {
 }
 
 const OP_COPY_IF_NOT_EXISTS: u8 = 1;
+const OP_COPY_REPLACE_METADATA: u8 = 1 << 1;
 
 #[repr(usize)]
 enum CopyField {
@@ -2068,7 +2069,8 @@ impl OpCopy {
     /// # Errors
     ///
     /// Returns [`ErrorKind::ConfigInvalid`] if `if_not_changed` has no usable
-    /// identity or the encoded options exceed `u16::MAX` bytes. Returns
+    /// identity, metadata is supplied without enabling `replace_metadata`, or
+    /// the encoded options exceed `u16::MAX` bytes. Returns
     /// [`ErrorKind::ConditionNotMatch`] if `if_not_changed` conflicts with an
     /// explicit equality condition, and [`ErrorKind::Unsupported`] if an enabled
     /// copy option is unsupported.
@@ -2076,6 +2078,8 @@ impl OpCopy {
         capability: &Capability,
         mut options: options::CopyOptions,
     ) -> Result<Self> {
+        Self::validate_metadata_options(&options)?;
+
         if let Some(metadata) = options.if_not_changed.take() {
             let (target, identity, name) = if capability.copy_with_if_version_match()
                 && let Some(version) = metadata.version()
@@ -2144,7 +2148,8 @@ impl OpCopy {
                 }
             })
             .map_err(|err| err.with_operation(Operation::Copy))?,
-        };
+        }
+        .with_replace_metadata(options.replace_metadata);
         args.check(capability)?;
         Ok(args)
     }
@@ -2159,17 +2164,22 @@ impl OpCopy {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Unsupported`] if any set metadata replacement,
-    /// source version, or conditional option is not advertised by `capability`.
+    /// Returns [`ErrorKind::ConfigInvalid`] if metadata is supplied without
+    /// enabling `replace_metadata`. Returns [`ErrorKind::Unsupported`] if a
+    /// requested metadata mode, user metadata, source version, or conditional
+    /// option is unsupported.
     pub fn check(&self, capability: &Capability) -> Result<()> {
+        Self::validate_metadata(
+            self.replace_metadata(),
+            self.user_metadata().is_some()
+                || self.content_type().is_some()
+                || self.content_language().is_some(),
+        )?;
+        if self.replace_metadata() && !capability.copy_with_replace_metadata() {
+            return Err(new_unsupported_error(Operation::Copy, "replace_metadata"));
+        }
         if self.user_metadata().is_some() && !capability.copy_with_user_metadata() {
             return Err(new_unsupported_error(Operation::Copy, "user_metadata"));
-        }
-        if self.content_type().is_some() && !capability.copy_with_content_type() {
-            return Err(new_unsupported_error(Operation::Copy, "content_type"));
-        }
-        if self.content_language().is_some() && !capability.copy_with_content_language() {
-            return Err(new_unsupported_error(Operation::Copy, "content_language"));
         }
         if self.if_not_exists() && !capability.copy_with_if_not_exists() {
             return Err(new_unsupported_error(Operation::Copy, "if_not_exists"));
@@ -2243,6 +2253,44 @@ impl OpCopy {
     #[inline]
     pub fn source_version(&self) -> Option<&str> {
         string_value(&self.values, CopyField::SourceVersion as usize)
+    }
+
+    pub(crate) fn validate_metadata_options(options: &options::CopyOptions) -> Result<()> {
+        Self::validate_metadata(
+            options.replace_metadata,
+            options.user_metadata.is_some()
+                || options.content_type.is_some()
+                || options.content_language.is_some(),
+        )
+    }
+
+    fn validate_metadata(replace_metadata: bool, has_metadata: bool) -> Result<()> {
+        if !replace_metadata && has_metadata {
+            return Err(Error::new(
+                ErrorKind::ConfigInvalid,
+                "copy metadata options require replace_metadata=true",
+            )
+            .with_operation(Operation::Copy));
+        }
+        Ok(())
+    }
+
+    /// Whether to replace the destination's whole metadata set.
+    #[inline]
+    pub fn replace_metadata(&self) -> bool {
+        self.flags & OP_COPY_REPLACE_METADATA != 0
+    }
+
+    /// Set whether to replace the destination's whole metadata set.
+    ///
+    /// Call [`Self::check`] before dispatching modified arguments.
+    pub fn with_replace_metadata(mut self, replace_metadata: bool) -> Self {
+        if replace_metadata {
+            self.flags |= OP_COPY_REPLACE_METADATA;
+        } else {
+            self.flags &= !OP_COPY_REPLACE_METADATA;
+        }
+        self
     }
 
     /// Get the replacement destination Content-Type.
@@ -3074,11 +3122,11 @@ mod tests {
         let copy = OpCopy::from_options(
             &Capability::new()
                 .with_copy_with_if_match(true)
-                .with_copy_with_content_type(true)
-                .with_copy_with_content_language(true)
+                .with_copy_with_replace_metadata(true)
                 .with_copy_with_user_metadata(true),
             options::CopyOptions {
                 if_match: Some("etag".to_owned()),
+                replace_metadata: true,
                 content_type: Some("text/plain".to_owned()),
                 content_language: Some("fr-CA, en".to_owned()),
                 user_metadata: Some(HashMap::from([("mtime".to_owned(), "42".to_owned())])),
@@ -3087,9 +3135,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(copy.if_match(), Some("etag"));
+        assert!(copy.replace_metadata());
         assert_eq!(copy.content_type(), Some("text/plain"));
         assert_eq!(copy.content_language(), Some("fr-CA, en"));
         assert_eq!(copy.user_metadata().unwrap().get("mtime"), Some("42"));
+        assert_eq!(
+            copy.with_replace_metadata(false)
+                .check(&Capability::new())
+                .unwrap_err()
+                .kind(),
+            ErrorKind::ConfigInvalid
+        );
 
         let list: OpList = options::ListOptions {
             limit: Some(100),
@@ -3254,6 +3310,7 @@ mod tests {
     #[test]
     fn copy_and_compose_user_metadata_compact_size_bounds() {
         let capability = Capability::new()
+            .with_copy_with_replace_metadata(true)
             .with_copy_with_user_metadata(true)
             .with_compose(true)
             .with_compose_with_user_metadata(true);
@@ -3264,6 +3321,7 @@ mod tests {
         let err = OpCopy::from_options(
             &capability,
             options::CopyOptions {
+                replace_metadata: true,
                 user_metadata: user_metadata.clone(),
                 ..Default::default()
             },

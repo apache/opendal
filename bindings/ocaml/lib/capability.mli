@@ -176,11 +176,8 @@ val copy_with_source_version : Opendal_core.Operator.capability -> bool
 val copy_with_user_metadata : Opendal_core.Operator.capability -> bool
 (** Indicates if copy operations can replace the destination's user metadata. *)
 
-val copy_with_content_type : Opendal_core.Operator.capability -> bool
-(** Indicates if copy operations can replace the destination's Content-Type. *)
-
-val copy_with_content_language : Opendal_core.Operator.capability -> bool
-(** Indicates if copy operations can replace the destination's Content-Language. *)
+val copy_with_replace_metadata : Opendal_core.Operator.capability -> bool
+(** Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies. *)
 
 val copy_can_multi : Opendal_core.Operator.capability -> bool
 (** Indicates if copy operations can be split into multiple server-side tasks. *)

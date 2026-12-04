@@ -31,8 +31,7 @@ write with a different requested value. See the
 [metadata specification][crate::docs::specs::metadata#presentation-headers].
 
 Check `write_with_user_metadata()` and `compose_with_user_metadata()` before
-supplying a user metadata map, including an explicitly empty one. Each of
-the three copy options for replacing metadata requires its own capability.
+supplying a user metadata map, including an explicitly empty one.
 
 Remove `CapabilityCheckLayer` and the `layers-capability-check` feature from
 applications that used them. Core validates strict options at the operation
@@ -43,6 +42,24 @@ effect, verify that behavior on the storage endpoint you use.
 Remove overrides for the deleted best-effort flags. Use `presign=false` to
 clear the presign capabilities or set the individual `presign_*` entries to
 enable them. Programmatic overrides can set storage hints with `with_hints`.
+
+## Replacing metadata on copy
+
+To replace metadata during a copy, check `copy_with_replace_metadata()` and
+set `CopyOptions::replace_metadata` or call `.replace_metadata(true)` on the
+copy or copier builder. Leave all metadata options unset to clear the copied
+metadata. Supplying any metadata option without this opt-in returns
+`ConfigInvalid`. A supplied user metadata map still requires
+`copy_with_user_metadata()`, even if the map is empty. Use
+`..Default::default()` for the new fields in existing `CopyOptions` literals
+that perform ordinary copies.
+
+Callers following the earlier 0.60 development API should replace checks for
+`copy_with_content_type()` and `copy_with_content_language()` with the
+replacement capability check. Content-Type and Content-Language are best
+effort. Call `stat` on the copied destination to verify any presentation
+values the application needs. For the portable contract, see the
+[metadata specification][crate::docs::specs::metadata#replacing-metadata-on-copy].
 
 ## Suffix reads and presigned operations
 

@@ -764,6 +764,7 @@ const COPY_OPTIONS: JsOptions = JsOptions {
         ("if_version_not_match", Js::String),
         ("if_not_changed", Js::Metadata),
         ("source_version", Js::String),
+        ("replace_metadata", Js::Bool),
         ("user_metadata", Js::StringMap),
         ("content_type", Js::String),
         ("content_language", Js::String),
@@ -2160,6 +2161,7 @@ mod tests {
         // On fs, a valid execution option can be ignored after parsing.
         for line in [
             "            if_not_exists: value.if_not_exists.unwrap_or_default(),\n",
+            "            replace_metadata: value.replace_metadata.unwrap_or_default(),\n",
             concat!(
                 "            source_content_length_hint: value\n",
                 "                .source_content_length_hint\n",

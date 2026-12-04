@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BAIDU_NETDISK_SCHEME"],"fn":["register_baidu_netdisk_service"],"struct":["BaiduNetdisk","BaiduNetdiskConfig"]};

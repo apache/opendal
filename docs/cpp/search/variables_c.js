@@ -1,0 +1,20 @@
+var searchData=
+[
+  ['range_0',['range',['../structopendal_1_1ReadOptions.html#afac155c51ef6263d90ad4df87186797e',1,'opendal::ReadOptions']]],
+  ['read_1',['read',['../classopendal_1_1Capability.html#a462342a099f542e657218e95d2406fc6',1,'opendal::Capability']]],
+  ['read_5fwith_5fif_5fmatch_2',['read_with_if_match',['../classopendal_1_1Capability.html#a4e97d361dea280f4b092134560656c88',1,'opendal::Capability']]],
+  ['read_5fwith_5fif_5fmodified_5fsince_3',['read_with_if_modified_since',['../classopendal_1_1Capability.html#a5ebfb1e2297ec8f0b89296a020e7e8d3',1,'opendal::Capability']]],
+  ['read_5fwith_5fif_5fnone_5fmatch_4',['read_with_if_none_match',['../classopendal_1_1Capability.html#a5e4becf99350cc1df5e9325d3161a939',1,'opendal::Capability']]],
+  ['read_5fwith_5fif_5funmodified_5fsince_5',['read_with_if_unmodified_since',['../classopendal_1_1Capability.html#aee3db8d1b267280c0ae9f1129ebdf46d',1,'opendal::Capability']]],
+  ['read_5fwith_5fif_5fversion_5fmatch_6',['read_with_if_version_match',['../classopendal_1_1Capability.html#a12811359f2989361e76b36c50ecf6d20',1,'opendal::Capability']]],
+  ['read_5fwith_5fif_5fversion_5fnot_5fmatch_7',['read_with_if_version_not_match',['../classopendal_1_1Capability.html#acf45782b5ae46505a4aa4c8a9a5fd93c',1,'opendal::Capability']]],
+  ['read_5fwith_5fsuffix_8',['read_with_suffix',['../classopendal_1_1Capability.html#afca4c576aeea259d7130d2763fc3203a',1,'opendal::Capability']]],
+  ['read_5fwith_5fversion_9',['read_with_version',['../classopendal_1_1Capability.html#a5adb3a1b8da9a364523f2d3ae9c1c9e6',1,'opendal::Capability']]],
+  ['recursive_10',['recursive',['../structopendal_1_1ListOptions.html#a52e0079780c2cbaaa0aef4ce986a99e6',1,'opendal::ListOptions::recursive'],['../structopendal_1_1DeleteOptions.html#a05593dd3b270ba81f51aeb1fe025ac0d',1,'opendal::DeleteOptions::recursive']]],
+  ['rename_11',['rename',['../classopendal_1_1Capability.html#a87c3cabecf92e203acf6511c2e84fbaf',1,'opendal::Capability']]],
+  ['rename_5fwith_5fif_5fnot_5fexists_12',['rename_with_if_not_exists',['../classopendal_1_1Capability.html#a48dc1e0225d2c967f0523ddd356e42dd',1,'opendal::Capability']]],
+  ['replace_5fmetadata_13',['replace_metadata',['../structopendal_1_1CopyOptions.html#a87396063b5c7badb531ae36eee8a871f',1,'opendal::CopyOptions']]],
+  ['restore_14',['restore',['../classopendal_1_1Capability.html#a09185e524c063a00a865aac35c08140d',1,'opendal::Capability']]],
+  ['restore_5fwith_5fif_5fnot_5fexists_15',['restore_with_if_not_exists',['../classopendal_1_1Capability.html#a34922acc38a4c3b327a2a553db7a5501',1,'opendal::Capability']]],
+  ['restore_5fwith_5fversion_16',['restore_with_version',['../classopendal_1_1Capability.html#aabd5d4ef001e1d6bd5caab1b3264928d',1,'opendal::Capability']]]
+];

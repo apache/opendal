@@ -1988,7 +1988,15 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
-    /// Replace the destination's user metadata with these entries.
+    /// Replace the destination's whole metadata set when enabled.
+    ///
+    /// Refer to [`options::CopyOptions::replace_metadata`] for the full contract.
+    pub fn replace_metadata(mut self, v: bool) -> Self {
+        self.args.0.replace_metadata = v;
+        self
+    }
+
+    /// Supply these user metadata entries when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::user_metadata`] for the full contract.
     pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
@@ -1996,7 +2004,7 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
-    /// Replace the destination's Content-Type with this value.
+    /// Request this Content-Type when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::content_type`] for the full contract.
     pub fn content_type(mut self, v: &str) -> Self {
@@ -2004,7 +2012,7 @@ impl<F: Future<Output = Result<Metadata>>> FutureCopy<F> {
         self
     }
 
-    /// Replace the destination's Content-Language with this value.
+    /// Request this Content-Language when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::content_language`] for the full contract.
     pub fn content_language(mut self, v: &str) -> Self {
@@ -2100,7 +2108,15 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
         self
     }
 
-    /// Replace the destination's user metadata with these entries.
+    /// Replace the destination's whole metadata set when enabled.
+    ///
+    /// Refer to [`options::CopyOptions::replace_metadata`] for the full contract.
+    pub fn replace_metadata(mut self, v: bool) -> Self {
+        self.args.0.replace_metadata = v;
+        self
+    }
+
+    /// Supply these user metadata entries when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::user_metadata`] for the full contract.
     pub fn user_metadata(mut self, data: impl IntoIterator<Item = (String, String)>) -> Self {
@@ -2108,7 +2124,7 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
         self
     }
 
-    /// Replace the destination's Content-Type with this value.
+    /// Request this Content-Type when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::content_type`] for the full contract.
     pub fn content_type(mut self, v: &str) -> Self {
@@ -2116,7 +2132,7 @@ impl<F: Future<Output = Result<Copier>>> FutureCopier<F> {
         self
     }
 
-    /// Replace the destination's Content-Language with this value.
+    /// Request this Content-Language when replacing metadata.
     ///
     /// Refer to [`options::CopyOptions::content_language`] for the full contract.
     pub fn content_language(mut self, v: &str) -> Self {

@@ -136,6 +136,7 @@ pub mod ffi {
         source_content_length_hint: OptionalU64,
         concurrent: usize,
         chunk: OptionalUsize,
+        replace_metadata: bool,
     }
 
     struct FfiRenameOptions {
@@ -328,6 +329,7 @@ impl From<ffi::FfiCopyOptions> for opendal::options::CopyOptions {
             source_content_length_hint: optional_u64(opts.source_content_length_hint),
             concurrent: opts.concurrent,
             chunk: optional_usize(opts.chunk),
+            replace_metadata: opts.replace_metadata,
             // Not exposed in C++ yet:
             // - `if_none_match`
             // - `if_version_match`

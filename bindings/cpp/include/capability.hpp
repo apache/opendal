@@ -186,11 +186,9 @@ class Capability {
   bool copy_with_source_version{false};
   /// Indicates if copy operations can replace the destination's user metadata.
   bool copy_with_user_metadata{false};
-  /// Indicates if copy operations can replace the destination's Content-Type.
-  bool copy_with_content_type{false};
-  /// Indicates if copy operations can replace the destination's
-  /// Content-Language.
-  bool copy_with_content_language{false};
+  /// Indicates if copy operations can replace the destination's whole metadata
+  /// set, including on same-path copies.
+  bool copy_with_replace_metadata{false};
   /// Indicates if copy operations can be split into multiple server-side tasks.
   bool copy_can_multi{false};
   /// Maximum size supported for segmented copy tasks.

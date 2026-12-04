@@ -46,9 +46,11 @@ const FROZEN_MEMBERS = [
   // Core derives a condition from `ifNotChanged`; its own test below covers it.
   ['ifNotChanged?: Metadata', null, 'if_not_changed', null],
   ['sourceVersion?: string', 'v1', 'source_version', 'copyWithSourceVersion'],
-  ['userMetadata?: Record<string, string>', { key: 'value' }, 'user_metadata', 'copyWithUserMetadata'],
-  ['contentType?: string', 'text/plain', 'content_type', 'copyWithContentType'],
-  ['contentLanguage?: string', 'fr-CA, en', 'content_language', 'copyWithContentLanguage'],
+  ['replaceMetadata?: boolean', true, 'replace_metadata', 'copyWithReplaceMetadata'],
+  // These fields require explicit opt-in. The tests below cover that check.
+  ['userMetadata?: Record<string, string>', null, 'user_metadata', 'copyWithUserMetadata'],
+  ['contentType?: string', null, 'content_type', null],
+  ['contentLanguage?: string', null, 'content_language', null],
   ['sourceContentLengthHint?: bigint', 16n, 'source_content_length_hint', null],
   ['concurrent?: number', 4, 'concurrent', null],
   ['chunk?: bigint', 4n, 'chunk', null],
@@ -110,6 +112,15 @@ describe('CopyOptions keeps its surface', () => {
   }
 
   for (const [method, copy] of COPIES) {
+    test(`${method} requires opting in before checking for the same path`, async () => {
+      for (const options of [{ userMetadata: {} }, { contentType: '' }, { contentLanguage: 'en' }]) {
+        await expect(copy(op, source, source, options)).rejects.toThrowError(
+          /^ConfigInvalid .*copy metadata options require replace_metadata=true/,
+        )
+      }
+      assert.equal((await op.read(source)).toString(), content)
+    })
+
     test(`${method} passes ifNotChanged to core`, async () => {
       const target = fresh()
       const metadata = op.writeSync(target, 'old')

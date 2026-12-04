@@ -223,16 +223,35 @@ def test_sync_copy_with_metadata(operator):
     try:
         cap = operator.capability()
         for name, value in COPY_METADATA.items():
-            if not getattr(cap, f"copy_with_{name}"):
-                with pytest.raises(Unsupported, match=name):
-                    operator.copy(source, target, **{name: value})
-        if all(getattr(cap, f"copy_with_{name}") for name in COPY_METADATA):
-            operator.copy(source, target, **COPY_METADATA)
-            meta = operator.stat(target)
-            assert meta.content_type == COPY_METADATA["content_type"]
-            assert meta.content_language == COPY_METADATA["content_language"]
+            with pytest.raises(ConfigInvalid, match="replace_metadata"):
+                operator.copy(source, source, **{name: value})
+
+        if not cap.copy_with_replace_metadata:
+            with pytest.raises(Unsupported, match="replace_metadata"):
+                operator.copy(source, source, replace_metadata=True)
+            return
+
+        presentation = {
+            key: COPY_METADATA[key] for key in ("content_type", "content_language")
+        }
+        if cap.copy_with_user_metadata:
+            operator.copy(source, target, replace_metadata=True, **COPY_METADATA)
+        else:
+            with pytest.raises(Unsupported, match="user_metadata"):
+                operator.copy(source, target, replace_metadata=True, user_metadata={})
+            operator.copy(source, target, replace_metadata=True, **presentation)
+
+        meta = operator.stat(target)
+        if cap.copy_with_user_metadata:
             assert meta.user_metadata == COPY_METADATA["user_metadata"]
-            assert operator.read(target) == b"a,b"
+        assert operator.read(target) == b"a,b"
+
+        operator.copy(target, target, replace_metadata=True)
+        cleared = operator.stat(target)
+        assert not cleared.user_metadata
+        for key, expected in presentation.items():
+            assert getattr(meta, key) in (None, expected, getattr(cleared, key))
+        assert operator.read(target) == b"a,b"
     finally:
         operator.delete(source)
         operator.delete(target)

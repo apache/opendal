@@ -1882,6 +1882,7 @@ impl opendal_write_options {
 /// @see opendal_copy_options_set_source_content_length_hint
 /// @see opendal_copy_options_set_concurrent
 /// @see opendal_copy_options_set_chunk
+/// @see opendal_copy_options_set_replace_metadata
 #[derive(Default)]
 pub struct opendal_copy_options {
     inner: options::CopyOptions,
@@ -2062,6 +2063,29 @@ impl opendal_copy_options {
     ) {
         if let Some(opts) = opts.as_mut() {
             opts.inner.chunk = Some(chunk);
+        }
+    }
+
+    /// \brief Set `replace_metadata`.
+    ///
+    /// Replace the destination's metadata set. Defaults to `false`.
+    ///
+    /// When enabled, the copy clears the copied metadata and uses service defaults.
+    /// Same-path copy is allowed
+    /// and keeps the copied version's content.
+    ///
+    /// The operation returns `OPENDAL_UNSUPPORTED` when enabled
+    /// without `OPENDAL_CAP_COPY_WITH_REPLACE_METADATA`.
+    ///
+    /// @param opts The opendal_copy_options to modify, or NULL for a no-op.
+    /// @param replace_metadata The value to set.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_copy_options_set_replace_metadata(
+        opts: *mut opendal_copy_options,
+        replace_metadata: bool,
+    ) {
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.replace_metadata = replace_metadata;
         }
     }
 

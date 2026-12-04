@@ -1300,8 +1300,7 @@ impl S3Builder {
             .with_copy_with_if_match(true)
             .with_copy_with_source_version(!is_s3_express)
             .with_copy_with_user_metadata(true)
-            .with_copy_with_content_type(true)
-            .with_copy_with_content_language(true)
+            .with_copy_with_replace_metadata(true)
             // The min multipart size of S3 is 5 MiB.
             //
             // ref: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html>
@@ -2977,6 +2976,7 @@ mod tests {
         let op = s3_general_operator(transport.clone());
 
         op.copy_with("source", "source")
+            .replace_metadata(true)
             .user_metadata([("mtime".to_owned(), "42".to_owned())])
             .content_type("text/plain")
             .content_language("fr-CA, en")
@@ -3012,6 +3012,7 @@ mod tests {
         let op = s3_general_operator(transport.clone());
 
         op.copy_with("source", "target")
+            .replace_metadata(true)
             .user_metadata([("mtime".to_owned(), "42".to_owned())])
             .content_language("es-MX")
             .source_content_length_hint(5 * 1024 * 1024 + 1)

@@ -1101,45 +1101,34 @@ pub struct CopyOptions {
     /// Check `op.capability().copy_with_source_version` before using
     /// this option.
     pub source_version: Option<String>,
-    /// Replaces the destination's whole metadata set and stores exactly these
-    /// user metadata entries; every field left unset takes the service default.
+    /// Replace the destination's metadata set. Defaults to `false`.
     ///
-    /// Setting this option, `content_type` or `content_language`
-    /// replaces the destination's whole metadata set. The destination gets exactly the values given here
-    /// and inherits nothing from the source: every field left unset, including
-    /// user metadata, Content-Type, Content-Language and other system metadata
-    /// such as Cache-Control, takes the service default. To change one field
-    /// and keep the others, pass the complete target set. Only these three
-    /// fields can be passed back; other source headers such as Cache-Control,
-    /// Content-Disposition and Content-Encoding reset. Setting any of them also
-    /// allows `source` and `target` to be the same path, which updates metadata
-    /// without rewriting the content. On S3 this is `CopyObject` with
-    /// `x-amz-metadata-directive: REPLACE`.
+    /// When enabled, the copy uses the supplied metadata and resets omitted
+    /// fields to service defaults or leaves them unset. Leave all metadata
+    /// options unset to clear the copied metadata. Same-path copy is allowed
+    /// and keeps the copied version's content.
     ///
-    /// The operation raises `opendal.exceptions.Unsupported` when the
-    /// service does not advertise
-    /// `op.capability().copy_with_user_metadata`.
+    /// The operation raises `opendal.exceptions.Unsupported` when enabled
+    /// without `op.capability().copy_with_replace_metadata`. It raises
+    /// `opendal.exceptions.ConfigInvalid` if any metadata option is supplied
+    /// while this flag is `false`.
+    pub replace_metadata: Option<bool>,
+    /// Store these entries as the destination's complete user metadata.
+    ///
+    /// Requires `replace_metadata`. The operation raises
+    /// `opendal.exceptions.Unsupported` without
+    /// `op.capability().copy_with_user_metadata`, even for an empty map.
     pub user_metadata: Option<std::collections::HashMap<String, String>>,
-    /// Replaces the destination's whole metadata set and stores this
-    /// Content-Type; omitted user metadata and other fields take the service
-    /// default.
+    /// Request the destination's Content-Type when replacing metadata.
     ///
-    /// Follows the same replacement rules as `user_metadata`.
-    ///
-    /// The operation raises `opendal.exceptions.Unsupported` when the
-    /// service does not advertise
-    /// `op.capability().copy_with_content_type`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_type: Option<String>,
-    /// Replaces the destination's whole metadata set and stores this
-    /// Content-Language; omitted user metadata and other fields take the
-    /// service default.
+    /// Request the destination's Content-Language when replacing metadata.
     ///
     /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    /// Follows the same replacement rules as `user_metadata`.
-    ///
-    /// The operation raises `opendal.exceptions.Unsupported` when the
-    /// service does not advertise
-    /// `op.capability().copy_with_content_language`.
+    /// Requires `replace_metadata`. The service applies this field on
+    /// a best-effort basis. Stat the destination to verify the stored value.
     pub content_language: Option<String>,
     /// Asserted complete content length of the source object.
     ///
@@ -1192,6 +1181,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {
             if_not_changed: extract_optional(&dict, "if_not_changed")?
                 .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
             source_version: extract_optional(&dict, "source_version")?,
+            replace_metadata: extract_optional(&dict, "replace_metadata")?,
             user_metadata: extract_optional(&dict, "user_metadata")?,
             content_type: extract_optional(&dict, "content_type")?,
             content_language: extract_optional(&dict, "content_language")?,
@@ -1212,6 +1202,7 @@ impl From<CopyOptions> for ocore::options::CopyOptions {
             if_version_not_match: opts.if_version_not_match,
             if_not_changed: opts.if_not_changed,
             source_version: opts.source_version,
+            replace_metadata: opts.replace_metadata.unwrap_or(false),
             user_metadata: opts.user_metadata,
             content_type: opts.content_type,
             content_language: opts.content_language,

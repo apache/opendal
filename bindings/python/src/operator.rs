@@ -1123,13 +1123,17 @@ impl Operator {
     ///     `Metadata` from `stat()` or `list()` recorded.
     /// source_version : str, optional
     ///     The version of the source file to copy.
+    /// replace_metadata : bool, optional
+    ///     Replace the target's metadata set and allow same-path copy. Defaults
+    ///     to False. Set True to supply metadata options or to clear all copied
+    ///     metadata. Requires `copy_with_replace_metadata`.
     /// user_metadata : dict, optional
-    ///     The user metadata of the target. Setting it, `content_type`, or
-    ///     `content_language` replaces all metadata of the target.
+    ///     The complete user metadata of the target. Requires
+    ///     `replace_metadata` and `copy_with_user_metadata`.
     /// content_type : str, optional
-    ///     The content type of the target. See `user_metadata`.
+    ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
-    ///     The content language of the target. See `user_metadata`.
+    ///     The requested Content-Language when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -1146,6 +1150,7 @@ impl Operator {
         if_version_not_match=None,
         if_not_changed=None,
         source_version=None,
+        replace_metadata=None,
         user_metadata=None,
         content_type=None,
         content_language=None,
@@ -1164,6 +1169,7 @@ impl Operator {
         if_version_not_match: Option<String>,
         if_not_changed: Option<PyRef<'_, Metadata>>,
         source_version: Option<String>,
+        replace_metadata: Option<bool>,
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
@@ -1181,6 +1187,7 @@ impl Operator {
             if_version_not_match,
             if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             source_version,
+            replace_metadata,
             user_metadata,
             content_type,
             content_language,
@@ -2854,13 +2861,17 @@ impl AsyncOperator {
     ///     `Metadata` from `stat()` or `list()` recorded.
     /// source_version : str, optional
     ///     The version of the source file to copy.
+    /// replace_metadata : bool, optional
+    ///     Replace the target's metadata set and allow same-path copy. Defaults
+    ///     to False. Set True to supply metadata options or to clear all copied
+    ///     metadata. Requires `copy_with_replace_metadata`.
     /// user_metadata : dict, optional
-    ///     The user metadata of the target. Setting it, `content_type`, or
-    ///     `content_language` replaces all metadata of the target.
+    ///     The complete user metadata of the target. Requires
+    ///     `replace_metadata` and `copy_with_user_metadata`.
     /// content_type : str, optional
-    ///     The content type of the target. See `user_metadata`.
+    ///     The requested Content-Type when replacing metadata (best effort).
     /// content_language : str, optional
-    ///     The content language of the target. See `user_metadata`.
+    ///     The requested Content-Language when replacing metadata (best effort).
     /// source_content_length_hint : int, optional
     ///     The known size of the source file. Set it only when the source
     ///     cannot change, for example with `source_version`.
@@ -2882,6 +2893,7 @@ impl AsyncOperator {
         if_version_not_match=None,
         if_not_changed=None,
         source_version=None,
+        replace_metadata=None,
         user_metadata=None,
         content_type=None,
         content_language=None,
@@ -2900,6 +2912,7 @@ impl AsyncOperator {
         if_version_not_match: Option<String>,
         if_not_changed: Option<PyRef<'_, Metadata>>,
         source_version: Option<String>,
+        replace_metadata: Option<bool>,
         user_metadata: Option<HashMap<String, String>>,
         content_type: Option<String>,
         content_language: Option<String>,
@@ -2918,6 +2931,7 @@ impl AsyncOperator {
             if_version_not_match,
             if_not_changed: if_not_changed.map(|meta| meta.to_core()),
             source_version,
+            replace_metadata,
             user_metadata,
             content_type,
             content_language,

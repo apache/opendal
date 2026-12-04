@@ -163,8 +163,7 @@ const FROZEN_PUBLIC_ORDER: &[&str] = &[
     "copy_with_if_version_not_match",
     "copy_with_source_version",
     "copy_with_user_metadata",
-    "copy_with_content_type",
-    "copy_with_content_language",
+    "copy_with_replace_metadata",
     "copy_can_multi",
     "copy_multi_max_size",
     "copy_multi_min_size",
@@ -803,12 +802,25 @@ const OPTIONS: &[OptionsSpec] = {
                 ("source_content_length_hint", OptionU64),
                 ("concurrent", Usize),
                 ("chunk", OptionUsize),
+                ("replace_metadata", Bool),
             ],
             cpp_doc: &[],
             cpp_member_docs: &[],
             // C++ has no copier, and `Operator::Copy` returns no metadata. A service
             // that reports the copied size skips the hint only for that metadata.
             cpp_rewrites: &[
+                (
+                    "When enabled, the copy uses the supplied metadata and resets omitted \
+                     fields to service defaults or leaves them unset. Leave all metadata \
+                     options unset to clear the copied metadata.",
+                    "When enabled, the copy clears the copied metadata and uses service defaults.",
+                ),
+                (
+                    " It returns \
+                     [`crate::ErrorKind::ConfigInvalid`] if any metadata option is supplied \
+                     while this flag is `false`.",
+                    "",
+                ),
                 (
                     "It can use the value to plan copied ranges and to construct the returned \
                      metadata. An incorrect value can therefore cause incomplete copy planning, \
@@ -2799,6 +2811,8 @@ mod tests {
 
         let copy = OPTIONS.iter().find(|s| s.name == "CopyOptions").unwrap();
         let rewordings = [
+            ("replace_metadata", "supplied metadata", "provided metadata"),
+            ("replace_metadata", "It returns", "It reports"),
             (
                 "source_content_length_hint",
                 "construct the returned metadata",

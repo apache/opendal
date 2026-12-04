@@ -117,6 +117,33 @@ public sealed class CopyBehaviorTest : BehaviorTestBase
     }
 
     [Fact]
+    public async Task CopyBehavior_ReplacesMetadataInPlaceWithOptIn()
+    {
+        if (!Supports(c => c.CopyWithReplaceMetadata && c.WriteWithUserMetadata && c.Read && c.Stat))
+        {
+            return;
+        }
+
+        var path = NewPath("copy-replace-metadata");
+        var content = RandomBytes(256);
+        await Op.WriteAsync(path, content, new WriteOptions
+        {
+            UserMetadata = new Dictionary<string, string> { ["source"] = "seed" },
+        }, CT);
+        var before = await Op.StatAsync(path, cancellationToken: CT);
+        Assert.Equal("seed", before.UserMetadata!["source"]);
+
+        var ex = Assert.Throws<OpenDALException>(
+            () => Op.Copy(path, path, new CopyOptions { ContentType = "text/plain" }));
+        Assert.Equal(ErrorCode.ConfigInvalid, ex.Code);
+
+        await Op.CopyAsync(path, path, new CopyOptions { ReplaceMetadata = true }, CT);
+        var cleared = await Op.StatAsync(path, cancellationToken: CT);
+        Assert.Empty(cleared.UserMetadata ?? new Dictionary<string, string>());
+        Assert.Equal(content, await Op.ReadAsync(path, cancellationToken: CT));
+    }
+
+    [Fact]
     public async Task CopyBehavior_IfNotChanged_RejectsStaleTargetMetadataAsync()
     {
         if (!Supports(c => c.Copy && c.Write && c.Stat && (c.CopyWithIfMatch || c.CopyWithIfVersionMatch)))

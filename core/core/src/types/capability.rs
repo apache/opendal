@@ -396,12 +396,10 @@ capability_manifest! {
                 62: copy_with_source_version, with_copy_with_source_version;
                 /// Indicates if copy operations can replace the destination's user metadata.
                 63: copy_with_user_metadata, with_copy_with_user_metadata;
-                /// Indicates if copy operations can replace the destination's Content-Type.
-                64: copy_with_content_type, with_copy_with_content_type;
-                /// Indicates if copy operations can replace the destination's Content-Language.
-                65: copy_with_content_language, with_copy_with_content_language;
+                /// Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
+                64: copy_with_replace_metadata, with_copy_with_replace_metadata;
                 /// Indicates if copy operations can be split into multiple server-side tasks.
-                66: copy_can_multi, with_copy_can_multi;
+                65: copy_can_multi, with_copy_can_multi;
             }
             limits {
                 /// Minimum size required for segmented copy tasks.
@@ -526,7 +524,8 @@ mod tests {
         let cap = Capability::new()
             .with_stat(true)
             .with_copy_with_user_metadata(true)
-            .with_copy_with_content_type(true)
+            .with_copy_with_replace_metadata(true)
+            .with_copy_can_multi(true)
             .with_presign_delete(true)
             .with_create_dir(true)
             .with_write_multi_min_size(Some(1))
@@ -538,7 +537,7 @@ mod tests {
 
         assert_eq!(
             cap.to_raw_bits(),
-            [1 | (1 << 63), 1 | (1 << 49) | (1 << 50) | (1 << 56)]
+            [1 | (1 << 63), 3 | (1 << 49) | (1 << 50) | (1 << 56)]
         );
         assert_eq!(cap.to_raw_limits(), [1, 5 << 30, 3, 4, 5, 6]);
         assert_eq!(
@@ -559,7 +558,9 @@ mod tests {
             .with_write_multi_max_size(Some(5 << 30))
             .with_write_total_max_size(Some(1 << 40))
             .with_copy(true)
-            .with_copy_with_content_type(true)
+            .with_copy_with_user_metadata(true)
+            .with_copy_with_replace_metadata(true)
+            .with_copy_can_multi(true)
             .with_copy_multi_min_size(Some(1024))
             .with_copy_multi_max_size(Some(5 << 30))
             .with_delete_with_recursive(true)
@@ -578,7 +579,9 @@ mod tests {
             cap.without_copy().to_raw_limits(),
             [1024, 5 << 30, 1 << 40, 0, 0, 1000]
         );
-        assert!(!cap.without_copy().copy_with_content_type());
+        assert!(!cap.without_copy().copy_with_user_metadata());
+        assert!(!cap.without_copy().copy_with_replace_metadata());
+        assert!(!cap.without_copy().copy_can_multi());
         assert_eq!(cap.without_delete().delete_max_size(), None);
         assert!(!cap.without_delete().delete_with_recursive());
         assert!(!cap.without_presign().presign());

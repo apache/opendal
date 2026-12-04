@@ -250,19 +250,14 @@
 #define OPENDAL_CAP_COPY_WITH_USER_METADATA 63
 
 /**
- * Indicates if copy operations can replace the destination's Content-Type.
+ * Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
  */
-#define OPENDAL_CAP_COPY_WITH_CONTENT_TYPE 64
-
-/**
- * Indicates if copy operations can replace the destination's Content-Language.
- */
-#define OPENDAL_CAP_COPY_WITH_CONTENT_LANGUAGE 65
+#define OPENDAL_CAP_COPY_WITH_REPLACE_METADATA 64
 
 /**
  * Indicates if copy operations can be split into multiple server-side tasks.
  */
-#define OPENDAL_CAP_COPY_CAN_MULTI 66
+#define OPENDAL_CAP_COPY_CAN_MULTI 65
 
 /**
  * Indicates if the operator supports composing complete source objects.
@@ -526,6 +521,7 @@ typedef enum opendal_code {
  * @see opendal_copy_options_set_source_content_length_hint
  * @see opendal_copy_options_set_concurrent
  * @see opendal_copy_options_set_chunk
+ * @see opendal_copy_options_set_replace_metadata
  */
 typedef struct opendal_copy_options opendal_copy_options;
 
@@ -4205,6 +4201,24 @@ void opendal_copy_options_set_concurrent(struct opendal_copy_options *opts, uint
  * @param chunk The value to set.
  */
 void opendal_copy_options_set_chunk(struct opendal_copy_options *opts, uintptr_t chunk);
+
+/**
+ * \brief Set `replace_metadata`.
+ *
+ * Replace the destination's metadata set. Defaults to `false`.
+ *
+ * When enabled, the copy clears the copied metadata and uses service defaults.
+ * Same-path copy is allowed
+ * and keeps the copied version's content.
+ *
+ * The operation returns `OPENDAL_UNSUPPORTED` when enabled
+ * without `OPENDAL_CAP_COPY_WITH_REPLACE_METADATA`.
+ *
+ * @param opts The opendal_copy_options to modify, or NULL for a no-op.
+ * @param replace_metadata The value to set.
+ */
+void opendal_copy_options_set_replace_metadata(struct opendal_copy_options *opts,
+                                               bool replace_metadata);
 
 /**
  * \brief Release a opendal_copy_options handle.

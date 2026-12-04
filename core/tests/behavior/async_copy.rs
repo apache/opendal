@@ -107,30 +107,15 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         && cap.write_with_user_metadata()
         && cap.stat()
         && cap.copy()
-        && cap.copy_with_user_metadata()
+        && cap.copy_with_replace_metadata()
     {
-        tests.extend(async_trials!(op, test_copy_with_user_metadata_in_place))
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.write_with_user_metadata()
-        && cap.stat()
-        && cap.copy()
-        && cap.copy_with_content_language()
-    {
-        tests.extend(async_trials!(op, test_copy_with_content_language_in_place))
-    }
-
-    if cap.read()
-        && cap.write()
-        && cap.write_with_user_metadata()
-        && cap.stat()
-        && cap.copy_can_multi()
-        && cap.copy_with_user_metadata()
-        && cap.copy_with_content_language()
-    {
-        tests.extend(async_trials!(op, test_copy_with_metadata_multipart))
+        tests.extend(async_trials!(op, test_copy_replace_metadata_in_place));
+        if cap.copy_with_user_metadata() {
+            tests.extend(async_trials!(op, test_copy_with_user_metadata_in_place));
+            if cap.copy_can_multi() {
+                tests.extend(async_trials!(op, test_copy_with_metadata_multipart));
+            }
+        }
     }
 }
 
@@ -951,6 +936,7 @@ pub async fn test_copy_with_user_metadata_in_place(op: Operator) -> Result<()> {
 
     let new_metadata = HashMap::from([("mtime".to_string(), "1700000000".to_string())]);
     op.copy_with(&path, &path)
+        .replace_metadata(true)
         .user_metadata(new_metadata.clone())
         .await?;
 
@@ -963,6 +949,17 @@ pub async fn test_copy_with_user_metadata_in_place(op: Operator) -> Result<()> {
         .collect::<HashMap<_, _>>();
     assert_eq!(current, new_metadata);
 
+    op.copy_with(&path, &path)
+        .replace_metadata(true)
+        .user_metadata([])
+        .await?;
+    assert!(
+        op.stat(&path)
+            .await?
+            .user_metadata()
+            .is_none_or(|m| m.is_empty())
+    );
+
     let current_content = op.read(&path).await.expect("read must succeed").to_bytes();
     assert_eq!(sha256_digest(current_content), sha256_digest(&content));
 
@@ -970,67 +967,111 @@ pub async fn test_copy_with_user_metadata_in_place(op: Operator) -> Result<()> {
     Ok(())
 }
 
-/// Copy onto the same path with only content_language should replace the
-/// whole metadata set: the new Content-Language is stored and the old user
-/// metadata is gone.
-pub async fn test_copy_with_content_language_in_place(op: Operator) -> Result<()> {
+/// Replace metadata in place through both copy entry points.
+pub async fn test_copy_replace_metadata_in_place(op: Operator) -> Result<()> {
     let path = uuid::Uuid::new_v4().to_string();
     let (content, _) = gen_bytes(op.info().capability());
+    let source_metadata = [("old".to_string(), "value".to_string())];
     op.write_with(&path, content.clone())
         .content_language("en")
-        .user_metadata([("old".to_string(), "value".to_string())])
+        .user_metadata(source_metadata.clone())
         .await?;
+    assert_eq!(
+        op.stat(&path).await?.user_metadata().unwrap().get("old"),
+        Some("value")
+    );
 
+    let mut copier = op.copier_with(&path, &path).replace_metadata(true).await?;
+    copier.close().await?;
+    let cleared = op.stat(&path).await?;
+    assert!(cleared.user_metadata().is_none_or(|m| m.is_empty()));
+    assert_eq!(
+        sha256_digest(op.read(&path).await?.to_bytes()),
+        sha256_digest(&content)
+    );
+
+    op.write_with(&path, content.clone())
+        .content_language("en")
+        .user_metadata(source_metadata)
+        .await?;
     op.copy_with(&path, &path)
+        .replace_metadata(true)
         .content_language("fr-CA, en")
         .await?;
 
-    let meta = op.stat(&path).await.expect("stat must succeed");
-    assert_eq!(meta.content_language(), Some("fr-CA, en"));
-    assert!(meta.user_metadata().is_none_or(|m| m.is_empty()));
+    let replaced = op.stat(&path).await?;
+    assert!(replaced.user_metadata().is_none_or(|m| m.is_empty()));
+    assert!(
+        replaced.content_language().is_none()
+            || replaced.content_language() == Some("fr-CA, en")
+            || replaced.content_language() == cleared.content_language()
+    );
+    assert_eq!(
+        sha256_digest(op.read(&path).await?.to_bytes()),
+        sha256_digest(&content)
+    );
 
-    let current_content = op.read(&path).await.expect("read must succeed").to_bytes();
-    assert_eq!(sha256_digest(current_content), sha256_digest(&content));
-
-    op.delete(&path).await.expect("delete must succeed");
+    op.delete(&path).await?;
     Ok(())
 }
 
-/// A multipart copy with metadata options should store exactly the given
-/// metadata on the destination: source user metadata and Content-Type are not
-/// inherited.
+/// Multipart copy applies metadata to the destination and preserves the source.
 pub async fn test_copy_with_metadata_multipart(op: Operator) -> Result<()> {
     let Some((chunk, source_size)) = copy_multi_chunk_size(op.info().capability()) else {
         return Ok(());
     };
 
     let source_path = uuid::Uuid::new_v4().to_string();
-    op.write_with(&source_path, gen_fixed_bytes(source_size))
+    let content = gen_fixed_bytes(source_size);
+    op.write_with(&source_path, content.clone())
         .user_metadata([("old".to_string(), "value".to_string())])
         .content_type("text/plain")
         .await?;
 
     let target_path = uuid::Uuid::new_v4().to_string();
-    let new_metadata = HashMap::from([("mtime".to_string(), "1700000000".to_string())]);
     op.copy_with(&source_path, &target_path)
         .chunk(chunk)
-        .user_metadata(new_metadata.clone())
+        .replace_metadata(true)
+        .user_metadata([("mtime".to_string(), "1700000000".to_string())])
         .content_language("es-MX")
         .await?;
 
-    let meta = op.stat(&target_path).await.expect("stat must succeed");
-    assert_eq!(meta.content_length(), source_size as u64);
-    assert_eq!(meta.content_language(), Some("es-MX"));
-    assert_ne!(meta.content_type(), Some("text/plain"));
-    let current = meta
-        .user_metadata()
-        .expect("user metadata must exist")
-        .into_iter()
-        .map(|(key, value)| (key.to_owned(), value.to_owned()))
-        .collect::<HashMap<_, _>>();
-    assert_eq!(current, new_metadata);
+    let replaced = op.stat(&target_path).await?;
+    assert_eq!(replaced.content_length(), source_size as u64);
+    let user_metadata = replaced.user_metadata().expect("user metadata must exist");
+    assert_eq!(user_metadata.len(), 1);
+    assert_eq!(user_metadata.get("mtime"), Some("1700000000"));
 
-    op.delete(&source_path).await.expect("delete must succeed");
-    op.delete(&target_path).await.expect("delete must succeed");
+    op.copy_with(&target_path, &target_path)
+        .chunk(chunk)
+        .replace_metadata(true)
+        .await?;
+    let cleared = op.stat(&target_path).await?;
+    assert!(cleared.user_metadata().is_none_or(|m| m.is_empty()));
+    assert!(
+        replaced.content_language().is_none()
+            || replaced.content_language() == Some("es-MX")
+            || replaced.content_language() == cleared.content_language()
+    );
+    assert_eq!(replaced.content_type(), cleared.content_type());
+    assert_eq!(
+        sha256_digest(op.read(&target_path).await?.to_bytes()),
+        sha256_digest(&content)
+    );
+    assert_eq!(
+        op.stat(&source_path)
+            .await?
+            .user_metadata()
+            .unwrap()
+            .get("old"),
+        Some("value")
+    );
+    assert_eq!(
+        sha256_digest(op.read(&source_path).await?.to_bytes()),
+        sha256_digest(&content)
+    );
+
+    op.delete(&source_path).await?;
+    op.delete(&target_path).await?;
     Ok(())
 }

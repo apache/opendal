@@ -283,14 +283,9 @@ public class Capability {
     public final boolean copyWithUserMetadata;
 
     /**
-     * Indicates if copy operations can replace the destination's Content-Type.
+     * Indicates if copy operations can replace the destination's whole metadata set, including on same-path copies.
      */
-    public final boolean copyWithContentType;
-
-    /**
-     * Indicates if copy operations can replace the destination's Content-Language.
-     */
-    public final boolean copyWithContentLanguage;
+    public final boolean copyWithReplaceMetadata;
 
     /**
      * Indicates if copy operations can be split into multiple server-side tasks.
@@ -650,8 +645,7 @@ public class Capability {
         this.copyWithIfVersionNotMatch = false;
         this.copyWithSourceVersion = false;
         this.copyWithUserMetadata = false;
-        this.copyWithContentType = false;
-        this.copyWithContentLanguage = false;
+        this.copyWithReplaceMetadata = false;
         this.copyCanMulti = false;
         this.copyMultiMinSize = -1L;
         this.copyMultiMaxSize = -1L;

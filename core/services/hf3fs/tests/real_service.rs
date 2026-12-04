@@ -17,16 +17,14 @@
 
 #![cfg(target_os = "linux")]
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures::TryStreamExt;
-use opendal_core::layers::CapabilityOverrideLayer;
-use opendal_core::{Builder, Entry, ErrorKind, Executor, OperationContext, Operator};
+use opendal_core::{Entry, ErrorKind, Executor, Operator};
 use opendal_executor_tokio::TokioExecutor;
 use opendal_service_hf3fs::Hf3fs;
 
-fn fixture_builder(block_size: usize) -> (tempfile::TempDir, Hf3fs) {
+fn fixture(block_size: usize) -> (tempfile::TempDir, Operator) {
     let root = std::env::var("OPENDAL_HF3FS_ROOT")
         .expect("set OPENDAL_HF3FS_ROOT to a real 3FS test directory");
     let dir = tempfile::tempdir_in(root).unwrap();
@@ -37,11 +35,6 @@ fn fixture_builder(block_size: usize) -> (tempfile::TempDir, Hf3fs) {
     if let Ok(library) = std::env::var("OPENDAL_HF3FS_LIBRARY_PATH") {
         builder = builder.library_path(&library);
     }
-    (dir, builder)
-}
-
-fn fixture(block_size: usize) -> (tempfile::TempDir, Operator) {
-    let (dir, builder) = fixture_builder(block_size);
     let op = Operator::new(builder).unwrap();
     let context = op
         .context()
@@ -120,7 +113,7 @@ async fn read_write_ranges_and_metadata() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a real 3FS mount and USRBIO library"]
 async fn list_options_on_mount() {
-    let (dir, builder) = fixture_builder(4096);
+    let (dir, op) = fixture(4096);
     std::fs::create_dir_all(dir.path().join("tree/nested")).unwrap();
     for path in [
         "tree/z.bin",
@@ -130,16 +123,6 @@ async fn list_options_on_mount() {
     ] {
         std::fs::write(dir.path().join(path), b"data").unwrap();
     }
-
-    // Exercise the native lister before advertising these options, without simulation.
-    let ctx = OperationContext::new().with_executor(Executor::with(TokioExecutor::default()));
-    let op = Operator::from_parts(ctx, Arc::new(builder.build().unwrap())).layer(
-        CapabilityOverrideLayer::new(|cap| {
-            cap.with_list_with_recursive(true)
-                .with_list_with_start_after(true)
-                .with_list_with_glob(true)
-        }),
-    );
 
     let entries = op.list_with("tree/").recursive(true).await.unwrap();
     let mut paths: Vec<_> = entries.iter().map(Entry::path).collect();

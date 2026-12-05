@@ -209,9 +209,24 @@ jobs:
       - name: Package
         working-directory: "bindings/haskell"
         run: |
-          cargo package --no-verify --target-dir target
+          # RC tags can precede publication of the matching Rust crates.
+          cargo package --no-verify --exclude-lockfile --target-dir target
+          tar xf target/package/opendal-hs-*.crate -C target/package --strip-components=1
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          core = tomllib.loads(Path("../../core/Cargo.toml").read_text())
+          core_version = core["workspace"]["package"]["version"]
+          manifest = Path("target/package/Cargo.toml")
+          contents = manifest.read_text()
+          dependency = '[dependencies.opendal]\nversion = ">=0"'
+          if contents.count(dependency) != 1:
+              raise SystemExit("Expected one OpenDAL dependency in the packaged Cargo.toml")
+          pinned_dependency = f'[dependencies.opendal]\nversion = "={core_version}"'
+          manifest.write_text(contents.replace(dependency, pinned_dependency))
+          PY
           cd target/package
-          tar xf opendal-*.crate --strip-components=1
           cabal sdist
       - name: Upload artifact
         uses: actions/upload-artifact@v7

@@ -1,3 +1,7 @@
+# v0.60.0
+
+- [Changes since v0.59.5](https://github.com/apache/opendal/compare/v0.59.5...766b90659204ff2707c827134fda95425d8f6bb8)
+
 # v0.60.0 (unreleased)
 
 ### Fixed

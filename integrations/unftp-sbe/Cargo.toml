@@ -24,12 +24,12 @@ license = "Apache-2.0"
 name = "unftp-sbe-opendal"
 repository = "https://github.com/apache/opendal"
 rust-version = "1.95"
-version = "0.4.11"
+version = "0.5.0"
 
 [dependencies]
 async-trait = "0.1.88"
 futures = "0.3"
-opendal = { version = "0.59.5", path = "../../core" }
+opendal = { version = "0.60.0", path = "../../core" }
 tokio = { version = "1.38.0", default-features = false, features = ["io-util"] }
 tokio-util = { version = "0.7.11", features = ["compat"] }
 unftp-core = "0.1.1"
@@ -37,7 +37,7 @@ unftp-core = "0.1.1"
 [dev-dependencies]
 anyhow = "1"
 libunftp = "0.25.1"
-opendal = { version = "0.59.5", path = "../../core", features = [
+opendal = { version = "0.60.0", path = "../../core", features = [
   "services-fs",
   "services-s3",
   "services-cacache",

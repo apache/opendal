@@ -17,7 +17,6 @@
 
 {-# LANGUAGE CPP #-}
 
-import Control.Monad
 import Data.Maybe
 import qualified Distribution.PackageDescription as PD
 import Distribution.Simple
@@ -28,8 +27,9 @@ import Distribution.Simple.Utils
 import Distribution.Utils.Path (makeSymbolicPath)
 #endif
 import Distribution.System
+import Distribution.Verbosity (Verbosity)
 import System.Directory
-import System.Environment
+import System.FilePath ((</>), takeDirectory)
 import System.Process
 
 main :: IO ()
@@ -37,7 +37,8 @@ main =
   defaultMainWithHooks
     simpleUserHooks
       { confHook = rustConfHook,
-        buildHook = rustBuildHook
+        buildHook = rustBuildHook,
+        postCopy = rustCopyHook
       }
 
 rustConfHook :: (PD.GenericPackageDescription, PD.HookedBuildInfo) -> ConfigFlags -> IO LocalBuildInfo
@@ -46,7 +47,13 @@ rustConfHook (description, buildInfo) flags = do
   let packageDescription = localPkgDescr localBuildInfo
       library = fromJust $ PD.library packageDescription
       libraryBuildInfo = PD.libBuildInfo library
-  dir <- getLibDir $ fromFlagOrDefault False (configProf flags)
+      installDir = dynlibdir $ absoluteInstallDirs packageDescription localBuildInfo NoCopyDest
+  -- Cabal checks the native dependency when configuration completes.
+  buildRust (fromFlag $ configVerbosity flags) localBuildInfo
+  dir <- getLibDir (withProfLib localBuildInfo)
+  let rpathOptions = case hostPlatform localBuildInfo of
+        Platform _ Windows -> []
+        _ -> map ("-Wl,-rpath," ++) [dir, installDir]
   return
     localBuildInfo
       { localPkgDescr =
@@ -62,7 +69,8 @@ rustConfHook (description, buildInfo) flags = do
 #else
                               dir : PD.extraLibDirs libraryBuildInfo,
 #endif
-                            PD.ldOptions = ("-Wl,-rpath," ++ dir) : (PD.ldOptions libraryBuildInfo)
+                            PD.extraLibs = "opendal_hs" : PD.extraLibs libraryBuildInfo,
+                            PD.ldOptions = rpathOptions ++ PD.ldOptions libraryBuildInfo
                           }
                     }
             }
@@ -70,29 +78,42 @@ rustConfHook (description, buildInfo) flags = do
 
 rustBuildHook :: PD.PackageDescription -> LocalBuildInfo -> UserHooks -> BuildFlags -> IO ()
 rustBuildHook pkg_descr lbi hooks flags = do
-  putStrLn "Building Rust code..."
-  let isRelease = withProfLib lbi
-  let cargoArgs = if isRelease then ["build", "--release"] else ["build"]
-#if MIN_VERSION_Cabal(3,14,0)
-  rawSystemExit (fromFlag $ buildVerbosity flags) Nothing "cargo" cargoArgs
-#else
-  rawSystemExit (fromFlag $ buildVerbosity flags) "cargo" cargoArgs
-#endif
-  putStrLn "Build Rust code success!"
+  buildRust (fromFlag $ buildVerbosity flags) lbi
   buildHook simpleUserHooks pkg_descr lbi hooks flags
 
-getLibDir :: Bool -> IO String
+rustCopyHook :: Args -> CopyFlags -> PD.PackageDescription -> LocalBuildInfo -> IO ()
+rustCopyHook _ flags pkg_descr lbi = do
+  buildLibDir <- getLibDir (withProfLib lbi)
+  let installDir = dynlibdir $ absoluteInstallDirs pkg_descr lbi (fromFlag $ copyDest flags)
+      libraryName = getDynamicLibName lbi
+  createDirectoryIfMissing True installDir
+  copyFile (buildLibDir </> libraryName) (installDir </> libraryName)
+
+buildRust :: Verbosity -> LocalBuildInfo -> IO ()
+buildRust verbosity lbi = do
+  let profileArgs = if withProfLib lbi then ["--release"] else []
+      cargoArgs = case hostPlatform lbi of
+        -- Cabal copies the dylib to the store. Its install name must resolve there.
+        Platform _ OSX ->
+          ["rustc"] ++ profileArgs ++ ["--", "-Clink-arg=-Wl,-install_name,@rpath/" ++ getDynamicLibName lbi]
+        _ -> "build" : profileArgs
+#if MIN_VERSION_Cabal(3,14,0)
+  rawSystemExit verbosity Nothing "cargo" cargoArgs
+#else
+  rawSystemExit verbosity "cargo" cargoArgs
+#endif
+
+getLibDir :: Bool -> IO FilePath
 getLibDir isRelease = do
   cargoPath <- readProcess "cargo" ["locate-project", "--workspace", "--message-format=plain"] ""
-  let dir = take (length cargoPath - 11) cargoPath -- <dir>/Cargo.toml -> <dir>
-  let targetDir = if isRelease then "release" else "debug"
-  return $ dir ++ "target/" ++ targetDir
+  let profile = if isRelease then "release" else "debug"
+  return $ takeDirectory cargoPath </> "target" </> profile
 
-getDynamicLibExtension :: LocalBuildInfo -> String
-getDynamicLibExtension lbi =
+getDynamicLibName :: LocalBuildInfo -> FilePath
+getDynamicLibName lbi =
   let Platform _ os = hostPlatform lbi
    in case os of
-        OSX -> "dylib"
-        Linux -> "so"
-        Windows -> "dll"
+        OSX -> "libopendal_hs.dylib"
+        Linux -> "libopendal_hs.so"
+        Windows -> "opendal_hs.dll"
         _ -> error "Unsupported OS"

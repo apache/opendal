@@ -31,7 +31,7 @@ extra-source-files: src/*.rs, Cargo.toml
 
 build-type:         Custom
 custom-setup
-    setup-depends:  Cabal, base, directory, process
+    setup-depends:  Cabal, base, directory, filepath, process
 
 source-repository head
     type:     git
@@ -69,7 +69,6 @@ library
     other-modules:
         OpenDAL.FFI
     hs-source-dirs:   haskell-src
-    extra-bundled-libraries: opendal_hs
 
 executable getting-started
     import:           base

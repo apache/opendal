@@ -420,6 +420,54 @@ class LifecycleTests(unittest.TestCase):
             )
             dispatch.assert_not_called()
 
+    def test_sync_waits_for_upload_without_a_recorded_revision(self):
+        candidate = self.candidate
+        approved = release.Candidate("0.59.2-rc.1", "b" * 40)
+        approved_release = self.atr | {"project_key": "opendal", "version": approved.rc}
+
+        def atr_read(url):
+            if url == f"{release.ATR}/api/release/get/opendal/{approved.rc}":
+                return {"release": approved_release}
+            raise urllib.error.HTTPError(url, 404, "Not found", {}, None)
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {"GITHUB_OUTPUT": f"{directory}/outputs"}),
+            patch("sys.argv", ["release_lifecycle.py", "sync"]),
+            patch.object(
+                release, "candidates", return_value=[candidate.rc, approved.rc]
+            ),
+            patch.object(
+                release,
+                "ref_sha",
+                side_effect=lambda kind, name: (
+                    candidate.sha if name.endswith(candidate.rc) else approved.sha
+                ),
+            ),
+            patch.object(release, "pages", return_value=[]) as statuses,
+            patch.object(release, "request_json", side_effect=atr_read),
+            patch.object(release, "notice") as notice,
+        ):
+            release.main()
+            expected = 'candidates=["0.59.2-rc.1"]\n'
+            output = Path(directory, "outputs")
+            self.assertEqual(output.read_text(), expected)
+
+            statuses.return_value = [
+                {
+                    "context": f"release/atr/{candidate.version}/00001",
+                    "state": "success",
+                    "description": f"{candidate.rc} {'c' * 64}",
+                    "creator": {"login": "github-actions[bot]"},
+                }
+            ]
+            with self.assertRaisesRegex(
+                RuntimeError, "ATR release is missing after staging"
+            ):
+                release.main()
+            self.assertEqual(output.read_text(), expected * 2)
+            notice.assert_not_called()
+
     def test_nexus_promotes_the_closed_rc_repository_and_waits_for_central(self):
         pom = '<project xmlns="http://maven.apache.org/POM/4.0.0"><version>0.49.2</version></project>'
         run = {"headSha": self.candidate.sha, "conclusion": "success", "databaseId": 42}

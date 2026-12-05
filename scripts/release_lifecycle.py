@@ -171,6 +171,10 @@ def ref_sha(kind, name):
     return obj["sha"]
 
 
+class CandidateNotStaged(ValueError):
+    """The Git candidate has neither an ATR release nor a recorded upload."""
+
+
 @dataclasses.dataclass(frozen=True)
 class Candidate:
     rc: str
@@ -206,12 +210,18 @@ class Candidate:
             "target_url": manifest_url(self.version, revision),
         }
 
-    def recorded_revision(self, status):
-        for recorded in pages(f"repos/{REPO}/commits/{self.sha}/statuses?per_page=100"):
+    def _atr_statuses(self):
+        prefix = f"release/atr/{self.version}/"
+        for status in pages(f"repos/{REPO}/commits/{self.sha}/statuses?per_page=100"):
             if (
-                recorded["context"] == status["context"]
-                and recorded["creator"]["login"] == "github-actions[bot]"
+                status["context"].startswith(prefix)
+                and status["creator"]["login"] == "github-actions[bot]"
             ):
+                yield status
+
+    def recorded_revision(self, status):
+        for recorded in self._atr_statuses():
+            if recorded["context"] == status["context"]:
                 return {key: recorded.get(key) for key in status}
         return None
 
@@ -219,7 +229,17 @@ class Candidate:
         release = atr_release(self.version, optional=True)
         if release is None:
             # Before the transition, each RC owned a separate ATR release and vote.
-            return atr_release(self.rc)
+            legacy_release = atr_release(self.rc, optional=True)
+            if legacy_release is not None:
+                return legacy_release
+            # Compose records the accepted revision on the Git candidate commit.
+            if any(
+                status["state"] == "success"
+                and (status.get("description") or "").startswith(f"{self.rc} ")
+                for status in self._atr_statuses()
+            ):
+                raise ValueError("ATR release is missing after staging")
+            raise CandidateNotStaged(f"{self.rc}: waiting for the first ATR upload")
         revision = selected_revision(release)
         status = self.revision_status(revision, atr_manifest(self.version, revision))
         return release if self.recorded_revision(status) == status else None
@@ -538,6 +558,8 @@ def sync():
                 approved_by_version.setdefault(candidate.version, []).append(rc)
             else:
                 notice(candidate, release)
+        except CandidateNotStaged as pending:
+            print(pending)
         except (RuntimeError, ValueError, OSError, KeyError) as error:
             errors.append(f"{rc}: {error}")
     unresolved = unbound - bound

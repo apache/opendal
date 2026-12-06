@@ -85,6 +85,10 @@ namespace OpenDAL.ServiceConfig
         /// A Google Cloud OAuth2 token. Takes precedence over `credential` and `credential_path`.
         /// </summary>
         public string? Token { get; init; }
+        /// <summary>
+        /// Project ID or number billed for requests, including Requester Pays access. Defaults to unset. This project is independent of the credentials and bucket projects. Supplying it can also bill requests to ordinary buckets. Empty or whitespace-only values return `ConfigInvalid` when building.
+        /// </summary>
+        public string? UserProject { get; init; }
 
         public string Scheme => "gcs";
 
@@ -148,6 +152,10 @@ namespace OpenDAL.ServiceConfig
             if (Token is not null)
             {
                 map["token"] = Utilities.ToOptionString(Token);
+            }
+            if (UserProject is not null)
+            {
+                map["user_project"] = Utilities.ToOptionString(UserProject);
             }
             return map;
         }

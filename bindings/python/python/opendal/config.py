@@ -581,6 +581,8 @@ class GcsConfig(TypedDict):
     """Skip signature will skip loading credentials and signing requests."""
     token: NotRequired[str]
     """A Google Cloud OAuth2 token.  Takes precedence over `credential` and `credential_path`."""
+    user_project: NotRequired[str]
+    """Project ID or number billed for requests, including Requester Pays access.  Defaults to unset. This project is independent of the credentials and bucket projects. Supplying it can also bill requests to ordinary buckets. Empty or whitespace-only values return `ConfigInvalid` when building."""
 
 
 class GcsGrpcConfig(TypedDict):

@@ -598,8 +598,9 @@ mod endpoint_tests {
 
     #[test]
     fn enable_virtual_host_style_forces_bucket_signing_on_internal_hosts() {
-        // A literal IP endpoint stays on path-style addressing, so it is covered
-        // by `non_huawei_hosts_default_to_cname_mode` only.
+        // A literal IP endpoint has no hostname to prefix with the bucket, so
+        // this flag cannot address it; the IP case is asserted in
+        // `non_huawei_hosts_default_to_cname_mode` only.
         for host in ["obs.internal.example", "custom.obs.example"] {
             let (endpoint, is_default) = resolve_obs_endpoint(host, "example-bucket", true);
             assert_eq!(endpoint, format!("example-bucket.{host}"));

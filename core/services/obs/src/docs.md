@@ -84,7 +84,8 @@ let builder = Obs::default()
 # }
 ```
 
-Virtual host style needs `{bucket}.{endpoint host}` to resolve in DNS. A literal
-IP endpoint cannot be reached that way, so it keeps path-style addressing, which
-is what Huawei's SDKs use for IP endpoints. The signed host comes from the
-endpoint's host only, without its port or path.
+Virtual host style needs `{bucket}.{endpoint host}` to resolve in DNS. The signed
+host comes from the endpoint's host only, without its port or path. A literal IP
+endpoint has no bucket-prefixed hostname to resolve, and this service does not
+support putting the bucket in the request path, so a separately configured
+bucket cannot be reached through a literal IP endpoint.

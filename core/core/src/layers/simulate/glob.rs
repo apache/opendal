@@ -155,6 +155,7 @@ pub(super) fn simulate_list(
         prefix: prefix.to_owned(),
         directories,
         next_directory: None,
+        pending_resolve: None,
         // The active directory has a reserved slot. Descent can always make
         // progress even while earlier levels have outstanding sibling reads.
         // On wasm32, background Tokio tasks would require a LocalSet.
@@ -407,6 +408,10 @@ pub(super) struct GuidedLister {
     directories: Vec<Directory>,
     // A matching directory must be yielded before starting its listing.
     next_directory: Option<Directory>,
+    // A symlink entry waiting for `stat` to confirm whether it is a directory.
+    // Kept until resolution finishes so retries and cancelled polls do not
+    // consume the candidate.
+    pending_resolve: Option<oio::Entry>,
     #[cfg(not(target_arch = "wasm32"))]
     prefetch_slots: Option<Arc<Semaphore>>,
 }
@@ -414,6 +419,17 @@ pub(super) struct GuidedLister {
 impl List for GuidedLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         loop {
+            if let Some(entry) = &self.pending_resolve {
+                let is_dir = stat_unknown_dir(&self.walk.inner, &self.walk.ctx, entry).await?;
+                let entry = self
+                    .pending_resolve
+                    .take()
+                    .expect("pending resolve entry exists");
+                if is_dir {
+                    return Ok(Some(promote_to_dir(entry)));
+                }
+                continue;
+            }
             let Some(directory) = self.directories.last_mut() else {
                 return Ok(None);
             };
@@ -436,11 +452,7 @@ impl List for GuidedLister {
             match directory.next_step(&self.walk, &self.prefix).await {
                 Ok(Some(Step::Yield(entry))) => return Ok(Some(entry)),
                 Ok(Some(Step::ResolveDir(entry))) => {
-                    let entry =
-                        resolve_unknown_dir(&self.walk.inner, &self.walk.ctx, entry).await?;
-                    if entry.mode().is_dir() {
-                        return Ok(Some(entry));
-                    }
+                    self.pending_resolve = Some(entry);
                     continue;
                 }
                 Ok(Some(Step::Descend { child, entry })) => {
@@ -465,6 +477,16 @@ impl List for GuidedLister {
     }
 }
 
+enum PendingEntry {
+    /// A symlink entry waiting for `stat` to confirm whether it is a directory.
+    /// Kept until resolution finishes so retries and cancelled polls do not
+    /// consume the candidate.
+    ResolveDir(oio::Entry),
+    /// An already-resolved entry waiting while `take_next` emits implied
+    /// parent directories.
+    Ready(oio::Entry),
+}
+
 pub(super) struct FilteredLister {
     ctx: OperationContext,
     srv: Servicer,
@@ -476,7 +498,7 @@ pub(super) struct FilteredLister {
     root: String,
     start_after: Option<String>,
     implied: Option<ImpliedDirectories>,
-    pending: Option<oio::Entry>,
+    pending: Option<PendingEntry>,
 }
 
 /// Object stores return only keys. The guided listing also returns each
@@ -498,6 +520,13 @@ impl FilteredLister {
         } else {
             implied.returned.contains(&format!("{path}/"))
         }
+    }
+
+    fn should_resolve_unknown_dir(&self, entry: &oio::Entry) -> bool {
+        can_resolve_unknown_dir(&self.srv, entry)
+            && !accepts_path(&self.root, &self.base, &self.pattern, entry.path(), false)
+            && accepts_path(&self.root, &self.base, &self.pattern, entry.path(), true)
+            && !self.already_returned_dir(entry.path())
     }
 
     /// Return the next unchecked parent of `entry` that matches, else `entry` if
@@ -529,7 +558,7 @@ impl FilteredLister {
                 implied.checked.clear();
                 implied.checked.push_str(parent);
                 let parent = oio::Entry::new(parent, MetadataBuilder::dir().build());
-                self.pending = Some(entry);
+                self.pending = Some(PendingEntry::Ready(entry));
                 return Some(parent);
             }
         }
@@ -567,30 +596,104 @@ fn can_resolve_unknown_dir(srv: &Servicer, entry: &oio::Entry) -> bool {
     cap.stat() && (entry.metadata().version().is_none() || cap.stat_with_version())
 }
 
-/// Refine a symlink listing entry with `EntryMode::Unknown` to `EntryMode::DIR`
-/// when `stat` reports a directory, mirroring `CompleteLayer::complete_unknown_entry_mode`
-/// by preserving the listing metadata and promoting only the mode and trailing `/`.
-async fn resolve_unknown_dir(
+/// Platform OS error code for symlink resolution loops (`ELOOP` on Unix,
+/// matching `libc::ELOOP` in `services/fs`, and `ERROR_CANT_RESOLVE_FILENAME`
+/// on Windows) while `std::io::ErrorKind::FilesystemLoop` remains unstable on
+/// our MSRV.
+const SYMLINK_LOOP_OS_ERROR: Option<i32> = if cfg!(windows) {
+    Some(1921)
+} else if cfg!(any(target_os = "linux", target_os = "android")) {
+    if cfg!(any(
+        target_arch = "mips",
+        target_arch = "mips32r6",
+        target_arch = "mips64",
+        target_arch = "mips64r6"
+    )) {
+        Some(90)
+    } else if cfg!(any(target_arch = "sparc", target_arch = "sparc64")) {
+        Some(62)
+    } else {
+        Some(40)
+    }
+} else if cfg!(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos",
+    target_os = "visionos",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+)) {
+    Some(62)
+} else if cfg!(any(target_os = "solaris", target_os = "illumos")) {
+    Some(90)
+} else {
+    None
+};
+
+/// Returns whether an underlying `std::io::Error` means a symlink cannot
+/// resolve to a directory target (missing target, non-directory ancestor
+/// component, or symlink loop).
+fn is_unresolvable_symlink_io_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    ) || (SYMLINK_LOOP_OS_ERROR.is_some() && err.raw_os_error() == SYMLINK_LOOP_OS_ERROR)
+}
+
+/// Returns whether a `stat` error on a symlink entry means the link cannot
+/// resolve to a directory (as opposed to a permission or transient I/O error).
+fn is_unresolvable_symlink_stat_error(err: &Error) -> bool {
+    if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+        return true;
+    }
+    if err.kind() != ErrorKind::Unexpected {
+        return false;
+    }
+    let mut source = std::error::Error::source(err);
+    while let Some(current) = source {
+        if let Some(io_err) = current.downcast_ref::<std::io::Error>()
+            && is_unresolvable_symlink_io_error(io_err)
+        {
+            return true;
+        }
+        source = current.source();
+    }
+    false
+}
+
+/// Check whether a symlink listing entry with `EntryMode::Unknown` resolves to
+/// a directory via `stat`.
+///
+/// Borrows `entry` across the `await` point so callers can retain the entry in
+/// their own state until `stat` finishes, preserving it across temporary
+/// errors and cancelled polls.
+async fn stat_unknown_dir(
     srv: &Servicer,
     ctx: &OperationContext,
-    entry: oio::Entry,
-) -> Result<oio::Entry> {
+    entry: &oio::Entry,
+) -> Result<bool> {
     let op = options::StatOptions {
         version: entry.metadata().version().map(str::to_owned),
         ..Default::default()
     }
     .into();
-    let stat_metadata = match srv.stat(ctx, entry.path(), op).await {
-        Ok(rp) => rp.into_metadata(),
-        // Keep dangling symlinks / concurrently removed targets unresolved so
+    match srv.stat(ctx, entry.path(), op).await {
+        Ok(rp) => Ok(rp.into_metadata().is_dir()),
+        // Keep unresolvable symlinks (dangling, non-directory ancestor, or
+        // symlink loop) and concurrently removed targets unresolved so
         // non-matching entries are filtered out cleanly without failing the walk.
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(entry),
-        Err(err) => return Err(err),
-    };
-    if !stat_metadata.is_dir() {
-        return Ok(entry);
+        Err(err) if is_unresolvable_symlink_stat_error(&err) => Ok(false),
+        Err(err) => Err(err),
     }
+}
 
+/// Promote a resolved symlink listing entry to `EntryMode::DIR`, mirroring
+/// `CompleteLayer::complete_unknown_entry_mode` by preserving the listing
+/// metadata and promoting only the mode and trailing `/`.
+fn promote_to_dir(entry: oio::Entry) -> oio::Entry {
     let is_symlink = entry.is_symlink();
     let (mut path, metadata) = entry.into_parts();
     let mut builder = metadata.into_builder();
@@ -598,7 +701,7 @@ async fn resolve_unknown_dir(
     if !path.ends_with('/') {
         path.push('/');
     }
-    Ok(oio::Entry::with(path, builder.build()).with_symlink(is_symlink))
+    oio::Entry::with(path, builder.build()).with_symlink(is_symlink)
 }
 
 /// Length of the longest shared prefix of `a` and `b` that ends with `/`.
@@ -613,31 +716,27 @@ fn shared_directory_len(a: &str, b: &str) -> usize {
 impl List for FilteredLister {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         loop {
-            let entry = match self.pending.take() {
-                Some(entry) => entry,
+            let entry = match &self.pending {
+                Some(PendingEntry::ResolveDir(entry)) => {
+                    let is_dir = stat_unknown_dir(&self.srv, &self.ctx, entry).await?;
+                    let Some(PendingEntry::ResolveDir(entry)) = self.pending.take() else {
+                        unreachable!("pending resolve entry exists");
+                    };
+                    if is_dir { promote_to_dir(entry) } else { entry }
+                }
+                Some(PendingEntry::Ready(_)) => {
+                    let Some(PendingEntry::Ready(entry)) = self.pending.take() else {
+                        unreachable!("pending ready entry exists");
+                    };
+                    entry
+                }
                 None => match self.inner.next().await? {
                     Some(entry) => {
-                        if can_resolve_unknown_dir(&self.srv, &entry)
-                            && !accepts_path(
-                                &self.root,
-                                &self.base,
-                                &self.pattern,
-                                entry.path(),
-                                false,
-                            )
-                            && accepts_path(
-                                &self.root,
-                                &self.base,
-                                &self.pattern,
-                                entry.path(),
-                                true,
-                            )
-                            && !self.already_returned_dir(entry.path())
-                        {
-                            resolve_unknown_dir(&self.srv, &self.ctx, entry).await?
-                        } else {
-                            entry
+                        if self.should_resolve_unknown_dir(&entry) {
+                            self.pending = Some(PendingEntry::ResolveDir(entry));
+                            continue;
                         }
+                        entry
                     }
                     None => return Ok(None),
                 },

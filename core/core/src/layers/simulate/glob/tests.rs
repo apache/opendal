@@ -745,6 +745,8 @@ struct UnknownEntryService {
     support_stat: bool,
     support_stat_version: bool,
     stat_results: std::collections::HashMap<String, Result<EntryMode, ErrorKind>>,
+    stat_os_errors: std::collections::HashMap<String, i32>,
+    fail_once_stat: Mutex<HashSet<String>>,
     stat_calls: Mutex<Vec<String>>,
     list_requests: Mutex<Vec<String>>,
 }
@@ -784,6 +786,8 @@ impl UnknownEntryService {
             support_stat: true,
             support_stat_version: true,
             stat_results,
+            stat_os_errors: std::collections::HashMap::new(),
+            fail_once_stat: Mutex::default(),
             stat_calls: Mutex::default(),
             list_requests: Mutex::default(),
         }
@@ -859,6 +863,12 @@ impl Service for UnknownEntryService {
     async fn stat(&self, _: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
         assert!(self.support_stat, "stat called when capability is false");
         self.stat_calls.lock().unwrap().push(path.to_owned());
+        if self.fail_once_stat.lock().unwrap().remove(path) {
+            return Err(Error::new(ErrorKind::Unexpected, "retry stat").set_temporary());
+        }
+        if let Some(&code) = self.stat_os_errors.get(path) {
+            return Err(new_std_io_error(std::io::Error::from_raw_os_error(code)));
+        }
         match self.stat_results.get(path) {
             Some(Ok(EntryMode::DIR)) => Ok(RpStat::new(MetadataBuilder::dir().build())),
             Some(Ok(EntryMode::FILE)) => Ok(RpStat::new(MetadataBuilder::file(4).build())),
@@ -1182,6 +1192,140 @@ async fn directory_glob_skips_stat_for_ordinary_keys() -> Result<()> {
                 Vec::<String>::new(),
                 "recursive={recursive}, pattern={pattern}"
             );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_directory_symlink_stat() -> Result<()> {
+    for (recursive, pattern) in [(false, "*/"), (true, "**/")] {
+        let mut fixture = UnknownEntryService::new(recursive);
+        fixture.entries = vec![
+            oio::Entry::new("retry_alias", MetadataBuilder::unknown().build()).with_symlink(true),
+            oio::Entry::new("real/", MetadataBuilder::dir().build()),
+        ];
+        fixture
+            .stat_results
+            .insert("retry_alias".into(), Ok(EntryMode::DIR));
+        fixture
+            .fail_once_stat
+            .lock()
+            .unwrap()
+            .insert("retry_alias".into());
+        let fixture = Arc::new(fixture);
+        let service = SimulateLayer::default().apply_service(fixture.clone());
+        let args = options::ListOptions {
+            glob: Some(pattern.into()),
+            ..Default::default()
+        };
+        let mut lister = service.list(&OperationContext::default(), "/", args.into())?;
+        assert!(lister.next().await.unwrap_err().is_temporary());
+        assert_eq!(
+            lister.next().await?.as_ref().map(|e| e.path()),
+            Some("retry_alias/")
+        );
+        assert_eq!(
+            lister.next().await?.as_ref().map(|e| e.path()),
+            Some("real/")
+        );
+        assert!(lister.next().await?.is_none());
+        assert_eq!(
+            *fixture.stat_calls.lock().unwrap(),
+            vec!["retry_alias", "retry_alias"],
+            "recursive={recursive}, pattern={pattern}"
+        );
+    }
+
+    // FilteredLister must also retain a symlink candidate with an implied parent
+    // across a temporary stat failure without emitting the parent early or
+    // statting again after promotion.
+    let mut nested = UnknownEntryService::new(true);
+    nested.entries = vec![
+        oio::Entry::new(
+            "only_unknown/retry_alias",
+            MetadataBuilder::unknown().build(),
+        )
+        .with_symlink(true),
+    ];
+    nested
+        .stat_results
+        .insert("only_unknown/retry_alias".into(), Ok(EntryMode::DIR));
+    nested
+        .fail_once_stat
+        .lock()
+        .unwrap()
+        .insert("only_unknown/retry_alias".into());
+    let nested = Arc::new(nested);
+    let service = SimulateLayer::default().apply_service(nested.clone());
+    let args = options::ListOptions {
+        glob: Some("**/".into()),
+        ..Default::default()
+    };
+    let mut lister = service.list(&OperationContext::default(), "/", args.into())?;
+    assert!(lister.next().await.unwrap_err().is_temporary());
+    assert_eq!(
+        lister.next().await?.as_ref().map(|e| e.path()),
+        Some("only_unknown/")
+    );
+    assert_eq!(
+        lister.next().await?.as_ref().map(|e| e.path()),
+        Some("only_unknown/retry_alias/")
+    );
+    assert!(lister.next().await?.is_none());
+    assert_eq!(
+        *nested.stat_calls.lock().unwrap(),
+        vec!["only_unknown/retry_alias", "only_unknown/retry_alias"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn glob_skips_unresolvable_symlink_stat_errors() -> Result<()> {
+    for (recursive, pattern) in [(false, "*/"), (true, "**/")] {
+        let mut fixture = UnknownEntryService::new(recursive);
+        fixture.entries = vec![
+            oio::Entry::new("dangling", MetadataBuilder::unknown().build()).with_symlink(true),
+            oio::Entry::new("not_dir", MetadataBuilder::unknown().build()).with_symlink(true),
+            oio::Entry::new("loop_link", MetadataBuilder::unknown().build()).with_symlink(true),
+            oio::Entry::new("real/", MetadataBuilder::dir().build()),
+        ];
+        fixture
+            .stat_results
+            .insert("dangling".into(), Err(ErrorKind::NotFound));
+        fixture
+            .stat_results
+            .insert("not_dir".into(), Err(ErrorKind::NotADirectory));
+        if let Some(code) = SYMLINK_LOOP_OS_ERROR {
+            fixture.stat_os_errors.insert("loop_link".into(), code);
+        } else {
+            fixture
+                .stat_results
+                .insert("loop_link".into(), Err(ErrorKind::NotFound));
+        }
+
+        let op = Operator::from_parts(OperationContext::default(), Arc::new(fixture))
+            .layer(SimulateLayer::default());
+        let paths: Vec<_> = op
+            .list_with("/")
+            .glob(pattern)
+            .await?
+            .into_iter()
+            .map(|e| e.path().to_owned())
+            .collect();
+        assert_eq!(paths, ["real/"], "recursive={recursive}, pattern={pattern}");
+
+        // PermissionDenied and non-loop Unexpected errors must still propagate.
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::Unexpected] {
+            let mut failing = UnknownEntryService::new(recursive);
+            failing.entries = vec![
+                oio::Entry::new("broken", MetadataBuilder::unknown().build()).with_symlink(true),
+            ];
+            failing.stat_results.insert("broken".into(), Err(kind));
+            let op = Operator::from_parts(OperationContext::default(), Arc::new(failing))
+                .layer(SimulateLayer::default());
+            let err = op.list_with("/").glob(pattern).await.unwrap_err();
+            assert_eq!(err.kind(), kind);
         }
     }
     Ok(())

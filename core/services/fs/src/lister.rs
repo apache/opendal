@@ -447,6 +447,35 @@ impl RawDirEntry {
     }
 }
 
+/// Returns whether a `metadata` error on a symlink means the symlink cannot
+/// resolve to a directory target (dangling target, non-directory ancestor
+/// component, or symlink loop), rather than an I/O or permission failure.
+fn is_unresolvable_symlink_error(err: &std::io::Error) -> bool {
+    if matches!(
+        err.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    ) {
+        return true;
+    }
+
+    #[cfg(unix)]
+    if err.raw_os_error() == Some(libc::ELOOP) {
+        return true;
+    }
+
+    #[cfg(windows)]
+    {
+        // ERROR_CANT_RESOLVE_FILENAME: returned for symlink loops / excessive
+        // reparse-point indirection.
+        const ERROR_CANT_RESOLVE_FILENAME: i32 = 1921;
+        if err.raw_os_error() == Some(ERROR_CANT_RESOLVE_FILENAME) {
+            return true;
+        }
+    }
+
+    false
+}
+
 async fn read_dir_entry(
     reader: &mut ReadDir,
     root: &Path,
@@ -497,9 +526,10 @@ async fn read_dir_entry(
                 }
                 Ok(meta) if meta.is_file() => (rel_path, EntryMode::FILE, false, Some(meta)),
                 Ok(meta) => (rel_path, EntryMode::Unknown, false, Some(meta)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    // Dangling symlink (or removed concurrently; de.metadata()
-                    // in into_entry distinguishes the two).
+                Err(e) if is_unresolvable_symlink_error(&e) => {
+                    // Dangling, non-directory-ancestor, or looping symlink (or
+                    // removed concurrently; de.metadata() in into_entry
+                    // distinguishes concurrent removal).
                     (rel_path, EntryMode::Unknown, false, None)
                 }
                 Err(e) => return Err(new_std_io_error(e)),
@@ -581,7 +611,7 @@ async fn next_glob_entry(
                     matches = true;
                 }
                 Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if is_unresolvable_symlink_error(&e) => {}
                 Err(e) => return Err(new_std_io_error(e)),
             }
         }
@@ -849,6 +879,7 @@ mod tests {
 mod glob_tests {
     use std::fs;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use opendal_core::layers::SimulateLayer;
     use opendal_core::options::ListOptions;
@@ -858,7 +889,7 @@ mod glob_tests {
         oio,
     };
     use opendal_core::{
-        Builder, Capability, EntryMode, ErrorKind, Hints, OperationContext, Operator, Result,
+        Builder, Capability, EntryMode, Error, ErrorKind, Hints, OperationContext, Operator, Result,
     };
 
     use super::{FsLister, GlobLister};
@@ -872,7 +903,10 @@ mod glob_tests {
 
         fn build(self) -> Result<impl Service> {
             let inner = Arc::new(self.0.build()?) as Servicer;
-            let stripped = Arc::new(StripGlobService { inner }) as Servicer;
+            let stripped = Arc::new(StripGlobService {
+                inner,
+                fail_first_stat: None,
+            }) as Servicer;
             Ok(SimulateLayer::default().apply_service(stripped))
         }
     }
@@ -880,6 +914,7 @@ mod glob_tests {
     #[derive(Debug)]
     struct StripGlobService {
         inner: Servicer,
+        fail_first_stat: Option<(&'static str, Arc<AtomicUsize>)>,
     }
 
     impl Service for StripGlobService {
@@ -914,6 +949,14 @@ mod glob_tests {
         }
 
         async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
+            if let Some((target, calls)) = &self.fail_first_stat
+                && path == *target
+                && calls.fetch_add(1, Ordering::SeqCst) == 0
+            {
+                return Err(
+                    Error::new(ErrorKind::Unexpected, "transient stat failure").set_temporary()
+                );
+            }
             self.inner.stat(ctx, path, args).await
         }
 
@@ -1271,6 +1314,16 @@ mod glob_tests {
             &root.path().join("dangling"),
         )
         .unwrap();
+        create_file_symlink(
+            &std::path::Path::new("top.jpg").join("child"),
+            &root.path().join("not_dir_link"),
+        )
+        .unwrap();
+        create_file_symlink(
+            std::path::Path::new("loop_link"),
+            &root.path().join("loop_link"),
+        )
+        .unwrap();
         assert!(
             fs::symlink_metadata(root.path().join("alias"))
                 .unwrap()
@@ -1413,6 +1466,124 @@ mod glob_tests {
                     "{label} start_after={marker:?} mismatch for glob={glob:?}"
                 );
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn glob_propagates_permission_denied_when_resolving_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let locked = root.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::create_dir(locked.join("target")).unwrap();
+        std::os::unix::fs::symlink("locked/target", root.path().join("denied_link")).unwrap();
+
+        let permissions = fs::metadata(&locked).unwrap().permissions();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Privileged processes can traverse mode 000 directories.
+        match fs::metadata(root.path().join("denied_link")) {
+            Ok(_) => {
+                fs::set_permissions(&locked, permissions).unwrap();
+                return;
+            }
+            Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied),
+        }
+
+        let root_str = root.path().to_str().unwrap();
+        let native_op = Operator::new(Fs::default().root(root_str)).unwrap();
+        let layer_op = Operator::new(StripGlobBuilder(Fs::default().root(root_str))).unwrap();
+
+        let mut results = Vec::new();
+        for (label, op) in [("native", &native_op), ("layer", &layer_op)] {
+            for glob in ["*/", "**/", "denied_link/"] {
+                results.push((label, glob, op.list_with("/").glob(glob).await));
+            }
+        }
+        fs::set_permissions(&locked, permissions).unwrap();
+
+        for (label, glob, res) in results {
+            let err = res.unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::PermissionDenied,
+                "{label} glob={glob:?} should propagate PermissionDenied: {err:?}"
+            );
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn glob_retries_temporary_directory_symlink_stat_on_fs() {
+        use opendal_core::raw::oio::List as _;
+
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("real")).unwrap();
+        if let Err(err) =
+            create_dir_symlink(std::path::Path::new("real"), &root.path().join("alias"))
+        {
+            if cfg!(windows) && err.kind() == std::io::ErrorKind::PermissionDenied {
+                return;
+            }
+            panic!("failed to create directory symlink: {err}");
+        }
+
+        let alias_stat_calls = Arc::new(AtomicUsize::new(0));
+        let inner = Arc::new(
+            Fs::default()
+                .root(root.path().to_str().unwrap())
+                .build()
+                .unwrap(),
+        ) as Servicer;
+        let stripped = Arc::new(StripGlobService {
+            inner,
+            fail_first_stat: Some(("alias", alias_stat_calls.clone())),
+        }) as Servicer;
+        let service = SimulateLayer::default().apply_service(stripped);
+
+        for pattern in ["*/", "**/"] {
+            alias_stat_calls.store(0, Ordering::SeqCst);
+            let args = ListOptions {
+                glob: Some(pattern.to_owned()),
+                ..Default::default()
+            };
+            let mut lister = service
+                .list(&OperationContext::default(), "/", args.into())
+                .unwrap();
+            let mut saw_temporary = false;
+            let mut entries = Vec::new();
+            loop {
+                match lister.next().await {
+                    Ok(Some(entry)) => {
+                        entries.push((entry.path().to_owned(), entry.mode()));
+                    }
+                    Ok(None) => break,
+                    Err(err) if err.is_temporary() => {
+                        saw_temporary = true;
+                    }
+                    Err(err) => panic!("unexpected error for pattern={pattern}: {err:?}"),
+                }
+            }
+            assert!(
+                saw_temporary,
+                "expected first alias stat to fail temporarily for pattern={pattern}"
+            );
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(
+                entries,
+                [
+                    ("alias/".to_owned(), EntryMode::DIR),
+                    ("real/".to_owned(), EntryMode::DIR),
+                ],
+                "pattern={pattern}"
+            );
+            assert_eq!(
+                alias_stat_calls.load(Ordering::SeqCst),
+                2,
+                "alias stat must be retried once for pattern={pattern}"
+            );
         }
     }
 }

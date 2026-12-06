@@ -2055,6 +2055,9 @@ enum CopyField {
     SourceVersion,
     ContentType,
     ContentLanguage,
+    ContentDisposition,
+    ContentEncoding,
+    CacheControl,
     UserMetadata,
 }
 
@@ -2119,6 +2122,9 @@ impl OpCopy {
             options.source_version.as_deref().map(str::as_bytes),
             options.content_type.as_deref().map(str::as_bytes),
             options.content_language.as_deref().map(str::as_bytes),
+            options.content_disposition.as_deref().map(str::as_bytes),
+            options.content_encoding.as_deref().map(str::as_bytes),
+            options.cache_control.as_deref().map(str::as_bytes),
             None,
         ];
         let mut lengths = fields.map(|value| value.map(<[u8]>::len));
@@ -2173,7 +2179,10 @@ impl OpCopy {
             self.replace_metadata(),
             self.user_metadata().is_some()
                 || self.content_type().is_some()
-                || self.content_language().is_some(),
+                || self.content_language().is_some()
+                || self.content_disposition().is_some()
+                || self.content_encoding().is_some()
+                || self.cache_control().is_some(),
         )?;
         if self.replace_metadata() && !capability.copy_with_replace_metadata() {
             return Err(new_unsupported_error(Operation::Copy, "replace_metadata"));
@@ -2260,7 +2269,10 @@ impl OpCopy {
             options.replace_metadata,
             options.user_metadata.is_some()
                 || options.content_type.is_some()
-                || options.content_language.is_some(),
+                || options.content_language.is_some()
+                || options.content_disposition.is_some()
+                || options.content_encoding.is_some()
+                || options.cache_control.is_some(),
         )
     }
 
@@ -2303,6 +2315,24 @@ impl OpCopy {
     #[inline]
     pub fn content_language(&self) -> Option<&str> {
         string_value(&self.values, CopyField::ContentLanguage as usize)
+    }
+
+    /// Get the replacement destination Content-Disposition.
+    #[inline]
+    pub fn content_disposition(&self) -> Option<&str> {
+        string_value(&self.values, CopyField::ContentDisposition as usize)
+    }
+
+    /// Get the replacement destination Content-Encoding.
+    #[inline]
+    pub fn content_encoding(&self) -> Option<&str> {
+        string_value(&self.values, CopyField::ContentEncoding as usize)
+    }
+
+    /// Get the replacement destination Cache-Control.
+    #[inline]
+    pub fn cache_control(&self) -> Option<&str> {
+        string_value(&self.values, CopyField::CacheControl as usize)
     }
 
     /// Get the replacement destination user metadata.
@@ -3129,6 +3159,9 @@ mod tests {
                 replace_metadata: true,
                 content_type: Some("text/plain".to_owned()),
                 content_language: Some("fr-CA, en".to_owned()),
+                content_disposition: Some("attachment".to_owned()),
+                content_encoding: Some("gzip".to_owned()),
+                cache_control: Some("no-cache".to_owned()),
                 user_metadata: Some(HashMap::from([("mtime".to_owned(), "42".to_owned())])),
                 ..Default::default()
             },
@@ -3138,6 +3171,9 @@ mod tests {
         assert!(copy.replace_metadata());
         assert_eq!(copy.content_type(), Some("text/plain"));
         assert_eq!(copy.content_language(), Some("fr-CA, en"));
+        assert_eq!(copy.content_disposition(), Some("attachment"));
+        assert_eq!(copy.content_encoding(), Some("gzip"));
+        assert_eq!(copy.cache_control(), Some("no-cache"));
         assert_eq!(copy.user_metadata().unwrap().get("mtime"), Some("42"));
         assert_eq!(
             copy.with_replace_metadata(false)

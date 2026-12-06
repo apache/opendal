@@ -22,6 +22,7 @@
 
 mod buffer;
 mod capability;
+mod checksum;
 mod chunk;
 mod entry;
 mod error;

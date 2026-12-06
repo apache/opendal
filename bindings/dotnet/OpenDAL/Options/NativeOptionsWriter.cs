@@ -104,6 +104,20 @@ internal unsafe ref struct NativeOptionsWriter
     }
 
     /// <summary>
+    /// Copies raw bytes into the options buffer.
+    /// </summary>
+    public (IntPtr Value, nuint Len) Bytes(ReadOnlySpan<byte> value)
+    {
+        var target = Allocate(value.Length, 1);
+        if (target is not null)
+        {
+            value.CopyTo(new Span<byte>(target, value.Length));
+        }
+
+        return ((IntPtr)target, (nuint)value.Length);
+    }
+
+    /// <summary>
     /// Writes string pairs as two parallel arrays of string pointers. A null
     /// value stays a null pointer, which native code reports by key.
     /// </summary>

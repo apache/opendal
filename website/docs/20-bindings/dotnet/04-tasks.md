@@ -158,6 +158,25 @@ returned by listings that include deleted objects or old versions.
 A missing path throws `OpenDALException` with `ErrorCode.NotFound`; see
 [error handling](./05-production.md#error-handling).
 
+## Read a full-file checksum
+
+Request checksum metadata when statting an object:
+
+```csharp
+using OpenDAL.Options;
+
+var meta = op.Stat("path/to/file", new StatOptions { Checksum = true });
+if (meta.Checksum is { } checksum)
+{
+    Console.WriteLine($"{checksum.Algorithm}: {Convert.ToHexString(checksum.Value)}");
+}
+```
+
+`Checksum` is `null` when the service does not report a full-file digest.
+Its algorithm names are `crc32c`, `crc64nvme`, `crc64ecma`, `md5`, `sha1`,
+and `sha256`. `Value` holds raw digest bytes, with CRCs in big-endian order.
+Requesting metadata does not verify the object's contents.
+
 ## List a directory
 
 `List` returns the entries under a path:

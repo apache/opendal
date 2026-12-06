@@ -43,7 +43,8 @@ public sealed class Metadata
         string? etag,
         string? contentDisposition,
         string? version,
-        IReadOnlyDictionary<string, string>? userMetadata)
+        IReadOnlyDictionary<string, string>? userMetadata,
+        (string Algorithm, byte[] Value)? checksum)
     {
         Mode = mode;
         IsCurrent = isCurrent;
@@ -59,6 +60,7 @@ public sealed class Metadata
         ContentDisposition = contentDisposition;
         Version = version;
         UserMetadata = userMetadata;
+        Checksum = checksum;
     }
 
     /// <summary>
@@ -140,4 +142,9 @@ public sealed class Metadata
     /// Return a borrowed view of this entry's user metadata.
     /// </summary>
     public IReadOnlyDictionary<string, string>? UserMetadata { get; }
+
+    /// <summary>
+    /// Gets the full-file checksum algorithm and raw digest bytes, or <see langword="null"/> when the service did not report one. Algorithm names are crc32c, crc64nvme, crc64ecma, md5, sha1, and sha256. The digest is not a hex or base64 string; CRC bytes are big-endian.
+    /// </summary>
+    public (string Algorithm, byte[] Value)? Checksum { get; }
 }

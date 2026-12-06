@@ -31,6 +31,9 @@ mod reader;
 mod restore;
 mod writer;
 
+#[cfg(test)]
+mod tests;
+
 pub use backend::GcsBuilder as Gcs;
 pub use config::GcsConfig;
 

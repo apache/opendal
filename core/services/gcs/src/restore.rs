@@ -171,6 +171,9 @@ impl GcsCore {
                     .push("prefix", &prefix)
                     .push(selector, "true")
                     .push("fields", "nextPageToken,items(name,generation,timeDeleted,softDeleteTime,restoreToken)");
+                if let Some(project) = &self.user_project {
+                    url = url.push("userProject", &gcs_percent_encode_path(project));
+                }
                 if !page_token.is_empty() {
                     url = url.push("pageToken", &gcs_percent_encode_path(&page_token));
                 }
@@ -271,6 +274,9 @@ impl GcsCore {
             gcs_percent_encode_path(&path)
         );
         let mut url = QueryPairsWriter::new(&url).push("generation", generation);
+        if let Some(project) = &self.user_project {
+            url = url.push("userProject", &gcs_percent_encode_path(project));
+        }
         if protect_live {
             url = url.push("ifGenerationMatch", "0");
         }

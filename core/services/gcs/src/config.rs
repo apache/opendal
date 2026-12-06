@@ -71,6 +71,15 @@ pub struct GcsConfig {
     /// <!-- @group Credentials -->
     #[serde(alias = "google_application_credentials")]
     pub credential_path: Option<String>,
+    /// Project ID or number billed for requests, including Requester Pays access.
+    ///
+    /// Defaults to unset. This project is independent of the credentials and
+    /// bucket projects. Supplying it can also bill requests to ordinary buckets.
+    /// Empty or whitespace-only values return `ConfigInvalid` when building.
+    ///
+    /// <!-- @group Behavior -->
+    #[serde(deserialize_with = "deserialize_user_project")]
+    pub user_project: Option<String>,
     /// The predefined acl for GCS.
     ///
     /// <!-- @group Behavior -->
@@ -121,6 +130,20 @@ impl Debug for GcsConfig {
     }
 }
 
+fn deserialize_user_project<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    // ConfigDeserializer normally maps an empty optional string to None. Keep
+    // explicit empty values so build_backend validates every entry point alike.
+    match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::String(value) => Ok(Some(value)),
+        _ => Err(serde::de::Error::custom(
+            "user_project must be a string or null",
+        )),
+    }
+}
+
 impl opendal_core::Configurator for GcsConfig {
     type Builder = GcsBuilder;
 
@@ -150,6 +173,31 @@ impl opendal_core::Configurator for GcsConfig {
 mod tests {
     use super::*;
     use opendal_core::{Configurator, OperatorUri};
+
+    #[test]
+    fn test_user_project_configuration() {
+        assert_eq!(GcsConfig::default().user_project, None);
+        for project in ["billing-project", "123456789", " example.com:billing "] {
+            let config = GcsConfig::from_iter([
+                ("bucket".to_string(), "data-bucket".to_string()),
+                ("user_project".to_string(), project.to_string()),
+            ])
+            .unwrap();
+            assert_eq!(config.user_project.as_deref(), Some(project));
+            let roundtrip: GcsConfig =
+                serde_json::from_value(serde_json::to_value(&config).unwrap()).unwrap();
+            assert!(config == roundtrip);
+            let uri = OperatorUri::new(
+                "gcs://data-bucket/",
+                [("user_project".to_string(), project.to_string())],
+            )
+            .unwrap();
+            assert_eq!(
+                GcsConfig::from_uri(&uri).unwrap().user_project,
+                config.user_project
+            );
+        }
+    }
 
     #[test]
     fn test_bucket_aliases() {

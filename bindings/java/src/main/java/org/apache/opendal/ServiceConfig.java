@@ -1699,6 +1699,13 @@ public interface ServiceConfig {
          * <p>Takes precedence over <code>credential</code> and <code>credential_path</code>.</p>
          */
         public final String token;
+        /**
+         * <p>Project ID or number billed for requests, including Requester Pays access.</p>
+         * <p>Defaults to unset. This project is independent of the credentials and
+         * bucket projects. Supplying it can also bill requests to ordinary buckets.
+         * Empty or whitespace-only values return <code>ConfigInvalid</code> when building.</p>
+         */
+        public final String userProject;
 
         @Override
         public String scheme() {
@@ -1747,6 +1754,9 @@ public interface ServiceConfig {
             }
             if (token != null) {
                 map.put("token", token);
+            }
+            if (userProject != null) {
+                map.put("user_project", userProject);
             }
             return map;
         }

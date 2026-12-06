@@ -410,6 +410,7 @@ struct RawDirEntry {
     path: String,
     mode: EntryMode,
     descend: bool,
+    is_symlink: bool,
     target_metadata: Option<StdMetadata>,
     de: DirEntry,
 }
@@ -509,6 +510,7 @@ async fn read_dir_entry(
             path,
             mode,
             descend,
+            is_symlink: ft.is_symlink(),
             target_metadata,
             de,
         }));
@@ -551,14 +553,34 @@ async fn next_glob_entry(
     pattern: &GlobPattern,
     positions: &[usize],
 ) -> Result<Option<GlobListedEntry>> {
-    while let Some(raw) = read_dir_entry(reader, root, start_after.is_some()).await? {
+    while let Some(mut raw) = read_dir_entry(reader, root, start_after.is_some()).await? {
         if !raw.path.starts_with(prefix) {
             continue;
         }
         let trimmed = raw.path.trim_end_matches('/');
         let name = trimmed.rsplit_once('/').map_or(trimmed, |(_, name)| name);
         let next_positions = pattern.advance(positions, name);
-        let matches = pattern.accepts(&next_positions, raw.mode.is_dir());
+        let mut matches = pattern.accepts(&next_positions, raw.mode.is_dir());
+        if !matches
+            && start_after.is_none()
+            && raw.is_symlink
+            && raw.mode == EntryMode::Unknown
+            && pattern.accepts(&next_positions, true)
+        {
+            match tokio::fs::metadata(raw.de.path()).await {
+                Ok(meta) if meta.is_dir() => {
+                    if !raw.path.ends_with('/') {
+                        raw.path.push('/');
+                    }
+                    raw.mode = EntryMode::DIR;
+                    raw.target_metadata = Some(meta);
+                    matches = true;
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(new_std_io_error(e)),
+            }
+        }
         let can_descend = raw.descend && pattern.can_descend(&next_positions);
         if !matches && !can_descend {
             continue;
@@ -1180,6 +1202,211 @@ mod glob_tests {
                 assert_eq!(
                     native, expected,
                     "set mismatch for ({path:?}, {glob:?}, {recursive}, {start_after:?})"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn create_dir_symlink(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
+    #[cfg(windows)]
+    fn create_dir_symlink(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<()> {
+        std::os::windows::fs::symlink_dir(target, link)
+    }
+
+    #[cfg(unix)]
+    fn create_file_symlink(
+        target: &std::path::Path,
+        link: &std::path::Path,
+    ) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
+    #[cfg(windows)]
+    fn create_file_symlink(
+        target: &std::path::Path,
+        link: &std::path::Path,
+    ) -> std::io::Result<()> {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn glob_matches_directory_symlinks_consistently_with_start_after() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("a/sub")).unwrap();
+        fs::create_dir_all(root.path().join("nested/real")).unwrap();
+        fs::write(root.path().join("top.jpg"), b"data").unwrap();
+        fs::write(root.path().join("a/x.jpg"), b"data").unwrap();
+        fs::write(root.path().join("a/sub/deep.jpg"), b"data").unwrap();
+        fs::write(root.path().join("nested/real/leaf.jpg"), b"data").unwrap();
+
+        if let Err(err) = create_dir_symlink(std::path::Path::new("a"), &root.path().join("alias"))
+        {
+            if cfg!(windows) && err.kind() == std::io::ErrorKind::PermissionDenied {
+                // Windows without Developer Mode or symlink privilege cannot create symlinks.
+                return;
+            }
+            panic!("failed to create directory symlink: {err}");
+        }
+        create_dir_symlink(
+            &root.path().join("a"),
+            &root.path().join("nested/sub_alias"),
+        )
+        .unwrap();
+        create_file_symlink(
+            std::path::Path::new("top.jpg"),
+            &root.path().join("link.jpg"),
+        )
+        .unwrap();
+        create_file_symlink(
+            std::path::Path::new("missing"),
+            &root.path().join("dangling"),
+        )
+        .unwrap();
+        assert!(
+            fs::symlink_metadata(root.path().join("alias"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+
+        let root_str = root.path().to_str().unwrap();
+        let native_op = Operator::new(Fs::default().root(root_str)).unwrap();
+        let layer_op = Operator::new(StripGlobBuilder(Fs::default().root(root_str))).unwrap();
+
+        type SymlinkCase<'a> = (&'a str, &'a str, &'a [(&'a str, EntryMode)]);
+        let cases: &[SymlinkCase<'_>] = &[
+            (
+                "/",
+                "*/",
+                &[
+                    ("a/", EntryMode::DIR),
+                    ("alias/", EntryMode::DIR),
+                    ("nested/", EntryMode::DIR),
+                ],
+            ),
+            ("/", "alias/", &[("alias/", EntryMode::DIR)]),
+            ("alias", "alias/", &[("alias/", EntryMode::DIR)]),
+            ("alias", "alias/**", &[("alias/", EntryMode::DIR)]),
+            ("alias/", "*/", &[("alias/sub/", EntryMode::DIR)]),
+            ("al", "*/", &[("alias/", EntryMode::DIR)]),
+            ("/", "alias/**", &[("alias/", EntryMode::DIR)]),
+            (
+                "/",
+                "**/",
+                &[
+                    ("a/", EntryMode::DIR),
+                    ("a/sub/", EntryMode::DIR),
+                    ("alias/", EntryMode::DIR),
+                    ("nested/", EntryMode::DIR),
+                    ("nested/real/", EntryMode::DIR),
+                    ("nested/sub_alias/", EntryMode::DIR),
+                ],
+            ),
+            (
+                "/",
+                "nested/*/",
+                &[
+                    ("nested/real/", EntryMode::DIR),
+                    ("nested/sub_alias/", EntryMode::DIR),
+                ],
+            ),
+            (
+                "/",
+                "nested/**/",
+                &[
+                    ("nested/", EntryMode::DIR),
+                    ("nested/real/", EntryMode::DIR),
+                    ("nested/sub_alias/", EntryMode::DIR),
+                ],
+            ),
+            (
+                "/",
+                "nested/**",
+                &[
+                    ("nested/", EntryMode::DIR),
+                    ("nested/real/", EntryMode::DIR),
+                    ("nested/real/leaf.jpg", EntryMode::FILE),
+                    ("nested/sub_alias/", EntryMode::DIR),
+                ],
+            ),
+        ];
+
+        for &(path, glob, expected) in cases {
+            let expected: Vec<(String, EntryMode)> = expected
+                .iter()
+                .map(|&(p, mode)| (p.to_owned(), mode))
+                .collect();
+
+            for (label, op) in [("native", &native_op), ("layer", &layer_op)] {
+                let mut streaming: Vec<(String, EntryMode)> = op
+                    .list_with(path)
+                    .glob(glob)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|e| (e.path().to_owned(), e.metadata().mode()))
+                    .collect();
+                streaming.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                assert_eq!(
+                    streaming, expected,
+                    "{label} start_after=None mismatch for ({path:?}, {glob:?})"
+                );
+
+                let cursor: Vec<(String, EntryMode)> = op
+                    .list_with(path)
+                    .glob(glob)
+                    .start_after("")
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|e| (e.path().to_owned(), e.metadata().mode()))
+                    .collect();
+                assert_eq!(
+                    cursor, expected,
+                    "{label} start_after=Some(\"\") mismatch for ({path:?}, {glob:?})"
+                );
+            }
+        }
+
+        // Verify mid-listing start_after cursor parity across native Fs and SimulateLayer.
+        for (glob, marker, expected) in [
+            (
+                "*/",
+                "a/",
+                &[("alias/", EntryMode::DIR), ("nested/", EntryMode::DIR)][..],
+            ),
+            (
+                "**/",
+                "alias/",
+                &[
+                    ("nested/", EntryMode::DIR),
+                    ("nested/real/", EntryMode::DIR),
+                    ("nested/sub_alias/", EntryMode::DIR),
+                ][..],
+            ),
+        ] {
+            let expected: Vec<(String, EntryMode)> = expected
+                .iter()
+                .map(|&(p, mode)| (p.to_owned(), mode))
+                .collect();
+            for (label, op) in [("native", &native_op), ("layer", &layer_op)] {
+                let cursor: Vec<(String, EntryMode)> = op
+                    .list_with("/")
+                    .glob(glob)
+                    .start_after(marker)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|e| (e.path().to_owned(), e.metadata().mode()))
+                    .collect();
+                assert_eq!(
+                    cursor, expected,
+                    "{label} start_after={marker:?} mismatch for glob={glob:?}"
                 );
             }
         }

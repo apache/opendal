@@ -87,6 +87,8 @@ pub(super) fn simulate_list(
             .simulate_list_without_glob(ctx, path, args)?
             .into_oio_lister();
         return Ok(GlobLister::Filtered(FilteredLister {
+            ctx: ctx.clone(),
+            srv: service.srv.clone(),
             inner,
             pattern,
             base: base.to_owned(),
@@ -124,6 +126,8 @@ pub(super) fn simulate_list(
             path.to_owned()
         };
         return Ok(GlobLister::Filtered(FilteredLister {
+            ctx: ctx.clone(),
+            srv: service.srv.clone(),
             inner: service.srv.list(ctx, &root, args)?,
             pattern,
             base: base.to_owned(),
@@ -174,6 +178,8 @@ impl Walk {
         let lister = self.inner.list(&self.ctx, path, args)?;
         if recursive {
             Ok(Box::new(FilteredLister {
+                ctx: self.ctx.clone(),
+                srv: self.inner.clone(),
                 inner: lister,
                 pattern: self.pattern.clone(),
                 base: self.base.clone(),
@@ -205,6 +211,10 @@ enum Listing {
 
 enum Step {
     Yield(oio::Entry),
+    /// Resolve an `EntryMode::Unknown` entry (such as a symlink before
+    /// `CompleteLayer`) that matches only if it is a directory, without
+    /// descending into it.
+    ResolveDir(oio::Entry),
     Descend {
         child: Directory,
         entry: Option<oio::Entry>,
@@ -327,7 +337,13 @@ impl Directory {
                 entry: matches.then_some(entry),
             });
         }
-        matches.then_some(Step::Yield(entry))
+        if matches {
+            return Some(Step::Yield(entry));
+        }
+        if can_resolve_unknown_dir(&walk.inner, &entry) && walk.pattern.accepts(&positions, true) {
+            return Some(Step::ResolveDir(entry));
+        }
+        None
     }
 
     async fn next_step(&mut self, walk: &Walk, prefix: &str) -> Result<Option<Step>> {
@@ -351,10 +367,13 @@ impl Directory {
     ) -> Result<()> {
         // Descend without starting another parent request. Pausing such a
         // request would hold transport resources and escape foreground retries.
+        // Stop buffering at any step that may yield or fail (including lazy
+        // unknown-entry directory resolution) so siblings are not prefetched
+        // ahead of a foreground yield or error.
         for _ in self.steps.len()..LIST_CONCURRENCY - 1 {
             if matches!(
                 self.steps.back(),
-                Some(Step::Yield(_) | Step::Descend { entry: Some(_), .. })
+                Some(Step::Yield(_) | Step::ResolveDir(_) | Step::Descend { entry: Some(_), .. })
             ) {
                 break;
             }
@@ -416,6 +435,14 @@ impl List for GuidedLister {
             }
             match directory.next_step(&self.walk, &self.prefix).await {
                 Ok(Some(Step::Yield(entry))) => return Ok(Some(entry)),
+                Ok(Some(Step::ResolveDir(entry))) => {
+                    let entry =
+                        resolve_unknown_dir(&self.walk.inner, &self.walk.ctx, entry).await?;
+                    if entry.mode().is_dir() {
+                        return Ok(Some(entry));
+                    }
+                    continue;
+                }
                 Ok(Some(Step::Descend { child, entry })) => {
                     self.next_directory = Some(child);
                     if entry.is_some() {
@@ -439,6 +466,8 @@ impl List for GuidedLister {
 }
 
 pub(super) struct FilteredLister {
+    ctx: OperationContext,
+    srv: Servicer,
     inner: oio::Lister,
     pattern: Arc<GlobPattern>,
     base: String,
@@ -460,15 +489,23 @@ struct ImpliedDirectories {
 }
 
 impl FilteredLister {
+    fn already_returned_dir(&self, path: &str) -> bool {
+        let Some(implied) = &self.implied else {
+            return false;
+        };
+        if path.ends_with('/') {
+            implied.returned.contains(path)
+        } else {
+            implied.returned.contains(&format!("{path}/"))
+        }
+    }
+
     /// Return the next unchecked parent of `entry` that matches, else `entry` if
     /// it matches. After a parent, `entry` waits in `pending`.
     fn take_next(&mut self, entry: oio::Entry) -> Option<oio::Entry> {
         let root = self.root.as_str();
-        let accepts = |path: &str, is_dir: bool| {
-            !(path == root && root.ends_with('/'))
-                && relative_child(path, &self.base)
-                    .is_some_and(|relative| self.pattern.matches(relative, is_dir))
-        };
+        let accepts =
+            |path: &str, is_dir: bool| accepts_path(root, &self.base, &self.pattern, path, is_dir);
         let path = entry.path();
         let is_dir = entry.mode().is_dir();
         let Some(implied) = &mut self.implied else {
@@ -511,6 +548,53 @@ impl FilteredLister {
     }
 }
 
+fn accepts_path(root: &str, base: &str, pattern: &GlobPattern, path: &str, is_dir: bool) -> bool {
+    !(path == root && root.ends_with('/'))
+        && !(is_dir && root.strip_suffix('/') == Some(path))
+        && relative_child(path, base).is_some_and(|relative| pattern.matches(relative, is_dir))
+}
+
+fn can_resolve_unknown_dir(srv: &Servicer, entry: &oio::Entry) -> bool {
+    if entry.mode() != EntryMode::Unknown || entry.metadata().is_deleted() {
+        return false;
+    }
+    let cap = srv.capability();
+    cap.stat() && (entry.metadata().version().is_none() || cap.stat_with_version())
+}
+
+/// Refine an `EntryMode::Unknown` listing entry to `EntryMode::DIR` when `stat`
+/// reports a directory, mirroring `CompleteLayer::complete_unknown_entry_mode`
+/// by preserving the listing metadata and promoting only the mode and trailing `/`.
+async fn resolve_unknown_dir(
+    srv: &Servicer,
+    ctx: &OperationContext,
+    entry: oio::Entry,
+) -> Result<oio::Entry> {
+    let op = options::StatOptions {
+        version: entry.metadata().version().map(str::to_owned),
+        ..Default::default()
+    }
+    .into();
+    let stat_metadata = match srv.stat(ctx, entry.path(), op).await {
+        Ok(rp) => rp.into_metadata(),
+        // Keep dangling symlinks / concurrently removed targets unresolved so
+        // non-matching entries are filtered out cleanly without failing the walk.
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(entry),
+        Err(err) => return Err(err),
+    };
+    if !stat_metadata.is_dir() {
+        return Ok(entry);
+    }
+
+    let (mut path, metadata) = entry.into_parts();
+    let mut builder = metadata.into_builder();
+    builder.set_dir();
+    if !path.ends_with('/') {
+        path.push('/');
+    }
+    Ok(oio::Entry::with(path, builder.build()))
+}
+
 /// Length of the longest shared prefix of `a` and `b` that ends with `/`.
 fn shared_directory_len(a: &str, b: &str) -> usize {
     let shared = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
@@ -526,7 +610,29 @@ impl List for FilteredLister {
             let entry = match self.pending.take() {
                 Some(entry) => entry,
                 None => match self.inner.next().await? {
-                    Some(entry) => entry,
+                    Some(entry) => {
+                        if can_resolve_unknown_dir(&self.srv, &entry)
+                            && !accepts_path(
+                                &self.root,
+                                &self.base,
+                                &self.pattern,
+                                entry.path(),
+                                false,
+                            )
+                            && accepts_path(
+                                &self.root,
+                                &self.base,
+                                &self.pattern,
+                                entry.path(),
+                                true,
+                            )
+                            && !self.already_returned_dir(entry.path())
+                        {
+                            resolve_unknown_dir(&self.srv, &self.ctx, entry).await?
+                        } else {
+                            entry
+                        }
+                    }
                     None => return Ok(None),
                 },
             };

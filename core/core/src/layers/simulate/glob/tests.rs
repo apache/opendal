@@ -739,6 +739,378 @@ async fn filtered_recursive_glob_rejects_non_recursive_service_when_list_recursi
 }
 
 #[derive(Debug)]
+struct UnknownEntryService {
+    entries: Vec<oio::Entry>,
+    recursive: bool,
+    support_stat: bool,
+    support_stat_version: bool,
+    stat_results: std::collections::HashMap<String, Result<EntryMode, ErrorKind>>,
+    stat_calls: Mutex<Vec<String>>,
+    list_requests: Mutex<Vec<String>>,
+}
+
+impl UnknownEntryService {
+    fn new(recursive: bool) -> Self {
+        let mut deleted_meta = MetadataBuilder::unknown();
+        deleted_meta.is_deleted(true);
+        let entries = vec![
+            oio::Entry::new("dir/", MetadataBuilder::dir().build()),
+            oio::Entry::new("dir/inside.txt", MetadataBuilder::file(0).build()),
+            oio::Entry::new("alias", MetadataBuilder::unknown().build()),
+            oio::Entry::new("alias/inside.txt", MetadataBuilder::file(0).build()),
+            oio::Entry::new("link_file", MetadataBuilder::unknown().build()),
+            oio::Entry::new("dangling", MetadataBuilder::unknown().build()),
+            oio::Entry::new("deleted_unknown", deleted_meta.build()),
+            oio::Entry::new("nested/", MetadataBuilder::dir().build()),
+            oio::Entry::new("nested/sub_alias", MetadataBuilder::unknown().build()),
+            oio::Entry::new(
+                "nested/sub_alias/deep.txt",
+                MetadataBuilder::file(0).build(),
+            ),
+            oio::Entry::new("only_unknown/file_link", MetadataBuilder::unknown().build()),
+        ];
+        let stat_results = std::collections::HashMap::from([
+            ("alias".to_owned(), Ok(EntryMode::DIR)),
+            ("link_file".to_owned(), Ok(EntryMode::FILE)),
+            ("dangling".to_owned(), Err(ErrorKind::NotFound)),
+            ("nested/sub_alias".to_owned(), Ok(EntryMode::DIR)),
+            ("only_unknown/file_link".to_owned(), Ok(EntryMode::FILE)),
+        ]);
+        Self {
+            entries,
+            recursive,
+            support_stat: true,
+            support_stat_version: true,
+            stat_results,
+            stat_calls: Mutex::default(),
+            list_requests: Mutex::default(),
+        }
+    }
+}
+
+impl Service for UnknownEntryService {
+    type Reader = ();
+    type Writer = ();
+    type Lister = oio::Lister;
+    type Deleter = ();
+    type Copier = ();
+    type Composer = ();
+
+    fn info(&self) -> ServiceInfo {
+        ServiceInfo::with_scheme("test")
+    }
+
+    fn capability(&self) -> Capability {
+        Capability::new()
+            .with_list(true)
+            .with_list_with_recursive(self.recursive)
+            .with_list_with_start_after(true)
+            .with_list_with_versions(true)
+            .with_list_with_deleted(true)
+            .with_stat(self.support_stat)
+            .with_stat_with_version(self.support_stat_version)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+    }
+
+    fn list(&self, _: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+        let recursive = args.recursive();
+        self.list_requests.lock().unwrap().push(path.to_owned());
+        let entries: VecDeque<_> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                if recursive {
+                    // Simulate a filesystem-style recursive listing that does not
+                    // descend into unknown (symlink) paths.
+                    if entry.path().starts_with("alias/")
+                        || entry.path().starts_with("nested/sub_alias/")
+                    {
+                        return false;
+                    }
+                    relative_child(entry.path(), path).is_some()
+                } else {
+                    relative_child(entry.path(), path)
+                        .is_some_and(|rel| !rel.trim_end_matches('/').contains('/'))
+                }
+            })
+            .cloned()
+            .collect();
+        Ok(Box::new(TestLister {
+            entries,
+            fail_after: None,
+            stalled: false,
+        }))
+    }
+
+    async fn create_dir(
+        &self,
+        _: &OperationContext,
+        _: &str,
+        _: OpCreateDir,
+    ) -> Result<RpCreateDir> {
+        unreachable!()
+    }
+
+    async fn stat(&self, _: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
+        assert!(self.support_stat, "stat called when capability is false");
+        self.stat_calls.lock().unwrap().push(path.to_owned());
+        match self.stat_results.get(path) {
+            Some(Ok(EntryMode::DIR)) => Ok(RpStat::new(MetadataBuilder::dir().build())),
+            Some(Ok(EntryMode::FILE)) => Ok(RpStat::new(MetadataBuilder::file(4).build())),
+            Some(Ok(EntryMode::Unknown)) => Ok(RpStat::new(MetadataBuilder::unknown().build())),
+            Some(Err(kind)) => Err(Error::new(*kind, "stat error")),
+            None => Err(Error::new(ErrorKind::NotFound, "not found")),
+        }
+    }
+
+    fn read(&self, _: &OperationContext, _: &str, _: OpRead) -> Result<Self::Reader> {
+        unreachable!()
+    }
+
+    fn write(&self, _: &OperationContext, _: &str, _: OpWrite) -> Result<Self::Writer> {
+        unreachable!()
+    }
+
+    fn delete(&self, _: &OperationContext) -> Result<Self::Deleter> {
+        unreachable!()
+    }
+
+    fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
+        unreachable!()
+    }
+
+    async fn rename(
+        &self,
+        _: &OperationContext,
+        _: &str,
+        _: &str,
+        _: OpRename,
+    ) -> Result<RpRename> {
+        unreachable!()
+    }
+
+    async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn glob_resolves_unknown_directory_entries_without_descending() -> Result<()> {
+    for recursive in [false, true] {
+        let inner = Arc::new(UnknownEntryService::new(recursive));
+        let op = Operator::from_parts(OperationContext::default(), inner.clone())
+            .layer(SimulateLayer::default());
+
+        let mut top_dirs: Vec<_> = op
+            .list_with("/")
+            .glob("*/")
+            .await?
+            .into_iter()
+            .map(|e| (e.path().to_owned(), e.metadata().mode()))
+            .collect();
+        top_dirs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            top_dirs,
+            [
+                ("alias/".to_owned(), EntryMode::DIR),
+                ("dir/".to_owned(), EntryMode::DIR),
+                ("nested/".to_owned(), EntryMode::DIR),
+            ],
+            "recursive={recursive}"
+        );
+        assert!(
+            !inner
+                .stat_calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p == "deleted_unknown"),
+            "deleted unknown entries must not be statted"
+        );
+
+        let exact: Vec<_> = op
+            .list_with("/")
+            .glob("alias/")
+            .await?
+            .into_iter()
+            .map(|e| (e.path().to_owned(), e.metadata().mode()))
+            .collect();
+        assert_eq!(
+            exact,
+            [("alias/".to_owned(), EntryMode::DIR)],
+            "recursive={recursive}"
+        );
+
+        inner.list_requests.lock().unwrap().clear();
+        let recursive_alias: Vec<_> = op
+            .list_with("/")
+            .glob("alias/**")
+            .await?
+            .into_iter()
+            .map(|e| (e.path().to_owned(), e.metadata().mode()))
+            .collect();
+        assert_eq!(
+            recursive_alias,
+            [("alias/".to_owned(), EntryMode::DIR)],
+            "recursive={recursive}"
+        );
+        assert!(
+            !inner
+                .list_requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p == "alias/"),
+            "must not descend into resolved unknown directory (recursive={recursive})"
+        );
+
+        inner.stat_calls.lock().unwrap().clear();
+        let mut all_dirs: Vec<_> = op
+            .list_with("/")
+            .glob("**/")
+            .await?
+            .into_iter()
+            .map(|e| (e.path().to_owned(), e.metadata().mode()))
+            .collect();
+        all_dirs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let mut expected_all_dirs = vec![
+            ("alias/".to_owned(), EntryMode::DIR),
+            ("dir/".to_owned(), EntryMode::DIR),
+            ("nested/".to_owned(), EntryMode::DIR),
+            ("nested/sub_alias/".to_owned(), EntryMode::DIR),
+        ];
+        if recursive {
+            // FilteredLister must still emit implied parent directories above
+            // non-directory unknown entries, without statting the pending entry twice.
+            expected_all_dirs.push(("only_unknown/".to_owned(), EntryMode::DIR));
+            let file_link_stats = inner
+                .stat_calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.as_str() == "only_unknown/file_link")
+                .count();
+            assert_eq!(
+                file_link_stats, 1,
+                "pending unknown entry must only be statted once"
+            );
+        }
+        expected_all_dirs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(all_dirs, expected_all_dirs, "recursive={recursive}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn glob_respects_stat_capabilities_and_errors_for_unknown_entries() -> Result<()> {
+    // Without stat capability, unknown entries are not statted and never panic.
+    let no_stat = Arc::new(UnknownEntryService {
+        support_stat: false,
+        ..UnknownEntryService::new(false)
+    });
+    let op = Operator::from_parts(OperationContext::default(), no_stat.clone())
+        .layer(SimulateLayer::default());
+    let mut dirs: Vec<_> = op
+        .list_with("/")
+        .glob("*/")
+        .await?
+        .into_iter()
+        .map(|e| e.path().to_owned())
+        .collect();
+    dirs.sort_unstable();
+    assert_eq!(dirs, ["dir/", "nested/"]);
+    assert!(no_stat.stat_calls.lock().unwrap().is_empty());
+
+    // Without stat_with_version, versioned unknown entries are not statted.
+    let mut versioned_meta = MetadataBuilder::unknown();
+    versioned_meta.version("v1");
+    let no_stat_version = Arc::new(UnknownEntryService {
+        entries: vec![oio::Entry::new("alias", versioned_meta.build())],
+        support_stat_version: false,
+        ..UnknownEntryService::new(true)
+    });
+    let op = Operator::from_parts(OperationContext::default(), no_stat_version.clone())
+        .layer(SimulateLayer::default());
+    let entries = op.list_with("/").glob("*/").versions(true).await?;
+    assert!(entries.is_empty());
+    assert!(no_stat_version.stat_calls.lock().unwrap().is_empty());
+
+    // Non-NotFound stat errors propagate cleanly.
+    let mut failing = UnknownEntryService::new(false);
+    failing
+        .stat_results
+        .insert("alias".to_owned(), Err(ErrorKind::PermissionDenied));
+    let op = Operator::from_parts(OperationContext::default(), Arc::new(failing))
+        .layer(SimulateLayer::default());
+    let err = op.list_with("/").glob("alias/").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    Ok(())
+}
+
+#[tokio::test]
+async fn glob_resolve_dir_preserves_order_across_executors_and_skips_returned_dirs() -> Result<()> {
+    // Unsorted traversal order must remain identical across sequential, eager, and idle executors
+    // when unknown dir/file/dangling entries interleave with real directories.
+    let executors = [
+        Executor::with(()),
+        Executor::with(EagerExecutor),
+        Executor::with(IdleExecutor(Mutex::default())),
+    ];
+    let mut observed = Vec::new();
+    for executor in executors {
+        let inner = Arc::new(UnknownEntryService {
+            entries: vec![
+                oio::Entry::new("b/", MetadataBuilder::dir().build()),
+                oio::Entry::new("b/x.jpg", MetadataBuilder::file(0).build()),
+                oio::Entry::new("dangling", MetadataBuilder::unknown().build()),
+                oio::Entry::new("alias", MetadataBuilder::unknown().build()),
+                oio::Entry::new("link_file", MetadataBuilder::unknown().build()),
+                oio::Entry::new("a/", MetadataBuilder::dir().build()),
+                oio::Entry::new("a/y.jpg", MetadataBuilder::file(0).build()),
+            ],
+            ..UnknownEntryService::new(false)
+        });
+        let ctx = OperationContext::default().with_executor(executor);
+        let op = Operator::from_parts(ctx, inner).layer(SimulateLayer::default());
+        let paths: Vec<_> = op
+            .list_with("/")
+            .glob("*/**")
+            .await?
+            .into_iter()
+            .map(|e| e.path().to_owned())
+            .collect();
+        observed.push(paths);
+    }
+    let expected = ["b/", "b/x.jpg", "alias/", "a/", "a/y.jpg"];
+    for paths in observed {
+        assert_eq!(paths, expected);
+    }
+
+    // If an implied directory was already emitted from an earlier child key,
+    // a subsequent Unknown entry at the same path must not trigger a redundant stat.
+    let dedup = Arc::new(UnknownEntryService {
+        entries: vec![
+            oio::Entry::new("t/child.txt", MetadataBuilder::file(0).build()),
+            oio::Entry::new("t", MetadataBuilder::unknown().build()),
+        ],
+        stat_results: std::collections::HashMap::from([("t".to_owned(), Ok(EntryMode::DIR))]),
+        ..UnknownEntryService::new(true)
+    });
+    let op = Operator::from_parts(OperationContext::default(), dedup.clone())
+        .layer(SimulateLayer::default());
+    let entries = op.list_with("/").glob("**/").await?;
+    assert_eq!(entries.iter().map(Entry::path).collect::<Vec<_>>(), ["t/"]);
+    assert!(
+        dedup.stat_calls.lock().unwrap().is_empty(),
+        "already-returned implied directory should not be statted"
+    );
+    Ok(())
+}
+
+#[derive(Debug)]
 struct ListFixture {
     requests: Mutex<Vec<(String, OpList)>>,
     entries: Vec<oio::Entry>,

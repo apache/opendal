@@ -996,6 +996,9 @@ pub async fn test_copy_replace_metadata_in_place(op: Operator) -> Result<()> {
         .await?;
     op.copy_with(&path, &path)
         .replace_metadata(true)
+        .content_disposition("attachment")
+        .content_encoding("gzip")
+        .cache_control("max-age=60")
         .content_language("fr-CA, en")
         .await?;
 
@@ -1005,6 +1008,21 @@ pub async fn test_copy_replace_metadata_in_place(op: Operator) -> Result<()> {
         replaced.content_language().is_none()
             || replaced.content_language() == Some("fr-CA, en")
             || replaced.content_language() == cleared.content_language()
+    );
+    assert!(
+        replaced.content_disposition().is_none()
+            || replaced.content_disposition() == Some("attachment")
+            || replaced.content_disposition() == cleared.content_disposition()
+    );
+    assert!(
+        replaced.content_encoding().is_none()
+            || replaced.content_encoding() == Some("gzip")
+            || replaced.content_encoding() == cleared.content_encoding()
+    );
+    assert!(
+        replaced.cache_control().is_none()
+            || replaced.cache_control() == Some("max-age=60")
+            || replaced.cache_control() == cleared.cache_control()
     );
     assert_eq!(
         sha256_digest(op.read(&path).await?.to_bytes()),
@@ -1034,6 +1052,9 @@ pub async fn test_copy_with_metadata_multipart(op: Operator) -> Result<()> {
         .replace_metadata(true)
         .user_metadata([("mtime".to_string(), "1700000000".to_string())])
         .content_language("es-MX")
+        .content_disposition("attachment")
+        .content_encoding("gzip")
+        .cache_control("max-age=60")
         .await?;
 
     let replaced = op.stat(&target_path).await?;
@@ -1052,6 +1073,21 @@ pub async fn test_copy_with_metadata_multipart(op: Operator) -> Result<()> {
         replaced.content_language().is_none()
             || replaced.content_language() == Some("es-MX")
             || replaced.content_language() == cleared.content_language()
+    );
+    assert!(
+        replaced.content_disposition().is_none()
+            || replaced.content_disposition() == Some("attachment")
+            || replaced.content_disposition() == cleared.content_disposition()
+    );
+    assert!(
+        replaced.content_encoding().is_none()
+            || replaced.content_encoding() == Some("gzip")
+            || replaced.content_encoding() == cleared.content_encoding()
+    );
+    assert!(
+        replaced.cache_control().is_none()
+            || replaced.cache_control() == Some("max-age=60")
+            || replaced.cache_control() == cleared.cache_control()
     );
     assert_eq!(replaced.content_type(), cleared.content_type());
     assert_eq!(

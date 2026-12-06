@@ -441,7 +441,9 @@ impl RawDirEntry {
             EntryMode::Unknown => MetadataBuilder::unknown(),
         };
         metadata.last_modified(Timestamp::try_from(last_modified)?);
-        Ok(Some(oio::Entry::new(&self.path, metadata.build())))
+        Ok(Some(
+            oio::Entry::new(&self.path, metadata.build()).with_symlink(self.is_symlink),
+        ))
     }
 }
 
@@ -561,6 +563,8 @@ async fn next_glob_entry(
         let name = trimmed.rsplit_once('/').map_or(trimmed, |(_, name)| name);
         let next_positions = pattern.advance(positions, name);
         let mut matches = pattern.accepts(&next_positions, raw.mode.is_dir());
+        // When `start_after` is set, `read_dir_entry` already resolved symlinks;
+        // only resolve lazily here for streaming listings.
         if !matches
             && start_after.is_none()
             && raw.is_symlink

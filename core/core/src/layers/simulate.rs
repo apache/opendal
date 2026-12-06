@@ -860,7 +860,7 @@ impl ServicerFlatLister {
                     discovered,
                 });
 
-                if v.mode().is_dir() {
+                if v.mode().is_dir() && !v.is_symlink() {
                     if v.path() != de.path() {
                         self.next_dir = Some(NextDir::Directory(PendingDir::Discovered(v)));
                         continue;
@@ -893,7 +893,7 @@ impl ServicerFlatLister {
                     continue;
                 }
                 Err(e) => return Err(e),
-                Ok(Some(v)) if v.mode().is_dir() => {
+                Ok(Some(v)) if v.mode().is_dir() && !v.is_symlink() => {
                     if v.path() != active.entry.path() {
                         self.next_dir = Some(NextDir::Directory(PendingDir::Discovered(v)));
                         continue;

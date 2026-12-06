@@ -247,6 +247,7 @@ impl CompleteLister {
             return Ok(entry);
         }
 
+        let is_symlink = entry.is_symlink();
         let (mut path, metadata) = entry.into_parts();
         let mut builder = metadata.into_builder();
         if stat_metadata.is_file() {
@@ -257,7 +258,7 @@ impl CompleteLister {
                 path.push('/');
             }
         }
-        Ok(oio::Entry::with(path, builder.build()))
+        Ok(oio::Entry::with(path, builder.build()).with_symlink(is_symlink))
     }
 }
 

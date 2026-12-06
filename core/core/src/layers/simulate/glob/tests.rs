@@ -756,18 +756,20 @@ impl UnknownEntryService {
         let entries = vec![
             oio::Entry::new("dir/", MetadataBuilder::dir().build()),
             oio::Entry::new("dir/inside.txt", MetadataBuilder::file(0).build()),
-            oio::Entry::new("alias", MetadataBuilder::unknown().build()),
+            oio::Entry::new("alias", MetadataBuilder::unknown().build()).with_symlink(true),
             oio::Entry::new("alias/inside.txt", MetadataBuilder::file(0).build()),
-            oio::Entry::new("link_file", MetadataBuilder::unknown().build()),
-            oio::Entry::new("dangling", MetadataBuilder::unknown().build()),
-            oio::Entry::new("deleted_unknown", deleted_meta.build()),
+            oio::Entry::new("link_file", MetadataBuilder::unknown().build()).with_symlink(true),
+            oio::Entry::new("dangling", MetadataBuilder::unknown().build()).with_symlink(true),
+            oio::Entry::new("deleted_unknown", deleted_meta.build()).with_symlink(true),
             oio::Entry::new("nested/", MetadataBuilder::dir().build()),
-            oio::Entry::new("nested/sub_alias", MetadataBuilder::unknown().build()),
+            oio::Entry::new("nested/sub_alias", MetadataBuilder::unknown().build())
+                .with_symlink(true),
             oio::Entry::new(
                 "nested/sub_alias/deep.txt",
                 MetadataBuilder::file(0).build(),
             ),
-            oio::Entry::new("only_unknown/file_link", MetadataBuilder::unknown().build()),
+            oio::Entry::new("only_unknown/file_link", MetadataBuilder::unknown().build())
+                .with_symlink(true),
         ];
         let stat_results = std::collections::HashMap::from([
             ("alias".to_owned(), Ok(EntryMode::DIR)),
@@ -1028,7 +1030,7 @@ async fn glob_respects_stat_capabilities_and_errors_for_unknown_entries() -> Res
     let mut versioned_meta = MetadataBuilder::unknown();
     versioned_meta.version("v1");
     let no_stat_version = Arc::new(UnknownEntryService {
-        entries: vec![oio::Entry::new("alias", versioned_meta.build())],
+        entries: vec![oio::Entry::new("alias", versioned_meta.build()).with_symlink(true)],
         support_stat_version: false,
         ..UnknownEntryService::new(true)
     });
@@ -1065,9 +1067,9 @@ async fn glob_resolve_dir_preserves_order_across_executors_and_skips_returned_di
             entries: vec![
                 oio::Entry::new("b/", MetadataBuilder::dir().build()),
                 oio::Entry::new("b/x.jpg", MetadataBuilder::file(0).build()),
-                oio::Entry::new("dangling", MetadataBuilder::unknown().build()),
-                oio::Entry::new("alias", MetadataBuilder::unknown().build()),
-                oio::Entry::new("link_file", MetadataBuilder::unknown().build()),
+                oio::Entry::new("dangling", MetadataBuilder::unknown().build()).with_symlink(true),
+                oio::Entry::new("alias", MetadataBuilder::unknown().build()).with_symlink(true),
+                oio::Entry::new("link_file", MetadataBuilder::unknown().build()).with_symlink(true),
                 oio::Entry::new("a/", MetadataBuilder::dir().build()),
                 oio::Entry::new("a/y.jpg", MetadataBuilder::file(0).build()),
             ],
@@ -1094,7 +1096,7 @@ async fn glob_resolve_dir_preserves_order_across_executors_and_skips_returned_di
     let dedup = Arc::new(UnknownEntryService {
         entries: vec![
             oio::Entry::new("t/child.txt", MetadataBuilder::file(0).build()),
-            oio::Entry::new("t", MetadataBuilder::unknown().build()),
+            oio::Entry::new("t", MetadataBuilder::unknown().build()).with_symlink(true),
         ],
         stat_results: std::collections::HashMap::from([("t".to_owned(), Ok(EntryMode::DIR))]),
         ..UnknownEntryService::new(true)
@@ -1107,6 +1109,81 @@ async fn glob_resolve_dir_preserves_order_across_executors_and_skips_returned_di
         dedup.stat_calls.lock().unwrap().is_empty(),
         "already-returned implied directory should not be statted"
     );
+
+    // Pre-resolved directory symlinks (e.g. start_after listings) match as
+    // directories without descending into symlink targets.
+    let pre_resolved = Arc::new(UnknownEntryService {
+        entries: vec![
+            oio::Entry::new("alias/", MetadataBuilder::dir().build()).with_symlink(true),
+            oio::Entry::new("alias/inside.txt", MetadataBuilder::file(0).build()),
+        ],
+        ..UnknownEntryService::new(false)
+    });
+    let op = Operator::from_parts(OperationContext::default(), pre_resolved.clone())
+        .layer(SimulateLayer::default());
+    let entries = op.list_with("/").glob("alias/**").await?;
+    assert_eq!(
+        entries.iter().map(Entry::path).collect::<Vec<_>>(),
+        ["alias/"]
+    );
+    assert_eq!(
+        *pre_resolved.list_requests.lock().unwrap(),
+        ["/"].as_slice()
+    );
+    assert!(pre_resolved.stat_calls.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn directory_glob_skips_stat_for_ordinary_keys() -> Result<()> {
+    let mut service = UnknownEntryService::new(false);
+    service.entries = vec![oio::Entry::new("key", MetadataBuilder::unknown().build())];
+    service
+        .stat_results
+        .insert("key".to_owned(), Ok(EntryMode::FILE));
+    let service = Arc::new(service);
+    let op = Operator::from_parts(OperationContext::default(), service.clone())
+        .layer(SimulateLayer::default());
+
+    assert!(op.list_with("/").glob("*/").await?.is_empty());
+    assert_eq!(*service.stat_calls.lock().unwrap(), Vec::<String>::new());
+
+    // Conversely, a symlink-flagged Unknown entry matching `*/` resolves via one `stat`.
+    let mut symlink_service = UnknownEntryService::new(false);
+    symlink_service.entries =
+        vec![oio::Entry::new("alias", MetadataBuilder::unknown().build()).with_symlink(true)];
+    symlink_service.stat_results =
+        std::collections::HashMap::from([("alias".to_owned(), Ok(EntryMode::DIR))]);
+    let symlink_service = Arc::new(symlink_service);
+    let symlink_op = Operator::from_parts(OperationContext::default(), symlink_service.clone())
+        .layer(SimulateLayer::default());
+    let matched = symlink_op.list_with("/").glob("*/").await?;
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].path(), "alias/");
+    assert_eq!(matched[0].metadata().mode(), EntryMode::DIR);
+    assert_eq!(*symlink_service.stat_calls.lock().unwrap(), vec!["alias"]);
+
+    for recursive in [false, true] {
+        let mut many = UnknownEntryService::new(recursive);
+        many.entries = (0..32)
+            .map(|i| oio::Entry::new(&format!("key_{i}"), MetadataBuilder::unknown().build()))
+            .collect();
+        many.stat_results = (0..32)
+            .map(|i| (format!("key_{i}"), Ok(EntryMode::FILE)))
+            .collect();
+        let many = Arc::new(many);
+        let op = Operator::from_parts(OperationContext::default(), many.clone())
+            .layer(SimulateLayer::default());
+
+        for pattern in ["*/", "**/"] {
+            assert!(op.list_with("/").glob(pattern).await?.is_empty());
+            assert_eq!(
+                *many.stat_calls.lock().unwrap(),
+                Vec::<String>::new(),
+                "recursive={recursive}, pattern={pattern}"
+            );
+        }
+    }
     Ok(())
 }
 

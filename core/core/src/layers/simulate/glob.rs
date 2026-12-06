@@ -211,7 +211,7 @@ enum Listing {
 
 enum Step {
     Yield(oio::Entry),
-    /// Resolve an `EntryMode::Unknown` entry (such as a symlink before
+    /// Resolve a symlink entry with `EntryMode::Unknown` (before
     /// `CompleteLayer`) that matches only if it is a directory, without
     /// descending into it.
     ResolveDir(oio::Entry),
@@ -326,7 +326,7 @@ impl Directory {
         let matches = walk.pattern.accepts(&positions, is_dir);
         // All viable positions travel with the same child. Overlapping
         // recursive matches therefore visit and emit each entry only once.
-        if is_dir && walk.pattern.can_descend(&positions) {
+        if is_dir && !entry.is_symlink() && walk.pattern.can_descend(&positions) {
             let recursive = walk.inner.capability().list_with_recursive()
                 && positions
                     .iter()
@@ -549,21 +549,26 @@ impl FilteredLister {
 }
 
 fn accepts_path(root: &str, base: &str, pattern: &GlobPattern, path: &str, is_dir: bool) -> bool {
-    !(path == root && root.ends_with('/'))
-        && !(is_dir && root.strip_suffix('/') == Some(path))
+    let is_root = path == root && root.ends_with('/');
+    let is_root_dir = is_dir && root.strip_suffix('/') == Some(path);
+    !(is_root || is_root_dir)
         && relative_child(path, base).is_some_and(|relative| pattern.matches(relative, is_dir))
 }
 
+/// Only symlink-flagged [`EntryMode::Unknown`] entries can resolve to
+/// directories via `stat`; ordinary `Unknown` keys (such as values in `Memory`
+/// or `MySQL` whose content length was omitted during `list`) are never
+/// directories and must not incur per-entry `stat` requests.
 fn can_resolve_unknown_dir(srv: &Servicer, entry: &oio::Entry) -> bool {
-    if entry.mode() != EntryMode::Unknown || entry.metadata().is_deleted() {
+    if !entry.is_symlink() || entry.mode() != EntryMode::Unknown || entry.metadata().is_deleted() {
         return false;
     }
     let cap = srv.capability();
     cap.stat() && (entry.metadata().version().is_none() || cap.stat_with_version())
 }
 
-/// Refine an `EntryMode::Unknown` listing entry to `EntryMode::DIR` when `stat`
-/// reports a directory, mirroring `CompleteLayer::complete_unknown_entry_mode`
+/// Refine a symlink listing entry with `EntryMode::Unknown` to `EntryMode::DIR`
+/// when `stat` reports a directory, mirroring `CompleteLayer::complete_unknown_entry_mode`
 /// by preserving the listing metadata and promoting only the mode and trailing `/`.
 async fn resolve_unknown_dir(
     srv: &Servicer,
@@ -586,13 +591,14 @@ async fn resolve_unknown_dir(
         return Ok(entry);
     }
 
+    let is_symlink = entry.is_symlink();
     let (mut path, metadata) = entry.into_parts();
     let mut builder = metadata.into_builder();
     builder.set_dir();
     if !path.ends_with('/') {
         path.push('/');
     }
-    Ok(oio::Entry::with(path, builder.build()))
+    Ok(oio::Entry::with(path, builder.build()).with_symlink(is_symlink))
 }
 
 /// Length of the longest shared prefix of `a` and `b` that ends with `/`.

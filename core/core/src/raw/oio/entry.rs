@@ -28,11 +28,14 @@ use crate::*;
 #[derive(Debug, Clone)]
 pub struct Entry {
     meta: Metadata,
+    is_symlink: bool,
 }
 
 impl PartialEq for Entry {
     fn eq(&self, other: &Self) -> bool {
-        self.path() == other.path() && self.meta == other.meta
+        self.path() == other.path()
+            && self.meta == other.meta
+            && self.is_symlink == other.is_symlink
     }
 }
 
@@ -70,7 +73,26 @@ impl Entry {
         builder.path(path);
         Entry {
             meta: builder.build(),
+            is_symlink: false,
         }
+    }
+
+    /// Mark whether this entry comes from a symbolic link.
+    ///
+    /// Services whose raw streaming listings emit symlinks as
+    /// [`EntryMode::Unknown`] (such as `Fs`) set this flag so simulated
+    /// listings can refine directory-matching symlinks without issuing `stat`
+    /// calls for ordinary [`EntryMode::Unknown`] keys or descending into
+    /// symlinked directories. Public [`crate::Entry`] conversion discards this
+    /// internal traversal flag.
+    pub fn with_symlink(mut self, is_symlink: bool) -> Self {
+        self.is_symlink = is_symlink;
+        self
+    }
+
+    /// Return `true` if this entry comes from a symbolic link.
+    pub fn is_symlink(&self) -> bool {
+        self.is_symlink
     }
 
     /// Set path for entry.
@@ -126,5 +148,20 @@ mod tests {
             Entry::new("first", metadata.clone()),
             Entry::new("second", metadata)
         );
+    }
+
+    #[test]
+    fn entry_symlink_flag_defaults_false_and_preserves_across_set_path() {
+        let metadata = MetadataBuilder::unknown().build();
+        let plain = Entry::new("link", metadata.clone());
+        assert!(!plain.is_symlink());
+
+        let mut symlink = Entry::new("link", metadata).with_symlink(true);
+        assert!(symlink.is_symlink());
+        assert_ne!(plain, symlink);
+
+        symlink.set_path("renamed_link");
+        assert!(symlink.is_symlink());
+        assert_eq!(symlink.path(), "renamed_link");
     }
 }

@@ -438,7 +438,7 @@ async fn retry_layer_replays_only_replayable_body_work_on_the_same_writer() -> R
             let error = result.unwrap_err();
             assert_eq!(error.kind(), kind);
             assert_eq!(error.message(), message);
-            assert!(error.is_persistent());
+            assert!(error.is_permanent(), "{error}");
         } else {
             result?;
         }

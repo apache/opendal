@@ -537,10 +537,10 @@ impl S3Core {
         req
     }
 
-    fn write_content_encoding<'a>(&self, args: &'a OpWrite) -> Option<&'a str> {
+    fn content_encoding_for_bucket<'a>(&self, encoding: Option<&'a str>) -> Option<&'a str> {
         // Directory buckets accept only aws-chunked. Omit other presentation
         // values without changing the body.
-        args.content_encoding().filter(|encoding| {
+        encoding.filter(|encoding| {
             !self.signer_spec.is_express
                 || encoding
                     .trim_matches([' ', '\t'])
@@ -566,7 +566,7 @@ impl S3Core {
             req = req.header(CONTENT_DISPOSITION, pos)
         }
 
-        if let Some(encoding) = self.write_content_encoding(args) {
+        if let Some(encoding) = self.content_encoding_for_bucket(args.content_encoding()) {
             req = req.header(CONTENT_ENCODING, encoding);
         }
 
@@ -1033,7 +1033,7 @@ impl S3Core {
             if let Some(disposition) = args.content_disposition() {
                 req = req.header(CONTENT_DISPOSITION, disposition);
             }
-            if let Some(encoding) = args.content_encoding() {
+            if let Some(encoding) = self.content_encoding_for_bucket(args.content_encoding()) {
                 req = req.header(CONTENT_ENCODING, encoding);
             }
             if let Some(cache_control) = args.cache_control() {
@@ -1225,7 +1225,7 @@ impl S3Core {
             req = req.header(CACHE_CONTROL, cache_control)
         }
 
-        if let Some(content_encoding) = self.write_content_encoding(args) {
+        if let Some(content_encoding) = self.content_encoding_for_bucket(args.content_encoding()) {
             req = req.header(CONTENT_ENCODING, content_encoding)
         }
 
@@ -1313,7 +1313,7 @@ impl S3Core {
             if let Some(disposition) = args.content_disposition() {
                 req = req.header(CONTENT_DISPOSITION, disposition);
             }
-            if let Some(encoding) = args.content_encoding() {
+            if let Some(encoding) = self.content_encoding_for_bucket(args.content_encoding()) {
                 req = req.header(CONTENT_ENCODING, encoding);
             }
             if let Some(cache_control) = args.cache_control() {

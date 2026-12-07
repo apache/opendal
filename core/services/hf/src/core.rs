@@ -142,7 +142,6 @@ pub(super) enum BucketOperation {
     #[serde(rename_all = "camelCase")]
     AddFile { path: String, xet_hash: String },
     #[serde(rename_all = "camelCase")]
-    #[allow(dead_code)]
     DeleteFile { path: String },
 }
 

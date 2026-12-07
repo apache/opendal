@@ -104,8 +104,8 @@ fn parse_delay(option: &'static str, value: &str) -> Result<Duration> {
 /// # Notes
 ///
 /// This layer retries an operation when [`Error::is_temporary`] returns `true`.
-/// If the operation still fails, the layer marks the error as `Persistent` to
-/// indicate that retries did not resolve it.
+/// Permanent and persistent errors keep their status. A temporary error becomes
+/// persistent when the retry limit or budget prevents another attempt.
 ///
 /// Async backoff uses [`Execute::sleep`] on the operation's executor. Each
 /// open handle retains the executor from its creation. If an operation needs
@@ -463,10 +463,7 @@ impl<'a, I: RetryInterceptor> RetryLoop<'a, I> {
         }
     }
 
-    fn reserve_retry(&mut self, err: &Error) -> Option<(Duration, RetryBudgetPermit<'a>)> {
-        if !err.is_temporary() {
-            return None;
-        }
+    fn reserve_retry(&mut self) -> Option<(Duration, RetryBudgetPermit<'a>)> {
         let delay = self.backoff.next()?;
         let budget = self.policy.budget.as_deref();
         if budget.is_some_and(|budget| !budget.try_reserve(self.op)) {
@@ -492,7 +489,10 @@ impl<'a, I: RetryInterceptor> RetryLoop<'a, I> {
     }
 
     async fn sleep_or_fail(&mut self, executor: &Executor, err: Error) -> Result<()> {
-        let Some((delay, permit)) = self.reserve_retry(&err) else {
+        if !err.is_temporary() {
+            return Err(err);
+        }
+        let Some((delay, permit)) = self.reserve_retry() else {
             return Err(err.set_persistent());
         };
         let Some(sleep) = executor.inner().sleep(delay) else {
@@ -544,7 +544,10 @@ impl<I: RetryInterceptor> RetryPolicy<I> {
                 Ok(value) => return Ok(value),
                 Err(err) => err,
             };
-            let Some((delay, permit)) = retry.reserve_retry(&err) else {
+            if !err.is_temporary() {
+                return Err(err);
+            }
+            let Some((delay, permit)) = retry.reserve_retry() else {
                 return Err(err.set_persistent());
             };
             retry.notify_retry(&err, delay);
@@ -1419,6 +1422,7 @@ mod tests {
     struct MockBuilder {
         attempt: Arc<Mutex<usize>>,
         operation_failures: Option<usize>,
+        terminal_error: Option<fn() -> Error>,
     }
 
     impl MockBuilder {
@@ -1437,6 +1441,7 @@ mod tests {
             Ok(MockService {
                 attempt: self.attempt,
                 operation_failures: self.operation_failures,
+                terminal_error: self.terminal_error,
             })
         }
     }
@@ -1445,6 +1450,7 @@ mod tests {
     struct MockService {
         attempt: Arc<Mutex<usize>>,
         operation_failures: Option<usize>,
+        terminal_error: Option<fn() -> Error>,
     }
 
     impl MockService {
@@ -1457,6 +1463,9 @@ mod tests {
                         Error::new(ErrorKind::RateLimited, "temporary failure").set_temporary()
                     );
                 }
+            }
+            if let Some(error) = self.terminal_error {
+                return Err(error());
             }
             Ok(())
         }

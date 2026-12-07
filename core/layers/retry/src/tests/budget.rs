@@ -159,6 +159,60 @@ async fn retry_limits_for_stat_and_reader_construction() -> Result<()> {
 }
 
 #[tokio::test]
+async fn non_temporary_errors_keep_their_status() -> Result<()> {
+    let permanent = || Error::new(ErrorKind::PermissionDenied, "access denied");
+    let persistent =
+        || Error::new(ErrorKind::RateLimited, "inner retries exhausted").set_persistent();
+
+    for (temporary_failures, terminal_error) in [
+        (0, permanent as fn() -> Error),
+        (0, persistent),
+        (1, permanent),
+    ] {
+        let expected = terminal_error();
+        for operation in [RetryOperation::Stat, RetryOperation::Read] {
+            let service = MockBuilder {
+                terminal_error: Some(terminal_error),
+                ..MockBuilder::with_operation_failures(temporary_failures)
+            };
+            let budget = TestBudget::new(2);
+            let op = test_operator(service.clone())?.layer(
+                RetryLayer::new()
+                    .with_max_times(2)
+                    .with_min_delay(Duration::ZERO)
+                    .with_budget(budget.clone())
+                    .with_notify(budget.clone()),
+            );
+            let err = match operation {
+                RetryOperation::Stat => op.stat("file").await.expect_err("stat must fail"),
+                RetryOperation::Read => op
+                    .reader("file")
+                    .await
+                    .expect_err("reader creation must fail"),
+                _ => unreachable!(),
+            };
+            assert_eq!(err.kind(), expected.kind());
+            assert_eq!(*service.attempt.lock().unwrap(), 1 + temporary_failures);
+            let expected_events = if temporary_failures == 0 {
+                vec![]
+            } else {
+                vec![
+                    BudgetEvent::Reserve(operation),
+                    BudgetEvent::Retry(operation, 1, Duration::ZERO),
+                ]
+            };
+            assert_eq!(budget.take_events(), expected_events);
+            assert_eq!(
+                (err.is_permanent(), err.is_persistent()),
+                (expected.is_permanent(), expected.is_persistent()),
+                "{operation:?} after {temporary_failures} temporary failures: {err}",
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn missing_timer_refunds_reservation_without_retrying() -> Result<()> {
     use BudgetEvent::*;
 

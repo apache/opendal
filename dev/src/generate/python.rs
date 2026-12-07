@@ -664,6 +664,8 @@ const PYTHON_LICENSE_HEADER: &str = "\
 struct PyOptions {
     /// The class name, e.g. `ListOptions`.
     name: &'static str,
+    /// The constant holding the accepted keys for extraction from a dict.
+    dict_keys_const: Option<&'static str>,
     /// The keyword arguments in their Python order, each as:
     ///
     /// - the name, which is also the Rust field it sets;
@@ -707,6 +709,7 @@ struct PyUnmirrored {
 const GENERATED_OPTIONS: &[PyOptions] = &[
     PyOptions {
         name: "ListOptions",
+        dict_keys_const: None,
         options: &[
             ("limit", "limit", OptionKind::OptionUsize, "Option<usize>"),
             (
@@ -735,6 +738,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "StatOptions",
+        dict_keys_const: None,
         options: &[
             (
                 "version",
@@ -804,6 +808,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "DeleteOptions",
+        dict_keys_const: Some("DELETE_OPTION_KEYS"),
         options: &[
             (
                 "version",
@@ -849,6 +854,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "DeleterOptions",
+        dict_keys_const: None,
         options: &[(
             "concurrent",
             "concurrent",
@@ -869,6 +875,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     // `bindings/python/src/options.rs`, which also adds `prefetch`.
     PyOptions {
         name: "ReadOptions",
+        dict_keys_const: Some("READ_OPTION_KEYS"),
         options: &[
             (
                 "version",
@@ -1050,6 +1057,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "WriteOptions",
+        dict_keys_const: Some("WRITE_OPTION_KEYS"),
         options: &[
             ("append", "append", OptionKind::Bool, "Option<bool>"),
             ("chunk", "chunk", OptionKind::OptionUsize, "Option<usize>"),
@@ -1225,6 +1233,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "CopyOptions",
+        dict_keys_const: None,
         options: &[
             (
                 "if_not_exists",
@@ -1334,6 +1343,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "RenameOptions",
+        dict_keys_const: None,
         options: &[(
             "if_not_exists",
             "if_not_exists",
@@ -1349,6 +1359,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "RestoreOptions",
+        dict_keys_const: None,
         options: &[
             (
                 "version",
@@ -1369,6 +1380,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "ComposeOptions",
+        dict_keys_const: None,
         options: &[
             (
                 "cache_control",
@@ -1454,6 +1466,7 @@ const GENERATED_OPTIONS: &[PyOptions] = &[
     },
     PyOptions {
         name: "ComposeSourceOptions",
+        dict_keys_const: Some("COMPOSE_SOURCE_KEYS"),
         options: &[
             (
                 "version",
@@ -1552,6 +1565,8 @@ const KWARGS_ACCEPT_NONE: &[(&str, &str)] = &[
 #[derive(Debug, Serialize)]
 struct PyClass {
     name: &'static str,
+    dict_keys_const: Option<&'static str>,
+    open_read_keys: Option<Vec<&'static str>>,
     /// The core doc comment, one entry per line.
     doc: Vec<String>,
     fields: Vec<PyField>,
@@ -2087,8 +2102,33 @@ fn py_class(spec: &PyOptions, parsed: &[OptionsStruct], names: &PyNames) -> Resu
         });
     }
 
+    let open_read_keys = if class == "ReadOptions" {
+        let reader = parsed
+            .iter()
+            .find(|options| options.name == "ReaderOptions")
+            .context("core options struct `ReaderOptions` not found for Python `open`")?;
+        // `open` passes the range separately from the core `ReaderOptions`.
+        let keys = fields
+            .iter()
+            .filter(|field| {
+                let core_name = field
+                    .core
+                    .strip_prefix("ReaderOptions::")
+                    .unwrap_or(field.core);
+                field.kind == Some(OptionKind::BytesRange)
+                    || reader.fields.iter().any(|option| option.name == core_name)
+            })
+            .map(|field| field.name)
+            .collect();
+        Some(keys)
+    } else {
+        None
+    };
+
     Ok(PyClass {
         name: class,
+        dict_keys_const: spec.dict_keys_const,
+        open_read_keys,
         doc,
         fields,
         conversion,
@@ -3509,39 +3549,6 @@ print(json.dumps(docs))
                 "checksum: opts.checksum",
             ]
         );
-
-        // `FromPyObject` reads each key as main did, an omitted `checksum`
-        // is `false`, and any other key is ignored.
-        let rs = render_options_rs(&generated_classes(&parsed, &names).unwrap()).unwrap();
-        let extract = rs
-            .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for StatOptions {")
-            .unwrap()
-            .1
-            .split("\n}\n")
-            .next()
-            .unwrap();
-        let reads: Vec<&str> = extract
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.contains("extract_optional"))
-            .collect();
-        assert_eq!(
-            reads,
-            [
-                "version: extract_optional(&dict, \"version\")?,",
-                "if_match: extract_optional(&dict, \"if_match\")?,",
-                "if_none_match: extract_optional(&dict, \"if_none_match\")?,",
-                "if_version_match: extract_optional(&dict, \"if_version_match\")?,",
-                "if_version_not_match: extract_optional(&dict, \"if_version_not_match\")?,",
-                "if_modified_since: extract_optional(&dict, \"if_modified_since\")?,",
-                "if_unmodified_since: extract_optional(&dict, \"if_unmodified_since\")?,",
-                "content_type: extract_optional(&dict, \"content_type\")?,",
-                "cache_control: extract_optional(&dict, \"cache_control\")?,",
-                "content_disposition: extract_optional(&dict, \"content_disposition\")?,",
-                "checksum: extract_optional(&dict, \"checksum\")?.unwrap_or_default(),",
-            ]
-        );
-        assert!(!extract.contains("reject_unknown_kwargs"));
     }
 
     /// The `DeleteOptions` API on main (501c5d96f), copied from
@@ -4037,39 +4044,6 @@ print(json.dumps(docs))
                 "chunk: opts.chunk",
             ]
         );
-
-        // `FromPyObject` reads each key from a dict and ignores any other
-        // key.
-        let rs = render_options_rs(&generated_classes(&parsed, &py_names()).unwrap()).unwrap();
-        let extract = rs
-            .split_once("impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {")
-            .unwrap()
-            .1
-            .split("\n}\n")
-            .next()
-            .unwrap();
-        let reads: Vec<&str> = extract
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.contains("extract_optional"))
-            .collect();
-        let expected: Vec<String> = class
-            .fields
-            .iter()
-            .map(|f| {
-                format!(
-                    "{}: extract_optional(&dict, \"{}\")?{},",
-                    f.name, f.name, f.extract
-                )
-            })
-            .collect();
-        assert_eq!(reads, expected);
-        assert_eq!(
-            reads[5],
-            "if_not_changed: extract_optional(&dict, \"if_not_changed\")?\
-             .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),"
-        );
-        assert!(!extract.contains("reject_unknown_kwargs"));
     }
 
     /// The `RenameOptions` API on main (4f064d75f), copied from
@@ -4121,173 +4095,87 @@ print(json.dumps(docs))
         }
     }
 
-    /// `WRITE_OPTION_KEYS`, which `open` accepts in a write mode, matches main
-    /// (a2ef00d6e) and the table.
     #[test]
-    fn test_open_write_keys_match_main() {
-        let path = crate::workspace_dir().join("bindings/python/src/options.rs");
-        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
-        let item = file
-            .items
-            .iter()
-            .find_map(|item| match item {
-                syn::Item::Const(c) if c.ident == "WRITE_OPTION_KEYS" => Some(c),
-                _ => None,
-            })
-            .expect("WRITE_OPTION_KEYS not found");
-        let syn::Expr::Reference(r) = &*item.expr else {
-            panic!("WRITE_OPTION_KEYS is not a slice reference");
+    fn test_generated_dict_option_keys() {
+        let classes = generated_classes(&core_options(), &py_names()).unwrap();
+        let file = syn::parse_file(&render_options_rs(&classes).unwrap()).unwrap();
+        let keys_for = |name| {
+            classes
+                .iter()
+                .find(|class| class.name == name)
+                .unwrap()
+                .fields
+                .iter()
+                .map(|field| field.name)
+                .collect::<Vec<_>>()
         };
-        let syn::Expr::Array(array) = &*r.expr else {
-            panic!("WRITE_OPTION_KEYS is not an array");
-        };
-        let keys: Vec<String> = array
-            .elems
+        let read = keys_for("ReadOptions");
+        let open_read = read
             .iter()
-            .map(|e| match e {
-                syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) => s.value(),
-                _ => panic!("WRITE_OPTION_KEYS holds a non-string"),
+            .copied()
+            .filter(|key| {
+                ![
+                    "limit",
+                    "content_type",
+                    "cache_control",
+                    "content_disposition",
+                ]
+                .contains(key)
             })
             .collect();
-        assert_eq!(keys, WRITE_KWARGS);
-
-        let class = generated_class(&core_options(), "WriteOptions");
-        let names: Vec<&str> = class.fields.iter().map(|f| f.name).collect();
-        assert_eq!(names, keys);
-    }
-
-    /// A `delete_many` entry accepts exactly the `DeleteOptions` keyword
-    /// arguments, so `DeleteOptions::from_entry` rejects only unknown keys.
-    #[test]
-    fn test_delete_entry_keys_match_table() {
-        let path = crate::workspace_dir().join("bindings/python/src/options.rs");
-        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
-        let item = file
-            .items
-            .iter()
-            .find_map(|item| match item {
-                syn::Item::Const(c) if c.ident == "DELETE_OPTION_KEYS" => Some(c),
-                _ => None,
-            })
-            .expect("DELETE_OPTION_KEYS not found");
-        let syn::Expr::Reference(r) = &*item.expr else {
-            panic!("DELETE_OPTION_KEYS is not a slice reference");
-        };
-        let syn::Expr::Array(array) = &*r.expr else {
-            panic!("DELETE_OPTION_KEYS is not an array");
-        };
-        let keys: Vec<String> = array
-            .elems
-            .iter()
-            .map(|e| match e {
-                syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) => s.value(),
-                _ => panic!("DELETE_OPTION_KEYS holds a non-string"),
-            })
+        let compose_source = std::iter::once("path")
+            .chain(keys_for("ComposeSourceOptions"))
             .collect();
-        let class = generated_class(&core_options(), "DeleteOptions");
-        let names: Vec<&str> = class.fields.iter().map(|f| f.name).collect();
-        assert_eq!(names, keys);
-    }
-
-    /// `open` in read mode accepts the `ReadOptions` keyword arguments
-    /// except `limit` and the response header overrides, and
-    /// `reject_unknown_kwargs` treats every `ReadOptions` keyword argument as
-    /// a read option. The lists in `bindings/python/src/options.rs` match
-    /// main (f47ec7c1f) plus the version conditions and
-    /// `content_length_hint`, and `limit` for `read`, and the table.
-    #[test]
-    fn test_open_read_keys_match_main() {
-        let path = crate::workspace_dir().join("bindings/python/src/options.rs");
-        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
-        let list = |name: &str| -> Vec<String> {
-            let item = file
+        for (name, keys) in [
+            ("READ_OPTION_KEYS", read),
+            ("OPEN_READ_OPTION_KEYS", open_read),
+            ("WRITE_OPTION_KEYS", keys_for("WriteOptions")),
+            ("DELETE_OPTION_KEYS", keys_for("DeleteOptions")),
+            ("COMPOSE_SOURCE_KEYS", compose_source),
+        ] {
+            let expected: syn::Expr = syn::parse_quote!(&[#(#keys,)*]);
+            let actual = file
                 .items
                 .iter()
                 .find_map(|item| match item {
-                    syn::Item::Const(c) if c.ident == name => Some(c),
+                    syn::Item::Const(item) if item.ident == name => Some(&*item.expr),
                     _ => None,
                 })
-                .unwrap_or_else(|| panic!("{name} not found"));
-            let syn::Expr::Reference(r) = &*item.expr else {
-                panic!("{name} is not a slice reference");
-            };
-            let syn::Expr::Array(array) = &*r.expr else {
-                panic!("{name} is not an array");
-            };
-            array
-                .elems
-                .iter()
-                .map(|e| match e {
-                    syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Str(s),
-                        ..
-                    }) => s.value(),
-                    _ => panic!("{name} holds a non-string"),
-                })
-                .collect()
-        };
-        let read = [
-            "version",
-            "concurrent",
-            "chunk",
-            "gap",
-            "offset",
-            "prefetch",
-            "size",
-            "limit",
-            "if_match",
-            "if_none_match",
-            "if_version_match",
-            "if_version_not_match",
-            "if_modified_since",
-            "if_unmodified_since",
-            "content_length_hint",
-            "content_type",
-            "cache_control",
-            "content_disposition",
-        ];
-        let rejected = [
-            "limit",
-            "content_type",
-            "cache_control",
-            "content_disposition",
-        ];
-        assert_eq!(list("READ_OPTION_KEYS"), read);
-        let open: Vec<&str> = read
-            .iter()
-            .filter(|name| !rejected.contains(name))
-            .copied()
-            .collect();
-        assert_eq!(list("OPEN_READ_OPTION_KEYS"), open);
+                .unwrap_or_else(|| panic!("missing generated key list {name}"));
+            assert_eq!(actual, &expected, "{name}");
+        }
+    }
 
-        let class = generated_class(&core_options(), "ReadOptions");
-        let names: Vec<&str> = class.fields.iter().map(|f| f.name).collect();
-        assert_eq!(names, read);
-        // The keys `open` rejects are the ones core `ReaderOptions` cannot
-        // carry: `limit` and the response header overrides.
-        let reader = core_options()
-            .into_iter()
-            .find(|o| o.name == "ReaderOptions")
-            .unwrap();
-        let uncarried: Vec<&str> = class
-            .fields
+    #[test]
+    fn test_generated_dict_extractors() {
+        let classes = generated_classes(&core_options(), &py_names()).unwrap();
+        let file = syn::parse_file(&render_options_rs(&classes).unwrap()).unwrap();
+        let extractors: Vec<_> = file
+            .items
             .iter()
-            .filter(|f| {
-                f.kind != Some(OptionKind::BytesRange)
-                    && !reader
-                        .fields
-                        .iter()
-                        .any(|r| r.name == f.core.strip_prefix("ReaderOptions::").unwrap_or(f.core))
+            .filter_map(|item| {
+                let syn::Item::Impl(item) = item else {
+                    return None;
+                };
+                let (trait_, _) = item.trait_.as_ref()?;
+                if trait_.segments.last()?.ident != "FromPyObject" {
+                    return None;
+                }
+                let syn::Type::Path(ty) = &*item.self_ty else {
+                    panic!("expected an options type");
+                };
+                Some(ty.path.segments.last().unwrap().ident.to_string())
             })
-            .map(|f| f.name)
             .collect();
-        assert_eq!(uncarried, rejected);
+        assert_eq!(
+            extractors,
+            [
+                "DeleteOptions",
+                "ReadOptions",
+                "WriteOptions",
+                "ComposeSourceOptions"
+            ]
+        );
     }
 
     /// `open` and `read` with a positive `prefetch` convert the class to
@@ -5093,45 +4981,6 @@ print(json.dumps(docs))
                 }
             }
         }
-    }
-
-    /// A `ComposeSource` dict takes `path` and the `ComposeSourceOptions`
-    /// keys, the list that `ComposeSourceOptions::from_source` checks.
-    #[test]
-    fn test_compose_source_keys_match_table() {
-        let path = crate::workspace_dir().join("bindings/python/src/options.rs");
-        let file = syn::parse_file(&fs::read_to_string(path).unwrap()).unwrap();
-        let keys: Vec<String> = file
-            .items
-            .iter()
-            .find_map(|item| match item {
-                syn::Item::Const(c) if c.ident == "COMPOSE_SOURCE_KEYS" => Some(&c.expr),
-                _ => None,
-            })
-            .and_then(|expr| match &**expr {
-                syn::Expr::Reference(r) => match &*r.expr {
-                    syn::Expr::Array(array) => Some(array),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .expect("COMPOSE_SOURCE_KEYS is a slice of an array")
-            .elems
-            .iter()
-            .map(|e| match e {
-                syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) => s.value(),
-                _ => panic!("COMPOSE_SOURCE_KEYS holds a non-string"),
-            })
-            .collect();
-        let class = generated_class(&core_options(), "ComposeSourceOptions");
-        let expected: Vec<&str> = std::iter::once("path")
-            .chain(class.fields.iter().map(|f| f.name))
-            .collect();
-        assert_eq!(keys, expected);
-        assert_eq!(keys, ["path", "version", "if_match", "if_not_changed"]);
     }
 
     /// Each method takes the keyword arguments of its options class, and a
@@ -6057,6 +5906,7 @@ print(json.dumps(docs))
         for (name, options, docs, error) in cases {
             let spec = PyOptions {
                 name,
+                dict_keys_const: None,
                 options,
                 unmirrored: &[],
                 docs,
@@ -6074,6 +5924,7 @@ print(json.dumps(docs))
         // that only a Python doc holds still fails generation.
         let spec = PyOptions {
             name: "ReadOptions",
+            dict_keys_const: None,
             options: &[OFFSET, SIZE],
             unmirrored: &[],
             docs: &[
@@ -6098,6 +5949,7 @@ print(json.dumps(docs))
         for options in [&[OFFSET, SIZE][..], &[SIZE, OFFSET][..]] {
             let spec = PyOptions {
                 name: "ReadOptions",
+                dict_keys_const: None,
                 options,
                 unmirrored: &[],
                 docs: RANGE_DOCS,
@@ -6190,6 +6042,7 @@ print(json.dumps(docs))
         for (name, options, unmirrored, docs, error) in cases {
             let spec = PyOptions {
                 name,
+                dict_keys_const: None,
                 options,
                 unmirrored,
                 docs,
@@ -6207,6 +6060,7 @@ print(json.dumps(docs))
         // field by hand.
         let spec = PyOptions {
             name: "WriteOptions",
+            dict_keys_const: None,
             options: &[APPEND],
             unmirrored: &[PyUnmirrored {
                 convert: ".map(Algo)",

@@ -65,74 +65,6 @@ fn downcast_kwargs<'a, 'py>(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<pyo3::Bou
         .map_err(|_| PyErr::new::<PyTypeError, _>("Invalid type to convert, expected dict"))
 }
 
-const OPEN_READ_OPTION_KEYS: &[&str] = &[
-    "version",
-    "concurrent",
-    "chunk",
-    "gap",
-    "offset",
-    "prefetch",
-    "size",
-    "if_match",
-    "if_none_match",
-    "if_version_match",
-    "if_version_not_match",
-    "if_modified_since",
-    "if_unmodified_since",
-    "content_length_hint",
-];
-
-const READ_OPTION_KEYS: &[&str] = &[
-    "version",
-    "concurrent",
-    "chunk",
-    "gap",
-    "offset",
-    "prefetch",
-    "size",
-    "limit",
-    "if_match",
-    "if_none_match",
-    "if_version_match",
-    "if_version_not_match",
-    "if_modified_since",
-    "if_unmodified_since",
-    "content_length_hint",
-    "content_type",
-    "cache_control",
-    "content_disposition",
-];
-
-const WRITE_OPTION_KEYS: &[&str] = &[
-    "append",
-    "chunk",
-    "concurrent",
-    "cache_control",
-    "content_type",
-    "content_disposition",
-    "content_encoding",
-    "content_language",
-    "if_match",
-    "if_none_match",
-    "if_version_match",
-    "if_version_not_match",
-    "if_not_exists",
-    "if_not_changed",
-    "user_metadata",
-    "expires",
-    "checksum",
-];
-
-const DELETE_OPTION_KEYS: &[&str] = &[
-    "version",
-    "recursive",
-    "if_match",
-    "if_none_match",
-    "if_version_match",
-    "if_version_not_match",
-    "if_not_changed",
-];
-
 fn reject_unknown_kwargs(
     dict: &pyo3::Bound<'_, PyDict>,
     allowed: &[&str],
@@ -224,8 +156,6 @@ impl DeleteOptions {
         dict.extract()
     }
 }
-
-const COMPOSE_SOURCE_KEYS: &[&str] = &["path", "version", "if_match", "if_not_changed"];
 
 impl ComposeSourceOptions {
     /// Extract a `ComposeSource` dict: its required `path` and its options.

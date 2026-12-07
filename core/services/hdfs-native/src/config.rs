@@ -160,7 +160,6 @@ impl opendal_core::Configurator for HdfsNativeConfig {
         Self::from_iter(map)
     }
 
-    #[allow(deprecated)]
     fn into_builder(self) -> Self::Builder {
         HdfsNativeBuilder { config: self }
     }

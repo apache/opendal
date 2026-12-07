@@ -369,102 +369,6 @@ impl GoosefsCore {
     // are shared with metadata and write paths — zero per-call handshake
     // on the hot read path.
 
-    /// Read file data (full or range).
-    ///
-    /// # Authentication failure recovery
-    ///
-    /// If the read fails with an authentication error (SASL stream expired),
-    /// this method resets the entire `FileSystemContext` (which drops all
-    /// cached gRPC channels and SASL streams) and retries **once** with a
-    /// fresh context.  This is the last line of defence — normally the
-    /// goosefs-sdk layer handles auth reconnection at the `WorkerClientPool`
-    /// level, but when the context itself is stale (e.g. after process fork)
-    /// this outer retry ensures recovery.
-    /// One-shot read of a file (or a sub-range), buffering the full
-    /// payload in memory.
-    ///
-    /// Historically this was the entry point for the reader, but the
-    /// streaming `GoosefsReadStream` now pulls data block-by-block directly
-    /// from [`Self::open_range_reader`] / [`Self::open_reader`]. We keep
-    /// `read_file` around (muted with `#[allow(dead_code)]`) because
-    /// (a) it's useful for small reads / internal diagnostics, and
-    /// (b) it carries the canonical `is_authentication_failed` reset
-    ///     recipe that the streaming openers mirror — keeping them
-    ///     side-by-side makes the pattern easier to audit.
-    #[allow(dead_code)]
-    pub async fn read_file(
-        &self,
-        path: &str,
-        offset: Option<u64>,
-        length: Option<u64>,
-    ) -> Result<bytes::Bytes> {
-        let full = self.full_path(path);
-        let ctx = self.ctx().await?;
-
-        let result = match (offset, length) {
-            (Some(off), Some(len)) => {
-                GoosefsFileReader::read_range_with_context(ctx, &full, off, len).await
-            }
-            _ => GoosefsFileReader::read_file_with_context(ctx, &full).await,
-        };
-
-        match result {
-            Ok(data) => Ok(data),
-            Err(e) if e.is_authentication_failed() => {
-                // Authentication failed — the entire context may be stale.
-                // Reset it and retry once with a fresh FileSystemContext.
-                log::warn!(
-                    "GoosefsCore::read_file: authentication failed for {}, resetting context and retrying: {}",
-                    full,
-                    e
-                );
-                self.reset_ctx().await;
-                let fresh_ctx = self.ctx().await?;
-                match (offset, length) {
-                    (Some(off), Some(len)) => {
-                        GoosefsFileReader::read_range_with_context(fresh_ctx, &full, off, len)
-                            .await
-                            .map_err(|err| {
-                                parse_error(ErrorContext::new(ServiceOperation("ReadRange")), err)
-                            })
-                    }
-                    _ => GoosefsFileReader::read_file_with_context(fresh_ctx, &full)
-                        .await
-                        .map_err(|err| {
-                            parse_error(ErrorContext::new(ServiceOperation("ReadFile")), err)
-                        }),
-                }
-            }
-            Err(e) => Err(parse_error(
-                ErrorContext::new(if offset.is_some() && length.is_some() {
-                    ServiceOperation("ReadRange")
-                } else {
-                    ServiceOperation("ReadFile")
-                }),
-                e,
-            )),
-        }
-    }
-
-    /// Write file data (single call).
-    #[allow(dead_code)]
-    pub async fn write_file(&self, path: &str, data: &[u8]) -> Result<()> {
-        let full = self.full_path(path);
-        let ctx = self.ctx().await?;
-        let mut writer = GoosefsFileWriter::create_with_context(ctx, &full, None)
-            .await
-            .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("CreateFile")), err))?;
-        writer
-            .write(data)
-            .await
-            .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("Write")), err))?;
-        writer
-            .close()
-            .await
-            .map_err(|err| parse_error(ErrorContext::new(ServiceOperation("Close")), err))?;
-        Ok(())
-    }
-
     /// Create a streaming file writer that reuses the shared context.
     pub async fn create_writer(&self, path: &str) -> Result<GoosefsFileWriter> {
         let full = self.full_path(path);
@@ -476,11 +380,8 @@ impl GoosefsCore {
 
     /// Create a streaming file reader (full-file) via the shared context.
     ///
-    /// Applies the same one-shot authentication-reset retry as
-    /// [`Self::read_file`]: if opening the reader fails with a stale
-    /// SASL/auth error, we drop the cached `FileSystemContext`, rebuild
-    /// it, and try once more. Transient non-auth errors are propagated
-    /// unchanged.
+    /// If opening the reader fails with an authentication error, reset the
+    /// cached [`FileSystemContext`] and retry once with a fresh context.
     pub async fn open_reader(&self, path: &str) -> Result<GoosefsFileReader> {
         let full = self.full_path(path);
         let ctx = self.ctx().await?;

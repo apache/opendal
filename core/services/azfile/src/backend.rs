@@ -478,61 +478,45 @@ impl Service for AzfileBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<AzfileReader> = {
-            Ok(oio::StreamReader::new(AzfileReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(AzfileReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: AzfileWriters = {
-            let w = AzfileWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                args.clone(),
-                path.to_string(),
-            );
-            let w = if args.append() {
-                AzfileWriters::Two(oio::AppendWriter::new(w))
-            } else {
-                AzfileWriters::One(oio::OneShotWriter::new(w))
-            };
-            Ok(w)
-        }?;
-
-        Ok(output)
+        let w = AzfileWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            args.clone(),
+            path.to_string(),
+        );
+        let w = if args.append() {
+            AzfileWriters::Two(oio::AppendWriter::new(w))
+        } else {
+            AzfileWriters::One(oio::OneShotWriter::new(w))
+        };
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<AzfileDeleter> = {
-            Ok(oio::OneShotDeleter::new(AzfileDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(AzfileDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<AzfileLister> = {
-            let l = AzfileLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-                args.limit(),
-            );
+        let l = AzfileLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+            args.limit(),
+        );
 
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

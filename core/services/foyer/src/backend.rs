@@ -294,35 +294,23 @@ impl Service for FoyerBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<FoyerReader> = {
-            Ok(oio::StreamReader::new(FoyerReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(FoyerReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: FoyerWriter = {
-            let p = build_absolute_path(&self.root, path);
-            Ok(FoyerWriter::new(self.core.clone(), p))
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        Ok(FoyerWriter::new(self.core.clone(), p))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<FoyerDeleter> = {
-            Ok(oio::OneShotDeleter::new(FoyerDeleter::new(
-                self.core.clone(),
-                self.root.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(FoyerDeleter::new(
+            self.core.clone(),
+            self.root.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, _path: &str, _args: OpList) -> Result<Self::Lister> {

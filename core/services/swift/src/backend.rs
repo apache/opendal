@@ -393,61 +393,45 @@ impl Service for SwiftBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<SwiftReader> = {
-            Ok(oio::StreamReader::new(SwiftReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(SwiftReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: oio::MultipartWriter<SwiftWriter> = {
-            let concurrent = args.concurrent();
-            let writer = SwiftWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                args.clone(),
-                path.to_string(),
-            );
-            let w = oio::MultipartWriter::new(ctx.executor().clone(), writer, concurrent);
+        let concurrent = args.concurrent();
+        let writer = SwiftWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            args.clone(),
+            path.to_string(),
+        );
+        let w = oio::MultipartWriter::new(ctx.executor().clone(), writer, concurrent);
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<SwiftDeleter> = {
-            Ok(oio::BatchDeleter::new(
-                SwiftDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size(),
-            ))
-        }?;
-
-        Ok(output)
+        Ok(oio::BatchDeleter::new(
+            SwiftDeleter::new(self.core.clone(), ctx.clone()),
+            self.core.capability.delete_max_size(),
+        ))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<SwiftLister> = {
-            let l = SwiftLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-                args.recursive(),
-                args.limit(),
-                args.start_after().map(String::from),
-            );
+        let l = SwiftLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+            args.recursive(),
+            args.limit(),
+            args.start_after().map(String::from),
+        );
 
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(l))
     }
 
     async fn presign(

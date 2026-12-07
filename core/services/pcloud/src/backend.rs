@@ -225,39 +225,27 @@ impl Service for PcloudBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<PcloudReader> = {
-            Ok(oio::StreamReader::new(PcloudReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(PcloudReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, _args: OpWrite) -> Result<Self::Writer> {
-        let output: PcloudWriters = {
-            let writer = PcloudWriter::new(self.core.clone(), ctx.clone(), path.to_string());
+        let writer = PcloudWriter::new(self.core.clone(), ctx.clone(), path.to_string());
 
-            let w = oio::OneShotWriter::new(writer);
+        let w = oio::OneShotWriter::new(writer);
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<PcloudDeleter> = {
-            Ok(oio::OneShotDeleter::new(PcloudDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(PcloudDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {

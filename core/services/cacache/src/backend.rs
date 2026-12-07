@@ -135,32 +135,21 @@ impl Service for CacacheBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<CacacheReader> = {
-            Ok(oio::StreamReader::new(CacacheReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(CacacheReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: CacacheWriter =
-            { Ok(CacacheWriter::new(self.core.clone(), path.to_string())) }?;
-
-        Ok(output)
+        Ok(CacacheWriter::new(self.core.clone(), path.to_string()))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<CacacheDeleter> = {
-            Ok(oio::OneShotDeleter::new(CacacheDeleter::new(
-                self.core.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(CacacheDeleter::new(
+            self.core.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, _path: &str, _args: OpList) -> Result<Self::Lister> {

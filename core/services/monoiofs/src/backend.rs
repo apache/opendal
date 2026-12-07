@@ -149,13 +149,9 @@ impl Service for MonoiofsBackend {
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<MonoiofsDeleter> = {
-            Ok(oio::OneShotDeleter::new(MonoiofsDeleter::new(
-                self.core.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(MonoiofsDeleter::new(
+            self.core.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, _path: &str, _args: OpList) -> Result<Self::Lister> {

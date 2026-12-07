@@ -310,15 +310,11 @@ impl Service for MemcachedBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<MemcachedReader> = {
-            Ok(oio::StreamReader::new(MemcachedReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(MemcachedReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -331,14 +327,10 @@ impl Service for MemcachedBackend {
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<MemcachedDeleter> = {
-            Ok(oio::OneShotDeleter::new(MemcachedDeleter::new(
-                self.core.clone(),
-                self.root.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(MemcachedDeleter::new(
+            self.core.clone(),
+            self.root.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, _path: &str, _args: OpList) -> Result<Self::Lister> {

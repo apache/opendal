@@ -165,44 +165,28 @@ impl Service for RocksdbBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<RocksdbReader> = {
-            Ok(oio::StreamReader::new(RocksdbReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(RocksdbReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: RocksdbWriter = {
-            let p = build_absolute_path(&self.root, path);
-            let writer = RocksdbWriter::new(self.core.clone(), p);
-            Ok(writer)
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        let writer = RocksdbWriter::new(self.core.clone(), p);
+        Ok(writer)
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<RocksdbDeleter> = {
-            let deleter = RocksdbDeleter::new(self.core.clone(), self.root.clone());
-            Ok(oio::OneShotDeleter::new(deleter))
-        }?;
-
-        Ok(output)
+        let deleter = RocksdbDeleter::new(self.core.clone(), self.root.clone());
+        Ok(oio::OneShotDeleter::new(deleter))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::HierarchyLister<RocksdbLister> = {
-            let p = build_absolute_path(&self.root, path);
-            let lister = RocksdbLister::new(self.core.clone(), self.root.clone(), p)?;
-            Ok(oio::HierarchyLister::new(lister, path, args.recursive()))
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        let lister = RocksdbLister::new(self.core.clone(), self.root.clone(), p)?;
+        Ok(oio::HierarchyLister::new(lister, path, args.recursive()))
     }
 
     fn copy(

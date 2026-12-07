@@ -467,71 +467,55 @@ impl Service for AzdlsBackend {
         Ok(RpStat::new(metadata))
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<AzdlsReader> = {
-            Ok(oio::StreamReader::new(AzdlsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(AzdlsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: AzdlsWriters = {
-            if args.append() {
-                let w = AzdlsWriter::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    args.clone(),
-                    path.to_string(),
-                );
-                Ok(AzdlsWriters::Two(oio::AppendWriter::new(w)))
-            } else {
-                let w = AzdlsWriter::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    args.clone(),
-                    path.to_string(),
-                );
-                let w = oio::PositionWriter::new(
-                    ctx.executor().clone(),
-                    AzdlsLazyPositionWriter::new(w),
-                    args.concurrent(),
-                );
-                Ok(AzdlsWriters::One(w))
-            }
-        }?;
-
-        Ok(output)
+        if args.append() {
+            let w = AzdlsWriter::new(
+                self.core.clone(),
+                ctx.clone(),
+                args.clone(),
+                path.to_string(),
+            );
+            Ok(AzdlsWriters::Two(oio::AppendWriter::new(w)))
+        } else {
+            let w = AzdlsWriter::new(
+                self.core.clone(),
+                ctx.clone(),
+                args.clone(),
+                path.to_string(),
+            );
+            let w = oio::PositionWriter::new(
+                ctx.executor().clone(),
+                AzdlsLazyPositionWriter::new(w),
+                args.concurrent(),
+            );
+            Ok(AzdlsWriters::One(w))
+        }
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<AzdlsDeleter> = {
-            Ok(oio::OneShotDeleter::new(AzdlsDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(AzdlsDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<AzdlsLister> = {
-            let l = AzdlsLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-                args.limit(),
-            );
+        let l = AzdlsLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+            args.limit(),
+        );
 
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

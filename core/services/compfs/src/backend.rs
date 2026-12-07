@@ -168,13 +168,9 @@ impl Service for CompfsBackend {
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<CompfsDeleter> = {
-            Ok(oio::OneShotDeleter::new(CompfsDeleter::new(
-                self.core.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(CompfsDeleter::new(
+            self.core.clone(),
+        )))
     }
 
     fn copy(

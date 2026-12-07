@@ -420,32 +420,24 @@ impl Service for GdriveBackend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<GdriveDeleter> = {
-            Ok(oio::OneShotDeleter::new(GdriveDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(GdriveDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: GdriveListers = {
-            let path = build_absolute_path(&self.core.root, path);
+        let path = build_absolute_path(&self.core.root, path);
 
-            if args.recursive() {
-                // Use optimized batch-query recursive lister
-                let l = GdriveFlatLister::new(path, self.core.clone(), ctx.clone());
-                Ok(TwoWays::Two(l))
-            } else {
-                // Use standard page-based lister for non-recursive
-                let l = GdriveLister::new(path, self.core.clone(), ctx.clone());
-                Ok(TwoWays::One(oio::PageLister::new(l)))
-            }
-        }?;
-
-        Ok(output)
+        if args.recursive() {
+            // Use optimized batch-query recursive lister
+            let l = GdriveFlatLister::new(path, self.core.clone(), ctx.clone());
+            Ok(TwoWays::Two(l))
+        } else {
+            // Use standard page-based lister for non-recursive
+            let l = GdriveLister::new(path, self.core.clone(), ctx.clone());
+            Ok(TwoWays::One(oio::PageLister::new(l)))
+        }
     }
 
     fn copy(

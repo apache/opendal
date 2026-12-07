@@ -76,7 +76,6 @@ pub struct PositionWriter<W: PositionWrite> {
     tasks: ConcurrentTasks<WriteInput<W>, ()>,
 }
 
-#[allow(dead_code)]
 impl<W: PositionWrite> PositionWriter<W> {
     /// Create a new PositionWriter.
     pub fn new(executor: impl Into<Executor>, inner: W, concurrent: usize) -> Self {
@@ -116,18 +115,16 @@ impl<W: PositionWrite> PositionWriter<W> {
         }
     }
 
-    fn fill_cache(&mut self, bs: Buffer) -> usize {
-        let size = bs.len();
+    fn fill_cache(&mut self, bs: Buffer) {
         assert!(self.cache.is_none());
         self.cache = Some(bs);
-        size
     }
 }
 
 impl<W: PositionWrite> oio::Write for PositionWriter<W> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         if self.cache.is_none() {
-            let _ = self.fill_cache(bs);
+            self.fill_cache(bs);
             return Ok(());
         }
 
@@ -145,7 +142,7 @@ impl<W: PositionWrite> oio::Write for PositionWriter<W> {
             .await?;
         self.cache = None;
         self.next_offset += length;
-        let _ = self.fill_cache(bs);
+        self.fill_cache(bs);
         Ok(())
     }
 

@@ -164,11 +164,9 @@ impl<W: BlockWrite> BlockWriter<W> {
         }
     }
 
-    fn fill_cache(&mut self, bs: Buffer) -> usize {
-        let size = bs.len();
+    fn fill_cache(&mut self, bs: Buffer) {
         assert!(self.cache.is_none());
         self.cache = Some(bs);
-        size
     }
 }
 

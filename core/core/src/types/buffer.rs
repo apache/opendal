@@ -780,24 +780,7 @@ impl Seek for Buffer {
 
 impl BufRead for Buffer {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        let chunk = match &self.0 {
-            Inner::Contiguous(b) => b.chunk(),
-            Inner::NonContiguous {
-                parts,
-                size,
-                idx,
-                offset,
-            } => {
-                if *size == 0 {
-                    return Ok(&[]);
-                }
-
-                let chunk = &parts[*idx];
-                let n = (chunk.len() - *offset).min(*size);
-                &parts[*idx][*offset..*offset + n]
-            }
-        };
-        Ok(chunk)
+        Ok(Buf::chunk(self))
     }
 
     fn consume(&mut self, amt: usize) {

@@ -25,11 +25,6 @@ pub struct Copier {
     copier: Option<AsyncCopier>,
 }
 
-/// # Safety
-///
-/// BlockingCopier will only be accessed by `&mut Self`.
-unsafe impl Sync for Copier {}
-
 impl Copier {
     /// Create a new blocking copier.
     pub(crate) fn new(handle: tokio::runtime::Handle, copier: AsyncCopier) -> Self {

@@ -341,11 +341,11 @@ impl<I: LoggingInterceptor> LoggingService<I> {
 
 impl<I: LoggingInterceptor> Service for LoggingService<I> {
     type Reader = LoggingReader<oio::Reader, I>;
-    type Writer = LoggingWriter<oio::Writer, I>;
-    type Lister = LoggingLister<oio::Lister, I>;
-    type Deleter = LoggingDeleter<oio::Deleter, I>;
-    type Copier = LoggingCopier<oio::Copier, I>;
-    type Composer = LoggingComposer<oio::Composer, I>;
+    type Writer = LoggingWriter<I>;
+    type Lister = LoggingLister<I>;
+    type Deleter = LoggingDeleter<I>;
+    type Copier = LoggingCopier<I>;
+    type Composer = LoggingComposer<I>;
 
     fn info(&self) -> ServiceInfo {
         self.info.clone()
@@ -712,17 +712,17 @@ impl<R: oio::Read, I: LoggingInterceptor> oio::Read for LoggingReader<R, I> {
     }
 }
 
-struct LoggingWriter<W, I> {
+struct LoggingWriter<I> {
     info: ServiceInfo,
     logger: I,
     path: String,
 
     written: u64,
-    inner: W,
+    inner: oio::Writer,
 }
 
-impl<W, I> LoggingWriter<W, I> {
-    fn new(info: ServiceInfo, logger: I, path: &str, writer: W) -> Self {
+impl<I> LoggingWriter<I> {
+    fn new(info: ServiceInfo, logger: I, path: &str, writer: oio::Writer) -> Self {
         Self {
             info,
             logger,
@@ -734,7 +734,7 @@ impl<W, I> LoggingWriter<W, I> {
     }
 }
 
-impl<W: oio::Write, I: LoggingInterceptor> oio::Write for LoggingWriter<W, I> {
+impl<I: LoggingInterceptor> oio::Write for LoggingWriter<I> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         let size = bs.len();
 
@@ -839,17 +839,17 @@ impl<W: oio::Write, I: LoggingInterceptor> oio::Write for LoggingWriter<W, I> {
     }
 }
 
-struct LoggingLister<P, I: LoggingInterceptor> {
+struct LoggingLister<I: LoggingInterceptor> {
     info: ServiceInfo,
     logger: I,
     path: String,
 
     listed: usize,
-    inner: P,
+    inner: oio::Lister,
 }
 
-impl<P, I: LoggingInterceptor> LoggingLister<P, I> {
-    fn new(info: ServiceInfo, logger: I, path: &str, inner: P) -> Self {
+impl<I: LoggingInterceptor> LoggingLister<I> {
+    fn new(info: ServiceInfo, logger: I, path: &str, inner: oio::Lister) -> Self {
         Self {
             info,
             logger,
@@ -861,7 +861,7 @@ impl<P, I: LoggingInterceptor> LoggingLister<P, I> {
     }
 }
 
-impl<P: oio::List, I: LoggingInterceptor> oio::List for LoggingLister<P, I> {
+impl<I: LoggingInterceptor> oio::List for LoggingLister<I> {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
         let res = self.inner.next().await;
 
@@ -893,16 +893,16 @@ impl<P: oio::List, I: LoggingInterceptor> oio::List for LoggingLister<P, I> {
     }
 }
 
-struct LoggingDeleter<D, I: LoggingInterceptor> {
+struct LoggingDeleter<I: LoggingInterceptor> {
     info: ServiceInfo,
     logger: I,
 
     deleted: usize,
-    inner: D,
+    inner: oio::Deleter,
 }
 
-impl<D, I: LoggingInterceptor> LoggingDeleter<D, I> {
-    fn new(info: ServiceInfo, logger: I, inner: D) -> Self {
+impl<I: LoggingInterceptor> LoggingDeleter<I> {
+    fn new(info: ServiceInfo, logger: I, inner: oio::Deleter) -> Self {
         Self {
             info,
             logger,
@@ -913,7 +913,7 @@ impl<D, I: LoggingInterceptor> LoggingDeleter<D, I> {
     }
 }
 
-impl<D: oio::Delete, I: LoggingInterceptor> oio::Delete for LoggingDeleter<D, I> {
+impl<I: LoggingInterceptor> oio::Delete for LoggingDeleter<I> {
     async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
         let version = args
             .version()
@@ -972,18 +972,18 @@ impl<D: oio::Delete, I: LoggingInterceptor> oio::Delete for LoggingDeleter<D, I>
     }
 }
 
-struct LoggingCopier<C, I: LoggingInterceptor> {
+struct LoggingCopier<I: LoggingInterceptor> {
     info: ServiceInfo,
     logger: I,
     from: String,
     to: String,
 
     copied: u64,
-    inner: C,
+    inner: oio::Copier,
 }
 
-impl<C, I: LoggingInterceptor> LoggingCopier<C, I> {
-    fn new(info: ServiceInfo, logger: I, from: &str, to: &str, inner: C) -> Self {
+impl<I: LoggingInterceptor> LoggingCopier<I> {
+    fn new(info: ServiceInfo, logger: I, from: &str, to: &str, inner: oio::Copier) -> Self {
         Self {
             info,
             logger,
@@ -996,7 +996,7 @@ impl<C, I: LoggingInterceptor> LoggingCopier<C, I> {
     }
 }
 
-impl<C: oio::Copy, I: LoggingInterceptor> oio::Copy for LoggingCopier<C, I> {
+impl<I: LoggingInterceptor> oio::Copy for LoggingCopier<I> {
     async fn next(&mut self) -> Result<Option<usize>> {
         match self.inner.next().await {
             Ok(Some(n)) => {
@@ -1101,17 +1101,17 @@ impl<C: oio::Copy, I: LoggingInterceptor> oio::Copy for LoggingCopier<C, I> {
     }
 }
 
-struct LoggingComposer<C, I: LoggingInterceptor> {
+struct LoggingComposer<I: LoggingInterceptor> {
     info: ServiceInfo,
     logger: I,
     to: String,
 
     composed: usize,
-    inner: C,
+    inner: oio::Composer,
 }
 
-impl<C, I: LoggingInterceptor> LoggingComposer<C, I> {
-    fn new(info: ServiceInfo, logger: I, to: &str, inner: C) -> Self {
+impl<I: LoggingInterceptor> LoggingComposer<I> {
+    fn new(info: ServiceInfo, logger: I, to: &str, inner: oio::Composer) -> Self {
         Self {
             info,
             logger,
@@ -1123,7 +1123,7 @@ impl<C, I: LoggingInterceptor> LoggingComposer<C, I> {
     }
 }
 
-impl<C: oio::Compose, I: LoggingInterceptor> oio::Compose for LoggingComposer<C, I> {
+impl<I: LoggingInterceptor> oio::Compose for LoggingComposer<I> {
     async fn compose(&mut self, from: &str, args: OpRead) -> Result<()> {
         match self.inner.compose(from, args).await {
             Ok(()) => {

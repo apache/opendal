@@ -22,4 +22,16 @@ services:
       - 8080:8080
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf
-      - ../data:/tmp/static
+      - type: bind
+        source: ../../core/tests/data/normal_file.txt
+        target: /tmp/static/normal_file.txt
+        read_only: true
+        bind:
+          create_host_path: false
+      # Escape the literal dollar sign for Compose interpolation.
+      - type: bind
+        source: "../../core/tests/data/special_file  !@#$$%^&()_+-=;',.txt"
+        target: "/tmp/static/special_file  !@#$$%^&()_+-=;',.txt"
+        read_only: true
+        bind:
+          create_host_path: false

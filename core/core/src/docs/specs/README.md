@@ -15,15 +15,12 @@ API documentation explains the observable behavior, capability requirements,
 parameter meaning, and relevant errors at the API site, then links to the
 specification for the complete cross-operation contract.
 
-Accepted RFCs are immutable historical documents. They record the design that
-reached consensus, including its original motivation and trade-offs.
-Specifications describe the current contract, even when later implementation
-work or a newer RFC changes the accepted design.
-
 Editorial corrections and changes that codify already implemented behavior use
 the normal pull request process and include evidence for that behavior. A
-substantial contract change requires a new RFC. The resulting implementation,
-behavior tests, API documentation, and specification change land together.
+substantial contract change requires a design proposal in
+[GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals)
+first. Once consensus is reached, the implementation, behavior tests, API
+documentation, and specification updates land together in the same pull request.
 
 ## Active specifications
 

@@ -32,9 +32,10 @@ use crate::*;
 /// [`Layer::apply_context`]. The context hook receives the final service stack
 /// so resource wrappers can observe service identity or capability when needed.
 ///
-/// Hooks take `&self`, so layers that keep mutable state must use interior
-/// mutability. That state must remain `Send` and `Sync` because layers are
-/// shared across cloned operators and concurrent operations.
+/// Keep shared policy state on the layer instance and let wrappers from
+/// either hook share that state across operator rebuilds. Hooks take `&self`,
+/// so shared mutable state requires interior mutability and must be `Send`
+/// and `Sync` for concurrent operations.
 ///
 /// # Capability Validation
 ///

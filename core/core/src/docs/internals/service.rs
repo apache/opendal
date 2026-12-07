@@ -62,11 +62,16 @@
 //!
 //! # Operation methods
 //!
-//! Each operation method receives normalized paths, an [`OperationContext`],
-//! and operation-specific arguments. The context supplies layer-composed
-//! runtime resources such as the HTTP transport and executor. Options such as
-//! ranges, versions, conditions, and concurrency remain in the operation
-//! arguments.
+//! Each operation method receives an [`OperationContext`] and, where
+//! applicable, normalized paths and operation-specific arguments. The context
+//! supplies layer-composed runtime resources such as the HTTP transport and
+//! executor.
+//!
+//! For reads, [`Service::read`] receives [`OpRead`] with options such as
+//! version and conditions. The caller passes each range to [`Read::open`] or
+//! [`Read::read`]. Core uses [`OpReader`] to plan chunking, range merging,
+//! concurrency, and prefetching. A content length hint in [`OpRead`] lets
+//! core and layers resolve a suffix into a forward range.
 //!
 //! An implementation must:
 //!
@@ -94,6 +99,11 @@
 //! [`Service`]: crate::raw::Service
 //! [`Service::info`]: crate::raw::Service::info
 //! [`Service::capability`]: crate::raw::Service::capability
+//! [`Service::read`]: crate::raw::Service::read
+//! [`OpRead`]: crate::raw::OpRead
+//! [`OpReader`]: crate::raw::OpReader
+//! [`Read::open`]: crate::raw::oio::Read::open
+//! [`Read::read`]: crate::raw::oio::Read::read
 //! [`ServiceInfo`]: crate::raw::ServiceInfo
 //! [`ServiceDyn`]: crate::raw::ServiceDyn
 //! [`Servicer`]: crate::raw::Servicer

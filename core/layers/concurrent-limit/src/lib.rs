@@ -273,11 +273,13 @@ where
     }
 
     fn apply_context(&self, _srv: Servicer, inner: OperationContext) -> OperationContext {
-        // Wrap the current HTTP transport so HTTP permits are held until the
-        // response body is dropped.
-        let transport = HttpTransporter::new(ConcurrentLimitHttpTransport::<S> {
+        let Some(http_semaphore) = self.http_semaphore.clone() else {
+            return inner;
+        };
+
+        let transport = HttpTransporter::new(ConcurrentLimitHttpTransport {
             inner: inner.http_transport().clone(),
-            http_semaphore: self.http_semaphore.clone(),
+            http_semaphore,
         });
         inner.with_http_transport(transport)
     }
@@ -285,7 +287,7 @@ where
 
 struct ConcurrentLimitHttpTransport<S: ConcurrentLimitSemaphore> {
     inner: HttpTransporter,
-    http_semaphore: Option<S>,
+    http_semaphore: S,
 }
 
 impl<S: ConcurrentLimitSemaphore> HttpTransport for ConcurrentLimitHttpTransport<S>
@@ -293,10 +295,7 @@ where
     S::Permit: Unpin,
 {
     async fn fetch(&self, req: http::Request<Buffer>) -> Result<http::Response<HttpBody>> {
-        let Some(semaphore) = self.http_semaphore.clone() else {
-            return self.inner.fetch(req).await;
-        };
-
+        let semaphore = self.http_semaphore.clone();
         let permit = semaphore.acquire().await;
 
         let resp = self.inner.fetch(req).await?;
@@ -1429,44 +1428,80 @@ mod tests {
         assert_eq!(buf.to_bytes(), content.to_bytes());
     }
 
-    #[tokio::test]
-    async fn http_semaphore_holds_until_body_dropped() {
-        struct DummyTransport;
+    #[test]
+    fn default_limit_preserves_http_transport() {
+        let op = Operator::new(services::Memory::default()).unwrap();
+        // Services use transport identity to look up cached signers.
+        let cache = HttpTransportCache::new();
+        cache.get_or_init(op.context().http_transport(), |_| "original");
 
-        impl HttpTransport for DummyTransport {
-            async fn fetch(&self, _req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
-                let body = HttpBody::new(stream::empty(), None);
-                Ok(Response::builder()
-                    .status(http::StatusCode::OK)
-                    .body(body)
-                    .expect("response must build"))
+        let op = op.layer(ConcurrentLimitLayer::new(1));
+        assert_eq!(
+            cache.get_or_init(op.context().http_transport(), |_| "wrapped"),
+            "original"
+        );
+    }
+
+    #[tokio::test]
+    async fn http_semaphore_tracks_fetch_and_body_lifetime() {
+        struct TestTransport;
+
+        impl HttpTransport for TestTransport {
+            async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
+                match req.uri().path() {
+                    "/pending" => pending().await,
+                    "/error" => Err(Error::new(ErrorKind::Unexpected, "fetch failed")),
+                    _ => Ok(Response::new(HttpBody::new(stream::empty(), None))),
+                }
             }
         }
 
-        let semaphore = Arc::new(Semaphore::new(1));
-        let layer = ConcurrentLimitLayer::new(1).with_http_semaphore(semaphore.clone());
-        let fetcher = ConcurrentLimitHttpTransport::<Arc<Semaphore>> {
-            inner: HttpTransporter::new(DummyTransport),
-            http_semaphore: layer.http_semaphore.clone(),
+        let op = Operator::new(services::Memory::default())
+            .unwrap()
+            .with_context(
+                OperationContext::new().with_http_transport(HttpTransporter::new(TestTransport)),
+            )
+            .layer(ConcurrentLimitLayer::new(1).with_http_concurrent_limit(1));
+        let transport = op.context().http_transport();
+        let fetch = |path| {
+            let request = http::Request::get(path)
+                .body(Buffer::new())
+                .expect("request must build");
+            transport.fetch(request)
         };
 
-        let request = http::Request::builder()
-            .uri("http://example.invalid/")
-            .body(Buffer::new())
-            .expect("request must build");
-        let _resp = fetcher
-            .fetch(request)
-            .await
-            .expect("first fetch should succeed");
-
-        let request = http::Request::builder()
-            .uri("http://example.invalid/")
-            .body(Buffer::new())
-            .expect("request must build");
-        let blocked = timeout(Duration::from_millis(50), fetcher.fetch(request)).await;
+        let mut in_flight = Box::pin(fetch("/pending"));
+        assert!(futures::poll!(&mut in_flight).is_pending());
         assert!(
-            blocked.is_err(),
-            "http fetch should block while the body holds the permit"
+            fetch("/").now_or_never().is_none(),
+            "the pending fetch should hold its permit"
+        );
+        drop(in_flight);
+
+        let Err(error) = fetch("/error")
+            .now_or_never()
+            .expect("canceling a fetch should release its permit")
+        else {
+            panic!("fetch should fail");
+        };
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+
+        let body = fetch("/")
+            .now_or_never()
+            .expect("a failed fetch should release its permit")
+            .expect("fetch should succeed")
+            .into_body();
+        assert!(
+            fetch("/").now_or_never().is_none(),
+            "the response body should hold its permit"
+        );
+        drop(body);
+
+        assert!(
+            fetch("/")
+                .now_or_never()
+                .expect("dropping the body should release its permit")
+                .is_ok()
         );
     }
 }

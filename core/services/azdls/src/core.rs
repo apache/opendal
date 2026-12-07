@@ -772,6 +772,18 @@ mod tests {
     }
 
     #[test]
+    fn unauthorized_is_permission_denied() {
+        let resp = Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header("x-ms-error-code", "InvalidAuthenticationInfo")
+            .body(Buffer::new())
+            .unwrap();
+        let err = parse_error(ErrorContext::new(ServiceOperation("ReadFile")), resp);
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert!(!err.is_temporary());
+    }
+
+    #[test]
     fn test_parse_error_range_not_satisfiable() {
         let resp = Response::builder()
             .status(StatusCode::RANGE_NOT_SATISFIABLE)
@@ -1124,7 +1136,7 @@ pub(crate) fn parse_error(ctx: ErrorContext, resp: Response<Buffer>) -> Error {
             (ErrorKind::ConditionNotMatch, false)
         }
         StatusCode::NOT_FOUND => (ErrorKind::NotFound, false),
-        StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => (ErrorKind::PermissionDenied, false),
         StatusCode::PRECONDITION_FAILED | StatusCode::NOT_MODIFIED if ctx.caller_condition => {
             (ErrorKind::ConditionNotMatch, false)
         }

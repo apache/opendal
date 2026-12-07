@@ -39,6 +39,25 @@ pub struct {{ class.name }} {
     pub {{ f.name }}: {{ f.rust_type }},
 {%- endfor %}
 }
+{%- if class.dict_keys_const %}
+
+pub(super) const {{ class.dict_keys_const }}: &[&str] = &[
+{%- if class.name == "ComposeSourceOptions" %}
+    // The required source path lives outside the options struct.
+    "path",
+{%- endif %}
+{%- for f in class.fields %}
+    "{{ f.name }}",
+{%- endfor %}
+];
+{%- if class.open_read_keys is not none %}
+
+pub(super) const OPEN_READ_OPTION_KEYS: &[&str] = &[
+{%- for key in class.open_read_keys %}
+    "{{ key }}",
+{%- endfor %}
+];
+{%- endif %}
 
 impl<'a, 'py> FromPyObject<'a, 'py> for {{ class.name }} {
     type Error = PyErr;
@@ -53,6 +72,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for {{ class.name }} {
         })
     }
 }
+{%- endif %}
 
 impl From<{{ class.name }}> for ocore::options::{{ class.name }} {
     fn from(opts: {{ class.name }}) -> Self {

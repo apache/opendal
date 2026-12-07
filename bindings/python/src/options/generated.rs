@@ -1202,35 +1202,6 @@ pub struct CopyOptions {
     pub chunk: Option<usize>,
 }
 
-impl<'a, 'py> FromPyObject<'a, 'py> for CopyOptions {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-        let dict = downcast_kwargs(obj)?;
-
-        Ok(Self {
-            if_not_exists: extract_optional(&dict, "if_not_exists")?,
-            if_match: extract_optional(&dict, "if_match")?,
-            if_none_match: extract_optional(&dict, "if_none_match")?,
-            if_version_match: extract_optional(&dict, "if_version_match")?,
-            if_version_not_match: extract_optional(&dict, "if_version_not_match")?,
-            if_not_changed: extract_optional(&dict, "if_not_changed")?
-                .map(|meta: pyo3::PyRef<'_, crate::Metadata>| meta.to_core()),
-            source_version: extract_optional(&dict, "source_version")?,
-            replace_metadata: extract_optional(&dict, "replace_metadata")?,
-            user_metadata: extract_optional(&dict, "user_metadata")?,
-            content_type: extract_optional(&dict, "content_type")?,
-            content_language: extract_optional(&dict, "content_language")?,
-            content_disposition: extract_optional(&dict, "content_disposition")?,
-            content_encoding: extract_optional(&dict, "content_encoding")?,
-            cache_control: extract_optional(&dict, "cache_control")?,
-            source_content_length_hint: extract_optional(&dict, "source_content_length_hint")?,
-            concurrent: extract_optional(&dict, "concurrent")?,
-            chunk: extract_optional(&dict, "chunk")?,
-        })
-    }
-}
-
 impl From<CopyOptions> for ocore::options::CopyOptions {
     fn from(opts: CopyOptions) -> Self {
         Self {

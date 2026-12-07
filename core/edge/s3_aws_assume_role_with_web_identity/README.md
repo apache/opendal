@@ -11,8 +11,14 @@ For setup, please configure bucket and OIDC correctly, for example:
     script: return await core.getIDToken("sts.amazonaws.com")
     result-encoding: string
 - name: Write ID token to file
-  run: echo "${{ steps.id-token.outputs.result }}" > core/tests/data/web_identity_token
+  env:
+    WEB_IDENTITY_TOKEN: ${{ steps.id-token.outputs.result }}
+  run: |
+    token_file=$(mktemp "$RUNNER_TEMP/opendal-web-identity.XXXXXX")
+    printf '%s' "$WEB_IDENTITY_TOKEN" > "$token_file"
+    printf 'AWS_WEB_IDENTITY_TOKEN_FILE=%s\n' "$token_file" >> "$GITHUB_ENV"
 ```
 
-And configure `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`.
+Set `AWS_ROLE_ARN` for the test step. The write step sets
+`AWS_WEB_IDENTITY_TOKEN_FILE` for subsequent steps in the job.
 

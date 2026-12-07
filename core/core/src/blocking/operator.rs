@@ -287,9 +287,6 @@ impl Operator {
     /// | stat file with `/`     | `abc/def_file/` | Error `NotFound`                           |
     /// | stat not existing path | `xyz`           | Error `NotFound`                           |
     ///
-    /// Refer to [RFC: List Prefix](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/3243_list_prefix.md)
-    /// for more details.
-    ///
     /// ## Services that not support `create_dir`
     ///
     /// For services that not support `create_dir`, `stat("test/")` will return `NotFound` even
@@ -339,9 +336,6 @@ impl Operator {
     /// | stat dir without `/`   | `abc/def_dir`   | Error `NotFound` or metadata with dir mode |
     /// | stat file with `/`     | `abc/def_file/` | Error `NotFound`                           |
     /// | stat not existing path | `xyz`           | Error `NotFound`                           |
-    ///
-    /// Refer to [RFC: List Prefix](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/3243_list_prefix.md)
-    /// for more details.
     ///
     /// ## Services that not support `create_dir`
     ///

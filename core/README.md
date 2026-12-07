@@ -20,7 +20,7 @@ Apache OpenDAL™ is an Open Data Access Layer that enables seamless interaction
 - **API reference**: [docs.rs/opendal](https://docs.rs/opendal/) (release) | [dev](https://opendal.apache.org/docs/rust/opendal/)
 - **Services & configuration**: [opendal.apache.org/services](https://opendal.apache.org/services)
 - **Concepts**: [opendal.apache.org/docs/concepts](https://opendal.apache.org/docs/concepts)
-- [Upgrade Guide](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md) | [Release Notes](https://github.com/apache/opendal/blob/main/CHANGELOG.md) | [RFCs](https://github.com/apache/opendal/tree/main/core/core/src/docs/rfcs)
+- [Upgrade Guide](https://github.com/apache/opendal/blob/main/core/core/src/docs/upgrade.md) | [Release Notes](https://github.com/apache/opendal/blob/main/CHANGELOG.md) | [Proposals](https://github.com/apache/opendal/discussions/categories/proposals)
 - [Examples](https://github.com/apache/opendal/tree/main/core/examples)
 
 ## Installation

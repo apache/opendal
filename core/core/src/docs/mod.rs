@@ -15,13 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! OpenDAL contracts, Rust core guides, and historical project documents.
+//! OpenDAL contracts, Rust core guides, and upgrade documentation.
 //!
 //! Start with [`concepts`] for the Rust core API model. [`specs`] defines the
 //! current portable contracts implemented by OpenDAL. Service and layer authors
 //! can continue with [`internals`], while [`performance`] covers application
-//! tuning. Accepted RFCs in [`rfcs`] preserve the decisions and context that
-//! led to current designs.
+//! tuning.
 
 #![allow(rustdoc::bare_urls)]
 
@@ -35,10 +34,6 @@ pub mod specs;
 #[cfg(not(doctest))]
 #[allow(rustdoc::broken_intra_doc_links, rustdoc::invalid_rust_codeblocks)]
 pub mod changelog {}
-
-#[cfg(not(doctest))]
-#[allow(rustdoc::broken_intra_doc_links, rustdoc::invalid_rust_codeblocks)]
-pub mod rfcs;
 
 /// Upgrade and migrate procedures while OpenDAL meets breaking changes.
 #[doc = include_str!("upgrade.md")]

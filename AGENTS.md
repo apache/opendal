@@ -170,9 +170,11 @@ rustdoc.
   whole. Do not present Rust implementation detail as cross-language behavior,
   and do not claim every binding exposes a feature (layers, builders,
   concurrency controls) unless the bindings demonstrate it.
-- `core/core/src/docs/rfcs/` contains immutable accepted design history. An
-  accepted RFC records the proposal that reached consensus; update a
-  specification, not the accepted RFC, when the current contract changes.
+- Design proposals live in
+  [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals)
+  (mirrored to `dev@opendal.apache.org`), not as immutable files in `main`.
+  Update `DESIGN.md` and `core/core/src/docs/specs/` in the same pull request
+  as the implementation when invariants or portable contracts change.
 - `core/core/src/docs/upgrade.md` contains upgrade procedures, and
   `CHANGELOG.md` contains the release changelog. Rustdoc exposes them through
   `opendal::docs`.
@@ -241,7 +243,7 @@ OpenDAL's Rust core has been split into a facade crate plus smaller core, servic
 
 - `core/Cargo.toml`: Rust workspace root and `opendal` facade package.
 - `core/src/lib.rs`: facade crate that re-exports `opendal-core`, wires optional service/layer crates, and registers enabled services for `Operator::from_uri` / `Operator::via_iter`.
-- `core/core/`: `opendal-core`, containing public core types, raw traits, shared layers, HTTP utilities, docs, RFCs, and the always-available memory service.
+- `core/core/`: `opendal-core`, containing public core types, raw traits, shared layers, HTTP utilities, docs, and the always-available memory service.
 - `core/services/<service>/`: standalone service crates named `opendal-service-*`.
 - `core/layers/<layer>/`: standalone layer crates named `opendal-layer-*`.
 - `core/testkit/`: behavior-test support.
@@ -333,7 +335,7 @@ Operation wrappers implement `raw::Service`, store the inner `Servicer`, forward
 ## Discussions and Mailing Lists
 
 - GitHub Discussions sync to `dev@opendal.apache.org` (configured in `.asf.yaml` under `notifications.discussions`).
-- Start or continue public development discussions—such as design proposals, RFC feedback requests, and general community threads—in GitHub Discussions rather than sending a separate email to `dev@opendal.apache.org`.
+- Start or continue public development discussions—such as design proposals (under the `Proposals` category) and general community threads—in GitHub Discussions rather than sending a separate email to `dev@opendal.apache.org`.
 - GitHub commits, issues, and pull requests mirror to `commits@opendal.apache.org`, not `dev@opendal.apache.org`.
 
 ## Important Notes

@@ -336,16 +336,12 @@ impl Service for TosBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<TosReader> = {
-            Ok(oio::StreamReader::new(TosReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(TosReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -359,38 +355,30 @@ impl Service for TosBackend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<TosDeleter> = {
-            let deleter = TosDeleter::new(self.core.clone(), ctx.clone());
-            Ok(oio::BatchDeleter::new(
-                deleter,
-                self.core.capability.delete_max_size(),
-            ))
-        }?;
-
-        Ok(output)
+        let deleter = TosDeleter::new(self.core.clone(), ctx.clone());
+        Ok(oio::BatchDeleter::new(
+            deleter,
+            self.core.capability.delete_max_size(),
+        ))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: TosListers = {
-            let lister = if args.versions() || args.deleted() {
-                TwoWays::Two(oio::PageLister::new(TosObjectVersionsLister::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args,
-                )))
-            } else {
-                TwoWays::One(oio::PageLister::new(TosLister::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args,
-                )))
-            };
-            Ok(lister)
-        }?;
-
-        Ok(output)
+        let lister = if args.versions() || args.deleted() {
+            TwoWays::Two(oio::PageLister::new(TosObjectVersionsLister::new(
+                self.core.clone(),
+                ctx.clone(),
+                path,
+                args,
+            )))
+        } else {
+            TwoWays::One(oio::PageLister::new(TosLister::new(
+                self.core.clone(),
+                ctx.clone(),
+                path,
+                args,
+            )))
+        };
+        Ok(lister)
     }
 
     fn copy(
@@ -400,12 +388,7 @@ impl Service for TosBackend {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let output: TosCopiers = {
-            let copier = new_tos_copier(self.core.clone(), ctx, from, to, args)?;
-            Ok(copier)
-        }?;
-
-        Ok(output)
+        new_tos_copier(self.core.clone(), ctx, from, to, args)
     }
 
     async fn rename(

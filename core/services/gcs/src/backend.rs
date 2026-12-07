@@ -515,16 +515,12 @@ impl Service for GcsBackend {
         Ok(RpStat::new(m))
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<GcsReader> = {
-            Ok(oio::StreamReader::new(GcsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(GcsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -558,14 +554,10 @@ impl Service for GcsBackend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<GcsDeleter> = {
-            Ok(oio::BatchDeleter::new(
-                GcsDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size(),
-            ))
-        }?;
-
-        Ok(output)
+        Ok(oio::BatchDeleter::new(
+            GcsDeleter::new(self.core.clone(), ctx.clone()),
+            self.core.capability.delete_max_size(),
+        ))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
@@ -579,12 +571,8 @@ impl Service for GcsBackend {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let output: GcsCopier = {
-            let copier = GcsCopier::new(self.core.clone(), ctx.clone(), from, to, args);
-            Ok(copier)
-        }?;
-
-        Ok(output)
+        let copier = GcsCopier::new(self.core.clone(), ctx.clone(), from, to, args);
+        Ok(copier)
     }
 
     fn compose(&self, ctx: &OperationContext, to: &str, args: OpCompose) -> Result<Self::Composer> {

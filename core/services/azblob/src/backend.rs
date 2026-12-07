@@ -705,16 +705,12 @@ impl Service for AzblobBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<AzblobReader> = {
-            Ok(oio::StreamReader::new(AzblobReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(AzblobReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -729,38 +725,30 @@ impl Service for AzblobBackend {
             .with_operation(Operation::Write));
         }
 
-        let output: AzblobWriters = {
-            let w = AzblobWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                args.clone(),
-                path.to_string(),
-            );
-            let w = if args.append() {
-                AzblobWriters::Two(oio::AppendWriter::new(w))
-            } else {
-                AzblobWriters::One(oio::BlockWriter::new(
-                    ctx.executor().clone(),
-                    w,
-                    args.concurrent(),
-                ))
-            };
+        let w = AzblobWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            args.clone(),
+            path.to_string(),
+        );
+        let w = if args.append() {
+            AzblobWriters::Two(oio::AppendWriter::new(w))
+        } else {
+            AzblobWriters::One(oio::BlockWriter::new(
+                ctx.executor().clone(),
+                w,
+                args.concurrent(),
+            ))
+        };
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<AzblobDeleter> = {
-            Ok(oio::BatchDeleter::new(
-                AzblobDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size(),
-            ))
-        }?;
-
-        Ok(output)
+        Ok(oio::BatchDeleter::new(
+            AzblobDeleter::new(self.core.clone(), ctx.clone()),
+            self.core.capability.delete_max_size(),
+        ))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
@@ -772,20 +760,16 @@ impl Service for AzblobBackend {
             .with_operation(Operation::List));
         }
 
-        let output: oio::PageLister<AzblobLister> = {
-            let l = AzblobLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-                args.recursive(),
-                args.limit(),
-                args.deleted(),
-            );
+        let l = AzblobLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+            args.recursive(),
+            args.limit(),
+            args.deleted(),
+        );
 
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(
@@ -795,12 +779,7 @@ impl Service for AzblobBackend {
         to: &str,
         args: OpCopy,
     ) -> Result<Self::Copier> {
-        let output: AzblobCopiers = {
-            let copier = new_azblob_copier(self.core.clone(), ctx, from, to, args)?;
-            Ok(copier)
-        }?;
-
-        Ok(output)
+        new_azblob_copier(self.core.clone(), ctx, from, to, args)
     }
 
     async fn rename(

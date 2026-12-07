@@ -342,51 +342,35 @@ impl Service for EtcdBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, op: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<EtcdReader> = {
-            Ok(oio::StreamReader::new(EtcdReader::new(
-                self.clone(),
-                path,
-                op,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(EtcdReader::new(
+            self.clone(),
+            path,
+            op,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, _op: OpWrite) -> Result<Self::Writer> {
-        let output: EtcdWriter = {
-            let abs_path = build_absolute_path(&self.info.root(), path);
-            let writer = EtcdWriter::new(self.core.clone(), abs_path);
-            Ok(writer)
-        }?;
-
-        Ok(output)
+        let abs_path = build_absolute_path(&self.info.root(), path);
+        let writer = EtcdWriter::new(self.core.clone(), abs_path);
+        Ok(writer)
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<EtcdDeleter> = {
-            let deleter = oio::OneShotDeleter::new(EtcdDeleter::new(
-                self.core.clone(),
-                self.info.root().to_string(),
-            ));
-            Ok(deleter)
-        }?;
-
-        Ok(output)
+        let deleter = oio::OneShotDeleter::new(EtcdDeleter::new(
+            self.core.clone(),
+            self.info.root().to_string(),
+        ));
+        Ok(deleter)
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::HierarchyLister<EtcdLazyLister> = {
-            let lister = EtcdLazyLister::new(
-                self.core.clone(),
-                self.info.root().to_string(),
-                path.to_string(),
-            );
-            let lister = oio::HierarchyLister::new(lister, path, args.recursive());
-            Ok(lister)
-        }?;
-
-        Ok(output)
+        let lister = EtcdLazyLister::new(
+            self.core.clone(),
+            self.info.root().to_string(),
+            path.to_string(),
+        );
+        let lister = oio::HierarchyLister::new(lister, path, args.recursive());
+        Ok(lister)
     }
 
     fn copy(

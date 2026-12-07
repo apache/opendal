@@ -272,54 +272,38 @@ impl Service for DropboxBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<DropboxReader> = {
-            Ok(oio::StreamReader::new(DropboxReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(DropboxReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: oio::OneShotWriter<DropboxWriter> = {
-            Ok(oio::OneShotWriter::new(DropboxWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                args,
-                String::from(path),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotWriter::new(DropboxWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            args,
+            String::from(path),
+        )))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<DropboxDeleter> = {
-            Ok(oio::OneShotDeleter::new(DropboxDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(DropboxDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<DropboxLister> = {
-            Ok(oio::PageLister::new(DropboxLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-                args.recursive(),
-                args.limit(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(DropboxLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+            args.recursive(),
+            args.limit(),
+        )))
     }
 
     fn copy(

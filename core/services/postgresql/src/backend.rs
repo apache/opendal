@@ -247,35 +247,23 @@ impl Service for PostgresqlBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<PostgresqlReader> = {
-            Ok(oio::StreamReader::new(PostgresqlReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(PostgresqlReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: PostgresqlWriter = {
-            let p = build_absolute_path(&self.root, path);
-            Ok(PostgresqlWriter::new(self.core.clone(), p))
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        Ok(PostgresqlWriter::new(self.core.clone(), p))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<PostgresqlDeleter> = {
-            Ok(oio::OneShotDeleter::new(PostgresqlDeleter::new(
-                self.core.clone(),
-                self.root.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(PostgresqlDeleter::new(
+            self.core.clone(),
+            self.root.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, _path: &str, _args: OpList) -> Result<Self::Lister> {

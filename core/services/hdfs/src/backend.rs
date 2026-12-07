@@ -230,27 +230,19 @@ impl Service for HdfsBackend {
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<HdfsDeleter> = {
-            Ok(oio::OneShotDeleter::new(HdfsDeleter::new(Arc::clone(
-                &self.core,
-            ))))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(HdfsDeleter::new(Arc::clone(
+            &self.core,
+        ))))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
-        let output: Option<HdfsLister> = {
-            match self.core.hdfs_list(path)? {
-                Some(f) => {
-                    let rd = HdfsLister::new(&self.core.root, f, path);
-                    Ok(Some(rd))
-                }
-                None => Ok(None),
+        match self.core.hdfs_list(path)? {
+            Some(f) => {
+                let rd = HdfsLister::new(&self.core.root, f, path);
+                Ok(Some(rd))
             }
-        }?;
-
-        Ok(output)
+            None => Ok(None),
+        }
     }
 
     fn copy(

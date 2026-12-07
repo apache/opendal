@@ -182,30 +182,21 @@ impl Service for VercelBlobBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<VercelBlobReader> = {
-            Ok(oio::StreamReader::new(VercelBlobReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(VercelBlobReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: VercelBlobWriters = {
-            let concurrent = args.concurrent();
-            let writer =
-                VercelBlobWriter::new(self.core.clone(), ctx.clone(), args, path.to_string());
+        let concurrent = args.concurrent();
+        let writer = VercelBlobWriter::new(self.core.clone(), ctx.clone(), args, path.to_string());
 
-            let w = oio::MultipartWriter::new(ctx.executor().clone(), writer, concurrent);
+        let w = oio::MultipartWriter::new(ctx.executor().clone(), writer, concurrent);
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn copy(
@@ -254,23 +245,15 @@ impl Service for VercelBlobBackend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<VercelBlobLister> = {
-            let l = VercelBlobLister::new(self.core.clone(), ctx.clone(), path, args.limit());
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let l = VercelBlobLister::new(self.core.clone(), ctx.clone(), path, args.limit());
+        Ok(oio::PageLister::new(l))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<VercelBlobDeleter> = {
-            Ok(oio::OneShotDeleter::new(VercelBlobDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(VercelBlobDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     async fn rename(

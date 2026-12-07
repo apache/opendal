@@ -245,46 +245,29 @@ impl Service for MysqlBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<MysqlReader> = {
-            Ok(oio::StreamReader::new(MysqlReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(MysqlReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: MysqlWriter = {
-            let p = build_absolute_path(&self.root, path);
-            Ok(MysqlWriter::new(self.core.clone(), p))
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        Ok(MysqlWriter::new(self.core.clone(), p))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<MysqlDeleter> = {
-            Ok(oio::OneShotDeleter::new(MysqlDeleter::new(
-                self.core.clone(),
-                self.root.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(MysqlDeleter::new(
+            self.core.clone(),
+            self.root.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::HierarchyLister<MysqlLazyLister> = {
-            let lister =
-                MysqlLazyLister::new(self.core.clone(), self.root.clone(), path.to_string());
-            let lister = oio::HierarchyLister::new(lister, path, args.recursive());
-            Ok(lister)
-        }?;
-
-        Ok(output)
+        let lister = MysqlLazyLister::new(self.core.clone(), self.root.clone(), path.to_string());
+        let lister = oio::HierarchyLister::new(lister, path, args.recursive());
+        Ok(lister)
     }
 
     fn copy(

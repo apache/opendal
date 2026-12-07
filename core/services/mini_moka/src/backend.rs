@@ -476,50 +476,32 @@ impl Service for MiniMokaBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, op: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<MiniMokaReader> = {
-            Ok(oio::StreamReader::new(MiniMokaReader::new(
-                self.clone(),
-                path,
-                op,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(MiniMokaReader::new(
+            self.clone(),
+            path,
+            op,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, op: OpWrite) -> Result<Self::Writer> {
-        let output: MiniMokaWriter = {
-            let p = build_absolute_path(&self.root, path);
-            let writer = MiniMokaWriter::new(self.core.clone(), p, op);
-            Ok(writer)
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        let writer = MiniMokaWriter::new(self.core.clone(), p, op);
+        Ok(writer)
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<MiniMokaDeleter> = {
-            let deleter = oio::OneShotDeleter::new(MiniMokaDeleter::new(
-                self.core.clone(),
-                self.root.clone(),
-            ));
-            Ok(deleter)
-        }?;
-
-        Ok(output)
+        let deleter =
+            oio::OneShotDeleter::new(MiniMokaDeleter::new(self.core.clone(), self.root.clone()));
+        Ok(deleter)
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, op: OpList) -> Result<Self::Lister> {
-        let output: oio::HierarchyLister<MiniMokaLister> = {
-            let p = build_absolute_path(&self.root, path);
+        let p = build_absolute_path(&self.root, path);
 
-            let mini_moka_lister = MiniMokaLister::new(self.core.clone(), self.root.clone(), p);
-            let lister = oio::HierarchyLister::new(mini_moka_lister, path, op.recursive());
+        let mini_moka_lister = MiniMokaLister::new(self.core.clone(), self.root.clone(), p);
+        let lister = oio::HierarchyLister::new(mini_moka_lister, path, op.recursive());
 
-            Ok(lister)
-        }?;
-
-        Ok(output)
+        Ok(lister)
     }
 
     fn copy(

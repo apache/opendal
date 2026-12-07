@@ -396,62 +396,46 @@ impl Service for ObsBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<ObsReader> = {
-            Ok(oio::StreamReader::new(ObsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(ObsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: ObsWriters = {
-            let writer = ObsWriter::new(self.core.clone(), ctx.clone(), path, args.clone());
+        let writer = ObsWriter::new(self.core.clone(), ctx.clone(), path, args.clone());
 
-            let w = if args.append() {
-                ObsWriters::Two(oio::AppendWriter::new(writer))
-            } else {
-                ObsWriters::One(oio::MultipartWriter::new(
-                    ctx.executor().clone(),
-                    writer,
-                    args.concurrent(),
-                ))
-            };
+        let w = if args.append() {
+            ObsWriters::Two(oio::AppendWriter::new(writer))
+        } else {
+            ObsWriters::One(oio::MultipartWriter::new(
+                ctx.executor().clone(),
+                writer,
+                args.concurrent(),
+            ))
+        };
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<ObsDeleter> = {
-            Ok(oio::OneShotDeleter::new(ObsDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(ObsDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<ObsLister> = {
-            let l = ObsLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path,
-                args.recursive(),
-                args.limit(),
-            );
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let l = ObsLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path,
+            args.recursive(),
+            args.limit(),
+        );
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

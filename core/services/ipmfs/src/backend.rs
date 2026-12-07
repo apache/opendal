@@ -229,48 +229,32 @@ impl Service for IpmfsBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<IpmfsReader> = {
-            Ok(oio::StreamReader::new(IpmfsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(IpmfsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: oio::OneShotWriter<IpmfsWriter> = {
-            Ok(oio::OneShotWriter::new(IpmfsWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotWriter::new(IpmfsWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+        )))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<IpmfsDeleter> = {
-            Ok(oio::OneShotDeleter::new(IpmfsDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(IpmfsDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<IpmfsLister> = {
-            let l = IpmfsLister::new(self.core.clone(), ctx.clone(), path);
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let l = IpmfsLister::new(self.core.clone(), ctx.clone(), path);
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

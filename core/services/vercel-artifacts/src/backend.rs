@@ -194,29 +194,21 @@ impl Service for VercelArtifactsBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<VercelArtifactsReader> = {
-            Ok(oio::StreamReader::new(VercelArtifactsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(VercelArtifactsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: oio::OneShotWriter<VercelArtifactsWriter> = {
-            Ok(oio::OneShotWriter::new(VercelArtifactsWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                args,
-                path.to_string(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotWriter::new(VercelArtifactsWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            args,
+            path.to_string(),
+        )))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {

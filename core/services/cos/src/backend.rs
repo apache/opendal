@@ -358,16 +358,12 @@ impl Service for CosBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<CosReader> = {
-            Ok(oio::StreamReader::new(CosReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(CosReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
@@ -386,39 +382,31 @@ impl Service for CosBackend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<CosDeleter> = {
-            Ok(oio::OneShotDeleter::new(CosDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(CosDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: CosListers = {
-            let l = if args.versions() || args.deleted() {
-                TwoWays::Two(oio::PageLister::new(CosObjectVersionsLister::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args,
-                )))
-            } else {
-                TwoWays::One(oio::PageLister::new(CosLister::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args.recursive(),
-                    args.limit(),
-                )))
-            };
+        let l = if args.versions() || args.deleted() {
+            TwoWays::Two(oio::PageLister::new(CosObjectVersionsLister::new(
+                self.core.clone(),
+                ctx.clone(),
+                path,
+                args,
+            )))
+        } else {
+            TwoWays::One(oio::PageLister::new(CosLister::new(
+                self.core.clone(),
+                ctx.clone(),
+                path,
+                args.recursive(),
+                args.limit(),
+            )))
+        };
 
-            Ok(l)
-        }?;
-
-        Ok(output)
+        Ok(l)
     }
 
     fn copy(

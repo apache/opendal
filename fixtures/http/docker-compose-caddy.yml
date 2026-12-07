@@ -34,4 +34,16 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ../../core/tests/data/normal_dir/.gitkeep
+        target: /tmp/static/normal_dir/.gitkeep
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "../../core/tests/data/special_dir  !@#$$%^&()_+-=;',/.gitkeep"
+        target: "/tmp/static/special_dir  !@#$$%^&()_+-=;',/.gitkeep"
+        read_only: true
+        bind:
+          create_host_path: false
       - ./Caddyfile:/etc/caddy/Caddyfile

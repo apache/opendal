@@ -28,12 +28,15 @@ use crate::*;
 /// Reader is a type erased [`Read`].
 pub type Reader = Box<dyn ReadDyn>;
 
-/// Read is the internal trait used by OpenDAL to read ranges from storage.
+/// Read executes range operations for one path and its read arguments.
 ///
-/// Users should not use or import this trait unless they are implementing a `Service`.
+/// Core and layers can call [`Read::open`] and [`Read::read`] concurrently on
+/// the same reader, so each range operation must be cursor-independent. Use
+/// positioned reads on a shared handle, independent requests, or separate
+/// handles per range. Each opened stream tracks its own position.
 ///
-/// This trait returns `impl Future`, so it is not object safe. Use [`ReadDyn`] when
-/// type erasure is required.
+/// This trait is for service and layer implementations. Use [`ReadDyn`] for
+/// type erasure.
 pub trait Read: Unpin + Send + Sync {
     /// Validate a range before a caller resolves or splits it into forward reads.
     /// Wrappers that delegate to another reader forward its range validation.
@@ -42,6 +45,9 @@ pub trait Read: Unpin + Send + Sync {
     }
 
     /// Open a stream of the available bytes within the given range.
+    ///
+    /// Accepts bounded and open-ended forward ranges, as well as suffix
+    /// ranges when the service stack supports them.
     ///
     /// A non-empty bounded forward range whose starting byte is at or beyond
     /// EOF returns [`ErrorKind::RangeNotSatisfied`] when opening or reading the
@@ -52,7 +58,11 @@ pub trait Read: Unpin + Send + Sync {
         range: BytesRange,
     ) -> impl Future<Output = Result<(RpRead, Box<dyn ReadStreamDyn>)>> + MaybeSend;
 
-    /// Read an exact bounded range into [`Buffer`].
+    /// Read a bounded range into [`Buffer`].
+    ///
+    /// A forward read returns exactly the requested bytes or an error. A
+    /// supported suffix can return fewer bytes if the object is shorter than
+    /// the requested size.
     fn read(&self, range: BytesRange)
     -> impl Future<Output = Result<(RpRead, Buffer)>> + MaybeSend;
 }

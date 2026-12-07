@@ -188,7 +188,7 @@ impl Service for AwaitTreeService {
     ) -> Result<RpCreateDir> {
         self.inner
             .create_dir(ctx, path, args)
-            .instrument_await(format!("opendal::{}", Operation::CreateDir))
+            .instrument_await("opendal::create_dir")
             .await
     }
 
@@ -221,7 +221,7 @@ impl Service for AwaitTreeService {
     ) -> Result<RpRename> {
         self.inner
             .rename(ctx, from, to, args)
-            .instrument_await(format!("opendal::{}", Operation::Rename))
+            .instrument_await("opendal::rename")
             .await
     }
 
@@ -233,14 +233,14 @@ impl Service for AwaitTreeService {
     ) -> Result<RpRestore> {
         self.inner
             .restore(ctx, path, args)
-            .instrument_await(format!("opendal::{}", Operation::Restore))
+            .instrument_await("opendal::restore")
             .await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
         self.inner
             .stat(ctx, path, args)
-            .instrument_await(format!("opendal::{}", Operation::Stat))
+            .instrument_await("opendal::stat")
             .await
     }
 
@@ -260,7 +260,7 @@ impl Service for AwaitTreeService {
     ) -> Result<RpPresign> {
         self.inner
             .presign(ctx, path, args)
-            .instrument_await(format!("opendal::{}", Operation::Presign))
+            .instrument_await("opendal::presign")
             .await
     }
 }
@@ -277,10 +277,7 @@ impl<R> AwaitTreeWrapper<R> {
 
 impl<R: oio::ReadStream> oio::ReadStream for AwaitTreeWrapper<R> {
     async fn read(&mut self) -> Result<Buffer> {
-        self.inner
-            .read()
-            .instrument_await(format!("opendal::{}", Operation::Read))
-            .await
+        self.inner.read().instrument_await("opendal::read").await
     }
 }
 
@@ -293,7 +290,7 @@ impl<R: oio::Read> oio::Read for AwaitTreeWrapper<R> {
         let (rp, stream) = self
             .inner
             .open(range)
-            .instrument_await(format!("opendal::{}", Operation::Read))
+            .instrument_await("opendal::read")
             .await?;
         Ok((
             rp,
@@ -304,7 +301,7 @@ impl<R: oio::Read> oio::Read for AwaitTreeWrapper<R> {
     async fn read(&self, range: BytesRange) -> Result<(RpRead, Buffer)> {
         self.inner
             .read(range)
-            .instrument_await(format!("opendal::{}", Operation::Read))
+            .instrument_await("opendal::read")
             .await
     }
 }
@@ -313,38 +310,29 @@ impl<R: oio::Write> oio::Write for AwaitTreeWrapper<R> {
     async fn write(&mut self, bs: Buffer) -> Result<()> {
         self.inner
             .write(bs)
-            .instrument_await(format!("opendal::{}", Operation::Write.into_static()))
+            .instrument_await("opendal::write")
             .await
     }
 
     async fn copy_from(&mut self, path: &str, args: OpRead, range: BytesRange) -> Result<()> {
         self.inner
             .copy_from(path, args, range)
-            .instrument_await(format!("opendal::{}", Operation::Write.into_static()))
+            .instrument_await("opendal::write")
             .await
     }
 
     async fn abort(&mut self) -> Result<()> {
-        self.inner
-            .abort()
-            .instrument_await(format!("opendal::{}", Operation::Write.into_static()))
-            .await
+        self.inner.abort().instrument_await("opendal::write").await
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.inner
-            .close()
-            .instrument_await(format!("opendal::{}", Operation::Write.into_static()))
-            .await
+        self.inner.close().instrument_await("opendal::write").await
     }
 }
 
 impl<R: oio::List> oio::List for AwaitTreeWrapper<R> {
     async fn next(&mut self) -> Result<Option<oio::Entry>> {
-        self.inner
-            .next()
-            .instrument_await(format!("opendal::{}", Operation::List))
-            .await
+        self.inner.next().instrument_await("opendal::list").await
     }
 }
 
@@ -352,15 +340,12 @@ impl<R: oio::Delete> oio::Delete for AwaitTreeWrapper<R> {
     async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
         self.inner
             .delete(path, args)
-            .instrument_await(format!("opendal::{}", Operation::Delete))
+            .instrument_await("opendal::delete")
             .await
     }
 
     async fn close(&mut self) -> Result<()> {
-        self.inner
-            .close()
-            .instrument_await(format!("opendal::{}", Operation::Delete))
-            .await
+        self.inner.close().instrument_await("opendal::delete").await
     }
 }
 
@@ -368,37 +353,28 @@ impl<C: oio::Compose> oio::Compose for AwaitTreeWrapper<C> {
     async fn compose(&mut self, path: &str, args: OpRead) -> Result<()> {
         self.inner
             .compose(path, args)
-            .instrument_await(format!("opendal::{}", Operation::Compose))
+            .instrument_await("opendal::compose")
             .await
     }
 
     async fn close(&mut self) -> Result<Metadata> {
         self.inner
             .close()
-            .instrument_await(format!("opendal::{}", Operation::Compose))
+            .instrument_await("opendal::compose")
             .await
     }
 }
 
 impl<C: oio::Copy> oio::Copy for AwaitTreeWrapper<C> {
     async fn next(&mut self) -> Result<Option<usize>> {
-        self.inner
-            .next()
-            .instrument_await(format!("opendal::{}", Operation::Copy.into_static()))
-            .await
+        self.inner.next().instrument_await("opendal::copy").await
     }
 
     async fn close(&mut self) -> Result<Metadata> {
-        self.inner
-            .close()
-            .instrument_await(format!("opendal::{}", Operation::Copy.into_static()))
-            .await
+        self.inner.close().instrument_await("opendal::copy").await
     }
 
     async fn abort(&mut self) -> Result<()> {
-        self.inner
-            .abort()
-            .instrument_await(format!("opendal::{}", Operation::Copy.into_static()))
-            .await
+        self.inner.abort().instrument_await("opendal::copy").await
     }
 }

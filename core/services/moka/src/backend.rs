@@ -302,48 +302,32 @@ impl Service for MokaBackend {
         }
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<MokaReader> = {
-            Ok(oio::StreamReader::new(MokaReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(MokaReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: MokaWriter = {
-            let p = build_absolute_path(&self.root, path);
-            Ok(MokaWriter::new(self.core.clone(), p, args))
-        }?;
-
-        Ok(output)
+        let p = build_absolute_path(&self.root, path);
+        Ok(MokaWriter::new(self.core.clone(), p, args))
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<MokaDeleter> = {
-            Ok(oio::OneShotDeleter::new(MokaDeleter::new(
-                self.core.clone(),
-                self.root.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(MokaDeleter::new(
+            self.core.clone(),
+            self.root.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::HierarchyLister<MokaLister> = {
-            // For moka, we don't distinguish between files and directories
-            // Just return the lister to iterate through all matching keys
-            let p = build_absolute_path(&self.root, path);
-            let lister = MokaLister::new(self.core.clone(), self.root.clone(), p);
-            let lister = oio::HierarchyLister::new(lister, path, args.recursive());
-            Ok(lister)
-        }?;
-
-        Ok(output)
+        // For moka, we don't distinguish between files and directories
+        // Just return the lister to iterate through all matching keys
+        let p = build_absolute_path(&self.root, path);
+        let lister = MokaLister::new(self.core.clone(), self.root.clone(), p);
+        let lister = oio::HierarchyLister::new(lister, path, args.recursive());
+        Ok(lister)
     }
 
     fn copy(

@@ -381,30 +381,22 @@ impl Service for HfBackend {
         Ok(RpStat::new(info.metadata()?))
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<HfReader> = {
-            Ok(oio::StreamReader::new(HfReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(HfReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<HfLister> = {
-            let lister = HfLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                path.to_string(),
-                args.recursive(),
-            );
-            Ok(oio::PageLister::new(lister))
-        }?;
-
-        Ok(output)
+        let lister = HfLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            path.to_string(),
+            args.recursive(),
+        );
+        Ok(oio::PageLister::new(lister))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, _args: OpWrite) -> Result<Self::Writer> {
@@ -416,13 +408,9 @@ impl Service for HfBackend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<HfDeleter> = {
-            let deleter = HfDeleter::new(self.core.clone(), ctx.clone());
-            let max_batch_size = self.core.capability.delete_max_size();
-            Ok(oio::BatchDeleter::new(deleter, max_batch_size))
-        }?;
-
-        Ok(output)
+        let deleter = HfDeleter::new(self.core.clone(), ctx.clone());
+        let max_batch_size = self.core.capability.delete_max_size();
+        Ok(oio::BatchDeleter::new(deleter, max_batch_size))
     }
 
     fn copy(

@@ -33,11 +33,6 @@ pub struct Lister {
     lister: Option<AsyncLister>,
 }
 
-/// # Safety
-///
-/// BlockingLister will only be accessed by `&mut Self`
-unsafe impl Sync for Lister {}
-
 impl Lister {
     /// Create a new lister.
     pub(crate) fn new(handle: tokio::runtime::Handle, lister: AsyncLister) -> Self {

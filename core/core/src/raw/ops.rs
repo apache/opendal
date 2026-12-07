@@ -26,7 +26,7 @@ use crate::raw::*;
 use crate::types::compact::CompactValues;
 use crate::types::metadata::user_metadata_encoded_len;
 use crate::types::metadata::write_user_metadata;
-use crate::{Capability, Error, ErrorKind, Result, WriteChecksum};
+use crate::{Capability, Error, ErrorKind, Metadata, Result, WriteChecksum};
 
 use std::collections::HashMap;
 
@@ -67,6 +67,26 @@ fn new_unsupported_error(op: Operation, args: &str) -> Error {
         ),
     )
     .with_operation(op)
+}
+
+enum IfNotChangedIdentity<'a> {
+    Version(&'a str),
+    Etag(&'a str),
+}
+
+fn select_if_not_changed_identity(
+    metadata: &Metadata,
+    supports_version: bool,
+) -> Option<IfNotChangedIdentity<'_>> {
+    if supports_version && let Some(version) = metadata.version() {
+        return Some(IfNotChangedIdentity::Version(version));
+    }
+    if let Some(etag) = metadata.etag().filter(|etag| !etag.starts_with("W/\"")) {
+        return Some(IfNotChangedIdentity::Etag(etag));
+    }
+
+    // Leave the fallback version for the operation's capability check.
+    metadata.version().map(IfNotChangedIdentity::Version)
 }
 
 /// Arguments for `create` operation.
@@ -126,20 +146,21 @@ impl OpDelete {
 
     fn lower_options(capability: &Capability, mut options: options::DeleteOptions) -> Result<Self> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.delete_with_if_version_match()
-                && let Some(version) = metadata.version()
-            {
-                (&mut options.if_version_match, version, "if_version_match")
-            } else if let Some(etag) = metadata.etag().filter(|etag| !etag.starts_with("W/\"")) {
-                (&mut options.if_match, etag, "if_match")
-            } else if let Some(version) = metadata.version() {
-                (&mut options.if_version_match, version, "if_version_match")
-            } else {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "if_not_changed requires a version or a non-weak ETag",
-                )
-                .with_operation(Operation::Delete));
+            let (target, identity, name) = match select_if_not_changed_identity(
+                &metadata,
+                capability.delete_with_if_version_match(),
+            ) {
+                Some(IfNotChangedIdentity::Version(version)) => {
+                    (&mut options.if_version_match, version, "if_version_match")
+                }
+                Some(IfNotChangedIdentity::Etag(etag)) => (&mut options.if_match, etag, "if_match"),
+                None => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "if_not_changed requires a version or a non-weak ETag",
+                    )
+                    .with_operation(Operation::Delete));
+                }
             };
 
             if let Some(explicit) = target {
@@ -817,20 +838,23 @@ impl OpRead {
         mut options: options::ComposeSourceOptions,
     ) -> Result<Self> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.compose_with_source_version()
-                && let Some(version) = metadata.version()
-            {
-                (&mut options.version, version, "source version")
-            } else if let Some(etag) = metadata.etag().filter(|etag| !etag.starts_with("W/\"")) {
-                (&mut options.if_match, etag, "source if_match")
-            } else if let Some(version) = metadata.version() {
-                (&mut options.version, version, "source version")
-            } else {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "if_not_changed requires a version or a non-weak ETag",
-                )
-                .with_operation(Operation::Compose));
+            let (target, identity, name) = match select_if_not_changed_identity(
+                &metadata,
+                capability.compose_with_source_version(),
+            ) {
+                Some(IfNotChangedIdentity::Version(version)) => {
+                    (&mut options.version, version, "source version")
+                }
+                Some(IfNotChangedIdentity::Etag(etag)) => {
+                    (&mut options.if_match, etag, "source if_match")
+                }
+                None => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "if_not_changed requires a version or a non-weak ETag",
+                    )
+                    .with_operation(Operation::Compose));
+                }
             };
 
             if let Some(explicit) = target {
@@ -1417,20 +1441,21 @@ impl OpWrite {
         mut options: options::WriteOptions,
     ) -> Result<(Self, OpWriter)> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.write_with_if_version_match()
-                && let Some(version) = metadata.version()
-            {
-                (&mut options.if_version_match, version, "if_version_match")
-            } else if let Some(etag) = metadata.etag().filter(|etag| !etag.starts_with("W/\"")) {
-                (&mut options.if_match, etag, "if_match")
-            } else if let Some(version) = metadata.version() {
-                (&mut options.if_version_match, version, "if_version_match")
-            } else {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "if_not_changed requires a version or a non-weak ETag",
-                )
-                .with_operation(Operation::Write));
+            let (target, identity, name) = match select_if_not_changed_identity(
+                &metadata,
+                capability.write_with_if_version_match(),
+            ) {
+                Some(IfNotChangedIdentity::Version(version)) => {
+                    (&mut options.if_version_match, version, "if_version_match")
+                }
+                Some(IfNotChangedIdentity::Etag(etag)) => (&mut options.if_match, etag, "if_match"),
+                None => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "if_not_changed requires a version or a non-weak ETag",
+                    )
+                    .with_operation(Operation::Write));
+                }
             };
 
             if let Some(explicit) = target {
@@ -1837,20 +1862,21 @@ impl OpCompose {
         mut options: options::ComposeOptions,
     ) -> Result<Self> {
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.compose_with_if_version_match()
-                && let Some(version) = metadata.version()
-            {
-                (&mut options.if_version_match, version, "if_version_match")
-            } else if let Some(etag) = metadata.etag().filter(|etag| !etag.starts_with("W/\"")) {
-                (&mut options.if_match, etag, "if_match")
-            } else if let Some(version) = metadata.version() {
-                (&mut options.if_version_match, version, "if_version_match")
-            } else {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "if_not_changed requires a version or a non-weak ETag",
-                )
-                .with_operation(Operation::Compose));
+            let (target, identity, name) = match select_if_not_changed_identity(
+                &metadata,
+                capability.compose_with_if_version_match(),
+            ) {
+                Some(IfNotChangedIdentity::Version(version)) => {
+                    (&mut options.if_version_match, version, "if_version_match")
+                }
+                Some(IfNotChangedIdentity::Etag(etag)) => (&mut options.if_match, etag, "if_match"),
+                None => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "if_not_changed requires a version or a non-weak ETag",
+                    )
+                    .with_operation(Operation::Compose));
+                }
             };
 
             if let Some(explicit) = target {
@@ -2084,20 +2110,21 @@ impl OpCopy {
         Self::validate_metadata_options(&options)?;
 
         if let Some(metadata) = options.if_not_changed.take() {
-            let (target, identity, name) = if capability.copy_with_if_version_match()
-                && let Some(version) = metadata.version()
-            {
-                (&mut options.if_version_match, version, "if_version_match")
-            } else if let Some(etag) = metadata.etag().filter(|etag| !etag.starts_with("W/\"")) {
-                (&mut options.if_match, etag, "if_match")
-            } else if let Some(version) = metadata.version() {
-                (&mut options.if_version_match, version, "if_version_match")
-            } else {
-                return Err(Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "if_not_changed requires a version or a non-weak ETag",
-                )
-                .with_operation(Operation::Copy));
+            let (target, identity, name) = match select_if_not_changed_identity(
+                &metadata,
+                capability.copy_with_if_version_match(),
+            ) {
+                Some(IfNotChangedIdentity::Version(version)) => {
+                    (&mut options.if_version_match, version, "if_version_match")
+                }
+                Some(IfNotChangedIdentity::Etag(etag)) => (&mut options.if_match, etag, "if_match"),
+                None => {
+                    return Err(Error::new(
+                        ErrorKind::ConfigInvalid,
+                        "if_not_changed requires a version or a non-weak ETag",
+                    )
+                    .with_operation(Operation::Copy));
+                }
             };
 
             if let Some(explicit) = target {

@@ -61,7 +61,7 @@ make
 ```
 
 - The header file `opendal.h` is under `./include`
-- The library is under `../../target/debug` after building.
+- The library is under `./target/debug` after building.
 
 To clean the build results.
 

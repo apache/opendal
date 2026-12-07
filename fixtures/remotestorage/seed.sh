@@ -16,14 +16,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Upload fixtures/data to a remoteStorage server for read-only behavior tests.
+# Upload the public fixtures used by the read-only behavior tests.
 #
 #   seed.sh <storage root URL> <bearer token> <root path> [origin]
 #
 # Pass `origin` when the server binds the token to an application origin.
-#
-# remoteStorage folders exist only while they contain a document, so each
-# empty fixture directory gets a `.keep` document to make it listable.
 set -euo pipefail
 
 endpoint=${1%/}
@@ -33,7 +30,6 @@ origin_header=()
 if [ -n "${4:-}" ]; then
   origin_header=(-H "Origin: $4")
 fi
-data=$(cd "$(dirname "$0")/../data" && pwd)
 
 encode() {
   python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe="/-._"))' "$1"
@@ -49,10 +45,11 @@ put() {
     "$endpoint$(encode "$root$rel")"
 }
 
-cd "$data"
-find . -type f -print0 | while IFS= read -r -d '' f; do
-  put "${f#./}" "$f"
+cd "$(dirname "$0")/../../core/tests/data"
+for file in normal_file.txt "special_file  !@#\$%^&()_+-=;',.txt"; do
+  put "$file" "$file"
 done
-find . -mindepth 1 -type d -empty -print0 | while IFS= read -r -d '' d; do
-  put "${d#./}/.keep" /dev/null
-done
+
+# remoteStorage folders need a document to appear in list and stat results.
+put normal_dir/.gitkeep /dev/null
+put "special_dir  !@#\$%^&()_+-=;',/.gitkeep" /dev/null

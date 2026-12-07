@@ -151,10 +151,6 @@ impl RouteRouter {
             .map(RouteSelected::Target)
             .unwrap_or_else(|| RouteSelected::Default(default.clone()))
     }
-
-    fn target(&self, idx: usize) -> Option<RouteTarget> {
-        self.targets.get(idx).cloned()
-    }
 }
 
 impl Layer for RouteLayer {
@@ -385,6 +381,7 @@ struct RouteDeleter {
 
 impl RouteDeleter {
     fn new(default: Servicer, router: Arc<RouteRouter>, ctx: OperationContext) -> Self {
+        // Each glob match indexes both the router's targets and these deleter slots.
         let mut target_deleters = Vec::with_capacity(router.targets.len());
         target_deleters.resize_with(router.targets.len(), || None);
         Self {
@@ -396,45 +393,17 @@ impl RouteDeleter {
         }
     }
 
-    async fn get_deleter(&mut self, key: RouteKey) -> Result<&mut oio::Deleter> {
-        match key {
-            RouteKey::Default => {
-                if self.default_deleter.is_none() {
-                    let deleter = self.default.delete(&self.ctx)?;
-                    self.default_deleter = Some(deleter);
-                }
-                Ok(self
-                    .default_deleter
-                    .as_mut()
-                    .expect("default deleter must exist"))
-            }
+    fn get_deleter(&mut self, key: RouteKey) -> Result<&mut oio::Deleter> {
+        let (slot, service, ctx) = match key {
+            RouteKey::Default => (&mut self.default_deleter, &self.default, &self.ctx),
             RouteKey::Target(idx) => {
-                if idx >= self.target_deleters.len() {
-                    if self.default_deleter.is_none() {
-                        let deleter = self.default.delete(&self.ctx)?;
-                        self.default_deleter = Some(deleter);
-                    }
-                    return Ok(self
-                        .default_deleter
-                        .as_mut()
-                        .expect("default deleter must exist"));
-                }
-                if self.target_deleters[idx].is_none() {
-                    let Some(target) = self.router.target(idx) else {
-                        let deleter = self.default.delete(&self.ctx)?;
-                        self.default_deleter = Some(deleter);
-                        return Ok(self
-                            .default_deleter
-                            .as_mut()
-                            .expect("default deleter must exist"));
-                    };
-                    let deleter = target.srv.delete(&target.ctx)?;
-                    self.target_deleters[idx] = Some(deleter);
-                }
-                Ok(self.target_deleters[idx]
-                    .as_mut()
-                    .expect("target deleter must exist"))
+                let target = &self.router.targets[idx];
+                (&mut self.target_deleters[idx], &target.srv, &target.ctx)
             }
+        };
+        match slot {
+            Some(deleter) => Ok(deleter),
+            None => Ok(slot.insert(service.delete(ctx)?)),
         }
     }
 }
@@ -443,15 +412,14 @@ impl oio::Delete for RouteDeleter {
     async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
         let key = match self.router.match_index(path) {
             Some(idx) => {
-                if let Some(target) = self.router.target(idx) {
-                    args.check(&target.srv.capability())
-                        .map_err(|err| err.with_context("service", target.srv.info().scheme()))?;
-                }
+                let target = &self.router.targets[idx];
+                args.check(&target.srv.capability())
+                    .map_err(|err| err.with_context("service", target.srv.info().scheme()))?;
                 RouteKey::Target(idx)
             }
             None => RouteKey::Default,
         };
-        let deleter = self.get_deleter(key).await?;
+        let deleter = self.get_deleter(key)?;
         deleter.delete(path, args).await
     }
 

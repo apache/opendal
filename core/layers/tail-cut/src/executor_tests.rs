@@ -15,11 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::future::{pending, poll_fn};
-use std::pin::pin;
+use std::future::pending;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
-use std::task::Waker;
+use std::task::{Context, Waker};
 
 use oio::{Read, ReadStream};
 
@@ -247,18 +246,12 @@ fn adaptive_deadlines_use_the_originating_executor_without_tokio() {
     let range = BytesRange::new(0, Some(3));
     let samples = |key| {
         layer
+            .state
             .stats
-            .stats_for(key)
-            .total_samples(None, layer.config.window)
+            .histogram(key)
+            .total_samples(layer.state.config.window)
     };
-    let sample_counts = || {
-        [
-            Operation::Stat.into(),
-            StatKey::ReadOpen,
-            StatKey::ReadStream,
-        ]
-        .map(samples)
-    };
+    let sample_counts = || [StatKey::Stat, StatKey::ReadOpen, StatKey::ReadStream].map(samples);
 
     complete(op.stat("file")).unwrap();
     let (_, mut stream) = complete(reader.open(range)).unwrap();

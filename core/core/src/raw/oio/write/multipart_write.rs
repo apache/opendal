@@ -175,9 +175,6 @@ pub struct MultipartWriter<W: MultipartWrite> {
     tasks: ConcurrentTasks<WriteInput<W>, MultipartPart>,
 }
 
-/// # Safety
-///
-/// wasm32 is a special target that we only have one event-loop for this state.
 impl<W: MultipartWrite> MultipartWriter<W> {
     /// Create a new MultipartWriter.
     pub fn new(executor: impl Into<Executor>, inner: W, concurrent: usize) -> Self {
@@ -248,11 +245,9 @@ impl<W: MultipartWrite> MultipartWriter<W> {
         }
     }
 
-    fn fill_cache(&mut self, bs: Buffer) -> usize {
-        let size = bs.len();
+    fn fill_cache(&mut self, bs: Buffer) {
         assert!(self.cache.is_none());
         self.cache = Some(bs);
-        size
     }
 
     async fn upload_id(&mut self) -> Result<Arc<String>> {

@@ -38,7 +38,7 @@ zig build libopendal_c
 > **Note**:
 >
 > - `zig build` adds the header file `opendal.h` under `../c/include`
-> - The library is under `../../target/debug` or `../../target/release` after building.
+> - The library is under `../c/target/debug` or `../c/target/release` after building.
 
 ## Test
 

@@ -173,16 +173,12 @@ impl Service for IpfsBackend {
     }
 
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<IpfsReader> = {
-            Ok(oio::StreamReader::new(IpfsReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(IpfsReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, _path: &str, _args: OpWrite) -> Result<Self::Writer> {
@@ -200,12 +196,8 @@ impl Service for IpfsBackend {
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<DirStream> = {
-            let l = DirStream::new(self.core.clone(), ctx.clone(), path);
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let l = DirStream::new(self.core.clone(), ctx.clone(), path);
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

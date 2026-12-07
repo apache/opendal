@@ -449,43 +449,27 @@ impl Service for GoosefsBackend {
         Ok(RpStat::new(self.core.file_info_to_metadata(&file_info)?))
     }
     fn read(&self, _ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<GoosefsReader> = {
-            Ok(oio::StreamReader::new(GoosefsReader::new(
-                self.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(GoosefsReader::new(
+            self.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, _ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: GoosefsWriters = {
-            let w = GoosefsWriter::new(self.core.clone(), args.clone(), path.to_string());
-            Ok(w)
-        }?;
-
-        Ok(output)
+        let w = GoosefsWriter::new(self.core.clone(), args.clone(), path.to_string());
+        Ok(w)
     }
 
     fn delete(&self, _ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<GoosefsDeleter> = {
-            Ok(oio::OneShotDeleter::new(GoosefsDeleter::new(
-                self.core.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(GoosefsDeleter::new(
+            self.core.clone(),
+        )))
     }
 
     fn list(&self, _ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<GoosefsLister> = {
-            let l = GoosefsLister::new(self.core.clone(), path);
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let l = GoosefsLister::new(self.core.clone(), path);
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

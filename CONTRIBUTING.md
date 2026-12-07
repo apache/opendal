@@ -11,6 +11,7 @@ First, thank you for contributing to OpenDAL! The goal of this document is to pr
     - [Code Changes](#code-changes)
     - [AI-Assisted Maintenance](#ai-assisted-maintenance)
   - [Workflow](#workflow)
+    - [Design Proposals](#design-proposals)
     - [Git Branches](#git-branches)
     - [GitHub Pull Requests](#github-pull-requests)
       - [Title](#title)
@@ -140,6 +141,19 @@ assistance, release checks, and routine maintenance changes.
   with concrete technical evidence and request review from a human maintainer.
 
 ## Workflow
+
+### Design Proposals
+
+OpenDAL keeps only living documentation in `main` (`DESIGN.md`, `core/core/src/docs/specs/`, API docs, and tests). Substantial design changes go through [GitHub Discussions (Proposals)](https://github.com/apache/opendal/discussions/categories/proposals) rather than committing standalone RFC files to the repository. Every Discussion mirrors automatically to `dev@opendal.apache.org`.
+
+- **When a proposal is required:** Open a proposal before implementing changes to `DESIGN.md` invariants, `core/core/src/docs/specs/` portable contracts, public APIs, breaking changes, new services or core dependencies, concurrency or consistency semantics, or security boundaries. Routine bug fixes, single-service protocol fixes, and contract-preserving refactors continue through normal Issues and Pull Requests.
+- **What to include:** Keep proposals concise and contract-first:
+  1. **Problem & Evidence:** Concrete user need, linked issue, or real-service reproduction.
+  2. **Living Truth Diff:** Exact changes proposed for `DESIGN.md` or `core/core/src/docs/specs/` (attaching a draft PR with the living-doc diff, API signatures, or behavior-test outline is encouraged).
+  3. **Alternatives & Trade-offs:** Key rejected options and why.
+  4. **Compatibility & Migration:** Impact on Rust callers, services, layers, and language bindings.
+  5. **Verification Plan:** How conformance will be proved.
+- **Consensus and landing:** Build consensus under human committer and PMC authority (see [Reviews & Approvals](#reviews--approvals)). Record the decision (`Accepted`, `Declined`, or `Superseded`) on the Discussion thread without adding a static proposal file to `main`. Land the implementation, behavior tests, living documentation updates (`DESIGN.md` and `core/core/src/docs/specs/`), and `core/core/src/docs/upgrade.md` entry (when breaking) together in the implementation pull request.
 
 ### Git Branches
 

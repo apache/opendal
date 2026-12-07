@@ -211,37 +211,25 @@ impl Service for DbfsBackend {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: oio::OneShotWriter<DbfsWriter> = {
-            Ok(oio::OneShotWriter::new(DbfsWriter::new(
-                self.core.clone(),
-                ctx.clone(),
-                args,
-                path.to_string(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotWriter::new(DbfsWriter::new(
+            self.core.clone(),
+            ctx.clone(),
+            args,
+            path.to_string(),
+        )))
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<DbfsDeleter> = {
-            Ok(oio::OneShotDeleter::new(DbfsDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(DbfsDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, _args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<DbfsLister> = {
-            let l = DbfsLister::new(self.core.clone(), ctx.clone(), path.to_string());
+        let l = DbfsLister::new(self.core.clone(), ctx.clone(), path.to_string());
 
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(l))
     }
 
     async fn rename(

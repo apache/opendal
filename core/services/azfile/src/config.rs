@@ -110,7 +110,6 @@ impl opendal_core::Configurator for AzfileConfig {
         Self::from_iter(map)
     }
 
-    #[allow(deprecated)]
     fn into_builder(self) -> Self::Builder {
         AzfileBuilder {
             config: self,

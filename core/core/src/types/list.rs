@@ -30,8 +30,13 @@ use crate::*;
 /// - `Lister` implements `Stream<Item = Result<Entry>>`.
 /// - `Lister` returns `None` after it yields all entries or encounters an error.
 pub struct Lister {
-    lister: Option<oio::Lister>,
-    fut: Option<BoxedStaticFuture<(oio::Lister, Result<Option<oio::Entry>>)>>,
+    state: State,
+}
+
+enum State {
+    Idle(oio::Lister),
+    Next(BoxedStaticFuture<(oio::Lister, Result<Option<oio::Entry>>)>),
+    Done,
 }
 
 /// # Safety
@@ -50,8 +55,7 @@ impl Lister {
         let lister = srv.list(&ctx, path, args)?;
 
         Ok(Self {
-            lister: Some(lister),
-            fut: None,
+            state: State::Idle(lister),
         })
     }
 }
@@ -60,29 +64,28 @@ impl Stream for Lister {
     type Item = Result<Entry>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        if let Some(mut lister) = self.lister.take() {
-            let fut = async move {
-                let res = lister.next_dyn().await;
-                (lister, res)
-            };
-            self.fut = Some(Box::pin(fut));
+        self.state = match std::mem::replace(&mut self.state, State::Done) {
+            State::Idle(mut lister) => State::Next(Box::pin(async move {
+                let entry = lister.next_dyn().await;
+                (lister, entry)
+            })),
+            state => state,
+        };
+
+        let State::Next(fut) = &mut self.state else {
+            return Poll::Ready(None);
+        };
+        let (lister, entry) = ready!(fut.as_mut().poll(cx));
+        self.state = State::Done;
+
+        match entry {
+            Ok(Some(entry)) => {
+                self.state = State::Idle(lister);
+                Poll::Ready(Some(Ok(entry.into_entry())))
+            }
+            Ok(None) => Poll::Ready(None),
+            Err(err) => Poll::Ready(Some(Err(err))),
         }
-
-        if let Some(fut) = self.fut.as_mut() {
-            let (lister, entry) = ready!(fut.as_mut().poll(cx));
-            self.fut = None;
-
-            return match entry {
-                Ok(Some(entry)) => {
-                    self.lister = Some(lister);
-                    Poll::Ready(Some(Ok(entry.into_entry())))
-                }
-                Ok(None) => Poll::Ready(None),
-                Err(err) => Poll::Ready(Some(Err(err))),
-            };
-        }
-
-        Poll::Ready(None)
     }
 }
 
@@ -126,11 +129,10 @@ mod tests {
         let (send_error, receive_error) = oneshot::channel();
         let dropped = Arc::new(AtomicBool::new(false));
         let mut lister = Lister {
-            lister: Some(Box::new(FailingLister {
+            state: State::Idle(Box::new(FailingLister {
                 error: Some(receive_error),
                 dropped: dropped.clone(),
             })),
-            fut: None,
         };
 
         {

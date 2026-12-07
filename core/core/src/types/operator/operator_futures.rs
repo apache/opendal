@@ -193,12 +193,8 @@ impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignStat<F> {
 }
 
 /// [`Operator::presign_delete_with`] returns this future.
-///
-/// Use its methods to configure the operation before awaiting it.
 pub type FuturePresignDelete<F> =
     OperatorFuture<(options::DeleteOptions, Duration), PresignedRequest, F>;
-
-impl<F: Future<Output = Result<PresignedRequest>>> FuturePresignDelete<F> {}
 
 /// [`Operator::presign_read_with`] returns this future.
 ///
@@ -555,13 +551,9 @@ impl<F: Future<Output = Result<Buffer>>> FutureRead<F> {
     }
 }
 
-/// [`Operator::read_with`] and [`Operator::reader_with`] return this future.
+/// [`Operator::reader_with`] returns this future.
 ///
 /// Use its methods to configure the operation before awaiting it.
-///
-/// # Notes
-///
-/// `(OpRead, ())` is a trick to make sure `FutureReader` is different from `FutureRead`
 pub type FutureReader<F> = OperatorFuture<options::ReaderOptions, Reader, F>;
 
 impl<F: Future<Output = Result<Reader>>> FutureReader<F> {

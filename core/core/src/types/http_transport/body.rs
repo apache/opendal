@@ -43,14 +43,14 @@ pub struct HttpBody {
     consumed: u64,
 }
 
-/// # Safety
-///
-/// `HttpBody` is `Send` on non-wasm targets.
+#[cfg(target_arch = "wasm32")]
+// SAFETY: This impl assumes the stream stays on its creation thread through
+// polling and drop, including on wasm runtimes with threading support.
 unsafe impl Send for HttpBody {}
 
-/// # Safety
-///
-/// `HttpBody` is `Sync` on non-wasm targets.
+#[cfg(target_arch = "wasm32")]
+// SAFETY: This impl also assumes that access to the stream stays on its
+// creation thread.
 unsafe impl Sync for HttpBody {}
 
 impl HttpBody {

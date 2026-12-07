@@ -165,7 +165,7 @@ conditional capability.
 
 ## Historical decisions
 
-- [RFC 5485: Conditional Reader](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/5485_conditional_reader.md)
-- [RFC 7818: Rename If Not Exists](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/7818_rename_if_not_exists.md)
-- [RFC 8145: Conflict Error Kind](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/8145_conflict_error_kind.md)
-- [RFC 8147: Write If Not Changed](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/8147_write_if_not_changed.md)
+- [RFC 5485: Conditional Reader](https://github.com/apache/opendal/pull/5485)
+- [RFC 7818: Rename If Not Exists](https://github.com/apache/opendal/pull/7818)
+- [RFC 8145: Conflict Error Kind](https://github.com/apache/opendal/pull/8145)
+- [RFC 8147: Write If Not Changed](https://github.com/apache/opendal/pull/8147)

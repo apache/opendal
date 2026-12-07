@@ -123,6 +123,6 @@ retain the source `Metadata`.
 
 ## Historical decisions
 
-- [RFC 8194: Compact metadata and operation arguments](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/8194_compact_metadata_and_operation_args.md)
+- [RFC 8194: Compact metadata and operation arguments](https://github.com/apache/opendal/pull/8194)
 - [Tracking issue 8195](https://github.com/apache/opendal/issues/8195)
-- [RFC 8431: Copy with metadata](https://github.com/apache/opendal/blob/main/core/core/src/docs/rfcs/8431_copy_with_metadata.md)
+- [RFC 8431: Copy with metadata](https://github.com/apache/opendal/pull/8431)

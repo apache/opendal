@@ -736,73 +736,57 @@ impl Service for OssBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<OssReader> = {
-            Ok(oio::StreamReader::new(OssReader::new(
-                self.clone(),
+        Ok(oio::StreamReader::new(OssReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
+    }
+
+    fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
+        let writer = OssWriter::new(self.core.clone(), ctx.clone(), path, args.clone())?;
+
+        let w = if args.append() {
+            OssWriters::Two(oio::AppendWriter::new(writer))
+        } else {
+            OssWriters::One(oio::MultipartWriter::new(
+                ctx.executor().clone(),
+                writer,
+                args.concurrent(),
+            ))
+        };
+
+        Ok(w)
+    }
+
+    fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
+        Ok(oio::BatchDeleter::new(
+            OssDeleter::new(self.core.clone(), ctx.clone()),
+            self.core.capability.delete_max_size(),
+        ))
+    }
+
+    fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
+        let l = if args.versions() || args.deleted() {
+            TwoWays::Two(oio::PageLister::new(OssObjectVersionsLister::new(
+                self.core.clone(),
                 ctx.clone(),
                 path,
                 args,
             )))
-        }?;
+        } else {
+            TwoWays::One(oio::PageLister::new(OssLister::new(
+                self.core.clone(),
+                ctx.clone(),
+                path,
+                args.recursive(),
+                args.limit(),
+                args.start_after(),
+            )))
+        };
 
-        Ok(output)
-    }
-
-    fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: OssWriters = {
-            let writer = OssWriter::new(self.core.clone(), ctx.clone(), path, args.clone())?;
-
-            let w = if args.append() {
-                OssWriters::Two(oio::AppendWriter::new(writer))
-            } else {
-                OssWriters::One(oio::MultipartWriter::new(
-                    ctx.executor().clone(),
-                    writer,
-                    args.concurrent(),
-                ))
-            };
-
-            Ok(w)
-        }?;
-
-        Ok(output)
-    }
-
-    fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<OssDeleter> = {
-            Ok(oio::BatchDeleter::new(
-                OssDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size(),
-            ))
-        }?;
-
-        Ok(output)
-    }
-
-    fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: OssListers = {
-            let l = if args.versions() || args.deleted() {
-                TwoWays::Two(oio::PageLister::new(OssObjectVersionsLister::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args,
-                )))
-            } else {
-                TwoWays::One(oio::PageLister::new(OssLister::new(
-                    self.core.clone(),
-                    ctx.clone(),
-                    path,
-                    args.recursive(),
-                    args.limit(),
-                    args.start_after(),
-                )))
-            };
-
-            Ok(l)
-        }?;
-
-        Ok(output)
+        Ok(l)
     }
 
     fn copy(

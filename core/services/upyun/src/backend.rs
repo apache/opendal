@@ -225,49 +225,33 @@ impl Service for UpyunBackend {
         }
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<UpyunReader> = {
-            Ok(oio::StreamReader::new(UpyunReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(UpyunReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let output: UpyunWriters = {
-            let concurrent = args.concurrent();
-            let writer = UpyunWriter::new(self.core.clone(), ctx.clone(), args, path.to_string());
+        let concurrent = args.concurrent();
+        let writer = UpyunWriter::new(self.core.clone(), ctx.clone(), args, path.to_string());
 
-            let w = oio::MultipartWriter::new(ctx.executor().clone(), writer, concurrent);
+        let w = oio::MultipartWriter::new(ctx.executor().clone(), writer, concurrent);
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::OneShotDeleter<UpyunDeleter> = {
-            Ok(oio::OneShotDeleter::new(UpyunDeleter::new(
-                self.core.clone(),
-                ctx.clone(),
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::OneShotDeleter::new(UpyunDeleter::new(
+            self.core.clone(),
+            ctx.clone(),
+        )))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<UpyunLister> = {
-            let l = UpyunLister::new(self.core.clone(), ctx.clone(), path, args.limit());
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        let l = UpyunLister::new(self.core.clone(), ctx.clone(), path, args.limit());
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

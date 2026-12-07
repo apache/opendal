@@ -373,70 +373,54 @@ impl Service for CloudflareKvBackend {
         Ok(RpStat::new(meta.build()))
     }
     fn read(&self, ctx: &OperationContext, path: &str, args: OpRead) -> Result<Self::Reader> {
-        let output: oio::StreamReader<CloudflareKvReader> = {
-            Ok(oio::StreamReader::new(CloudflareKvReader::new(
-                self.clone(),
-                ctx.clone(),
-                path,
-                args,
-            )))
-        }?;
-
-        Ok(output)
+        Ok(oio::StreamReader::new(CloudflareKvReader::new(
+            self.clone(),
+            ctx.clone(),
+            path,
+            args,
+        )))
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, _: OpWrite) -> Result<Self::Writer> {
-        let output: oio::OneShotWriter<CloudflareWriter> = {
-            let path = build_absolute_path(&self.core.info.root(), path);
-            let writer = CloudflareWriter::new(self.core.clone(), ctx.clone(), path);
+        let path = build_absolute_path(&self.core.info.root(), path);
+        let writer = CloudflareWriter::new(self.core.clone(), ctx.clone(), path);
 
-            let w = oio::OneShotWriter::new(writer);
+        let w = oio::OneShotWriter::new(writer);
 
-            Ok(w)
-        }?;
-
-        Ok(output)
+        Ok(w)
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        let output: oio::BatchDeleter<CloudflareKvDeleter> = {
-            Ok(oio::BatchDeleter::new(
-                CloudflareKvDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size(),
-            ))
-        }?;
-
-        Ok(output)
+        Ok(oio::BatchDeleter::new(
+            CloudflareKvDeleter::new(self.core.clone(), ctx.clone()),
+            self.core.capability.delete_max_size(),
+        ))
     }
 
     fn list(&self, ctx: &OperationContext, path: &str, args: OpList) -> Result<Self::Lister> {
-        let output: oio::PageLister<CloudflareKvLister> = {
-            let path = build_absolute_path(&self.core.info.root(), path);
+        let path = build_absolute_path(&self.core.info.root(), path);
 
-            let limit = match args.limit() {
-                Some(limit) => {
-                    // The list limit of cloudflare_kv is limited to 10..1000.
-                    if !(10..=1000).contains(&limit) {
-                        1000
-                    } else {
-                        limit
-                    }
+        let limit = match args.limit() {
+            Some(limit) => {
+                // The list limit of cloudflare_kv is limited to 10..1000.
+                if !(10..=1000).contains(&limit) {
+                    1000
+                } else {
+                    limit
                 }
-                None => 1000,
-            };
+            }
+            None => 1000,
+        };
 
-            let l = CloudflareKvLister::new(
-                self.core.clone(),
-                ctx.clone(),
-                &path,
-                args.recursive(),
-                Some(limit),
-            );
+        let l = CloudflareKvLister::new(
+            self.core.clone(),
+            ctx.clone(),
+            &path,
+            args.recursive(),
+            Some(limit),
+        );
 
-            Ok(oio::PageLister::new(l))
-        }?;
-
-        Ok(output)
+        Ok(oio::PageLister::new(l))
     }
 
     fn copy(

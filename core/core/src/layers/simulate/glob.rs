@@ -29,7 +29,7 @@ use futures::FutureExt;
 #[cfg(not(target_arch = "wasm32"))]
 use futures::future::{Either, select};
 
-use super::{SimulateService, is_directory_permission_denied};
+use super::{SimulateLayer, SimulateService, is_directory_permission_denied};
 use crate::raw::oio::{self, List};
 use crate::raw::*;
 use crate::*;
@@ -52,7 +52,8 @@ impl List for GlobLister {
 }
 
 pub(super) fn simulate_list(
-    service: &SimulateService,
+    srv: &Servicer,
+    config: &SimulateLayer,
     ctx: &OperationContext,
     path: &str,
     mut args: OpList,
@@ -67,13 +68,13 @@ pub(super) fn simulate_list(
     } else {
         get_parent(path)
     };
-    let cap = service.srv.capability();
+    let cap = srv.capability();
 
     if args.start_after().is_some() || args.versions() || args.deleted() {
         // A recursive service listing can return versions of directory markers
         // that a delimiter listing would fold into a common prefix.
         let recursive = pattern.spans_directories();
-        if recursive && !cap.list_with_recursive() && !service.config.list_recursive {
+        if recursive && !cap.list_with_recursive() && !config.list_recursive {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "recursive listing is required to simulate glob with start_after, versions, or deleted",
@@ -83,8 +84,7 @@ pub(super) fn simulate_list(
         let implied =
             (recursive && !args.versions() && !args.deleted()).then(ImpliedDirectories::default);
         args.set_recursive(recursive);
-        let inner = service
-            .simulate_list_without_glob(ctx, path, args)?
+        let inner = SimulateService::simulate_list_without_glob(srv, config, ctx, path, args)?
             .into_oio_lister();
         return Ok(GlobLister::Filtered(FilteredLister {
             inner,
@@ -124,7 +124,7 @@ pub(super) fn simulate_list(
             path.to_owned()
         };
         return Ok(GlobLister::Filtered(FilteredLister {
-            inner: service.srv.list(ctx, &root, args)?,
+            inner: srv.list(ctx, &root, args)?,
             pattern,
             base: base.to_owned(),
             root,
@@ -143,7 +143,7 @@ pub(super) fn simulate_list(
     Ok(GlobLister::Guided(GuidedLister {
         walk: Arc::new(Walk {
             ctx: ctx.clone(),
-            inner: service.srv.clone(),
+            inner: srv.clone(),
             pattern,
             args,
             base: base.to_owned(),

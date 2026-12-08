@@ -31,10 +31,12 @@ delegation SAS. Supplied SAS and SharedKey credentials take precedence.
 
 ### Segmented copy
 
-With request signing enabled, segmented copy uses Shared Key or SAS
-credentials. If the signer resolves a bearer credential, the copier returns
-`Unsupported` before sending the first block staging request. `copy_can_multi`
-reports segmented-copy support, with credential selection at execution time.
+Segmented copy supports Shared Key, SAS, and Microsoft Entra bearer credentials.
+With Entra, the copier uses the bearer token to authorize Azure to read the
+source blob for each block. The identity needs read access to the source and
+write access to the destination. Configure a trusted HTTPS Blob endpoint.
+With bearer credentials, a plain HTTP endpoint returns `ConfigInvalid` before
+the copier sends a block staging request.
 
 ### Soft-deleted blobs
 

@@ -337,7 +337,15 @@ async fn is_same_file(
         let _ = (core, from, to);
         Ok(from_meta.dev() == to_meta.dev() && from_meta.ino() == to_meta.ino())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let _ = (from_meta, to_meta);
+        let from = from.to_path_buf();
+        let to = to.to_path_buf();
+        core.exec_blocking(move || windows_is_same_file(&from, &to))
+            .await
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (from_meta, to_meta);
         let from = from.to_path_buf();
@@ -350,6 +358,82 @@ async fn is_same_file(
         })
         .await
     }
+}
+
+#[cfg(windows)]
+fn windows_file_identity_from_raw(
+    volume_serial_number: u64,
+    file_id: [u8; 16],
+) -> Option<(u64, [u8; 16])> {
+    // Reject zero volume serials or zero 128-bit file IDs so filesystems without
+    // stable file identities fall back to canonical path comparison instead of
+    // falsely matching distinct files.
+    (volume_serial_number != 0 && file_id != [0u8; 16]).then_some((volume_serial_number, file_id))
+}
+
+#[cfg(windows)]
+fn windows_file_identity(file: &std::fs::File) -> Option<(u64, [u8; 16])> {
+    use std::ffi::c_void;
+    use std::mem::{MaybeUninit, size_of};
+    use std::os::windows::io::AsRawHandle;
+
+    // `FILE_INFO_BY_HANDLE_CLASS::FileIdInfo` (18) returns the 64-bit volume
+    // serial number and full 128-bit file ID, avoiding 64-bit index collisions
+    // on ReFS.
+    const FILE_ID_INFO_CLASS: i32 = 18;
+
+    #[repr(C)]
+    struct FileIdInfo {
+        volume_serial_number: u64,
+        file_id: [u8; 16],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            h_file: *mut c_void,
+            file_information_class: i32,
+            lp_file_information: *mut c_void,
+            dw_buffer_size: u32,
+        ) -> i32;
+    }
+
+    let mut info = MaybeUninit::<FileIdInfo>::zeroed();
+    // SAFETY: `file` holds a valid open handle and `info` points to writable
+    // memory matching Win32 `FILE_ID_INFO` (24 bytes).
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FILE_ID_INFO_CLASS,
+            info.as_mut_ptr().cast(),
+            size_of::<FileIdInfo>() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    // SAFETY: `GetFileInformationByHandleEx` succeeded and initialized `info`.
+    let info = unsafe { info.assume_init() };
+    windows_file_identity_from_raw(info.volume_serial_number, info.file_id)
+}
+
+#[cfg(windows)]
+fn windows_is_same_file(from: &Path, to: &Path) -> bool {
+    // Keep both handles open simultaneously so Windows cannot reuse a file ID
+    // between queries.
+    if let (Ok(from_file), Ok(to_file)) = (std::fs::File::open(from), std::fs::File::open(to))
+        && let (Some(from_id), Some(to_id)) = (
+            windows_file_identity(&from_file),
+            windows_file_identity(&to_file),
+        )
+    {
+        return from_id == to_id;
+    }
+
+    matches!(
+        (std::fs::canonicalize(from), std::fs::canonicalize(to)),
+        (Ok(from_canon), Ok(to_canon)) if from_canon == to_canon
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -422,6 +506,53 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_copy_hard_link_alias_preserves_data() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        std::fs::write(root.join("real.txt"), b"important data").unwrap();
+        std::fs::hard_link(root.join("real.txt"), root.join("hard.txt")).unwrap();
+        std::fs::create_dir(root.join("nested")).unwrap();
+        std::fs::hard_link(root.join("real.txt"), root.join("nested/hard.txt")).unwrap();
+
+        let op = Operator::new(CompfsBuilder::default().root(root.to_str().unwrap())).unwrap();
+
+        for (from, to) in [
+            ("real.txt", "hard.txt"),
+            ("hard.txt", "real.txt"),
+            ("real.txt", "nested/hard.txt"),
+            ("nested/hard.txt", "hard.txt"),
+        ] {
+            let err = op.copy(from, to).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::IsSameFile, "{from} -> {to}: {err:?}");
+            assert!(!err.is_temporary(), "{from} -> {to}: {err:?}");
+            assert_eq!(
+                std::fs::read(root.join("real.txt")).unwrap(),
+                b"important data",
+                "{from} -> {to} must preserve data"
+            );
+        }
+
+        // Copying to a distinct existing file must still overwrite it.
+        std::fs::write(root.join("distinct.txt"), b"stale").unwrap();
+        op.copy("real.txt", "distinct.txt").await.unwrap();
+        assert_eq!(
+            std::fs::read(root.join("distinct.txt")).unwrap(),
+            b"important data"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_windows_file_identity_from_raw_rejects_zero_components() {
+        assert_eq!(windows_file_identity_from_raw(0, [1u8; 16]), None);
+        assert_eq!(windows_file_identity_from_raw(42, [0u8; 16]), None);
+        assert_eq!(
+            windows_file_identity_from_raw(42, [1u8; 16]),
+            Some((42, [1u8; 16]))
+        );
     }
 
     #[cfg(target_os = "linux")]

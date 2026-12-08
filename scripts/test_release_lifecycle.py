@@ -280,7 +280,11 @@ class LifecycleTests(unittest.TestCase):
                     self.assertEqual(len(created), 1)
                     self.assertEqual(created[0]["name"], "v0.59.3")
                     self.assertEqual(created[0]["tag_name"], "v0.59.3")
-                    self.assertTrue(created[0]["generate_release_notes"])
+                    self.assertFalse(created[0]["generate_release_notes"])
+                    github.assert_any_call(
+                        "repos/apache/opendal/releases/generate-notes",
+                        {"tag_name": "v0.59.3", "previous_tag_name": "v0.59.2"},
+                    )
                     self.assertEqual(
                         http.call_args.args[0],
                         f"{release.ATR}/api/publisher/release/announce",
@@ -300,8 +304,21 @@ class LifecycleTests(unittest.TestCase):
                     patch.object(release, "publish_builds", side_effect=distribute),
                     patch.object(release, "nexus_release", return_value=True) as nexus,
                     patch.object(release, "go_release", return_value=True),
-                    patch.object(release, "api", return_value=None) as github,
-                    patch.object(release, "version_notes", return_value=""),
+                    patch.object(
+                        release, "api", side_effect=[None, None, {"body": "Changes"}, None]
+                    ) as github,
+                    patch.object(
+                        release,
+                        "pages",
+                        return_value=[
+                            {
+                                "tag_name": "v0.59.2",
+                                "draft": False,
+                                "prerelease": False,
+                                "published_at": "2026-09-14",
+                            }
+                        ],
+                    ),
                     patch.object(
                         release, "request_json", side_effect=[{"value": "jwt"}, {}]
                     ) as http,
@@ -353,9 +370,12 @@ class LifecycleTests(unittest.TestCase):
         ):
             release.publish(self.candidate)
             http.assert_not_called()  # ATR has already sent the email.
-            self.assertEqual(api.call_count, 1)  # GitHub Release already exists.
+            release_lookup = "repos/apache/opendal/releases/tags/v0.59.3"
+            api.assert_called_once_with(release_lookup, optional=True)
             cleanup.assert_not_called()  # Go still needs its clean consumer check.
+            api.reset_mock()
             release.publish(self.candidate)
+            api.assert_called_once_with(release_lookup, optional=True)
             cleanup.assert_called_once_with(self.candidate)
             notice_body = discussion.call_args.args[1]
             self.assertIn("has been released", notice_body)
@@ -509,10 +529,43 @@ class LifecycleTests(unittest.TestCase):
                         ["orgapacheopendal-1090"],
                     )
 
+    def test_github_release_body_limit(self):
+        announcement = "Apache OpenDAL 0.59.3 is now available.\n"
+        plan = {"baseline": "v0.59.1"}
+        version_notes = "Package versions and migration notes.\n"
+        curated = announcement + "\n" + version_notes
+        changelog = "\nFull Changelog: https://github.com/apache/opendal/compare/v0.59.1...v0.59.3"
+        generated = "é" * (125_000 - len(curated) - 1)
+        overflow_prefix = announcement + changelog + "\n\n```text\n"
+        cases = (
+            ("at limit", version_notes, generated, curated + "\n" + generated),
+            ("over limit", version_notes, generated + "é", curated + changelog),
+            (
+                "version notes over limit",
+                "```text\n" + "é" * 125_000,
+                "Changes",
+                overflow_prefix + "é" * (124_999 - len(overflow_prefix)) + "…",
+            ),
+        )
+        for case, versions, notes, expected in cases:
+            with (
+                self.subTest(case=case),
+                patch.object(release, "release_plan", return_value=plan),
+                patch.object(release, "render_plan", return_value=versions),
+                patch.object(
+                    release, "api", side_effect=[None, {"body": notes}, None]
+                ) as github,
+            ):
+                release.publish_github_release(self.candidate, announcement)
+                payload = github.call_args.args[1]
+                self.assertEqual(payload["body"], expected)
+                self.assertFalse(payload["generate_release_notes"])
+
     def test_new_announcement_uses_approved_atr_revision_and_waits_for_confirmation(
         self,
     ):
         plan = {
+            "baseline": "v0.59.2",
             "versions": [
                 {
                     "package": "core",
@@ -553,7 +606,9 @@ class LifecycleTests(unittest.TestCase):
             patch.object(release, "publish_builds", return_value=True),
             patch.object(release, "nexus_release", return_value=True),
             patch.object(release_go.GoRelease, "at", return_value=None),
-            patch.object(release, "api", side_effect=[None, content, None]) as github,
+            patch.object(
+                release, "api", side_effect=[None, content, {"body": "Changes"}, None]
+            ) as github,
             patch.object(
                 release, "request_json", side_effect=[{"value": "test-jwt"}, {}]
             ) as http,
@@ -584,6 +639,7 @@ class LifecycleTests(unittest.TestCase):
             )
             self.assertIn("Include the generated Metadata module in wrappers.", notes)
             self.assertIn("| core | 0.59.2 | 0.59.3 | Weekly patch |", notes)
+            self.assertTrue(notes.endswith("\n\nChanges"))
             payload = http.call_args.args[1]
             self.assertEqual(payload["version"], self.candidate.rc)
             self.assertEqual(payload["revision"], "00003")

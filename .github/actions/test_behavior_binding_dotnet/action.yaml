@@ -28,6 +28,14 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # Compilation can trip Armadietto's load guard on hosted runners.
+    # Complete both builds before the fixture's readiness check.
+    - name: Build .NET test binaries
+      shell: bash
+      working-directory: bindings/dotnet
+      run: |
+        cargo build
+        dotnet build -f net10.0
     - name: Setup
       shell: bash
       run: |
@@ -42,8 +50,7 @@ runs:
             shell: bash
             working-directory: bindings/dotnet
             run: |
-              cargo build
-              dotnet test -f net10.0
+              dotnet test -f net10.0 --no-build
             env:
               OPENDAL_TEST: ${{ inputs.service }}
         EOF

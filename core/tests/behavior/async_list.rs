@@ -64,6 +64,15 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         tests.extend(async_trials!(op, test_list_with_glob));
     }
 
+    if cap.write()
+        && cap.delete()
+        && cap.list_with_glob()
+        && cap.list_with_recursive()
+        && cap.list_with_start_after()
+    {
+        tests.extend(async_trials!(op, test_list_with_glob_at_any_page_size));
+    }
+
     if cap.write() && cap.list() && op.info().scheme() == "redis" {
         tests.extend(async_trials!(op, test_redis_list_literal_prefix));
     }
@@ -210,6 +219,50 @@ pub async fn test_list_with_glob(op: Operator) -> Result<()> {
         entries.iter().map(Entry::path).collect::<Vec<_>>(),
         [format!("{root}nested/猫.jpg")]
     );
+
+    op.delete_with(&root).recursive(true).await?;
+    Ok(())
+}
+
+/// A glob returns the same entries at any page size, also when a page ends in a skipped subtree.
+pub async fn test_list_with_glob_at_any_page_size(op: Operator) -> Result<()> {
+    let root = format!("{}/", uuid::Uuid::new_v4());
+    let mut names = Vec::new();
+    for directory in 0..40 {
+        names.push(format!("d{directory:02}/x.jpg"));
+        if directory % 20 == 17 {
+            names.extend((0..30).map(|key| format!("d{directory:02}/z/{key:02}")));
+            names.push(format!("d{directory:02}/za.jpg"));
+        }
+    }
+    names
+        .iter()
+        .map(|name| {
+            let path = format!("{root}{name}");
+            let op = &op;
+            async move {
+                op.write(&path, "data").await.expect("write must succeed");
+            }
+        })
+        .collect::<FuturesUnordered<_>>()
+        .collect::<Vec<_>>()
+        .await;
+
+    let mut expected: Vec<_> = names
+        .iter()
+        .filter(|name| !name.contains("/z/"))
+        .map(String::as_str)
+        .collect();
+    expected.sort_unstable();
+    for limit in [1, 10, 1000] {
+        let entries = op.list_with(&root).glob("*/*.jpg").limit(limit).await?;
+        let mut paths: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.path().strip_prefix(&root).unwrap())
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(paths, expected, "limit {limit}");
+    }
 
     op.delete_with(&root).recursive(true).await?;
     Ok(())

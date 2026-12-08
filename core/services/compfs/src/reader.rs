@@ -17,6 +17,7 @@
 
 use super::core::CompfsBuffer;
 use super::core::CompfsCore;
+use super::core::refine_path_error;
 use super::lister::CompfsLister;
 use super::writer::CompfsWriter;
 use compio::buf::IntoInner;
@@ -62,16 +63,7 @@ impl oio::PositionRead for CompfsReader {
             .exec(move || async move {
                 let file = match compio::fs::OpenOptions::new().read(true).open(&path).await {
                     Ok(file) => file,
-                    #[cfg(windows)]
-                    Err(err)
-                        if err.kind() == std::io::ErrorKind::PermissionDenied
-                            && compio::fs::metadata(&path)
-                                .await
-                                .is_ok_and(|meta| meta.is_dir()) =>
-                    {
-                        return Ok(None);
-                    }
-                    Err(err) => return Err(err),
+                    Err(err) => return Err(refine_path_error(err, &path).await),
                 };
                 if file.metadata().await?.is_dir() {
                     return Ok(None);
@@ -132,15 +124,21 @@ impl CompfsLazyWriter {
             let file = self
                 .core
                 .exec(move || async move {
-                    if let Some(parent) = path.parent() {
-                        compio::fs::create_dir_all(parent).await?;
+                    if let Some(parent) = path.parent()
+                        && let Err(err) = compio::fs::create_dir_all(parent).await
+                    {
+                        return Err(refine_path_error(err, parent).await);
                     }
-                    let file = compio::fs::OpenOptions::new()
+                    let file = match compio::fs::OpenOptions::new()
                         .create(true)
                         .write(true)
                         .truncate(!append)
-                        .open(path)
-                        .await?;
+                        .open(&path)
+                        .await
+                    {
+                        Ok(file) => file,
+                        Err(err) => return Err(refine_path_error(err, &path).await),
+                    };
                     let mut file = Cursor::new(file);
                     if append {
                         let len = file.get_ref().metadata().await?.len();
@@ -332,5 +330,35 @@ mod tests {
         assert!(!root.join("new-dir").exists());
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_write_directory_and_file_ancestor_errors() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/child"), b"keep").unwrap();
+        std::fs::write(root.join("file"), b"file contents").unwrap();
+
+        let op = Operator::new(Compfs::default().root(root.to_str().unwrap())).unwrap();
+
+        let err = op.write("dir", "data").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert_eq!(std::fs::read(root.join("dir/child")).unwrap(), b"keep");
+
+        let err = op.write("file/dir/child", "data").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        let err = op.write("file/child", "data").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        let err = op.read("file/child").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+
+        assert_eq!(std::fs::read(root.join("file")).unwrap(), b"file contents");
     }
 }

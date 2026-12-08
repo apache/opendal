@@ -24,7 +24,7 @@ use compio::fs::OpenOptions;
 
 use super::COMPFS_SCHEME;
 use super::config::CompfsConfig;
-use super::core::CompfsCore;
+use super::core::{CompfsCore, refine_path_error};
 use super::deleter::CompfsDeleter;
 use super::reader::*;
 use opendal_core::raw::*;
@@ -190,14 +190,23 @@ impl Service for CompfsBackend {
                     let from = from.clone();
                     let to = to.clone();
                     move || async move {
-                        let from_meta = compio::fs::metadata(&from).await?;
+                        let from_meta = match compio::fs::metadata(&from).await {
+                            Ok(meta) => meta,
+                            Err(err) => return Err(refine_path_error(err, &from).await),
+                        };
                         if from_meta.is_dir() {
                             return Ok((from_meta, None));
                         }
                         let to_meta = match compio::fs::metadata(&to).await {
                             Ok(meta) => Some(meta),
-                            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-                            Err(err) => return Err(err),
+                            Err(err) => {
+                                let err = refine_path_error(err, &to).await;
+                                if err.kind() == std::io::ErrorKind::NotFound {
+                                    None
+                                } else {
+                                    return Err(err);
+                                }
+                            }
                         };
                         Ok((from_meta, to_meta))
                     }
@@ -209,28 +218,43 @@ impl Service for CompfsBackend {
                     "copy source is a directory",
                 ));
             }
-            if let Some(to_meta) = to_meta
-                && is_same_file(&core, &from, &from_meta, &to, &to_meta).await?
-            {
-                return Err(Error::new(
-                    ErrorKind::IsSameFile,
-                    "copy source and destination refer to the same file",
-                ));
+            if let Some(to_meta) = to_meta {
+                if to_meta.is_dir() {
+                    return Err(Error::new(
+                        ErrorKind::IsADirectory,
+                        "copy target is a directory",
+                    ));
+                }
+                if is_same_file(&core, &from, &from_meta, &to, &to_meta).await? {
+                    return Err(Error::new(
+                        ErrorKind::IsSameFile,
+                        "copy source and destination refer to the same file",
+                    ));
+                }
             }
 
             core.exec(move || async move {
-                let from = OpenOptions::new().read(true).open(from).await?;
-                if let Some(parent) = to.parent() {
-                    compio::fs::create_dir_all(parent).await?;
+                let from_file = match OpenOptions::new().read(true).open(&from).await {
+                    Ok(file) => file,
+                    Err(err) => return Err(refine_path_error(err, &from).await),
+                };
+                if let Some(parent) = to.parent()
+                    && let Err(err) = compio::fs::create_dir_all(parent).await
+                {
+                    return Err(refine_path_error(err, parent).await);
                 }
-                let to = OpenOptions::new()
+                let to_file = match OpenOptions::new()
                     .write(true)
                     .create(true)
                     .truncate(true)
-                    .open(to)
-                    .await?;
+                    .open(&to)
+                    .await
+                {
+                    Ok(file) => file,
+                    Err(err) => return Err(refine_path_error(err, &to).await),
+                };
 
-                let (mut from, mut to) = (Cursor::new(from), Cursor::new(to));
+                let (mut from, mut to) = (Cursor::new(from_file), Cursor::new(to_file));
                 let size = compio::io::copy(&mut from, &mut to).await?;
 
                 let metadata = MetadataBuilder::file(size);
@@ -279,11 +303,18 @@ impl Service for CompfsBackend {
 
         self.core
             .exec(move || async move {
-                compio::fs::metadata(&from).await?;
-                if let Some(parent) = to.parent() {
-                    compio::fs::create_dir_all(parent).await?;
+                if let Err(err) = compio::fs::metadata(&from).await {
+                    return Err(refine_path_error(err, &from).await);
                 }
-                compio::fs::rename(from, to).await
+                if let Some(parent) = to.parent()
+                    && let Err(err) = compio::fs::create_dir_all(parent).await
+                {
+                    return Err(refine_path_error(err, parent).await);
+                }
+                if let Err(err) = compio::fs::rename(&from, &to).await {
+                    return Err(refine_path_error(err, &to).await);
+                }
+                Ok(())
             })
             .await?;
 
@@ -646,6 +677,69 @@ mod tests {
         let err = op.rename("missing", "ghost/dir/dst").await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
         assert!(!root.join("ghost").exists());
+    }
+
+    #[tokio::test]
+    async fn test_copy_target_dir_and_file_ancestor_errors() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        std::fs::write(root.join("src"), b"source contents").unwrap();
+        std::fs::write(root.join("file"), b"file contents").unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/child"), b"keep").unwrap();
+        let op = Operator::new(CompfsBuilder::default().root(root.to_str().unwrap())).unwrap();
+
+        let err = op.copy("src", "dir").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert_eq!(std::fs::read(root.join("dir/child")).unwrap(), b"keep");
+
+        for (from, to) in [
+            ("file/child", "dst"),
+            ("src", "file/dst"),
+            ("src", "file/dir/dst"),
+        ] {
+            let err = op.copy(from, to).await.unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::NotADirectory,
+                "{from} -> {to}: {err:?}"
+            );
+            assert!(!err.is_temporary(), "{from} -> {to}: {err:?}");
+        }
+        assert_eq!(std::fs::read(root.join("file")).unwrap(), b"file contents");
+    }
+
+    #[tokio::test]
+    async fn test_rename_target_dir_and_file_ancestor_errors() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path();
+        std::fs::write(root.join("src"), b"source contents").unwrap();
+        std::fs::write(root.join("file"), b"file contents").unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/child"), b"keep").unwrap();
+        let op = Operator::new(CompfsBuilder::default().root(root.to_str().unwrap())).unwrap();
+
+        let err = op.rename("src", "dir").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert_eq!(std::fs::read(root.join("src")).unwrap(), b"source contents");
+        assert_eq!(std::fs::read(root.join("dir/child")).unwrap(), b"keep");
+
+        for (from, to) in [("file/child", "dst"), ("src", "file/dir/dst")] {
+            let err = op.rename(from, to).await.unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::NotADirectory,
+                "{from} -> {to}: {err:?}"
+            );
+            assert!(!err.is_temporary(), "{from} -> {to}: {err:?}");
+        }
+        let err = op.rename("src", "file/dst").await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists, "{err:?}");
+        assert!(!err.is_temporary(), "{err:?}");
+        assert_eq!(std::fs::read(root.join("src")).unwrap(), b"source contents");
+        assert_eq!(std::fs::read(root.join("file")).unwrap(), b"file contents");
     }
 
     #[cfg(target_os = "linux")]

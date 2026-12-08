@@ -39,7 +39,7 @@ const LFS_SIZE_PREFIX: &str = "size ";
 const LFS_ACTION_REUSE_CAP: Duration = Duration::from_secs(60);
 const LFS_ACTION_EXPIRY_MARGIN: Duration = Duration::from_secs(5);
 const LFS_BATCH_BODY_LIMIT: usize = 1024 * 1024;
-const GLOB_BATCH_SIZE: usize = 1024;
+pub(super) const GLOB_BATCH_SIZE: usize = 1024;
 
 /// Parsed Git LFS pointer.
 #[derive(Debug, Clone)]
@@ -428,7 +428,9 @@ impl GitCore {
             }
         }
 
-        walk.batch_entries = (walk.batch_entries * 2).min(GLOB_BATCH_SIZE);
+        if !entries.is_empty() {
+            walk.batch_entries = (walk.batch_entries * 2).min(GLOB_BATCH_SIZE);
+        }
         Ok(())
     }
 
@@ -823,7 +825,7 @@ pub(super) struct GlobWalk {
     start: Option<(String, usize)>,
     /// Depth-first stack of visited trees.
     frames: Vec<GlobFrame>,
-    /// Starts at one so the first match returns early, then doubles to amortize task overhead.
+    /// Starts at one so the first match returns early, then doubles after each batch with a match.
     batch_entries: usize,
 }
 

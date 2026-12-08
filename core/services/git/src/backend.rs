@@ -255,6 +255,7 @@ fn unsupported(operation: &'static str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::GLOB_BATCH_SIZE;
     use crate::core::GlobWalk;
     use bytes::Bytes;
     use futures::TryStreamExt;
@@ -982,11 +983,13 @@ mod tests {
     #[test]
     fn native_glob_returns_first_match_without_filling_a_batch() {
         let (_temp, dir) = init_repo();
-        for parent in ["a", "b", "c"] {
-            std::fs::create_dir_all(dir.join(parent)).unwrap();
-            std::fs::write(dir.join(format!("{parent}/f.txt")), b"x").unwrap();
+        for index in 0..GLOB_BATCH_SIZE + 1 {
+            std::fs::write(dir.join(format!("a{index:04}.txt")), b"skip").unwrap();
         }
-        commit_all(&dir, "dirs");
+        for index in 0..3 {
+            std::fs::write(dir.join(format!("z{index}.md")), b"match").unwrap();
+        }
+        commit_all(&dir, "files");
 
         let core = GitCore::new(
             file_url(&dir),
@@ -996,11 +999,13 @@ mod tests {
             None,
             false,
         );
-        let mut walk = GlobWalk::new("/", GlobPattern::new("*/f.txt").unwrap());
+        let mut walk = GlobWalk::new("/", GlobPattern::new("*.md").unwrap());
         let mut entries = Vec::new();
-        core.glob_batch_blocking(&mut walk, &mut entries).unwrap();
+        while entries.is_empty() && !walk.is_done() {
+            core.glob_batch_blocking(&mut walk, &mut entries).unwrap();
+        }
         let paths: Vec<_> = entries.iter().map(|(path, _)| path.as_str()).collect();
-        assert_eq!(paths, ["a/f.txt"]);
+        assert_eq!(paths, ["z0.md"]);
     }
 
     #[tokio::test]

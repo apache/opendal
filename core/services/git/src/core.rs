@@ -20,6 +20,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use bytes::Bytes;
+use gix::bstr::ByteSlice;
+use gix::protocol::transport::client::TransportWithoutIO;
+use gix::protocol::transport::client::blocking_io::http as git_http;
 use http::HeaderMap;
 use http::HeaderValue;
 use http::StatusCode;
@@ -171,6 +174,26 @@ impl GitCore {
             }
 
             prepare = prepare.configure_connection(move |conn| {
+                let url = conn.transport_mut().to_url().into_owned();
+                let remote = conn.remote();
+                let options = remote.repo().transport_options(
+                    url.as_bstr(),
+                    remote.name().map(gix::remote::Name::as_bstr),
+                )?;
+                if let Some(mut options) =
+                    options.and_then(|options| options.downcast::<git_http::Options>().ok())
+                {
+                    // Keep Git's HTTP settings and gix's connect timeout. The blocking
+                    // client's default also times out a stalled response or pack read.
+                    options.backend.get_or_insert_with(|| {
+                        Arc::new(Mutex::new(git_http::reqwest::Options {
+                            configure_client: Some(Box::new(|builder| Ok(builder.timeout(None)))),
+                            ..Default::default()
+                        }))
+                    });
+                    conn.set_transport_options(options);
+                }
+
                 if let (Some(username), Some(password)) = (username.clone(), password.clone()) {
                     let credentials = move |action| match action {
                         gix::credentials::helper::Action::Get(ctx) => {
@@ -192,7 +215,7 @@ impl GitCore {
 
             let (repo, _) = prepare
                 .fetch_only(gix::progress::Discard, &gix::interrupt::IS_INTERRUPTED)
-                .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to fetch git repository"))?;
+                .map_err(fetch_error)?;
 
             *cell = Some(RepoHolder {
                 repo,
@@ -910,6 +933,30 @@ pub(super) fn join_error(err: tokio::task::JoinError) -> Error {
     Error::new(ErrorKind::Unexpected, "git task failed").set_source(err)
 }
 
+fn fetch_error(cause: gix::Error) -> Error {
+    let error = Error::new(ErrorKind::Unexpected, "failed to fetch git repository");
+    // gix errors can contain remote URLs and credential helper output.
+    if let Some(http_error) = cause.downcast_any_ref::<reqwest::Error>() {
+        if let Some(status) = http_error.status() {
+            return error.with_context("http_status", status.as_u16());
+        }
+        let reason = if http_error.is_timeout() {
+            "HTTP request timed out"
+        } else if http_error.is_connect() {
+            "HTTP connection failed"
+        } else if http_error.is_redirect() {
+            "HTTP redirect failed"
+        } else {
+            "HTTP transport failed"
+        };
+        return error.with_context("reason", reason);
+    }
+    if let Some(class) = cause.dominant_class() {
+        return error.with_context("git_error_class", format!("{class:?}"));
+    }
+    error
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -939,6 +986,23 @@ mod tests {
             password.map(ToString::to_string),
             true,
         )
+    }
+
+    #[test]
+    fn fetch_error_keeps_class_without_credential_details() {
+        use gix::error::ErrorExt;
+
+        let credential = "fixture-userinfo";
+        let cause = gix::error::unauthenticated(format!(
+            "credentials rejected for https://{credential}@example.com/repo"
+        ))
+        .raise();
+        let error = fetch_error(cause);
+
+        for diagnostic in [error.to_string(), format!("{error:?}")] {
+            assert!(diagnostic.contains("Unauthenticated"));
+            assert!(!diagnostic.contains(credential));
+        }
     }
 
     #[test]

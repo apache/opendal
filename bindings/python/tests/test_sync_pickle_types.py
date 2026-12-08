@@ -23,7 +23,8 @@ from uuid import uuid4
 import pytest
 
 
-@pytest.mark.need_capability("read", "write", "delete", "shared")
+@pytest.mark.need_capability("read", "write", "delete")
+@pytest.mark.need_hint("shared")
 def test_operator_pickle(service_name, operator, async_operator):
     """Test Operator's pickle serialization and deserialization."""
     size = randint(1, 1024)

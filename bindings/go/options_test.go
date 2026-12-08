@@ -454,7 +454,7 @@ func TestStatOptionsReachC(t *testing.T) {
 		}
 	}
 
-	_, keepAlive, err := newOpendalStatOptions(ffi, parseStatOptions(
+	_, err := newOpendalStatOptions(ffi, parseStatOptions(
 		StatWithVersion("v1"),
 		StatWithIfMatch(`"m"`),
 		StatWithIfNoneMatch(`"n"`),
@@ -480,12 +480,9 @@ func TestStatOptionsReachC(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
 	}
-	if len(keepAlive) != 6 {
-		t.Fatalf("kept %d strings alive, want 6", len(keepAlive))
-	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalStatOptions(ffi, parseStatOptions(
+	_, err = newOpendalStatOptions(ffi, parseStatOptions(
 		StatWithVersion(""),
 		StatWithIfMatch(""),
 		StatWithIfNoneMatch(""),
@@ -497,12 +494,12 @@ func TestStatOptionsReachC(t *testing.T) {
 		"version": "", "if_match": "", "if_none_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
 	}
-	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 6 {
-		t.Fatalf("empty strings reached C setters %v, kept %d strings, err %v; want %v", got, len(keepAlive), err, want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("empty strings reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	if _, _, err := newOpendalStatOptions(ffi, parseStatOptions()); err != nil || len(got) != 0 {
+	if _, err := newOpendalStatOptions(ffi, parseStatOptions()); err != nil || len(got) != 0 {
 		t.Fatalf("no options reached C setters %v, err %v", got, err)
 	}
 }
@@ -609,16 +606,14 @@ func TestDeleteOptionsReachC(t *testing.T) {
 		{[]WithDeleteFn{DeleteWithVersion("")}, []string{""}, []bool{false}},
 	} {
 		versions, recursive = nil, nil
-		_, keepAlive, err := newOpendalDeleteOptions(ffi, parseDeleteOptions(tc.opts...))
+		_, err := newOpendalDeleteOptions(ffi, parseDeleteOptions(tc.opts...))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(versions, tc.versions) || !slices.Equal(recursive, tc.recursive) {
 			t.Fatalf("C setters got versions %q, recursive %v; want %q, %v", versions, recursive, tc.versions, tc.recursive)
 		}
-		if len(keepAlive) != len(tc.versions) {
-			t.Fatalf("kept %d strings alive, want %d", len(keepAlive), len(tc.versions))
-		}
+
 	}
 }
 
@@ -757,7 +752,7 @@ func TestReadOptionsReachC(t *testing.T) {
 		got["content_length_hint"] = value
 	}
 
-	_, keepAlive, err := newOpendalReadOptions(ffi, parseReadOptions(
+	_, err := newOpendalReadOptions(ffi, parseReadOptions(
 		ReadWithRangeFrom(5),
 		ReadWithRange(1, 2),
 		ReadWithVersion("v1"),
@@ -794,12 +789,9 @@ func TestReadOptionsReachC(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
 	}
-	if len(keepAlive) != 6 {
-		t.Fatalf("kept %d strings alive, want 6", len(keepAlive))
-	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalReadOptions(ffi, parseReadOptions(
+	_, err = newOpendalReadOptions(ffi, parseReadOptions(
 		ReadWithRange(1, 2),
 		ReadWithRangeFrom(0),
 		ReadWithVersion(""),
@@ -818,12 +810,12 @@ func TestReadOptionsReachC(t *testing.T) {
 		"version": "", "if_match": "", "if_none_match": "",
 		"override_content_type": "", "override_cache_control": "", "override_content_disposition": "",
 	}
-	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 6 {
-		t.Fatalf("zero options reached C setters %v, kept %d strings, err %v; want %v", got, len(keepAlive), err, want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	if _, _, err := newOpendalReadOptions(ffi, parseReadOptions()); err != nil || len(got) != 0 {
+	if _, err := newOpendalReadOptions(ffi, parseReadOptions()); err != nil || len(got) != 0 {
 		t.Fatalf("no options reached C setters %v, err %v", got, err)
 	}
 }
@@ -1093,7 +1085,7 @@ func TestReaderOptionsReachC(t *testing.T) {
 		}
 	}
 
-	_, keepAlive, err := newOpendalReaderOptions(ffi, parseReaderOptions(
+	_, err := newOpendalReaderOptions(ffi, parseReaderOptions(
 		ReaderWithVersion("v1"),
 		ReaderWithIfMatch(`"m"`),
 		ReaderWithIfNoneMatch(`"n"`),
@@ -1123,12 +1115,9 @@ func TestReaderOptionsReachC(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
 	}
-	if len(keepAlive) != 3 {
-		t.Fatalf("kept %d strings alive, want 3", len(keepAlive))
-	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalReaderOptions(ffi, parseReaderOptions(
+	_, err = newOpendalReaderOptions(ffi, parseReaderOptions(
 		ReaderWithVersion(""),
 		ReaderWithIfMatch(""),
 		ReaderWithIfNoneMatch(""),
@@ -1139,12 +1128,12 @@ func TestReaderOptionsReachC(t *testing.T) {
 		ReaderWithPrefetch(0),
 	))
 	want = map[string]any{"content_length_hint": uint64(0), "version": "", "if_match": "", "if_none_match": ""}
-	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 3 {
-		t.Fatalf("zero options reached C setters %v, kept %d strings, err %v; want %v", got, len(keepAlive), err, want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	if _, _, err := newOpendalReaderOptions(ffi, parseReaderOptions()); err != nil || len(got) != 0 {
+	if _, err := newOpendalReaderOptions(ffi, parseReaderOptions()); err != nil || len(got) != 0 {
 		t.Fatalf("no options reached C setters %v, err %v", got, err)
 	}
 }
@@ -1242,6 +1231,10 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 			WriteWithContentDisposition("attachment"), WriteWithContentEncoding("identity"),
 		}, nil},
 		{"user_metadata", []WithWriteFn{WriteWithUserMetadata(map[string]string{"a": "1", "b": "2"})}, map[string]string{"a": "1", "b": "2"}},
+		{"empty_map_clears_user_metadata", []WithWriteFn{
+			WriteWithUserMetadata(map[string]string{"a": "1"}),
+			WriteWithUserMetadata(map[string]string{}),
+		}, nil},
 		{"zero_values", []WithWriteFn{
 			WriteWithAppend(false), WriteWithCacheControl(""), WriteWithContentType(""),
 			WriteWithContentDisposition(""), WriteWithContentEncoding(""),
@@ -1310,8 +1303,7 @@ func TestWriteOptionsOnMemory(t *testing.T) {
 }
 
 // TestWriteOptionsReachC checks the values passed to C, including empty strings
-// and the default booleans. Zero counts and an empty map skip setters. The
-// strings and pairs that C borrows are returned to keep alive.
+// and the default booleans. Zero counts and an empty map skip setters.
 func TestWriteOptionsReachC(t *testing.T) {
 	got := map[string]any{}
 	ffi := &bindings{}
@@ -1355,7 +1347,7 @@ func TestWriteOptionsReachC(t *testing.T) {
 		got["user_metadata"] = metadata
 	}
 
-	_, keepAlive, err := newOpendalWriteOptions(ffi, parseWriteOptions(
+	_, err := newOpendalWriteOptions(ffi, parseWriteOptions(
 		WriteWithAppend(true),
 		WriteWithCacheControl("max-age=60"),
 		WriteWithContentType("text/plain"),
@@ -1387,12 +1379,9 @@ func TestWriteOptionsReachC(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
 	}
-	if len(keepAlive.strings) != 10 || len(keepAlive.userMetadata) != 2 {
-		t.Fatalf("kept %d strings and %d pairs alive, want 10 and 2", len(keepAlive.strings), len(keepAlive.userMetadata))
-	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalWriteOptions(ffi, parseWriteOptions(
+	_, err = newOpendalWriteOptions(ffi, parseWriteOptions(
 		WriteWithCacheControl(""),
 		WriteWithContentType(""),
 		WriteWithContentDisposition(""),
@@ -1409,15 +1398,15 @@ func TestWriteOptionsReachC(t *testing.T) {
 		"cache_control": "", "content_type": "", "content_disposition": "", "content_encoding": "",
 		"if_match": "", "if_none_match": "",
 	}
-	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive.strings) != 6 || keepAlive.userMetadata != nil {
-		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalWriteOptions(ffi, parseWriteOptions())
+	_, err = newOpendalWriteOptions(ffi, parseWriteOptions())
 	want = map[string]any{"append": false, "if_not_exists": false}
-	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive.strings) != 0 || keepAlive.userMetadata != nil {
-		t.Fatalf("default options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("default options reached C setters %v, err %v, want %v", got, err, want)
 	}
 }
 
@@ -1628,7 +1617,7 @@ func TestCopyOptionsReachC(t *testing.T) {
 		}
 	}
 
-	_, keepAlive, err := newOpendalCopyOptions(ffi, parseCopyOptions(
+	_, err := newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfNotExists(true),
 		CopyWithIfMatch(`"m"`),
 		CopyWithSourceVersion("v1"),
@@ -1650,27 +1639,24 @@ func TestCopyOptionsReachC(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("C setters got %v, want %v", got, want)
 	}
-	if len(keepAlive) != 2 {
-		t.Fatalf("kept %d strings alive, want 2", len(keepAlive))
-	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalCopyOptions(ffi, parseCopyOptions(
+	_, err = newOpendalCopyOptions(ffi, parseCopyOptions(
 		CopyWithIfMatch(""),
 		CopyWithSourceVersion(""),
 		CopyWithConcurrent(0),
 		CopyWithChunk(0),
 	))
 	want = map[string]any{"if_not_exists": false, "if_match": "", "source_version": ""}
-	if err != nil || !reflect.DeepEqual(got, want) || len(keepAlive) != 2 {
-		t.Fatalf("zero options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("zero options reached C setters %v, err %v, want %v", got, err, want)
 	}
 
 	clear(got)
-	_, keepAlive, err = newOpendalCopyOptions(ffi, parseCopyOptions())
+	_, err = newOpendalCopyOptions(ffi, parseCopyOptions())
 	want = map[string]any{"if_not_exists": false}
-	if err != nil || !reflect.DeepEqual(got, want) || keepAlive != nil {
-		t.Fatalf("default options reached C setters %v, kept %v alive, err %v; want %v", got, keepAlive, err, want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("default options reached C setters %v, err %v, want %v", got, err, want)
 	}
 }
 

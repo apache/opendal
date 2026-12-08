@@ -22,11 +22,16 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.read && cap.write && cap.compose {
+    if cap.read() && cap.write() && cap.compose() {
         tests.extend(blocking_trials!(op, test_blocking_compose_ordered_sources));
     }
 
-    if cap.read && cap.write && cap.stat && cap.compose && cap.compose_with_if_version_match {
+    if cap.read()
+        && cap.write()
+        && cap.stat()
+        && cap.compose()
+        && cap.compose_with_if_version_match()
+    {
         tests.extend(blocking_trials!(
             op,
             test_blocking_compose_with_stale_version

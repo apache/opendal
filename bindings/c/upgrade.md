@@ -29,42 +29,63 @@ and `libopendal_c` from the same OpenDAL version.
 
 ## `opendal_capability` ABI change
 
-`opendal_capability` now exposes every core capability. The 57 fields
-released in C binding 0.47.8 (OpenDAL v0.59.5) keep their names, types, and
-order, so their offsets are unchanged, and the new fields follow them. On
-Linux x86-64, the struct grew from 104 to 152 bytes.
-
-`opendal_operator_info_get_capability` now writes the capability into
-caller-provided storage instead of returning it by value, like the other
-functions described in [Output parameters](README.md#output-parameters):
+C ABI 2 replaces the capability fields with a 72-byte snapshot. Pass the
+buffer capacity in bytes as the third argument. Use `OPENDAL_CAP_*` with
+`opendal_capability_has()` to query boolean capabilities.
 
 ```c
-// Before
-opendal_capability cap = opendal_operator_info_get_capability(info);
-
-// After
 opendal_capability cap;
-opendal_operator_info_get_capability(info, &cap);
+size_t required = opendal_operator_info_get_capability(info, &cap, sizeof(cap));
+if (opendal_capability_has(&cap, OPENDAL_CAP_WRITE_CAN_MULTI)) {
+    uint64_t max_part_size = cap.write_multi_max_size;
+}
+
+uint64_t hints = opendal_operator_info_get_hints(info);
+bool shared = opendal_hints_has(hints, OPENDAL_HINT_SHARED);
 ```
 
-New fields are only appended to `opendal_capability`, so source that
-initializes it by position keeps its meaning when rebuilt. Prefer designated
-initializers, which do not depend on field order:
+The function returns the full snapshot size. Pass `NULL` or a capacity of zero
+to query that size. `cap.struct_size` records the bytes written when the output
+has space for this field. Read a limit only if the complete field is inside the
+written prefix. The flag helper checks the prefix before reading a flag word.
+The six limit fields are `uint64_t`, with zero for an unset limit.
 
-```c
-opendal_capability cap = { .stat = true, .read = true };
+Use `opendal_operator_info_get_hints()` for `shared`, `dir_stat`, and
+`file_and_dir_coexist`. List limits, write presentation headers, and
+response overrides are best-effort options. Pass them through their existing
+setters when needed.
+
+Recompile C and Zig callers against the ABI 2 header and library. Dynamic
+loaders can check `opendal_c_abi_version()` and `opendal_c_capability_size()`
+before binding operation symbols.
+
+## Opaque operation options
+
+The list, stat, delete, read, reader, write, and copy option types are now
+opaque. Replace stack allocation, struct literals, and field assignments
+with calls to `*_new`, `*_set_*`, and `*_free` functions. Pass `NULL`
+when an operation should use its defaults. Allocate a fresh handle to reset
+an optional scalar that has no clear setter.
+
+```diff
+-opendal_read_options opts = {0};
+-opts.offset = 10;
+-opts.has_length = true;
+-opts.length = 20;
+-opendal_error *error = opendal_operator_read_with(op, path, &opts, &data);
++opendal_read_options *opts = opendal_read_options_new();
++opendal_read_options_set_range(opts, 10, 20);
++opendal_error *error = opendal_operator_read_with(op, path, opts, &data);
++opendal_read_options_free(opts);
 ```
 
-These changes break binary compatibility. Rebuild C and Zig consumers using
-`opendal.h` and `libopendal_c` from the same OpenDAL source version. Mixing
-binaries built against an older header with the new library is unsupported.
+String and write metadata setters copy their inputs before returning.
+Changing an input buffer later leaves the option value unchanged. Call the
+setter again to replace it. Pass `NULL` to a string setter to clear that
+option or `""` to set it to an empty string.
 
-Later releases keep this field order but can still break binary
-compatibility. Appending a field can increase `sizeof(opendal_capability)`, and
-`opendal_operator_info_get_capability` writes the whole struct into
-caller-provided storage, so a caller built with an older header may allocate
-too little space. C and Zig consumers must keep `opendal.h` and `libopendal_c`
-on the same version in every upgrade.
+Update native callers and any FFI declarations that expose the old structs,
+including callers through Zig's C imports.
 
 # Upgrade to v0.45
 

@@ -1,5 +1,19 @@
 # Unreleased
 
+## Capabilities and storage hints
+
+Use `op.hints().shared` in place of `op.capability().shared` on both
+`Operator` and `AsyncOperator`. `Hints` also reports
+`file_and_dir_coexist` and `dir_stat` and is importable from
+`opendal.capability`.
+
+Capability size limits remain `int | None` and cover the full unsigned
+64-bit range. Submit presentation headers, response overrides, and listing
+page limits directly through their options. Services can ignore these options,
+and their capability properties have been removed. A write with
+`user_metadata`, including an empty dictionary, requires
+`op.capability().write_with_user_metadata`.
+
 ## Python 3.11 minimum version
 
 Upgrade to Python 3.11 or later before installing the new binding. If you
@@ -24,13 +38,18 @@ entries, follow the [Alluxio service migration guidance](https://github.com/apac
 
 ## Checksum mismatch exception
 
-`Operator.write`, `AsyncOperator.write`, and file `close` raise
-`opendal.exceptions.ChecksumMismatch` when OpenDAL reports a checksum mismatch.
-Catch `ChecksumMismatch` directly to handle verification failures.
+`Operator.write`, `AsyncOperator.write`, `File.close`, and `AsyncFile.close`
+raise `opendal.exceptions.ChecksumMismatch` when OpenDAL reports a checksum
+mismatch. `ChecksumMismatch` inherits directly from Python's `Exception`.
 
 `File.write`, `AsyncFile.write`, and `File.flush` raise a subtype of both
-`ChecksumMismatch` and `OSError`. Existing `except OSError` handlers still
-catch those errors.
+`ChecksumMismatch` and `OSError`. Existing `except OSError` handlers still catch
+checksum failures from those three methods. Use `except ChecksumMismatch` to
+handle checksum failures from any of the methods above.
+
+In development builds where `ChecksumMismatch` inherited from `Unexpected`,
+`except Unexpected` also caught checksum failures. To keep one handler for both
+errors, use `except (ChecksumMismatch, Unexpected)`.
 
 ## Moka and MiniMoka configuration durations
 

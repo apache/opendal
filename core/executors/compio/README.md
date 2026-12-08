@@ -3,27 +3,15 @@
 `opendal-executor-compio` runs OpenDAL background tasks on a Compio dispatcher and provides timers that
 work independently of its task queue.
 
-## Use through `opendal`
+## Use Compio with an operator
 
-Enable the executor through the `opendal` facade:
+Add `opendal-executor-compio` alongside `opendal` or `opendal-core` on native
+targets. The Compio executor requires Rust 1.95 or later. To construct a
+dispatcher, enable the `dispatcher` feature of `compio` 0.19.
 
-```shell
-cargo add opendal --features executors-compio
-```
-
-The executor is available as `opendal::executors::CompioExecutor` on native
-targets. The Compio executor requires Rust 1.95 or later.
-
-## Use with `opendal-core`
-
-Add the split crates directly:
-
-```shell
-cargo add opendal-core opendal-executor-compio
-cargo add compio@0.19 --features dispatcher
-```
-
-Pass `CompioExecutor` to `Executor::with` when constructing an operation context.
+Pass `CompioExecutor` to `Executor::with` when configuring an operator's
+`OperationContext`. The example uses `opendal-core` for the core types. The
+`opendal` facade also exports those types.
 
 ```rust
 # fn main() -> std::io::Result<()> {

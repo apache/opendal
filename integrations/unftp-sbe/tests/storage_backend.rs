@@ -73,8 +73,12 @@ impl raw::Service for StatErrorService {
 
     fn capability(&self) -> opendal::Capability {
         let mut capability = self.inner.capability();
-        capability.list &= !self.hide_list;
+        capability = capability.with_list(capability.list() & !self.hide_list);
         capability
+    }
+
+    fn hints(&self) -> opendal::Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -214,6 +218,10 @@ impl raw::Service for CloseErrorService {
 
     fn capability(&self) -> opendal::Capability {
         self.inner.capability()
+    }
+
+    fn hints(&self) -> opendal::Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -400,7 +408,7 @@ async fn put_appends_at_end_of_file() -> Result<()> {
     let root = tempfile::tempdir()?;
     let fs = services::Fs::default().root(root.path().to_str().context("non-UTF-8 test root")?);
     let op = Operator::new(fs)?;
-    assert!(op.info().capability().write_can_append);
+    assert!(op.info().capability().write_can_append());
     let storage = OpendalStorage::new(op);
     let user = DefaultUser;
 
@@ -449,7 +457,7 @@ async fn put_rejects_offset_past_end_of_file() -> Result<()> {
 #[tokio::test]
 async fn put_rejects_offset_on_non_append_backend() -> Result<()> {
     let op = Operator::new(services::Memory::default())?;
-    assert!(!op.info().capability().write_can_append);
+    assert!(!op.info().capability().write_can_append());
     let storage = OpendalStorage::new(op);
     let user = DefaultUser;
 
@@ -735,7 +743,7 @@ async fn cwd_on_backend_without_list_capability() -> Result<()> {
     let cacache =
         services::Cacache::default().datadir(root.path().to_str().context("non-UTF-8 test root")?);
     let op = Operator::new(cacache)?;
-    assert!(!op.info().capability().list);
+    assert!(!op.info().capability().list());
     let storage = OpendalStorage::new(op);
     let user = DefaultUser;
 

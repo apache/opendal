@@ -410,14 +410,15 @@ func testCopyWithSourceVersionToSameFile(ctx context.Context, assert *require.As
 
 func copyMultiChunkSize(cap *opendal.Capability) (uint, uint) {
 	chunk := cap.CopyMultiMinSize()
-	if chunk == 0 {
+	// The test allocates one chunk plus one byte. The limit itself is uint64.
+	if chunk == 0 || chunk >= uint64(^uint(0)>>1) {
 		return 0, 0
 	}
 	maxChunk := cap.CopyMultiMaxSize()
 	if maxChunk != 0 && chunk > maxChunk {
 		return 0, 0
 	}
-	return chunk, chunk + 1
+	return uint(chunk), uint(chunk + 1)
 }
 
 func testCopyWithChunk(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

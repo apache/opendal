@@ -107,7 +107,7 @@ impl Deleter {
                 srv,
                 deleter,
                 concurrent,
-                capability.delete_max_size.unwrap_or(1).max(1),
+                usize::try_from(capability.delete_max_size().unwrap_or(1)).unwrap_or(usize::MAX),
             ));
         }
 

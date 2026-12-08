@@ -33,11 +33,11 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.read {
+    if cap.read() {
         tests.extend(async_trials!(op, test_read_not_exist));
     }
 
-    if cap.read && cap.write {
+    if cap.read() && cap.write() {
         tests.extend(async_trials!(
             op,
             test_read_full,
@@ -65,7 +65,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if cap.read && cap.write && cap.read_with_suffix {
+    if cap.read() && cap.write() && cap.read_with_suffix() {
         tests.extend(async_trials!(
             op,
             test_read_suffix,
@@ -79,7 +79,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let remotestorage_ignores_range = op.info().scheme() == "remotestorage"
         && std::env::var("OPENDAL_TEST_REMOTESTORAGE_IGNORES_RANGE").as_deref() == Ok("true");
 
-    if cap.read && !cap.write {
+    if cap.read() && !cap.write() {
         tests.extend(async_trials!(
             op,
             test_read_only_read_full,
@@ -99,17 +99,17 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         }
     }
 
-    if cap.read && !cap.write && cap.read_with_suffix && !remotestorage_ignores_range {
+    if cap.read() && !cap.write() && cap.read_with_suffix() && !remotestorage_ignores_range {
         tests.extend(async_trials!(op, test_read_only_read_with_suffix))
     }
 
-    if cap.read
-        && cap.read_with_version
-        && cap.stat
-        && cap.stat_with_version
-        && cap.write
-        && cap.write_with_checksum
-        && cap.write_can_multi
+    if cap.read()
+        && cap.read_with_version()
+        && cap.stat()
+        && cap.stat_with_version()
+        && cap.write()
+        && cap.write_with_checksum()
+        && cap.write_can_multi()
         && aws_s3_checksum_fixture(op)
     {
         tests.extend(async_trials!(op, test_s3_read_and_stat_with_checksum));
@@ -194,7 +194,7 @@ pub async fn test_read_limit(op: Operator) -> anyhow::Result<()> {
         ErrorKind::Unexpected | ErrorKind::RangeNotSatisfied
     ));
 
-    if op.info().capability().write_can_empty {
+    if op.info().capability().write_can_empty() {
         let empty = TEST_FIXTURE.new_file_path();
         op.write(&empty, Buffer::new()).await?;
         let err = op.read_with(&empty).limit(1).await.unwrap_err();
@@ -461,11 +461,12 @@ pub async fn test_s3_read_and_stat_with_checksum(op: Operator) -> anyhow::Result
     let composite = Operator::via_iter("s3", config)?.with_context(op.context().clone());
     let path = "s3-checksum-composite";
     TEST_FIXTURE.add_path(path.to_owned());
-    let chunk = op
-        .info()
-        .capability()
-        .write_multi_min_size
-        .expect("S3 multipart minimum");
+    let chunk = usize::try_from(
+        op.info()
+            .capability()
+            .write_multi_min_size()
+            .expect("S3 multipart minimum"),
+    )?;
     let mut content = vec![1; chunk + 1];
     content[chunk] = 2;
     let content = Bytes::from(content);
@@ -488,7 +489,7 @@ pub async fn test_read_not_exist(op: Operator) -> anyhow::Result<()> {
 
 /// Reader with if_match should match, else get a ConditionNotMatch error.
 pub async fn test_reader_with_if_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_match {
+    if !op.info().capability().read_with_if_match() {
         return Ok(());
     }
 
@@ -518,7 +519,7 @@ pub async fn test_reader_with_if_match(op: Operator) -> anyhow::Result<()> {
 
 /// Read with if_match should match, else get a ConditionNotMatch error.
 pub async fn test_read_with_if_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_match {
+    if !op.info().capability().read_with_if_match() {
         return Ok(());
     }
 
@@ -555,7 +556,7 @@ pub async fn test_read_with_if_match(op: Operator) -> anyhow::Result<()> {
 
 /// Reader with if_none_match should match, else get a ConditionNotMatch error.
 pub async fn test_reader_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_none_match {
+    if !op.info().capability().read_with_if_none_match() {
         return Ok(());
     }
 
@@ -588,7 +589,7 @@ pub async fn test_reader_with_if_none_match(op: Operator) -> anyhow::Result<()> 
 
 /// Reader with if_modified_since should match, otherwise, a ConditionNotMatch error will be returned.
 pub async fn test_reader_with_if_modified_since(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_modified_since {
+    if !op.info().capability().read_with_if_modified_since() {
         return Ok(());
     }
 
@@ -622,7 +623,7 @@ pub async fn test_reader_with_if_modified_since(op: Operator) -> anyhow::Result<
 
 /// Reader with if_unmodified_since should match, otherwise, a ConditionNotMatch error will be returned.
 pub async fn test_reader_with_if_unmodified_since(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_unmodified_since {
+    if !op.info().capability().read_with_if_unmodified_since() {
         return Ok(());
     }
 
@@ -656,7 +657,7 @@ pub async fn test_reader_with_if_unmodified_since(op: Operator) -> anyhow::Resul
 
 /// Read with if_none_match should match, else get a ConditionNotMatch error.
 pub async fn test_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_none_match {
+    if !op.info().capability().read_with_if_none_match() {
         return Ok(());
     }
 
@@ -697,7 +698,7 @@ pub async fn test_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
 /// Version preconditions should compare against the current live object version.
 pub async fn test_read_with_version_conditions(op: Operator) -> anyhow::Result<()> {
     let cap = op.info().capability();
-    if !cap.read_with_if_version_match || !cap.read_with_if_version_not_match {
+    if !cap.read_with_if_version_match() || !cap.read_with_if_version_not_match() {
         return Ok(());
     }
 
@@ -755,7 +756,7 @@ pub async fn test_read_with_version_conditions(op: Operator) -> anyhow::Result<(
 
 /// Read with dir path should return an error.
 pub async fn test_read_with_dir_path(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
 
@@ -788,7 +789,8 @@ pub async fn test_read_with_special_chars(op: Operator) -> anyhow::Result<()> {
 
 /// Read file with override-cache-control should succeed.
 pub async fn test_read_with_override_cache_control(op: Operator) -> anyhow::Result<()> {
-    if !(op.info().capability().read_with_override_cache_control && op.info().capability().presign)
+    if !op.info().capability().presign_read()
+        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos"))
     {
         return Ok(());
     }
@@ -832,11 +834,8 @@ pub async fn test_read_with_override_cache_control(op: Operator) -> anyhow::Resu
 
 /// Read file with override_content_disposition should succeed.
 pub async fn test_read_with_override_content_disposition(op: Operator) -> anyhow::Result<()> {
-    if !(op
-        .info()
-        .capability()
-        .read_with_override_content_disposition
-        && op.info().capability().presign)
+    if !op.info().capability().presign_read()
+        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "oss" | "cos" | "gcs"))
     {
         return Ok(());
     }
@@ -882,7 +881,9 @@ pub async fn test_read_with_override_content_disposition(op: Operator) -> anyhow
 
 /// Read file with override_content_type should succeed.
 pub async fn test_read_with_override_content_type(op: Operator) -> anyhow::Result<()> {
-    if !(op.info().capability().read_with_override_content_type && op.info().capability().presign) {
+    if !op.info().capability().presign_read()
+        || !(uses_s3_presign(&op) || matches!(op.info().scheme(), "b2" | "cos" | "gcs"))
+    {
         return Ok(());
     }
 
@@ -927,7 +928,7 @@ pub async fn test_read_with_override_content_type(op: Operator) -> anyhow::Resul
 
 /// Read with if_modified_since should match, otherwise, a ConditionNotMatch error will be returned.
 pub async fn test_read_with_if_modified_since(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_modified_since {
+    if !op.info().capability().read_with_if_modified_since() {
         return Ok(());
     }
 
@@ -958,7 +959,7 @@ pub async fn test_read_with_if_modified_since(op: Operator) -> anyhow::Result<()
 
 /// Read with if_unmodified_since should match, otherwise, a ConditionNotMatch error will be returned.
 pub async fn test_read_with_if_unmodified_since(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_unmodified_since {
+    if !op.info().capability().read_with_if_unmodified_since() {
         return Ok(());
     }
 
@@ -1069,7 +1070,7 @@ pub async fn test_read_only_read_with_dir_path(op: Operator) -> anyhow::Result<(
 
 /// Reader with if_match should match, else get a ConditionNotMatch error.
 pub async fn test_reader_only_read_with_if_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_match {
+    if !op.info().capability().read_with_if_match() {
         return Ok(());
     }
 
@@ -1101,7 +1102,7 @@ pub async fn test_reader_only_read_with_if_match(op: Operator) -> anyhow::Result
 
 /// Read with if_match should match, else get a ConditionNotMatch error.
 pub async fn test_read_only_read_with_if_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_match {
+    if !op.info().capability().read_with_if_match() {
         return Ok(());
     }
 
@@ -1131,7 +1132,7 @@ pub async fn test_read_only_read_with_if_match(op: Operator) -> anyhow::Result<(
 
 /// Reader with if_none_match should match, else get a ConditionNotMatch error.
 pub async fn test_reader_only_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_none_match {
+    if !op.info().capability().read_with_if_none_match() {
         return Ok(());
     }
 
@@ -1163,7 +1164,7 @@ pub async fn test_reader_only_read_with_if_none_match(op: Operator) -> anyhow::R
 
 /// Read with if_none_match should match, else get a ConditionNotMatch error.
 pub async fn test_read_only_read_with_if_none_match(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_if_none_match {
+    if !op.info().capability().read_with_if_none_match() {
         return Ok(());
     }
 
@@ -1195,7 +1196,7 @@ pub async fn test_read_only_read_with_if_none_match(op: Operator) -> anyhow::Res
 }
 
 pub async fn test_read_with_version(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_version {
+    if !op.info().capability().read_with_version() {
         return Ok(());
     }
 
@@ -1229,7 +1230,7 @@ pub async fn test_read_with_version(op: Operator) -> anyhow::Result<()> {
 }
 
 pub async fn test_read_with_not_existing_version(op: Operator) -> anyhow::Result<()> {
-    if !op.info().capability().read_with_version {
+    if !op.info().capability().read_with_version() {
         return Ok(());
     }
 

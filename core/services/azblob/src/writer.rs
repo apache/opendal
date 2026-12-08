@@ -457,14 +457,14 @@ mod tests {
                 .container("test")
                 .endpoint("https://account1.blob.core.windows.net")
                 .account_key(&BASE64_STANDARD.encode([42; 64]))
-                .credential_provider_chain(
+                .credential_provider(
                     ProvideCredentialChain::new().push(UnexpectedCredentialRequest),
                 ),
         )
         .unwrap()
         .with_context(OperationContext::new().with_http_transport(HttpTransporter::new(transport)));
-        assert!(op.info().capability().write_with_checksum);
-        assert!(op.info().capability().presign_write);
+        assert!(op.info().capability().write_with_checksum());
+        assert!(op.info().capability().presign_write());
 
         let algorithm = WriteChecksum::Algo(ChecksumAlgo::Crc64Nvme);
         let expected = WriteChecksum::Expected(Checksum::new(ChecksumAlgo::Crc64Nvme, [0; 8]));

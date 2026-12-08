@@ -17,12 +17,10 @@
  * under the License.
  */
 
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
-
 import { assert, describe, test } from 'vitest'
 
 import { EntryMode, Metadata, Operator } from '../index.mjs'
+import { declared } from './declarations.mjs'
 
 // Every `Metadata` member as `generated.d.ts` declared it before `Metadata`
 // was generated from core. Existing code relies on each name, member kind,
@@ -43,13 +41,6 @@ const FROZEN_MEMBERS = [
   'get mode(): EntryMode | null',
   'get version(): string | null',
 ]
-
-function declaredMembers() {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(/^export declare class Metadata \{\n([\s\S]*?)^\}/m)
-  assert.ok(body, 'generated.d.ts declares class Metadata')
-  return body[1].split('\n').map((line) => line.trim())
-}
 
 function matchesType(value, type) {
   return type.split(' | ').some((t) => {
@@ -74,7 +65,7 @@ describe('Metadata keeps its historical surface', async () => {
   const op = new Operator('memory')
   await op.write('file', 'OpenDAL')
   const meta = await op.stat('file')
-  const members = declaredMembers()
+  const members = declared('declare class', 'Metadata')
 
   for (const member of FROZEN_MEMBERS) {
     const [, getter, name, type] = member.match(/^(get )?(\w+)\(\): (.+)$/)
@@ -97,14 +88,16 @@ describe('Metadata keeps its historical surface', async () => {
 
 describe('Metadata.checksum', () => {
   test('is a getter that returns a Checksum or null', async () => {
-    assert.include(declaredMembers(), 'get checksum(): Checksum | null')
+    assert.include(declared('declare class', 'Metadata'), 'get checksum(): Checksum | null')
     const descriptor = Object.getOwnPropertyDescriptor(Metadata.prototype, 'checksum')
     assert.isFunction(descriptor?.get, 'checksum is a getter')
 
     // Memory reports no checksum.
     const op = new Operator('memory')
     assert.isNull((await op.write('file', 'OpenDAL')).checksum)
-    assert.isNull((await op.stat('file', { checksum: true })).checksum)
-    assert.isNull(op.statSync('file', { checksum: true }).checksum)
+    for (const metadata of [await op.stat('file', { checksum: true }), op.statSync('file', { checksum: true })]) {
+      assert.isNull(metadata.checksum)
+      assert.equal(metadata.contentLength, 7n)
+    }
   })
 })

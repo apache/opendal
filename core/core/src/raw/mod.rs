@@ -85,5 +85,7 @@ pub use futures_util::MaybeSend;
 mod enum_utils;
 pub use enum_utils::*;
 
+pub use crate::types::metadata::metadata_with_checksum;
+
 // Expose as a pub mod to avoid confusing.
 pub mod oio;

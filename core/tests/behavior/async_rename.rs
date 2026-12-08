@@ -22,7 +22,7 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.read && cap.write && cap.rename {
+    if cap.read() && cap.write() && cap.rename() {
         tests.extend(async_trials!(
             op,
             test_rename_file,
@@ -35,7 +35,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if cap.read && cap.write && cap.rename && cap.rename_with_if_not_exists {
+    if cap.read() && cap.write() && cap.rename() && cap.rename_with_if_not_exists() {
         tests.extend(async_trials!(
             op,
             test_rename_with_if_not_exists,
@@ -90,7 +90,7 @@ pub async fn test_rename_non_existing_source(op: Operator) -> Result<()> {
 
 /// Rename a dir as source should return an error.
 pub async fn test_rename_source_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
 
@@ -109,7 +109,7 @@ pub async fn test_rename_source_dir(op: Operator) -> Result<()> {
 
 /// Rename to a dir should return an error.
 pub async fn test_rename_target_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
 

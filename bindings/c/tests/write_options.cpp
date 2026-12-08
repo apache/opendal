@@ -20,7 +20,9 @@
 #include "gtest/gtest.h"
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -29,28 +31,9 @@ extern "C" {
 #include "opendal.h"
 }
 
-// opendal_write_options as released before options.rs was generated from
-// core. Its members are C ABI, so the generator must keep their order, types,
-// and offsets, and these functions with these exact prototypes.
 #define ASSERT_SIGNATURE(fn, type) \
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
-#define ASSERT_MEMBER_TYPE(member, type)                                              \
-    static_assert(std::is_same<decltype(opendal_write_options::member), type>::value, \
-        "opendal_write_options." #member " changed its type")
 
-ASSERT_MEMBER_TYPE(append, bool);
-ASSERT_MEMBER_TYPE(cache_control, const char*);
-ASSERT_MEMBER_TYPE(content_type, const char*);
-ASSERT_MEMBER_TYPE(content_disposition, const char*);
-ASSERT_MEMBER_TYPE(content_encoding, const char*);
-ASSERT_MEMBER_TYPE(if_match, const char*);
-ASSERT_MEMBER_TYPE(if_none_match, const char*);
-ASSERT_MEMBER_TYPE(if_not_exists, bool);
-ASSERT_MEMBER_TYPE(concurrent, uintptr_t);
-ASSERT_MEMBER_TYPE(has_chunk, bool);
-ASSERT_MEMBER_TYPE(chunk, uintptr_t);
-ASSERT_MEMBER_TYPE(user_metadata, const opendal_write_user_metadata_pair*);
-ASSERT_MEMBER_TYPE(user_metadata_len, uintptr_t);
 static_assert(std::is_same<decltype(opendal_write_user_metadata_pair::key), const char*>::value,
     "opendal_write_user_metadata_pair.key changed its type");
 static_assert(std::is_same<decltype(opendal_write_user_metadata_pair::value), const char*>::value,
@@ -81,33 +64,12 @@ constexpr bool initializable_with(std::index_sequence<I...>)
 
 } // namespace
 
-// Exactly the thirteen members above: a fourteenth member fails here.
-static_assert(initializable_with<opendal_write_options>(std::make_index_sequence<13>()),
-    "opendal_write_options lost a member");
-static_assert(!initializable_with<opendal_write_options>(std::make_index_sequence<14>()),
-    "opendal_write_options gained a member");
 static_assert(initializable_with<opendal_write_user_metadata_pair>(std::make_index_sequence<2>()),
     "opendal_write_user_metadata_pair lost a member");
 static_assert(!initializable_with<opendal_write_user_metadata_pair>(std::make_index_sequence<3>()),
     "opendal_write_user_metadata_pair gained a member");
 
 #if UINTPTR_MAX == UINT64_MAX
-static_assert(sizeof(opendal_write_options) == 104, "opendal_write_options changed its size");
-static_assert(offsetof(opendal_write_options, append) == 0, "append moved");
-static_assert(offsetof(opendal_write_options, cache_control) == 8, "cache_control moved");
-static_assert(offsetof(opendal_write_options, content_type) == 16, "content_type moved");
-static_assert(offsetof(opendal_write_options, content_disposition) == 24,
-    "content_disposition moved");
-static_assert(offsetof(opendal_write_options, content_encoding) == 32, "content_encoding moved");
-static_assert(offsetof(opendal_write_options, if_match) == 40, "if_match moved");
-static_assert(offsetof(opendal_write_options, if_none_match) == 48, "if_none_match moved");
-static_assert(offsetof(opendal_write_options, if_not_exists) == 56, "if_not_exists moved");
-static_assert(offsetof(opendal_write_options, concurrent) == 64, "concurrent moved");
-static_assert(offsetof(opendal_write_options, has_chunk) == 72, "has_chunk moved");
-static_assert(offsetof(opendal_write_options, chunk) == 80, "chunk moved");
-static_assert(offsetof(opendal_write_options, user_metadata) == 88, "user_metadata moved");
-static_assert(offsetof(opendal_write_options, user_metadata_len) == 96,
-    "user_metadata_len moved");
 static_assert(sizeof(opendal_write_user_metadata_pair) == 16,
     "opendal_write_user_metadata_pair changed its size");
 static_assert(offsetof(opendal_write_user_metadata_pair, key) == 0, "key moved");
@@ -164,64 +126,15 @@ ASSERT_SIGNATURE(opendal_operator_presign_write_with_cancel,
         const struct opendal_write_options*, const struct opendal_cancel_token*,
         struct opendal_presigned_request**));
 
-// The setters store the caller's pointers, and the chunk setter also sets
-// `has_chunk`.
-TEST(OpendalWriteOptionsTest, SettersStoreValues)
+TEST(OpendalWriteOptionsTest, NullPointerGuards)
 {
-    // Stack strings and pairs: freeing one of them fails under
-    // AddressSanitizer.
-    char content_type[] = "text/plain";
-    char if_match[] = "\"m\"";
-    opendal_write_user_metadata_pair pairs[] = { { "k", "v" } };
-
+    const opendal_write_user_metadata_pair pairs[] = { { "k", "v" } };
     opendal_write_options_set_append(nullptr, true);
-    opendal_write_options_set_content_type(nullptr, content_type);
+    opendal_write_options_set_content_type(nullptr, "value");
     opendal_write_options_set_concurrent(nullptr, 1);
     opendal_write_options_set_chunk(nullptr, 1);
     opendal_write_options_set_user_metadata(nullptr, pairs, 1);
     opendal_write_options_free(nullptr);
-
-    opendal_write_options* opts = opendal_write_options_new();
-    ASSERT_NE(opts, nullptr);
-    EXPECT_FALSE(opts->append);
-    EXPECT_EQ(opts->cache_control, nullptr);
-    EXPECT_EQ(opts->content_type, nullptr);
-    EXPECT_EQ(opts->content_disposition, nullptr);
-    EXPECT_EQ(opts->content_encoding, nullptr);
-    EXPECT_EQ(opts->if_match, nullptr);
-    EXPECT_EQ(opts->if_none_match, nullptr);
-    EXPECT_FALSE(opts->if_not_exists);
-    EXPECT_EQ(opts->concurrent, 0u);
-    EXPECT_FALSE(opts->has_chunk);
-    EXPECT_EQ(opts->chunk, 0u);
-    EXPECT_EQ(opts->user_metadata, nullptr);
-    EXPECT_EQ(opts->user_metadata_len, 0u);
-
-    opendal_write_options_set_append(opts, true);
-    opendal_write_options_set_content_type(opts, content_type);
-    opendal_write_options_set_if_match(opts, if_match);
-    opendal_write_options_set_if_not_exists(opts, true);
-    opendal_write_options_set_concurrent(opts, 5);
-    opendal_write_options_set_chunk(opts, 0);
-    opendal_write_options_set_user_metadata(opts, pairs, 1);
-
-    EXPECT_TRUE(opts->append);
-    EXPECT_EQ(opts->content_type, content_type);
-    EXPECT_EQ(opts->if_match, if_match);
-    EXPECT_TRUE(opts->if_not_exists);
-    EXPECT_EQ(opts->concurrent, 5u);
-    EXPECT_TRUE(opts->has_chunk);
-    EXPECT_EQ(opts->chunk, 0u);
-    EXPECT_EQ(opts->user_metadata, pairs);
-    EXPECT_EQ(opts->user_metadata_len, 1u);
-
-    opendal_write_options_set_content_type(opts, nullptr);
-    opendal_write_options_set_user_metadata(opts, nullptr, 0);
-    EXPECT_EQ(opts->content_type, nullptr);
-    EXPECT_EQ(opts->user_metadata, nullptr);
-    EXPECT_EQ(opts->user_metadata_len, 0u);
-
-    opendal_write_options_free(opts);
 }
 
 class OpendalWriteOptionsMemoryTest : public ::testing::Test {
@@ -299,6 +212,16 @@ protected:
         return content;
     }
 
+    void expect_content_type(const char* path, const char* expected)
+    {
+        opendal_metadata* meta = nullptr;
+        ASSERT_EQ(opendal_operator_stat(this->p, path, &meta), nullptr);
+        char* actual = opendal_metadata_content_type(meta);
+        EXPECT_STREQ(actual, expected);
+        opendal_string_free(actual);
+        opendal_metadata_free(meta);
+    }
+
     // The user metadata that a stat of path returns, "none" without user
     // metadata, or the stat error.
     std::map<std::string, std::string> user_metadata(const char* path)
@@ -350,15 +273,77 @@ TEST_F(OpendalWriteOptionsMemoryTest, SupportedOptionsWrite)
     EXPECT_EQ(write_with("empty", opts), "ok");
     std::map<std::string, std::string> none = { { "none", "" } };
     EXPECT_EQ(user_metadata("empty"), none);
+
+    opendal_write_options_set_user_metadata(opts, pairs + 1, 2);
+    EXPECT_EQ(write_with("skipped-pairs", opts), "ok");
+    EXPECT_TRUE(user_metadata("skipped-pairs").empty());
+
+    opendal_write_options_set_user_metadata(opts, pairs, 1);
+    EXPECT_EQ(write_with("reset", opts), "ok");
+    want = { { "a", "1" } };
+    EXPECT_EQ(user_metadata("reset"), want);
+    opendal_write_options_free(opts);
+}
+
+TEST_F(OpendalWriteOptionsMemoryTest, OwnsInputsAndSnapshotsWriterOptions)
+{
+    // Spell out the UTF-8 bytes to keep the fixture portable across source encodings.
+    constexpr char utf8_value[] = { 'c', 'a', 'f', '\xc3', '\xa9', '\0' };
+    auto content_type = std::make_unique<char[]>(sizeof("text/plain"));
+    auto key = std::make_unique<char[]>(sizeof("key"));
+    auto value = std::make_unique<char[]>(sizeof(utf8_value));
+    auto pairs = std::make_unique<opendal_write_user_metadata_pair[]>(1);
+    std::strcpy(content_type.get(), "text/plain");
+    std::strcpy(key.get(), "key");
+    std::strcpy(value.get(), utf8_value);
+    pairs[0] = { key.get(), value.get() };
+
+    opendal_write_options* opts = opendal_write_options_new();
+    opendal_write_options_set_content_type(opts, content_type.get());
+    opendal_write_options_set_user_metadata(opts, pairs.get(), 1);
+
+    // Keep the input buffers valid while checking that later edits have no effect.
+    content_type[0] = 'X';
+    key[0] = 'X';
+    value[0] = 'X';
+    EXPECT_EQ(write_with("edited-strings", opts), "ok");
+    expect_content_type("edited-strings", "text/plain");
+    const std::map<std::string, std::string> expected = { { "key", utf8_value } };
+    EXPECT_EQ(user_metadata("edited-strings"), expected);
+    pairs[0] = { "other", "pair" };
+    EXPECT_EQ(write_with("edited-pairs", opts), "ok");
+    EXPECT_EQ(user_metadata("edited-pairs"), expected);
+
+    pairs.reset();
+    key.reset();
+    value.reset();
+    content_type.reset();
+    opendal_writer* writer = nullptr;
+    ASSERT_EQ(opendal_operator_writer_with_cancel(this->p, "streamed", opts, nullptr, &writer),
+        nullptr);
+
+    opendal_write_options_set_content_type(opts, "");
+    opendal_write_options_set_user_metadata(opts, nullptr, 1);
+    EXPECT_EQ(write_with("empty", opts), "ok");
+    expect_content_type("empty", "");
+    const std::map<std::string, std::string> absent = { { "none", "" } };
+    EXPECT_EQ(user_metadata("empty"), absent);
+    opendal_write_options_set_content_type(opts, nullptr);
+    EXPECT_EQ(write_with("cleared", opts), "ok");
+    expect_content_type("cleared", nullptr);
+    expect_content_type("file", nullptr); // Written with NULL options.
     opendal_write_options_free(opts);
 
-    // Stack options work as heap options do.
-    opendal_write_options stack = {};
-    stack.user_metadata = pairs;
-    stack.user_metadata_len = 1;
-    EXPECT_EQ(write_with("stack", &stack), "ok");
-    want = { { "a", "1" } };
-    EXPECT_EQ(user_metadata("stack"), want);
+    uint8_t content[] = "streamed bytes";
+    opendal_bytes data = { .data = content, .len = sizeof(content) - 1 };
+    uintptr_t written = 0;
+    EXPECT_EQ(opendal_writer_write(writer, &data, &written), nullptr);
+    EXPECT_EQ(written, data.len);
+    EXPECT_EQ(opendal_writer_close(writer), nullptr);
+    opendal_writer_free(writer);
+    EXPECT_EQ(read("streamed"), "streamed bytes");
+    expect_content_type("streamed", "text/plain");
+    EXPECT_EQ(user_metadata("streamed"), expected);
 }
 
 // Memory advertises none of append, if_match, and if_none_match, so each
@@ -395,9 +380,6 @@ TEST_F(OpendalWriteOptionsMemoryTest, IfNotExistsFailsOnClose)
         "create ok, write ok, write ok, close " + error(OPENDAL_CONDITION_NOT_MATCH));
     EXPECT_EQ(writer("new", opts), "create ok, write ok, write ok, close ok");
     EXPECT_EQ(read("new"), "0123456789");
+    EXPECT_EQ(write_with("new", opts), error(OPENDAL_CONDITION_NOT_MATCH));
     opendal_write_options_free(opts);
-
-    opendal_write_options stack = {};
-    stack.if_not_exists = true;
-    EXPECT_EQ(write_with("new", &stack), error(OPENDAL_CONDITION_NOT_MATCH));
 }

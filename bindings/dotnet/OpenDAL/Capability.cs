@@ -24,7 +24,7 @@ using OpenDAL.Interop.NativeObject;
 namespace OpenDAL;
 
 /// <summary>
-/// Capability is used to describe what operations are supported by current operator.
+/// The operations and constraints supported by the composed operator.
 /// </summary>
 /// <remarks>
 /// This model maps from native capability payload returned by OpenDAL.
@@ -42,9 +42,6 @@ public struct Capability
         StatWithIfVersionNotMatch = native.statWithIfVersionNotMatch != 0;
         StatWithIfModifiedSince = native.statWithIfModifiedSince != 0;
         StatWithIfUnmodifiedSince = native.statWithIfUnmodifiedSince != 0;
-        StatWithOverrideCacheControl = native.statWithOverrideCacheControl != 0;
-        StatWithOverrideContentDisposition = native.statWithOverrideContentDisposition != 0;
-        StatWithOverrideContentType = native.statWithOverrideContentType != 0;
         StatWithVersion = native.statWithVersion != 0;
         Read = native.read != 0;
         ReadWithIfMatch = native.readWithIfMatch != 0;
@@ -53,22 +50,13 @@ public struct Capability
         ReadWithIfVersionNotMatch = native.readWithIfVersionNotMatch != 0;
         ReadWithIfModifiedSince = native.readWithIfModifiedSince != 0;
         ReadWithIfUnmodifiedSince = native.readWithIfUnmodifiedSince != 0;
-        ReadWithOverrideCacheControl = native.readWithOverrideCacheControl != 0;
-        ReadWithOverrideContentDisposition = native.readWithOverrideContentDisposition != 0;
-        ReadWithOverrideContentType = native.readWithOverrideContentType != 0;
         ReadWithVersion = native.readWithVersion != 0;
         ReadWithSuffix = native.readWithSuffix != 0;
-        ReadWithChecksum = native.readWithChecksum != 0;
         Write = native.write != 0;
         WriteCanMulti = native.writeCanMulti != 0;
         WriteCanEmpty = native.writeCanEmpty != 0;
         WriteCanAppend = native.writeCanAppend != 0;
         WriteCanCopyFrom = native.writeCanCopyFrom != 0;
-        WriteWithContentType = native.writeWithContentType != 0;
-        WriteWithContentDisposition = native.writeWithContentDisposition != 0;
-        WriteWithContentEncoding = native.writeWithContentEncoding != 0;
-        WriteWithContentLanguage = native.writeWithContentLanguage != 0;
-        WriteWithCacheControl = native.writeWithCacheControl != 0;
         WriteWithIfMatch = native.writeWithIfMatch != 0;
         WriteWithIfNoneMatch = native.writeWithIfNoneMatch != 0;
         WriteWithIfVersionMatch = native.writeWithIfVersionMatch != 0;
@@ -77,10 +65,9 @@ public struct Capability
         WriteWithUserMetadata = native.writeWithUserMetadata != 0;
         WriteWithExpires = native.writeWithExpires != 0;
         WriteWithChecksum = native.writeWithChecksum != 0;
-        WriteMultiMaxSize = native.writeMultiMaxSize == nuint.MaxValue ? null : native.writeMultiMaxSize;
-        WriteMultiMinSize = native.writeMultiMinSize == nuint.MaxValue ? null : native.writeMultiMinSize;
-        WriteTotalMaxSize = native.writeTotalMaxSize == nuint.MaxValue ? null : native.writeTotalMaxSize;
-        CreateDir = native.createDir != 0;
+        WriteMultiMinSize = DecodeLimit(native.writeMultiMinSize);
+        WriteMultiMaxSize = DecodeLimit(native.writeMultiMaxSize);
+        WriteTotalMaxSize = DecodeLimit(native.writeTotalMaxSize);
         Delete = native.delete != 0;
         DeleteWithVersion = native.deleteWithVersion != 0;
         DeleteWithRecursive = native.deleteWithRecursive != 0;
@@ -88,7 +75,7 @@ public struct Capability
         DeleteWithIfNoneMatch = native.deleteWithIfNoneMatch != 0;
         DeleteWithIfVersionMatch = native.deleteWithIfVersionMatch != 0;
         DeleteWithIfVersionNotMatch = native.deleteWithIfVersionNotMatch != 0;
-        DeleteMaxSize = native.deleteMaxSize == nuint.MaxValue ? null : native.deleteMaxSize;
+        DeleteMaxSize = DecodeLimit(native.deleteMaxSize);
         Copy = native.copy != 0;
         CopyWithIfNotExists = native.copyWithIfNotExists != 0;
         CopyWithIfMatch = native.copyWithIfMatch != 0;
@@ -100,13 +87,9 @@ public struct Capability
         CopyWithContentType = native.copyWithContentType != 0;
         CopyWithContentLanguage = native.copyWithContentLanguage != 0;
         CopyCanMulti = native.copyCanMulti != 0;
-        CopyMultiMaxSize = native.copyMultiMaxSize == nuint.MaxValue ? null : native.copyMultiMaxSize;
-        CopyMultiMinSize = native.copyMultiMinSize == nuint.MaxValue ? null : native.copyMultiMinSize;
+        CopyMultiMinSize = DecodeLimit(native.copyMultiMinSize);
+        CopyMultiMaxSize = DecodeLimit(native.copyMultiMaxSize);
         Compose = native.compose != 0;
-        ComposeWithContentType = native.composeWithContentType != 0;
-        ComposeWithContentDisposition = native.composeWithContentDisposition != 0;
-        ComposeWithContentEncoding = native.composeWithContentEncoding != 0;
-        ComposeWithCacheControl = native.composeWithCacheControl != 0;
         ComposeWithUserMetadata = native.composeWithUserMetadata != 0;
         ComposeWithIfMatch = native.composeWithIfMatch != 0;
         ComposeWithIfNoneMatch = native.composeWithIfNoneMatch != 0;
@@ -121,19 +104,24 @@ public struct Capability
         Rename = native.rename != 0;
         RenameWithIfNotExists = native.renameWithIfNotExists != 0;
         List = native.list != 0;
-        ListWithLimit = native.listWithLimit != 0;
         ListWithStartAfter = native.listWithStartAfter != 0;
         ListWithRecursive = native.listWithRecursive != 0;
         ListWithVersions = native.listWithVersions != 0;
         ListWithDeleted = native.listWithDeleted != 0;
         ListWithGlob = native.listWithGlob != 0;
-        Presign = native.presign != 0;
         PresignRead = native.presignRead != 0;
         PresignStat = native.presignStat != 0;
         PresignWrite = native.presignWrite != 0;
         PresignDelete = native.presignDelete != 0;
-        Shared = native.shared != 0;
+        CreateDir = native.createDir != 0;
+        Presign = native.presign != 0;
     }
+    private static ulong? DecodeLimit(ulong value) => value switch
+    {
+        ulong.MaxValue => null,
+        0 => ulong.MaxValue,
+        _ => value,
+    };
 
     /// <summary>
     /// Indicates if the operator supports metadata retrieval operations.
@@ -169,21 +157,6 @@ public struct Capability
     /// Indicates if conditional stat operations using If-Unmodified-Since are supported.
     /// </summary>
     public bool StatWithIfUnmodifiedSince { get; private set; }
-
-    /// <summary>
-    /// Indicates if Cache-Control header override is supported during stat operations.
-    /// </summary>
-    public bool StatWithOverrideCacheControl { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Disposition header override is supported during stat operations.
-    /// </summary>
-    public bool StatWithOverrideContentDisposition { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Type header override is supported during stat operations.
-    /// </summary>
-    public bool StatWithOverrideContentType { get; private set; }
 
     /// <summary>
     /// Indicates if versions stat operations are supported.
@@ -226,21 +199,6 @@ public struct Capability
     public bool ReadWithIfUnmodifiedSince { get; private set; }
 
     /// <summary>
-    /// Indicates if Cache-Control header override is supported during read operations.
-    /// </summary>
-    public bool ReadWithOverrideCacheControl { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Disposition header override is supported during read operations.
-    /// </summary>
-    public bool ReadWithOverrideContentDisposition { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Type header override is supported during read operations.
-    /// </summary>
-    public bool ReadWithOverrideContentType { get; private set; }
-
-    /// <summary>
     /// Indicates if versions read operations are supported.
     /// </summary>
     public bool ReadWithVersion { get; private set; }
@@ -249,11 +207,6 @@ public struct Capability
     /// Indicates if suffix read operations are supported.
     /// </summary>
     public bool ReadWithSuffix { get; private set; }
-
-    /// <summary>
-    /// Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested.
-    /// </summary>
-    public bool ReadWithChecksum { get; private set; }
 
     /// <summary>
     /// Indicates if the operator supports write operations.
@@ -279,31 +232,6 @@ public struct Capability
     /// Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability.
     /// </summary>
     public bool WriteCanCopyFrom { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Type can be specified during write operations.
-    /// </summary>
-    public bool WriteWithContentType { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Disposition can be specified during write operations.
-    /// </summary>
-    public bool WriteWithContentDisposition { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Encoding can be specified during write operations.
-    /// </summary>
-    public bool WriteWithContentEncoding { get; private set; }
-
-    /// <summary>
-    /// Indicates if a write can store Content-Language and a subsequent stat can retrieve it.
-    /// </summary>
-    public bool WriteWithContentLanguage { get; private set; }
-
-    /// <summary>
-    /// Indicates if Cache-Control can be specified during write operations.
-    /// </summary>
-    public bool WriteWithCacheControl { get; private set; }
 
     /// <summary>
     /// Indicates if conditional write operations using If-Match are supported.
@@ -346,24 +274,19 @@ public struct Capability
     public bool WriteWithChecksum { get; private set; }
 
     /// <summary>
-    /// Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
-    /// </summary>
-    public ulong? WriteMultiMaxSize { get; private set; }
-
-    /// <summary>
     /// Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part.
     /// </summary>
     public ulong? WriteMultiMinSize { get; private set; }
 
     /// <summary>
+    /// Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
+    /// </summary>
+    public ulong? WriteMultiMaxSize { get; private set; }
+
+    /// <summary>
     /// Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit.
     /// </summary>
     public ulong? WriteTotalMaxSize { get; private set; }
-
-    /// <summary>
-    /// Indicates if directory creation is supported.
-    /// </summary>
-    public bool CreateDir { get; private set; }
 
     /// <summary>
     /// Indicates if delete operations are supported.
@@ -461,39 +384,19 @@ public struct Capability
     public bool CopyCanMulti { get; private set; }
 
     /// <summary>
-    /// Maximum size supported for segmented copy tasks.
-    /// </summary>
-    public ulong? CopyMultiMaxSize { get; private set; }
-
-    /// <summary>
     /// Minimum size required for segmented copy tasks.
     /// </summary>
     public ulong? CopyMultiMinSize { get; private set; }
 
     /// <summary>
+    /// Maximum size supported for segmented copy tasks.
+    /// </summary>
+    public ulong? CopyMultiMaxSize { get; private set; }
+
+    /// <summary>
     /// Indicates if the operator supports composing complete source objects.
     /// </summary>
     public bool Compose { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Type can be specified during composition.
-    /// </summary>
-    public bool ComposeWithContentType { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Disposition can be specified during composition.
-    /// </summary>
-    public bool ComposeWithContentDisposition { get; private set; }
-
-    /// <summary>
-    /// Indicates if Content-Encoding can be specified during composition.
-    /// </summary>
-    public bool ComposeWithContentEncoding { get; private set; }
-
-    /// <summary>
-    /// Indicates if Cache-Control can be specified during composition.
-    /// </summary>
-    public bool ComposeWithCacheControl { get; private set; }
 
     /// <summary>
     /// Indicates if custom user metadata can be attached during composition.
@@ -566,11 +469,6 @@ public struct Capability
     public bool List { get; private set; }
 
     /// <summary>
-    /// Indicates if list operations support result limiting.
-    /// </summary>
-    public bool ListWithLimit { get; private set; }
-
-    /// <summary>
     /// Indicates if list operations support continuation from a specific point.
     /// </summary>
     public bool ListWithStartAfter { get; private set; }
@@ -596,11 +494,6 @@ public struct Capability
     public bool ListWithGlob { get; private set; }
 
     /// <summary>
-    /// Indicates if presigned URL generation is supported.
-    /// </summary>
-    public bool Presign { get; private set; }
-
-    /// <summary>
     /// Indicates if presigned URLs for read operations are supported.
     /// </summary>
     public bool PresignRead { get; private set; }
@@ -621,7 +514,12 @@ public struct Capability
     public bool PresignDelete { get; private set; }
 
     /// <summary>
-    /// Indicate if the operator supports shared access.
+    /// Indicates if directory creation is supported.
     /// </summary>
-    public bool Shared { get; private set; }
+    public bool CreateDir { get; private set; }
+
+    /// <summary>
+    /// Indicates if any operation supports presigned URL generation.
+    /// </summary>
+    public bool Presign { get; private set; }
 }

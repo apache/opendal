@@ -183,7 +183,7 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Test website image processing
+      - name: Test website plugins
         run: pnpm test
 
       - name: Check dependencies

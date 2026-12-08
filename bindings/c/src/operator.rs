@@ -365,13 +365,8 @@ pub unsafe extern "C" fn opendal_operator_write(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A non-NULL
-///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
-///   key and value in them to a readable, nul-terminated C string, until this function
-///   returns. A string that is not valid UTF-8 makes this function panic. The
-///   `opendal_write_options` string and user metadata setters store the caller's
-///   pointers, not copies.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_write_with(
     op: &opendal_operator,
@@ -414,13 +409,8 @@ pub unsafe extern "C" fn opendal_operator_write_with(
 /// * The `bytes` provided has valid byte in the `data` field and the `len` field is set
 ///   correctly.
 /// * `meta` must be a valid, aligned, writable pointer.
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A non-NULL
-///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
-///   key and value in them to a readable, nul-terminated C string, until this function
-///   returns. A string that is not valid UTF-8 makes this function panic. The
-///   `opendal_write_options` string and user metadata setters store the caller's
-///   pointers, not copies.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 ///
 /// # Panic
 ///
@@ -454,13 +444,8 @@ pub unsafe extern "C" fn opendal_operator_write_with_metadata(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A non-NULL
-///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
-///   key and value in them to a readable, nul-terminated C string, until this function
-///   returns. A string that is not valid UTF-8 makes this function panic. The
-///   `opendal_write_options` string and user metadata setters store the caller's
-///   pointers, not copies.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_write_with_cancel(
     op: &opendal_operator,
@@ -480,10 +465,7 @@ pub unsafe extern "C" fn opendal_operator_write_with_cancel(
     let opts = if opts.is_null() {
         core::options::WriteOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string and the user metadata pairs in it readable
-        // until this call returns, as the `opendal_write_options_set_*`
-        // setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         (*opts).to_core()
     };
     let bytes = match bytes.to_buffer() {
@@ -580,10 +562,8 @@ pub unsafe extern "C" fn opendal_operator_read(
 /// * The memory pointed to by `path` must contain a valid nul terminator at the end of
 ///   the string.
 /// * `bytes` must point to valid, aligned, writable storage.
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_read_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 ///
 /// # Panic
 ///
@@ -606,10 +586,8 @@ pub unsafe extern "C" fn opendal_operator_read_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_read_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_read_with_cancel(
     op: &opendal_operator,
@@ -627,9 +605,7 @@ pub unsafe extern "C" fn opendal_operator_read_with_cancel(
     let opts = if opts.is_null() {
         core::options::ReadOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string in it readable and nul-terminated until this
-        // call returns, as the `opendal_read_options_set_*` setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         match (*opts).to_core() {
             Ok(opts) => opts,
             Err(e) => return opendal_error::new(e),
@@ -709,10 +685,8 @@ pub unsafe extern "C" fn opendal_operator_reader(
 /// * The memory pointed to by `path` must contain a valid nul terminator at the end of
 ///   the string.
 /// * `reader` must be a valid, aligned, writable pointer.
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_reader_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 ///
 /// # Panic
 ///
@@ -735,10 +709,8 @@ pub unsafe extern "C" fn opendal_operator_reader_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_reader_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_reader_with_cancel(
     op: &opendal_operator,
@@ -756,9 +728,7 @@ pub unsafe extern "C" fn opendal_operator_reader_with_cancel(
     let opts = if opts.is_null() {
         core::options::ReaderOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string in it readable and nul-terminated until this
-        // call returns, as the `opendal_reader_options_set_*` setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         match (*opts).to_core() {
             Ok(opts) => opts,
             Err(e) => return opendal_error::new(e),
@@ -828,15 +798,8 @@ pub unsafe extern "C" fn opendal_operator_writer(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A non-NULL
-///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
-///   key and value in them to a readable, nul-terminated C string, until this function
-///   returns. A string that is not valid UTF-8 makes this function panic. The
-///   `opendal_write_options` string and user metadata setters store the caller's
-///   pointers, not copies.
-///   The returned writer does not read `*opts`, so the caller can free the options,
-///   their strings, and the pairs when this function returns.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_writer_with(
     op: &opendal_operator,
@@ -855,15 +818,8 @@ pub unsafe extern "C" fn opendal_operator_writer_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A non-NULL
-///   `user_metadata` must point to `user_metadata_len` readable pairs, and each non-NULL
-///   key and value in them to a readable, nul-terminated C string, until this function
-///   returns. A string that is not valid UTF-8 makes this function panic. The
-///   `opendal_write_options` string and user metadata setters store the caller's
-///   pointers, not copies.
-///   The returned writer does not read `*opts`, so the caller can free the options,
-///   their strings, and the pairs when this function returns.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_writer_with_cancel(
     op: &opendal_operator,
@@ -881,10 +837,7 @@ pub unsafe extern "C" fn opendal_operator_writer_with_cancel(
     let opts = if opts.is_null() {
         core::options::WriteOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string and the user metadata pairs in it readable
-        // until this call returns, as the `opendal_write_options_set_*`
-        // setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
@@ -968,10 +921,8 @@ pub unsafe extern "C" fn opendal_operator_delete(
 ///
 /// * The memory pointed to by `path` must contain a valid nul terminator at the end of
 ///   the string.
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
-///   a copy of its string, which meets this.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 ///
 /// # Panic
 ///
@@ -991,10 +942,8 @@ pub unsafe extern "C" fn opendal_operator_delete_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. `opendal_delete_options_set_version` stores
-///   a copy of its string, which meets this.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_delete_with_cancel(
     op: &opendal_operator,
@@ -1009,10 +958,7 @@ pub unsafe extern "C" fn opendal_operator_delete_with_cancel(
     let delete_opts = if opts.is_null() {
         core::options::DeleteOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function passes
-        // options whose non-null `version` is a readable, nul-terminated C
-        // string, such as the copy that `opendal_delete_options_set_version`
-        // makes.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
@@ -1210,10 +1156,8 @@ pub unsafe extern "C" fn opendal_operator_stat(
 /// * The memory pointed to by `path` must contain a valid nul terminator at the end of
 ///   the string.
 /// * `meta` must be a valid, aligned, writable pointer.
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 ///
 /// # Panic
 ///
@@ -1236,10 +1180,8 @@ pub unsafe extern "C" fn opendal_operator_stat_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_stat_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_stat_with_cancel(
     op: &opendal_operator,
@@ -1257,9 +1199,7 @@ pub unsafe extern "C" fn opendal_operator_stat_with_cancel(
     let opts = if opts.is_null() {
         core::options::StatOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string in it readable and nul-terminated until this
-        // call returns, as the `opendal_stat_options_set_*` setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         match (*opts).to_core() {
             Ok(opts) => opts,
             Err(e) => return opendal_error::new(e),
@@ -1356,10 +1296,8 @@ pub unsafe extern "C" fn opendal_operator_list(
 /// * The memory pointed to by `path` must contain a valid null terminator at the end of
 ///   the string.
 /// * `lister` must be a valid, aligned, writable pointer.
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. `opendal_list_options_set_start_after`
-///   stores a copy of its string, which meets this.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 ///
 /// # Panic
 ///
@@ -1382,10 +1320,8 @@ pub unsafe extern "C" fn opendal_operator_list_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. `opendal_list_options_set_start_after`
-///   stores a copy of its string, which meets this.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_list_with_cancel(
     op: &opendal_operator,
@@ -1403,10 +1339,7 @@ pub unsafe extern "C" fn opendal_operator_list_with_cancel(
     let list_opts = if opts.is_null() {
         core::options::ListOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function passes
-        // options whose non-null `start_after` is a readable, nul-terminated C
-        // string, such as the copy that `opendal_list_options_set_start_after`
-        // makes.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
@@ -1659,10 +1592,8 @@ pub unsafe extern "C" fn opendal_operator_copy(
 /// It is **safe** under the cases below
 /// * The memory pointed to by `src` and `dest` must contain a valid nul terminator at the end of
 ///   the string.
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 ///
 /// # Panic
 ///
@@ -1683,10 +1614,8 @@ pub unsafe extern "C" fn opendal_operator_copy_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
-///   store the caller's pointer, not a copy.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_copy_with_cancel(
     op: &opendal_operator,
@@ -1706,9 +1635,7 @@ pub unsafe extern "C" fn opendal_operator_copy_with_cancel(
     let copy_opts = if opts.is_null() {
         core::options::CopyOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string in it readable and nul-terminated until this
-        // call returns, as the `opendal_copy_options_set_*` setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);
@@ -1792,11 +1719,8 @@ pub unsafe extern "C" fn opendal_operator_copier(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
-///   store the caller's pointer, not a copy. The returned copier does not read `*opts`,
-///   so the caller can free the options and their strings when this function returns.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_copier_with(
     op: &opendal_operator,
@@ -1816,11 +1740,8 @@ pub unsafe extern "C" fn opendal_operator_copier_with(
 ///
 /// # Safety
 ///
-/// * If `opts` is not NULL, each non-NULL string member of `*opts` must point to a
-///   readable, nul-terminated C string until this function returns. A string that is not
-///   valid UTF-8 makes this function panic. The `opendal_copy_options` string setters
-///   store the caller's pointer, not a copy. The returned copier does not read `*opts`,
-///   so the caller can free the options and their strings when this function returns.
+/// * A non-NULL `opts` must be a valid options handle and remain unchanged
+///   for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn opendal_operator_copier_with_cancel(
     op: &opendal_operator,
@@ -1843,9 +1764,7 @@ pub unsafe extern "C" fn opendal_operator_copier_with_cancel(
     let copy_opts = if opts.is_null() {
         core::options::CopyOptions::default()
     } else {
-        // SAFETY: `opts` is non-null, and the caller of this function keeps
-        // each non-null string in it readable and nul-terminated until this
-        // call returns, as the `opendal_copy_options_set_*` setters document.
+        // SAFETY: The caller keeps this non-null handle valid and unchanged.
         (*opts).to_core()
     };
     let cancel_token = opendal_cancel_token::as_inner(cancel);

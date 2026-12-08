@@ -340,6 +340,10 @@ impl Service for MockService {
         Capability::default()
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+    }
+
     async fn create_dir(
         &self,
         _: &OperationContext,

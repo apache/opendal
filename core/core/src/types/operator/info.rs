@@ -23,11 +23,16 @@ use crate::*;
 pub struct OperatorInfo {
     info: ServiceInfo,
     capability: Capability,
+    hints: Hints,
 }
 
 impl OperatorInfo {
-    pub(super) fn new(info: ServiceInfo, capability: Capability) -> Self {
-        Self { info, capability }
+    pub(super) fn new(info: ServiceInfo, capability: Capability, hints: Hints) -> Self {
+        Self {
+            info,
+            capability,
+            hints,
+        }
     }
 
     /// Return the operator's scheme.
@@ -55,5 +60,10 @@ impl OperatorInfo {
     /// Return the operator's effective capabilities.
     pub fn capability(&self) -> Capability {
         self.capability
+    }
+
+    /// Return the storage properties of the composed operator.
+    pub fn hints(&self) -> Hints {
+        self.hints
     }
 }

@@ -81,27 +81,18 @@ impl Builder for CompfsBuilder {
         })?;
         let core = CompfsCore {
             info: ServiceInfo::new(COMPFS_SCHEME, &root, ""),
-            capability: Capability {
-                stat: true,
-
-                read: true,
-
-                write: true,
-                write_can_empty: true,
-                write_can_multi: true,
-                create_dir: true,
-                delete: true,
-
-                list: true,
-
-                copy: true,
-                rename: true,
-                rename_with_if_not_exists: cfg!(target_os = "linux"),
-
-                shared: true,
-
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_empty(true)
+                .with_write_can_multi(true)
+                .with_create_dir(true)
+                .with_delete(true)
+                .with_list(true)
+                .with_copy(true)
+                .with_rename(true)
+                .with_rename_with_if_not_exists(cfg!(target_os = "linux")),
             root: root.into(),
             dispatcher,
             buf_pool: oio::PooledBuf::new(16),
@@ -131,6 +122,10 @@ impl Service for CompfsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

@@ -29,8 +29,9 @@ struct CopierInner {
 
 impl Drop for CopierInner {
     fn drop(&mut self) {
-        if let Some(v) = self.copier.take() {
-            self.handle.block_on(async move { drop(v) });
+        if let Some(copier) = self.copier.take() {
+            let _guard = self.handle.enter();
+            drop(copier);
         }
     }
 }
@@ -134,9 +135,8 @@ impl opendal_copier {
                 std::ptr::null_mut()
             }
             Ok(None) => {
-                if let Some(c) = inner.copier.take() {
-                    inner.handle.block_on(async move { drop(c) });
-                }
+                let _guard = inner.handle.enter();
+                drop(inner.copier.take());
                 std::ptr::null_mut()
             }
             Err(e) => opendal_error::from_cancellable(e),

@@ -135,7 +135,6 @@ impl Debug for HdfsNativeConfig {
         f.debug_struct("HdfsNativeConfig")
             .field("root", &self.root)
             .field("name_node", &self.name_node)
-            .field("options", &self.options)
             .field("config_dir", &self.config_dir)
             .field("user", &self.user)
             .field("kerberos_principal", &self.kerberos_principal)
@@ -250,8 +249,12 @@ mod tests {
     }
 
     #[test]
-    fn debug_omits_kerberos_keytab_and_cache() {
+    fn debug_omits_client_options_and_kerberos_files() {
         let cfg = HdfsNativeConfig {
+            options: Some(HashMap::from([(
+                "option-key-marker".to_string(),
+                "option-value-marker".to_string(),
+            )])),
             user: Some("alice".to_string()),
             kerberos_principal: Some("alice@EXAMPLE.COM".to_string()),
             kerberos_keytab: Some("/etc/security/keytabs/alice.keytab".to_string()),
@@ -259,10 +262,13 @@ mod tests {
             ..Default::default()
         };
 
-        let debug = format!("{cfg:?}");
-        assert!(debug.contains("alice@EXAMPLE.COM"), "{debug}");
-        assert!(!debug.contains("alice.keytab"), "{debug}");
-        assert!(!debug.contains("krb5cc_alice"), "{debug}");
+        for rendered in [format!("{cfg:?}"), format!("{:#?}", cfg.into_builder())] {
+            assert!(rendered.contains("alice@EXAMPLE.COM"), "{rendered}");
+            assert!(!rendered.contains("alice.keytab"), "{rendered}");
+            assert!(!rendered.contains("krb5cc_alice"), "{rendered}");
+            assert!(!rendered.contains("option-key-marker"), "{rendered}");
+            assert!(!rendered.contains("option-value-marker"), "{rendered}");
+        }
     }
 
     #[test]

@@ -998,20 +998,15 @@ mod tests {
     ) -> GcsWriters {
         let core = Arc::new(GcsCore {
             info: ServiceInfo::new("gcs", "/", "test-bucket"),
-            capability: Capability {
-                write: true,
-                write_can_empty: true,
-                write_can_multi: true,
-                write_with_cache_control: true,
-                write_with_content_type: true,
-                write_with_content_encoding: true,
-                write_with_user_metadata: true,
-                write_with_if_not_exists: true,
-                write_with_if_version_match: true,
-                write_with_if_version_not_match: true,
-                write_with_checksum: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_write(true)
+                .with_write_can_empty(true)
+                .with_write_can_multi(true)
+                .with_write_with_user_metadata(true)
+                .with_write_with_if_not_exists(true)
+                .with_write_with_if_version_match(true)
+                .with_write_with_if_version_not_match(true)
+                .with_write_with_checksum(true),
             endpoint: "https://storage.googleapis.com".to_string(),
             bucket: "test-bucket".to_string(),
             root: "/".to_string(),

@@ -18,7 +18,7 @@
 use std::time::Duration;
 
 use bytes::BufMut;
-use opendal_core::raw::{SystemTime, Timestamp};
+use opendal_core::raw::{Timestamp, metadata_with_checksum};
 use opendal_core::{Buffer, Checksum, ChecksumAlgo, EntryMode, Metadata, MetadataBuilder};
 
 use crate::key::{Identity, Tier, is_immutable_version};
@@ -59,14 +59,31 @@ impl Pointer {
         })
     }
 
+    pub(crate) fn matches_metadata(&self, metadata: &Metadata) -> bool {
+        self.metadata.mode() == metadata.mode()
+            && self.metadata.content_length() == metadata.content_length()
+            && Identity::from_metadata(metadata) == Some(self.identity)
+    }
+
+    pub(crate) fn inherit_checksum(&mut self, previous: &Self) {
+        if self.metadata.checksum().is_none()
+            && let Some(checksum) = previous.metadata.checksum()
+            && self.matches_metadata(&previous.metadata)
+        {
+            self.metadata = metadata_with_checksum(self.metadata.clone(), checksum);
+        }
+    }
+
     pub(crate) fn is_fresh(&self, ttl: Duration, version: Option<&str>) -> bool {
         ttl == Duration::MAX
             || version.is_some_and(is_immutable_version)
             || (ttl != Duration::ZERO
-                && SystemTime::from(Timestamp::now())
-                    .duration_since(self.observed_at.into())
-                    .unwrap_or_default()
-                    < ttl)
+                && Duration::try_from(
+                    Timestamp::now()
+                        .into_inner()
+                        .duration_since(self.observed_at.into_inner()),
+                )
+                .is_ok_and(|age| age < ttl))
     }
 
     pub(crate) fn encode(&self) -> Buffer {
@@ -228,6 +245,7 @@ fn checksum_algo_tag(algo: ChecksumAlgo) -> Option<u8> {
         ChecksumAlgo::Md5 => Some(3),
         ChecksumAlgo::Sha256 => Some(4),
         ChecksumAlgo::Crc64Ecma => Some(5),
+        ChecksumAlgo::Sha1 => Some(6),
         _ => None,
     }
 }
@@ -239,6 +257,7 @@ fn checksum_algo_from_tag(tag: u8) -> Option<ChecksumAlgo> {
         3 => Some(ChecksumAlgo::Md5),
         4 => Some(ChecksumAlgo::Sha256),
         5 => Some(ChecksumAlgo::Crc64Ecma),
+        6 => Some(ChecksumAlgo::Sha1),
         _ => None,
     }
 }
@@ -343,6 +362,29 @@ mod tests {
     }
 
     #[test]
+    fn inherited_checksum_keeps_current_metadata_and_requires_matching_shape() {
+        let observed_at = Timestamp::new(100, 0).unwrap();
+        let checksum = Checksum::new(ChecksumAlgo::Crc32c, [0; 4]);
+        let mut previous = MetadataBuilder::file(0);
+        previous.etag("etag").checksum(checksum.clone());
+        let previous = Pointer::from_metadata(previous.build(), observed_at).unwrap();
+
+        let mut current = MetadataBuilder::file(0);
+        current.etag("etag").content_type("text/plain");
+        let mut current = Pointer::from_metadata(current.build(), observed_at).unwrap();
+        current.inherit_checksum(&previous);
+        assert_eq!(current.metadata.checksum(), Some(checksum));
+        assert_eq!(current.metadata.content_type(), Some("text/plain"));
+
+        for mut metadata in [MetadataBuilder::dir(), MetadataBuilder::file(10)] {
+            metadata.etag("etag");
+            let mut current = Pointer::from_metadata(metadata.build(), observed_at).unwrap();
+            current.inherit_checksum(&previous);
+            assert!(current.metadata.checksum().is_none());
+        }
+    }
+
+    #[test]
     fn pointer_preserves_crc64_ecma_checksum() {
         let checksum = Checksum::new(
             ChecksumAlgo::Crc64Ecma,
@@ -358,14 +400,7 @@ mod tests {
 
     #[test]
     fn pointer_v1_wire_format_is_stable_and_accepts_max_metadata() {
-        let mut metadata = MetadataBuilder::file(10);
-        metadata
-            .etag("\"abc\"")
-            .checksum(Checksum::new(ChecksumAlgo::Crc64Nvme, [7; 8]));
-        let pointer =
-            Pointer::from_metadata(metadata.build(), Timestamp::new(100, 200).unwrap()).unwrap();
-        let encoded = pointer.encode().to_vec();
-        let expected: Vec<u8> = [
+        let header: Vec<u8> = [
             &[1u8, 2u8][..], // RECORD_VERSION=1, Tier::Etag=2
             &[
                 0xc2, 0x76, 0x01, 0xd6, 0x28, 0x12, 0x2b, 0x57, 0x7c, 0xa2, 0xdb, 0x46, 0x2e, 0x27,
@@ -381,16 +416,28 @@ mod tests {
             b"\"abc\"",
             &[0xff, 0xff], // version absent
             &[0xff, 0xff], // user_metadata absent
-            &[1u8],        // ChecksumAlgo::Crc64Nvme
-            &8u16.to_be_bytes(),
-            &[7u8; 8],
         ]
         .concat();
-        assert_eq!(encoded, expected);
-        assert_eq!(
-            Pointer::decode(Buffer::from(expected)).unwrap().metadata,
-            pointer.metadata
-        );
+        for (tag, checksum) in [
+            (1, Checksum::new(ChecksumAlgo::Crc64Nvme, [7; 8])),
+            (4, Checksum::new(ChecksumAlgo::Sha256, [7; 32])),
+            (6, Checksum::new(ChecksumAlgo::Sha1, [7; 20])),
+        ] {
+            let mut metadata = MetadataBuilder::file(10);
+            metadata.etag("\"abc\"").checksum(checksum.clone());
+            let pointer =
+                Pointer::from_metadata(metadata.build(), Timestamp::new(100, 200).unwrap())
+                    .unwrap();
+            let mut expected = header.clone();
+            expected.put_u8(tag);
+            expected.put_u16(checksum.value.len() as u16);
+            expected.extend_from_slice(&checksum.value);
+            assert_eq!(pointer.encode().to_vec(), expected, "{checksum:?}");
+            assert_eq!(
+                Pointer::decode(Buffer::from(expected)).unwrap().metadata,
+                pointer.metadata
+            );
+        }
 
         // Max-size Metadata (u16::MAX compact values + fixed header) still round-trips.
         let mut large = MetadataBuilder::file(1);
@@ -398,15 +445,33 @@ mod tests {
             .etag("\"e\"")
             .last_modified(Timestamp::new(1, 0).unwrap())
             .content_type("a".repeat(u16::MAX as usize - 9));
-        let large_ptr = Pointer::from_metadata(large.build(), Timestamp::new(1, 0).unwrap())
-            .expect("valid large pointer");
+        let observed_at = Timestamp::new(1, 0).unwrap();
+        let mut large_ptr = Pointer::from_metadata(large.build(), observed_at).unwrap();
+        let mut previous = MetadataBuilder::file(1);
+        previous
+            .etag("\"e\"")
+            .checksum(Checksum::new(ChecksumAlgo::Crc32c, [7; 4]));
+        let previous = Pointer::from_metadata(previous.build(), observed_at).unwrap();
         let large_encoded = large_ptr.encode();
+        large_ptr.inherit_checksum(&previous);
+        assert_eq!(large_ptr.encode().to_vec(), large_encoded.to_vec());
         assert!(large_encoded.len() > u16::MAX as usize + 64);
         assert!(large_encoded.len() <= MAX_RECORD_LEN);
         assert_eq!(
             Pointer::decode(large_encoded).unwrap().metadata,
             large_ptr.metadata
         );
+    }
+
+    #[test]
+    fn future_observation_is_stale_with_finite_ttl() {
+        let mut metadata = MetadataBuilder::file(4);
+        metadata.etag("\"abc\"");
+        let pointer = Pointer::from_metadata(metadata.build(), Timestamp::MAX).unwrap();
+
+        assert!(!pointer.is_fresh(Duration::from_secs(60), None));
+        assert!(pointer.is_fresh(Duration::MAX, None));
+        assert!(pointer.is_fresh(Duration::from_secs(60), Some("immutable")));
     }
 
     #[test]

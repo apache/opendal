@@ -224,10 +224,10 @@ implementations (such as `InMemory`, `LocalFileSystem`, `AmazonS3`,
     `ContentEncoding`, `ContentLanguage`, `ContentType`, and
     `Attribute::Metadata` on writes and reads. `Attribute::StorageClass` (and
     any future unknown `Attribute` variants) is ignored on writes and never
-    returned on reads. OpenDAL's default correctness checks do not reject
-    unsupported non-critical write attributes (such as `ContentType` on `fs`);
-    layer `CapabilityCheckLayer` onto the `Operator` if strict rejection is
-    needed.
+    returned on reads. Presentation headers such as `ContentType` are
+    best-effort. `Attribute::Metadata` requires write user metadata support.
+    A write requesting it returns `NotSupported` when the backend lacks that
+    capability.
   - `PutOptions::tags`, `PutMultipartOptions::tags`, and request `extensions`
     are ignored, and response `extensions` are always empty.
 - **Conditional reads and payloads**:

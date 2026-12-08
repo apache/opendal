@@ -26,7 +26,7 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.stat && cap.delete && cap.write {
+    if cap.stat() && cap.delete() && cap.write() {
         tests.extend(async_trials!(
             op,
             test_delete_file,
@@ -42,13 +42,13 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
             test_batch_delete_with_version,
             test_batch_delete_with_version_keeps_newer_objects
         ));
-        if cap.delete_with_recursive {
+        if cap.delete_with_recursive() {
             tests.extend(async_trials!(op, test_delete_with_recursive_basic));
             if op.info().scheme() == "gcs"
-                && cap.list_with_recursive
-                && cap.list_with_versions
-                && cap.read_with_version
-                && cap.delete_with_version
+                && cap.list_with_recursive()
+                && cap.list_with_versions()
+                && cap.read_with_version()
+                && cap.delete_with_version()
                 && std::env::var("OPENDAL_TEST_GCS_VERSION_HISTORY").as_deref() == Ok("true")
                 && !std::env::vars_os()
                     .any(|(key, _)| key.eq_ignore_ascii_case("OPENDAL_GCS_ENDPOINT"))
@@ -59,13 +59,13 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
                 ));
             }
         }
-        if cap.list_with_recursive {
+        if cap.list_with_recursive() {
             tests.extend(async_trials!(op, test_remove_all_basic));
-            if !cap.create_dir {
+            if op.info().hints().file_and_dir_coexist() {
                 tests.extend(async_trials!(op, test_remove_all_with_prefix_exists));
             }
         }
-        if cap.delete_with_if_match {
+        if cap.delete_with_if_match() {
             tests.extend(async_trials!(
                 op,
                 test_delete_with_if_match_match,
@@ -74,20 +74,20 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
                 test_batch_delete_with_if_match
             ));
         }
-        if cap.delete_with_if_none_match {
+        if cap.delete_with_if_none_match() {
             tests.extend(async_trials!(
                 op,
                 test_delete_with_if_none_match,
                 test_batch_delete_with_if_none_match
             ));
         }
-        if cap.delete_with_if_version_match {
+        if cap.delete_with_if_version_match() {
             tests.extend(async_trials!(op, test_delete_with_if_version_match));
         }
-        if cap.delete_with_if_version_not_match {
+        if cap.delete_with_if_version_not_match() {
             tests.extend(async_trials!(op, test_delete_with_if_version_not_match));
         }
-        if cap.delete_with_if_match || cap.delete_with_if_version_match {
+        if cap.delete_with_if_match() || cap.delete_with_if_version_match() {
             tests.extend(async_trials!(
                 op,
                 test_delete_if_not_changed,
@@ -113,7 +113,7 @@ pub async fn test_delete_file(op: Operator) -> Result<()> {
 
 /// Delete empty dir should succeed.
 pub async fn test_delete_empty_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
 
@@ -177,7 +177,7 @@ pub async fn test_remove_one_file(op: Operator) -> Result<()> {
 
 /// Delete via stream.
 pub async fn test_delete_stream(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
     // Gdrive think that this test is an abuse of their service and redirect us
@@ -274,13 +274,6 @@ pub async fn test_remove_all_with_prefix_exists(op: Operator) -> Result<()> {
         }
     }
 
-    // remoteStorage answers 409 when a document and a folder share a name
-    // (draft-dejong-remotestorage section 5), so `parent` and `parent/a`
-    // cannot coexist.
-    if op.info().scheme() == "remotestorage" {
-        return Ok(());
-    }
-
     let parent = uuid::Uuid::new_v4().to_string();
     let (content, _) = gen_bytes(op.info().capability());
     op.write(&parent, content)
@@ -310,7 +303,7 @@ pub async fn test_remove_all_with_prefix_exists(op: Operator) -> Result<()> {
 pub async fn test_delete_with_version(op: Operator) -> Result<()> {
     let cap = op.info().capability();
     // This test verifies deleted versions through versioned stat.
-    if !cap.delete_with_version || !cap.stat_with_version {
+    if !cap.delete_with_version() || !cap.stat_with_version() {
         return Ok(());
     }
 
@@ -346,7 +339,7 @@ pub async fn test_delete_with_version(op: Operator) -> Result<()> {
 }
 
 pub async fn test_delete_with_version_keeps_newer_object(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_version {
+    if !op.info().capability().delete_with_version() {
         return Ok(());
     }
 
@@ -394,7 +387,7 @@ pub async fn test_delete_with_version_keeps_newer_object(op: Operator) -> Result
 }
 
 pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_version {
+    if !op.info().capability().delete_with_version() {
         return Ok(());
     }
 
@@ -426,14 +419,14 @@ pub async fn test_delete_with_not_existing_version(op: Operator) -> Result<()> {
 
 pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if !cap.delete_with_version {
+    if !cap.delete_with_version() {
         return Ok(());
     }
-    if cap.delete_max_size.unwrap_or(1) <= 1 {
+    if cap.delete_max_size().unwrap_or(1) <= 1 {
         return Ok(());
     }
 
-    cap.delete_max_size = Some(2);
+    cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
     let mut files = Vec::new();
@@ -480,7 +473,7 @@ pub async fn test_batch_delete_with_version_keeps_newer_objects(op: Operator) ->
 }
 
 pub async fn test_delete_with_recursive_basic(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_recursive {
+    if !op.info().capability().delete_with_recursive() {
         return Ok(());
     }
 
@@ -617,11 +610,11 @@ async fn cleanup_recursive_delete_versions(op: &Operator, prefix: &str, path: &s
 
 pub async fn test_batch_delete(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if cap.delete_max_size.unwrap_or(1) <= 1 {
+    if cap.delete_max_size().unwrap_or(1) <= 1 {
         return Ok(());
     }
 
-    cap.delete_max_size = Some(2);
+    cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
     let mut files = Vec::new();
@@ -648,14 +641,14 @@ pub async fn test_batch_delete(op: Operator) -> Result<()> {
 
 pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if !cap.delete_with_version {
+    if !cap.delete_with_version() {
         return Ok(());
     }
-    if cap.delete_max_size.unwrap_or(1) <= 1 {
+    if cap.delete_max_size().unwrap_or(1) <= 1 {
         return Ok(());
     }
 
-    cap.delete_max_size = Some(2);
+    cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
     let mut files = Vec::new();
@@ -679,7 +672,7 @@ pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
 
     for (path, args) in files {
         assert!(!op.exists(path.as_str()).await?);
-        if !cap.stat_with_version {
+        if !cap.stat_with_version() {
             continue;
         }
         let stat = op
@@ -695,7 +688,7 @@ pub async fn test_batch_delete_with_version(op: Operator) -> Result<()> {
 
 /// Delete with a matching `If-Match` ETag should succeed and remove the object.
 pub async fn test_delete_with_if_match_match(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_if_match {
+    if !op.info().capability().delete_with_if_match() {
         return Ok(());
     }
 
@@ -715,7 +708,7 @@ pub async fn test_delete_with_if_match_match(op: Operator) -> Result<()> {
 /// Delete with a stale `If-Match` ETag should fail with
 /// [`ErrorKind::ConditionNotMatch`] and leave the replacement intact.
 pub async fn test_delete_with_if_match_mismatch(op: Operator) -> Result<()> {
-    if !op.info().capability().delete_with_if_match {
+    if !op.info().capability().delete_with_if_match() {
         return Ok(());
     }
 
@@ -750,11 +743,11 @@ pub async fn test_delete_with_if_match_mismatch(op: Operator) -> Result<()> {
 /// Batch delete should apply each entry's `If-Match` condition independently.
 pub async fn test_batch_delete_with_if_match(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if cap.delete_max_size.unwrap_or(1) <= 1 {
+    if cap.delete_max_size().unwrap_or(1) <= 1 {
         return Ok(());
     }
 
-    cap.delete_max_size = Some(2);
+    cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
     let (matching_path, matching_content, _) = TEST_FIXTURE.new_file(op.clone());
@@ -858,11 +851,11 @@ pub async fn test_delete_with_if_none_match(op: Operator) -> Result<()> {
 /// Batch delete should preserve a successful non-match condition on a missing target.
 pub async fn test_batch_delete_with_if_none_match(op: Operator) -> Result<()> {
     let mut cap = op.info().capability();
-    if cap.delete_max_size.unwrap_or(1) <= 1 {
+    if cap.delete_max_size().unwrap_or(1) <= 1 {
         return Ok(());
     }
 
-    cap.delete_max_size = Some(2);
+    cap = cap.with_delete_max_size(Some(2));
     let op = op.layer(CapabilityOverrideLayer::new(move |_| cap));
 
     let (path, content, _) = TEST_FIXTURE.new_file(op.clone());

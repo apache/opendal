@@ -75,7 +75,7 @@ mod _opendal {
     #[pymodule]
     mod capability {
         #[pymodule_export]
-        use crate::Capability;
+        use crate::{Capability, Hints};
     }
 
     #[pymodule]

@@ -226,74 +226,53 @@ impl Builder for CosBuilder {
         let request_signer = Arc::new(RequestSigner::new());
 
         let info = ServiceInfo::new(COS_SCHEME, &root, &bucket);
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-            stat_with_version: true,
-
-            read: true,
-            read_with_suffix: true,
-
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-            read_with_override_cache_control: true,
-            read_with_override_content_disposition: true,
-            read_with_override_content_type: true,
-            read_with_version: true,
-
-            write: true,
-            write_can_empty: true,
-            write_can_append: true,
-            write_can_multi: true,
-            write_with_checksum: true,
-            write_with_content_type: true,
-            write_with_cache_control: true,
-            write_with_content_disposition: true,
-            write_with_if_not_exists: true,
-            copy_with_if_not_exists: true,
-            copy_with_source_version: true,
-            restore: true,
-            restore_with_version: true,
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_stat_with_version(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_read_with_version(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_append(true)
+            .with_write_can_multi(true)
+            .with_write_with_checksum(true)
+            .with_write_with_if_not_exists(true)
+            .with_copy_with_if_not_exists(true)
+            .with_copy_with_source_version(true)
+            .with_restore(true)
+            .with_restore_with_version(true)
             // The min multipart size of COS is 1 MiB.
             //
             // ref: <https://www.tencentcloud.com/document/product/436/14112>
-            write_multi_min_size: Some(1024 * 1024),
+            .with_write_multi_min_size(Some(1024 * 1024))
             // The max multipart size of COS is 5 GiB.
             //
             // ref: <https://www.tencentcloud.com/document/product/436/14112>
-            write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                Some(5 * 1024 * 1024 * 1024)
-            } else {
-                Some(usize::MAX)
-            },
-            write_with_user_metadata: true,
-
-            delete: true,
-            delete_with_version: true,
-            copy: true,
-            copy_can_multi: true,
-            copy_multi_min_size: Some(COS_COPY_MIN_PART_SIZE),
-            copy_multi_max_size: Some(COS_COPY_MAX_PART_SIZE),
-
-            list: true,
-            list_with_recursive: true,
-            list_with_versions: true,
-            list_with_deleted: true,
-
-            presign: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+            .with_write_with_user_metadata(true)
+            .with_delete(true)
+            .with_delete_with_version(true)
+            .with_copy(true)
+            .with_copy_can_multi(true)
+            .with_copy_multi_min_size(Some(COS_COPY_MIN_PART_SIZE))
+            .with_copy_multi_max_size(Some(COS_COPY_MAX_PART_SIZE))
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_list_with_versions(true)
+            .with_list_with_deleted(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true);
 
         Ok(CosBackend {
             core: Arc::new(CosCore {
@@ -333,16 +312,19 @@ impl Service for CosBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {

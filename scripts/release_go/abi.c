@@ -31,6 +31,6 @@ int main(int argc, char **argv) {
     size_t size = opendal_c_capability_size();
     printf("C ABI %u, capability size %zu, core %s\n", abi, size,
            version ? version : "(null)");
-    return !(abi == 1 && size == sizeof(opendal_capability) &&
+    return !(abi == 2 && size == sizeof(opendal_capability) &&
              version && strcmp(version, argv[1]) == 0);
 }

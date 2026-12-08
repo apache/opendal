@@ -142,35 +142,21 @@ impl Builder for UpyunBuilder {
         Ok(UpyunBackend {
             core: Arc::new(UpyunCore {
                 info: ServiceInfo::new(UPYUN_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    create_dir: true,
-
-                    read: true,
-                    read_with_suffix: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_can_multi: true,
-                    write_with_cache_control: true,
-                    write_with_content_type: true,
-
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_create_dir(true)
+                    .with_read(true)
+                    .with_read_with_suffix(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_multi(true)
                     // https://help.upyun.com/knowledge-base/rest_api/#e5b9b6e8a18ce5bc8fe696ade782b9e7bbade4bca0
-                    write_multi_min_size: Some(1024 * 1024),
-                    write_multi_max_size: Some(50 * 1024 * 1024),
-
-                    delete: true,
-                    rename: true,
-                    copy: true,
-
-                    list: true,
-                    list_with_limit: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                    .with_write_multi_min_size(Some(1024 * 1024))
+                    .with_write_multi_max_size(Some(50 * 1024 * 1024))
+                    .with_delete(true)
+                    .with_rename(true)
+                    .with_copy(true)
+                    .with_list(true),
                 root,
                 operator,
                 bucket: self.config.bucket.clone(),
@@ -200,6 +186,10 @@ impl Service for UpyunBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

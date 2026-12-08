@@ -29,7 +29,10 @@ CAPABILITY_OVERRIDES_ENV = "OPENDAL_TEST_CAPABILITY_OVERRIDES"
 
 
 def pytest_configure(config):
-    # register an additional marker
+    config.addinivalue_line(
+        "markers",
+        "need_hint(*hint): mark test to run only on named storage properties",
+    )
     config.addinivalue_line(
         "markers",
         "need_capability(*capability): mark test to run only on named capability",
@@ -79,6 +82,14 @@ def operator(async_operator):
 
 @pytest.fixture(autouse=True)
 def check_capability(request, operator, async_operator) -> None:
+    hint = request.node.get_closest_marker("need_hint")
+    if hint and not all(
+        getattr(op.hints(), name)
+        for op in (operator, async_operator)
+        for name in hint.args
+    ):
+        pytest.skip(f"skip because storage does not have {hint.args}")
+
     marker = request.node.get_closest_marker("need_capability")
     if (
         marker

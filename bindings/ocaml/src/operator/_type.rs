@@ -44,12 +44,18 @@ pub struct Entry(pub(crate) od::Entry);
 ocaml::custom!(Entry);
 
 #[ocaml::sig]
-pub struct OperatorInfo(pub(crate) od::OperatorInfo);
+// OCaml custom blocks are word-aligned. Box the values that contain the
+// 128-bit capability mask to preserve Rust's alignment on all targets.
+pub struct OperatorInfo(pub(crate) Box<od::OperatorInfo>);
 ocaml::custom!(OperatorInfo);
 
 #[ocaml::sig]
-pub struct Capability(pub(crate) od::Capability);
+pub struct Capability(pub(crate) Box<od::Capability>);
 ocaml::custom!(Capability);
+
+#[ocaml::sig]
+pub struct Hints(pub(crate) od::Hints);
+ocaml::custom!(Hints);
 
 #[ocaml::sig]
 #[allow(dead_code)]

@@ -106,20 +106,13 @@ impl Builder for DbfsBuilder {
             }
         };
 
-        let capability = Capability {
-            stat: true,
-
-            write: true,
-            create_dir: true,
-            delete: true,
-            rename: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_rename(true)
+            .with_list(true);
 
         Ok(DbfsBackend {
             core: Arc::new(DbfsCore {
@@ -153,6 +146,10 @@ impl Service for DbfsBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

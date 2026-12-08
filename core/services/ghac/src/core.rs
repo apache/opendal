@@ -593,14 +593,11 @@ mod tests {
     fn test_core(service_version: GhacVersion) -> GhacCore {
         GhacCore {
             info: ServiceInfo::new("ghac", "/", "test-version"),
-            capability: Capability {
-                stat: true,
-                read: true,
-                write: true,
-                write_can_multi: true,
-                shared: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_multi(true),
             root: "/".to_string(),
             cache_url: "https://results.actions.githubusercontent.com".to_string(),
             catch_token: "test-token".to_string(),

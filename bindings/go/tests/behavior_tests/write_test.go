@@ -137,7 +137,7 @@ func testWriterAfterCopy(ctx context.Context, assert *require.Assertions, op *op
 		want = append(want, content...)
 		want = append(want, markers[i+1]...)
 	}
-	if limit := cap.WriteTotalMaxSize(); limit > 0 && uint(len(want)) > limit {
+	if limit := cap.WriteTotalMaxSize(); limit > 0 && uint64(len(want)) > limit {
 		return
 	}
 	sources := make([]string, len(contents))
@@ -337,97 +337,83 @@ func testWriteOverwrite(ctx context.Context, assert *require.Assertions, op *ope
 }
 
 func testWriteWithCacheControl(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithCacheControl, "write_with_cache_control") {
-		return
-	}
-
-	path := fixture.NewFilePath()
-	content := []byte("hello")
-	_, err := op.Write(ctx, path, content, opendal.WriteWithCacheControl("max-age=60"))
-	assert.Nil(err)
-
-	meta, err := op.Stat(ctx, path)
-	assert.Nil(err, "stat must succeed")
-	assert.Equal(uint64(len(content)), meta.ContentLength())
-	cacheControl, ok := meta.CacheControl()
-	assert.True(ok, "cache control must exist")
-	assert.Equal("max-age=60", cacheControl)
+	checkWriteHeader(ctx, assert, op, fixture, "max-age=60", opendal.WriteWithCacheControl, (*opendal.Metadata).CacheControl)
 }
 
 func testWriteWithContentType(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithContentType, "write_with_content_type") {
-		return
-	}
-
-	path := fixture.NewFilePath()
-	content := []byte("hello")
-	_, err := op.Write(ctx, path, content, opendal.WriteWithContentType("text/plain"))
-	assert.Nil(err)
-
-	meta, err := op.Stat(ctx, path)
-	assert.Nil(err, "stat must succeed")
-	assert.Equal(uint64(len(content)), meta.ContentLength())
-	contentType, ok := meta.ContentType()
-	assert.True(ok, "content type must exist")
-	assert.Equal("text/plain", contentType)
+	checkWriteHeader(ctx, assert, op, fixture, "text/plain", opendal.WriteWithContentType, (*opendal.Metadata).ContentType)
 }
 
 func testWriteWithContentDisposition(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithContentDisposition, "write_with_content_disposition") {
-		return
-	}
-
-	path := fixture.NewFilePath()
-	content := []byte("hello")
-	_, err := op.Write(ctx, path, content, opendal.WriteWithContentDisposition("attachment; filename=hello.txt"))
-	assert.Nil(err)
-
-	meta, err := op.Stat(ctx, path)
-	assert.Nil(err, "stat must succeed")
-	assert.Equal(uint64(len(content)), meta.ContentLength())
-	contentDisposition, ok := meta.ContentDisposition()
-	assert.True(ok, "content disposition must exist")
-	assert.Equal("attachment; filename=hello.txt", contentDisposition)
+	checkWriteHeader(ctx, assert, op, fixture, "attachment; filename=hello.txt", opendal.WriteWithContentDisposition, (*opendal.Metadata).ContentDisposition)
 }
 
 func testWriteWithContentEncoding(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithContentEncoding, "write_with_content_encoding") {
-		return
+	checkWriteHeader(ctx, assert, op, fixture, "identity", opendal.WriteWithContentEncoding, (*opendal.Metadata).ContentEncoding)
+}
+
+func checkWriteHeader(
+	ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture,
+	requested string, set func(string) opendal.WithWriteFn, get func(*opendal.Metadata) (string, bool),
+) {
+	content := []byte("hello")
+	writeAndRead := func(opts ...opendal.WithWriteFn) *opendal.Metadata {
+		// The requested and control objects have the same parent, extension and bytes.
+		path := fixture.PushPath("write-header-" + uuid.NewString() + ".bin")
+		_, err := op.Write(ctx, path, content, opts...)
+		assert.NoError(err)
+		meta, err := op.Stat(ctx, path)
+		assert.NoError(err)
+		assert.True(meta.IsFile())
+		assert.Equal(uint64(len(content)), meta.ContentLength())
+		data, err := op.Read(ctx, path)
+		assert.NoError(err)
+		assert.Equal(content, data)
+		return meta
 	}
 
-	path := fixture.NewFilePath()
-	content := []byte("hello")
-	_, err := op.Write(ctx, path, content, opendal.WriteWithContentEncoding("gzip"))
-	assert.Nil(err)
-
-	meta, err := op.Stat(ctx, path)
-	assert.Nil(err, "stat must succeed")
-	assert.Equal(uint64(len(content)), meta.ContentLength())
-	contentEncoding, ok := meta.ContentEncoding()
-	assert.True(ok, "content encoding must exist")
-	assert.Equal("gzip", contentEncoding)
+	value, present := get(writeAndRead(set(requested)))
+	if op.Info().GetScheme() == "memory" {
+		assert.True(present, "memory must persist the header")
+		assert.Equal(requested, value)
+	} else if present && value != requested {
+		// A service can report its own header policy for the object.
+		control, controlPresent := get(writeAndRead())
+		assert.True(controlPresent, "stat returned %q with option %q and no header on the control object", value, requested)
+		assert.Equal(control, value, "stat must report the requested header or the service's default")
+	}
 }
 
 func testWriteWithUserMetadata(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {
-	if !isCapEnabled(op.Info().GetCapability().WriteWithUserMetadata, "write_with_user_metadata") {
+	cap := op.Info().GetCapability()
+	if cap.WriteWithUserMetadata() && !isCapEnabled(cap.WriteWithUserMetadata, "write_with_user_metadata") {
 		return
 	}
 
 	path := fixture.NewFilePath()
 	content := []byte("hello")
-	_, err := op.Write(ctx, path, content, opendal.WriteWithUserMetadata(map[string]string{
-		"language": "go",
-		"project":  "opendal",
-	}))
-	assert.Nil(err)
+	requested := map[string]string{"language": "go", "project": "opendal"}
+	withMetadata := opendal.WriteWithUserMetadata(requested)
+	if !cap.WriteWithUserMetadata() {
+		// An empty Go map clears an earlier option even on a service that rejects user metadata.
+		_, err := op.Write(ctx, path, content, withMetadata, opendal.WriteWithUserMetadata(map[string]string{}))
+		assert.NoError(err)
+		_, err = op.Write(ctx, path, []byte("rejected"), withMetadata)
+		assert.Error(err)
+		assert.Equal(opendal.CodeUnsupported, assertErrorCode(err))
+		actual, err := op.Read(ctx, path)
+		assert.NoError(err)
+		assert.Equal(content, actual)
+		return
+	}
 
+	_, err := op.Write(ctx, path, content, withMetadata)
+	assert.NoError(err)
 	meta, err := op.Stat(ctx, path)
-	assert.Nil(err, "stat must succeed")
+	assert.NoError(err)
+	assert.True(meta.IsFile())
 	assert.Equal(uint64(len(content)), meta.ContentLength())
-	assert.Equal(map[string]string{
-		"language": "go",
-		"project":  "opendal",
-	}, meta.UserMetadata())
+	assert.Equal(requested, meta.UserMetadata())
 }
 
 func testWriteWithIfMatch(ctx context.Context, assert *require.Assertions, op *opendal.Operator, fixture *fixture) {

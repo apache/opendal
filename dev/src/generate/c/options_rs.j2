@@ -19,7 +19,7 @@
 {% if pair_types %}
 use std::collections::HashMap;
 {%- endif %}
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::os::raw::c_char;
 
 use opendal::options;
@@ -31,22 +31,18 @@ use opendal::BytesRange;
 use crate::types::{{ pair }};
 {%- endfor %}
 {%- if uses_optional_timestamp %}
-use crate::types::optional_timestamp;
+use crate::types::parse_timestamp;
 {%- endif %}
 {%- endif %}
 {%- for o in options %}
 {% for line in o.c_doc %}
 ///{{ " " ~ line if line else "" }}
 {%- endfor %}
-#[repr(C)]
+#[derive(Default)]
 pub struct {{ o.c_name }} {
-{%- for f in o.fields %}
-{%- for m in f.members %}
-{%- for line in m.doc %}
-    ///{{ " " ~ line if line else "" }}
-{%- endfor %}
-    pub {{ m.name }}: {{ m.c_type }},
-{%- endfor %}
+    inner: options::{{ o.core }},
+{%- for f in o.fields if f.repr == "millis" %}
+    {{ f.name }}: Option<i64>,
 {%- endfor %}
 }
 
@@ -62,17 +58,15 @@ impl {{ o.c_name }} {
 {% for line in f.setter_doc %}
     ///{{ " " ~ line if line else "" }}
 {%- endfor %}
-{%- if f.repr == "range" %}
     #[no_mangle]
+{%- if f.repr == "range" %}
     pub unsafe extern "C" fn {{ o.c_name }}_set_range(
         opts: *mut {{ o.c_name }},
         offset: u64,
         length: u64,
     ) {
-        if !opts.is_null() {
-            (*opts).offset = offset;
-            (*opts).has_length = true;
-            (*opts).length = length;
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.range = BytesRange::new(offset, Some(length));
         }
     }
 {% for line in f.range_from_setter_doc %}
@@ -83,54 +77,58 @@ impl {{ o.c_name }} {
         opts: *mut {{ o.c_name }},
         offset: u64,
     ) {
-        if !opts.is_null() {
-            (*opts).offset = offset;
-            (*opts).has_length = false;
-            (*opts).length = 0;
+        if let Some(opts) = opts.as_mut() {
+            opts.inner.range = BytesRange::new(offset, None);
         }
     }
-{%- elif f.repr == "borrowed_pairs" %}
-    #[no_mangle]
+{%- elif f.repr == "metadata_pairs" %}
     pub unsafe extern "C" fn {{ o.c_name }}_set_{{ f.name }}(
         opts: *mut {{ o.c_name }},
         pairs: *const {{ f.pair_c_type }},
         len: usize,
     ) {
-        if !opts.is_null() {
-            (*opts).{{ f.name }} = pairs;
-            (*opts).{{ f.name }}_len = len;
+        let Some(opts) = opts.as_mut() else {
+            return;
+        };
+        if pairs.is_null() || len == 0 {
+            opts.inner.{{ f.name }} = None;
+            return;
         }
+        let pairs = std::slice::from_raw_parts(pairs, len);
+        let mut metadata = HashMap::with_capacity(pairs.len());
+        for pair in pairs {
+            if pair.key.is_null() || pair.value.is_null() {
+                continue;
+            }
+            let key = copy_option_string(pair.key, "{{ f.name | replace("_", " ") }} key");
+            let value = copy_option_string(pair.value, "{{ f.name | replace("_", " ") }} value");
+            metadata.insert(key, value);
+        }
+        opts.inner.{{ f.name }} = Some(metadata);
     }
 {%- else %}
-    #[no_mangle]
     pub unsafe extern "C" fn {{ o.c_name }}_set_{{ f.name }}(
         opts: *mut {{ o.c_name }},
         {{ f.name }}: {{ f.c_param_type }},
     ) {
-{%- if f.repr in ["owned_string", "owned_string_keep_alive"] %}
-        if opts.is_null() {
-            return;
-        }
-        // Allocate before freeing the old value so self-aliasing or substring
-        // pointers into `opts->{{ f.name }}` remain valid while reading.
-        let new_ptr = if {{ f.name }}.is_null() {
-            std::ptr::null_mut()
-        } else {
-            let value = option_str({{ f.name }}, "{{ f.name }}");
-            CString::new(value).unwrap().into_raw()
-        };
-        let old_ptr = std::mem::replace(&mut (*opts).{{ f.name }}, new_ptr);
-        if !old_ptr.is_null() {
-            drop(CString::from_raw(old_ptr));
-        }
+        if let Some(opts) = opts.as_mut() {
+{%- if f.repr == "string" %}
+            let field_name = "{{ f.name }}";
+            opts.inner.{{ f.name }} = if {{ f.name }}.is_null() {
+                None
+            } else {
+                Some(copy_option_string({{ f.name }}, field_name))
+            };
+{%- elif f.repr == "millis" %}
+            opts.{{ f.name }} = Some({{ f.name }});
+{%- elif f.repr in ["optional_usize", "optional_u64"] %}
+            opts.inner.{{ f.name }} = Some({{ f.name }});
+{%- elif f.repr == "usize_zero_unset" %}
+            opts.inner.{{ f.name }} = ({{ f.name }} != 0).then_some({{ f.name }});
 {%- else %}
-        if !opts.is_null() {
-{%- if f.repr in ["flagged_millis", "flagged_usize", "flagged_u64"] %}
-            (*opts).has_{{ f.name }} = true;
+            opts.inner.{{ f.name }} = {{ f.name }};
 {%- endif %}
-            (*opts).{{ f.name }} = {{ f.name }};
         }
-{%- endif %}
     }
 {%- endif %}
 {%- endfor %}
@@ -140,111 +138,34 @@ impl {{ o.c_name }} {
     #[no_mangle]
     pub unsafe extern "C" fn {{ o.c_name }}_free(opts: *mut {{ o.c_name }}) {
         if !opts.is_null() {
-{%- if o.owns_strings %}
-            let o = &mut *opts;
-{%- for f in o.fields if f.repr in ["owned_string", "owned_string_keep_alive"] %}
-            if !o.{{ f.name }}.is_null() {
-                drop(CString::from_raw(o.{{ f.name }}));
-                o.{{ f.name }} = std::ptr::null_mut();
-            }
-{%- endfor %}
-{%- endif %}
             drop(Box::from_raw(opts));
         }
     }
-}
 
-impl Default for {{ o.c_name }} {
-    fn default() -> Self {
-        Self {
-{%- for f in o.fields %}
-{%- for m in f.members %}
-            {{ m.name }}: {{ m.c_default }},
-{%- endfor %}
-{%- endfor %}
-        }
-    }
-}
-
-impl {{ o.c_name }} {
-    /// Copy these options into core `{{ o.core }}`.
 {%- if o.fallible %}
-    ///
-    /// # Errors
-    ///
-    /// Fails when a timestamp is out of range, which C reports as
-    /// `OPENDAL_CONFIG_INVALID`.
-{%- endif %}
-    ///
-    /// # Safety
-    ///
-{%- for f in o.fields if f.repr in ["owned_string", "owned_string_keep_alive", "borrowed_string"] %}
-    /// * A non-null `{{ f.name }}` must point to a readable, nul-terminated C string
-    ///   for the duration of the copy.
+    pub(crate) fn to_core(&self) -> opendal::Result<options::{{ o.core }}> {
+{%- for f in o.fields if f.repr == "millis" %}
+        let {{ f.name }} = parse_timestamp(self.{{ f.name }}, "{{ f.name }}")?;
 {%- endfor %}
-{%- for f in o.fields if f.repr == "borrowed_pairs" %}
-    /// * A non-null `{{ f.name }}` must point to `{{ f.name }}_len` readable pairs, and
-    ///   each non-null key and value in them to a readable, nul-terminated C
-    ///   string, for the duration of the copy.
-{%- endfor %}
-{%- if o.fallible %}
-    pub(crate) unsafe fn to_core(&self) -> opendal::Result<options::{{ o.core }}> {
         Ok(options::{{ o.core }} {
-{%- for line in o.conversion %}
-            {{ line }}
+{%- for f in o.fields if f.repr == "millis" %}
+            {{ f.name }},
 {%- endfor %}
+            ..self.inner.clone()
         })
     }
 {%- else %}
-    pub(crate) unsafe fn to_core(&self) -> options::{{ o.core }} {
-        options::{{ o.core }} {
-{%- for line in o.conversion %}
-            {{ line }}
-{%- endfor %}
-        }
+    pub(crate) fn to_core(&self) -> options::{{ o.core }} {
+        self.inner.clone()
     }
 {%- endif %}
-{%- for f in o.fields if f.repr == "borrowed_pairs" %}
-
-    /// Copy the `{{ f.name }}_len` pairs at `{{ f.name }}` into a map. NULL or a length
-    /// of `0` leaves the option unset, a pair whose key or value is NULL is
-    /// skipped, and a later pair replaces an earlier pair with the same key.
-    ///
-    /// # Safety
-    ///
-    /// As for `to_core`.
-    unsafe fn {{ f.name }}_map(&self) -> Option<HashMap<String, String>> {
-        if self.{{ f.name }}.is_null() || self.{{ f.name }}_len == 0 {
-            return None;
-        }
-        let pairs =
-            unsafe { std::slice::from_raw_parts(self.{{ f.name }}, self.{{ f.name }}_len) };
-        let mut map = HashMap::with_capacity(pairs.len());
-        for pair in pairs {
-            if pair.key.is_null() || pair.value.is_null() {
-                continue;
-            }
-            let key = unsafe { option_str(pair.key, "{{ f.name | replace("_", " ") }} key") };
-            let value = unsafe { option_str(pair.value, "{{ f.name | replace("_", " ") }} value") };
-            map.insert(key.to_owned(), value.to_owned());
-        }
-        Some(map)
-    }
-{%- endfor %}
 }
 {%- endfor %}
 
-/// Read a C string passed for the option `name`.
-unsafe fn option_str<'a>(ptr: *const c_char, name: &str) -> &'a str {
+/// Copy a readable, nul-terminated UTF-8 string supplied to a setter.
+unsafe fn copy_option_string(ptr: *const c_char, name: &str) -> String {
     CStr::from_ptr(ptr)
         .to_str()
         .unwrap_or_else(|err| panic!("malformed {name}: {err:?}"))
-}
-
-unsafe fn optional_string(ptr: *const c_char, name: &str) -> Option<String> {
-    if ptr.is_null() {
-        None
-    } else {
-        Some(option_str(ptr, name).to_owned())
-    }
+        .to_owned()
 }

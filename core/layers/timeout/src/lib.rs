@@ -295,9 +295,8 @@ impl Layer for TimeoutLayer {
     }
 }
 
-#[doc(hidden)]
 #[derive(Debug)]
-pub struct TimeoutService {
+struct TimeoutService {
     inner: Servicer,
     config: TimeoutLayer,
 }
@@ -355,6 +354,10 @@ impl Service for TimeoutService {
 
     fn capability(&self) -> Capability {
         self.inner.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -555,8 +558,7 @@ impl Execute for TimeoutExecutor {
     }
 }
 
-#[doc(hidden)]
-pub struct TimeoutWrapper<R> {
+struct TimeoutWrapper<R> {
     inner: R,
     timeout: Duration,
     executor: Executor,
@@ -620,6 +622,10 @@ impl<R: oio::ReadStream> oio::ReadStream for TimeoutWrapper<R> {
 }
 
 impl<R: oio::Read> oio::Read for TimeoutWrapper<R> {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         let (rp, stream) = Self::io_timeout(
             &self.executor,
@@ -751,17 +757,19 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                stat: true,
-                read: true,
-                write: true,
-                write_can_multi: true,
-                delete: true,
-                list: true,
-                copy: true,
-                compose: true,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_multi(true)
+                .with_delete(true)
+                .with_list(true)
+                .with_copy(true)
+                .with_compose(true)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -1143,7 +1151,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_delete_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv))
@@ -1162,7 +1170,7 @@ mod tests {
             .expect("this test should not exceed 2 seconds")
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_io_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv))
@@ -1177,7 +1185,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"))
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_list_timeout() {
         let srv = MockService::default();
         let op = Operator::from_parts(OperationContext::default(), Arc::new(srv)).layer(
@@ -1195,7 +1203,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"))
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_delete_io_timeout() {
         use oio::Delete;
 
@@ -1209,7 +1217,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_copy_io_timeout() {
         use oio::Copy;
 
@@ -1223,7 +1231,7 @@ mod tests {
         assert!(err.to_string().contains("timeout"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_list_timeout_raw() {
         use oio::List;
 

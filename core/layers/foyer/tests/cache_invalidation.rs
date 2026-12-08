@@ -27,7 +27,7 @@ use opendal_core::raw::{
 };
 use opendal_core::services::Memory;
 use opendal_core::{
-    Buffer, Builder, BytesRange, Capability, Error, ErrorKind, Metadata, OperationContext,
+    Buffer, Builder, BytesRange, Capability, Error, ErrorKind, Hints, Metadata, OperationContext,
     Operator, Result,
 };
 use opendal_layer_foyer::{FoyerKey, FoyerLayer, FoyerValue};
@@ -543,6 +543,10 @@ impl Service for CloseFaultService {
 
     fn capability(&self) -> Capability {
         self.inner.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -1201,8 +1205,12 @@ impl Service for PartialBatchDeleteService {
 
     fn capability(&self) -> Capability {
         let mut cap = self.inner.capability();
-        cap.delete_max_size = Some(2);
+        cap = cap.with_delete_max_size(Some(2));
         cap
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -1398,6 +1406,10 @@ async fn aborted_append_write_evicts_cached_entry() {
 
         fn capability(&self) -> Capability {
             self.inner.capability()
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(

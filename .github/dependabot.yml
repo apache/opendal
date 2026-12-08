@@ -23,6 +23,7 @@ updates:
       - "/"
       - "/.github/actions/setup"
       - "/.github/actions/setup-ocaml"
+      - "/.github/actions/setup-website"
       - "/.github/services/azblob/azure_azblob"
       - "/.github/services/azdls/azdls"
       - "/.github/services/azfile/azfile"

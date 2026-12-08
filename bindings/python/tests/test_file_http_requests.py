@@ -30,7 +30,9 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import opendal
+from opendal.exceptions import ConfigInvalid, RangeNotSatisfied, Unsupported
 from opendal.options import ReadKwargs, StatKwargs
+from opendal.types import PresignedRequest
 
 CONTENT = b"HelloWorld"
 TRUNCATED_CONTENT = b"Hell"
@@ -227,6 +229,147 @@ def request_server():
     manager.shutdown()
 
 
+@pytest.fixture(scope="module")
+def presign_s3():
+    return opendal.Operator(
+        "s3",
+        endpoint="http://127.0.0.1:1",
+        bucket="presign-test",
+        region="us-east-1",
+        disable_config_load="true",
+        disable_ec2_metadata="true",
+        access_key_id="test-key",
+        secret_access_key="test-secret",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "expected_range"),
+    [
+        ({}, None),
+        ({"offset": 7}, "bytes=7-"),
+        ({"size": 3}, "bytes=0-2"),
+        ({"offset": 7, "size": 3}, "bytes=7-9"),
+        ({"offset": 2**64 - 1, "size": 1}, f"bytes={2**64 - 1}-{2**64 - 1}"),
+    ],
+)
+async def test_presign_read_range(presign_s3, options, expected_range):
+    requests = (
+        presign_s3.presign_read("object", 73, **options),
+        await presign_s3.to_async_operator().presign_read(
+            "object", expire_second=73, **options
+        ),
+    )
+    for request in requests:
+        assert isinstance(request, PresignedRequest)
+        assert request.method == "GET"
+        assert request.headers.get("range") == expected_range
+        assert parse_qs(urlsplit(request.url).query)["X-Amz-Expires"] == ["73"]
+
+
+@pytest.mark.asyncio
+async def test_presign_write_content_language_and_checksum(presign_s3):
+    options = {
+        "content_type": "text/plain",
+        "content_language": "en-US",
+        "checksum": ("crc32c", b"\xe3\x06\x92\x83"),
+    }
+    requests = (
+        presign_s3.presign_write("object", expire_second=73, **options),
+        await presign_s3.to_async_operator().presign_write("object", 73, **options),
+    )
+    for request in requests:
+        assert isinstance(request, PresignedRequest)
+        assert request.method == "PUT"
+        assert request.headers["content-type"] == "text/plain"
+        assert request.headers["content-language"] == "en-US"
+        assert request.headers["x-amz-checksum-crc32c"] == "4waSgw=="
+        query = parse_qs(urlsplit(request.url).query)
+        assert query["X-Amz-Expires"] == ["73"]
+        assert "x-amz-checksum-crc32c" in query["X-Amz-SignedHeaders"][0].split(";")
+
+
+@pytest.mark.asyncio
+async def test_presign_read_version_condition():
+    operator = opendal.Operator(
+        "gcs",
+        endpoint="http://127.0.0.1:1",
+        bucket="presign-test",
+        skip_signature="true",
+    )
+    options = {"version": "41", "if_version_match": "42"}
+    requests = (
+        operator.presign_read("object", 60, **options),
+        await operator.to_async_operator().presign_read("object", 60, **options),
+    )
+    for request in requests:
+        assert request.method == "GET"
+        assert request.headers["x-goog-if-generation-match"] == "42"
+        assert parse_qs(urlsplit(request.url).query)["generation"] == ["41"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+async def test_presign_write_version_conditions(request_server, asynchronous):
+    endpoint, _ = request_server
+    operator = opendal.Operator(
+        "gcs", endpoint=endpoint, bucket="checksum-test", skip_signature="true"
+    )
+    if asynchronous:
+        async_operator = operator.to_async_operator()
+        metadata = await async_operator.stat("object")
+        explicit = await async_operator.presign_write(
+            "object", 60, if_version_match="41"
+        )
+        unchanged = await async_operator.presign_write(
+            "object", 60, if_not_changed=metadata
+        )
+    else:
+        metadata = operator.stat("object")
+        explicit = operator.presign_write("object", 60, if_version_match="41")
+        unchanged = operator.presign_write("object", 60, if_not_changed=metadata)
+
+    assert explicit.method == unchanged.method == "PUT"
+    assert explicit.headers["x-goog-if-generation-match"] == "41"
+    assert unchanged.headers["x-goog-if-generation-match"] == "42"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "options", "error", "message"),
+    [
+        ("presign_read", {"size": 0}, RangeNotSatisfied, "range"),
+        ("presign_read", {"offset": 2**64 - 1, "size": 2}, RangeNotSatisfied, "range"),
+        ("presign_read", {"if_version_match": "42"}, Unsupported, "if_version_match"),
+        (
+            "presign_read",
+            {"if_version_not_match": "42"},
+            TypeError,
+            "if_version_not_match",
+        ),
+        ("presign_read", {"limit": 1}, TypeError, "limit"),
+        (
+            "presign_write",
+            {"if_version_not_match": "42"},
+            TypeError,
+            "if_version_not_match",
+        ),
+        ("presign_write", {"expires": 60}, TypeError, "expires"),
+        ("presign_write", {"checksum": "any"}, Unsupported, "precomputed checksum"),
+        ("presign_write", {"checksum": "crc32c"}, Unsupported, "precomputed checksum"),
+        ("presign_write", {"checksum": ("crc32c", b"\x00")}, ConfigInvalid, "checksum"),
+    ],
+)
+async def test_presign_rejects_invalid_options(
+    presign_s3, method, options, error, message
+):
+    with pytest.raises(error, match=message):
+        getattr(presign_s3, method)("object", 60, **options)
+    with pytest.raises(error, match=message):
+        await getattr(presign_s3.to_async_operator(), method)("object", 60, **options)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("prefetch", [None, 0])
 async def test_read_forwards_response_overrides(request_server, prefetch):
@@ -330,24 +473,24 @@ async def test_operator_write_and_file_close_preserve_checksum_mismatch(
     if asynchronous:
         async_operator = operator.to_async_operator()
         with pytest.raises(
-            opendal.exceptions.Unexpected, match="BadDigest"
+            opendal.exceptions.ChecksumMismatch, match="BadDigest"
         ) as write_error:
             await async_operator.write("checksum-mismatch", CONTENT, **options)
         file = await async_operator.open("checksum-mismatch", "wb", **options)
         assert await file.write(CONTENT) == len(CONTENT)
         with pytest.raises(
-            opendal.exceptions.Unexpected, match="BadDigest"
+            opendal.exceptions.ChecksumMismatch, match="BadDigest"
         ) as close_error:
             await file.close()
     else:
         with pytest.raises(
-            opendal.exceptions.Unexpected, match="BadDigest"
+            opendal.exceptions.ChecksumMismatch, match="BadDigest"
         ) as write_error:
             operator.write("checksum-mismatch", CONTENT, **options)
         file = operator.open("checksum-mismatch", "wb", **options)
         assert file.write(CONTENT) == len(CONTENT)
         with pytest.raises(
-            opendal.exceptions.Unexpected, match="BadDigest"
+            opendal.exceptions.ChecksumMismatch, match="BadDigest"
         ) as close_error:
             file.close()
 
@@ -510,30 +653,32 @@ async def test_file_write_and_flush_preserve_checksum_mismatch(
                 file.write(part)
 
     assert isinstance(error.value, opendal.exceptions.ChecksumMismatch)
+    assert not isinstance(error.value, opendal.exceptions.Unexpected)
     assert state._uploads()[0] == part
 
 
 @pytest.mark.asyncio
-async def test_read_range_with_prefetch(request_server):
+@pytest.mark.parametrize("prefetch", [False, True], ids=["plain", "prefetch"])
+@pytest.mark.parametrize("blocking", [True, False], ids=["sync", "async"])
+async def test_read_range_uses_chunk_size(request_server, prefetch, blocking):
     endpoint, state = request_server
     state._reset()
-    operator = opendal.Operator("http", endpoint=endpoint, root="/")
-    async_operator = opendal.AsyncOperator("http", endpoint=endpoint, root="/")
+    options: ReadKwargs = {"offset": 2, "size": 5, "chunk": 2, "concurrent": 2}
+    if prefetch:
+        options["prefetch"] = 1
 
-    assert (
-        operator.read("file", offset=2, size=5, chunk=2, concurrent=2, prefetch=1)
-        == b"lloWo"
-    )
-    assert (
-        await async_operator.read(
-            "file", offset=2, size=5, chunk=2, concurrent=2, prefetch=1
-        )
-        == b"lloWo"
-    )
+    if blocking:
+        operator = opendal.Operator("http", endpoint=endpoint, root="/")
+        data = operator.read("file", **options)
+    else:
+        async_operator = opendal.AsyncOperator("http", endpoint=endpoint, root="/")
+        data = await async_operator.read("file", **options)
+
+    assert data == b"lloWo"
     assert Counter(state._reads()) == {
-        ("/file", "bytes=2-3"): 2,
-        ("/file", "bytes=4-5"): 2,
-        ("/file", "bytes=6-6"): 2,
+        ("/file", "bytes=2-3"): 1,
+        ("/file", "bytes=4-5"): 1,
+        ("/file", "bytes=6-6"): 1,
     }
 
 

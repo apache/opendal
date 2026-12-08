@@ -107,12 +107,18 @@ impl Operator {
         })
     }
 
-    /// Get current operator(service)'s full capability.
+    /// Get the operations and constraints supported by this operator.
     #[napi]
     pub fn capability(&self) -> Result<capability::Capability> {
         Ok(capability::Capability::new(
             self.async_op.info().capability(),
         ))
+    }
+
+    /// Get the storage properties of the composed operator.
+    #[napi]
+    pub fn hints(&self) -> capability::Hints {
+        capability::Hints::new(self.async_op.info().hints())
     }
 
     /// Get current path's metadata **without cache** directly.

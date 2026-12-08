@@ -206,20 +206,15 @@ pub struct MokaBackend {
 impl MokaBackend {
     fn new(core: MokaCore) -> Self {
         let info = ServiceInfo::new(MOKA_SCHEME, "/", core.cache.name().unwrap_or("moka"));
-        let capability = Capability {
-            read: true,
-            write: true,
-            write_can_empty: true,
-            write_with_cache_control: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: true,
-            delete: true,
-            stat: true,
-            list: true,
-            list_with_recursive: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_stat(true)
+            .with_list(true)
+            .with_list_with_recursive(true);
 
         Self {
             core: Arc::new(core),
@@ -252,16 +247,19 @@ impl Service for MokaBackend {
         self.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_file_and_dir_coexist(true)
+            .with_dir_stat(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
@@ -561,11 +559,7 @@ mod tests {
                 op.list("/").await?,
                 op.list_with("/").recursive(true).await?,
             ] {
-                let actual: Vec<_> = entries
-                    .iter()
-                    .map(|e| (e.path(), e.metadata().mode()))
-                    .collect();
-                assert_eq!(actual, vec![("/", EntryMode::DIR)], "root {root}");
+                assert!(entries.is_empty(), "root {root}");
             }
         }
         Ok(())

@@ -108,6 +108,10 @@ impl Service for MonoiofsBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
+    }
+
     async fn stat(&self, _ctx: &OperationContext, path: &str, _args: OpStat) -> Result<RpStat> {
         let path = self.core.prepare_path(path)?;
         let meta = self
@@ -494,7 +498,7 @@ mod tests {
             .build()
             .unwrap();
         let op = Operator::new(MonoiofsBuilder::default().root(root.to_str().unwrap())).unwrap();
-        assert!(op.info().capability().rename_with_if_not_exists);
+        assert!(op.info().capability().rename_with_if_not_exists());
 
         // Basic success.
         op.write("src", "source data").await.unwrap();

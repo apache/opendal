@@ -88,7 +88,9 @@ const DEFAULT_CHUNK_SIZE: usize = 1024 * 1024;
 /// maximum total write size. The default metadata TTL is 60 seconds.
 /// Use a cache backend with capacity eviction to reclaim chunks from old object
 /// identities. Use separate cache roots or instances for different tenants,
-/// endpoints, or credentials because fresh cache hits skip source I/O.
+/// endpoints, or credentials because cache hits can skip source I/O. When a
+/// read requests an applicable checksum missing from cached metadata,
+/// `CacheLayer` can still contact the source before the metadata TTL expires.
 ///
 /// Add source retry layers before this layer so they retry individual source
 /// requests. If a cached stream detects that the source changed after yielding
@@ -135,23 +137,19 @@ impl CacheLayer {
     /// Create a layer backed by `cache`.
     ///
     /// Returns [`ErrorKind::ConfigInvalid`] if the cache operator's full
-    /// capabilities do not include read, write, and delete, or if its
-    /// advertised maximum total write size is zero.
+    /// capabilities do not include read, write, and delete.
     pub fn new(cache: Operator) -> Result<Self> {
         let capability = cache.info().capability();
-        if !(capability.read && capability.write && capability.delete) {
+        if !(capability.read() && capability.write() && capability.delete()) {
             return Err(Error::new(
                 ErrorKind::ConfigInvalid,
                 "cache must support read, write, and delete",
             ));
         }
-        let max_chunk_size = capability.write_total_max_size.unwrap_or(usize::MAX);
-        if max_chunk_size == 0 {
-            return Err(Error::new(
-                ErrorKind::ConfigInvalid,
-                "cache maximum total write size must be positive",
-            ));
-        }
+        let max_chunk_size = capability
+            .write_total_max_size()
+            .and_then(|size| usize::try_from(size).ok())
+            .unwrap_or(usize::MAX);
         Ok(Self {
             state: Arc::new(State::new(cache)),
             policy: Arc::new(|_: &CacheReadRequest<'_>| CacheDecision::Cache),

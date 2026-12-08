@@ -24,10 +24,12 @@ use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 
 use http::StatusCode;
-use opendal_core::raw::parse_retry_after;
-use opendal_core::raw::{Instant, Layer, Operation, Servicer, Timestamp};
+use opendal_core::raw::{
+    Instant, Layer, Operation, Servicer, Timestamp, parse_retry_after, signed_to_duration,
+};
 use opendal_core::{
-    Buffer, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext, Result,
+    Buffer, Error, ErrorKind, Executor, HttpBody, HttpTransport, HttpTransporter, OperationContext,
+    OperatorRegistry, Result,
 };
 
 mod bucket;
@@ -37,6 +39,55 @@ mod service;
 use bucket::Bucket;
 use config::AimdConfig;
 pub use config::AimdLayerBuilder;
+
+/// Register the `aimd` layer with an operator registry.
+///
+/// Set options under `layer.aimd.*`. `initial_rate`, `min_rate`, `max_rate`,
+/// and `additive_increment` accept finite positive numbers. The rates must
+/// satisfy `min_rate <= initial_rate <= max_rate`. `decrease_factor` must be
+/// greater than zero and less than one. `window` accepts a positive duration
+/// such as `500ms` or `PT1S`. `burst` accepts a positive `u32`.
+/// Omitted options use the defaults from [`AimdLayer::builder`].
+pub fn register_aimd_layer(registry: &OperatorRegistry) {
+    registry.register_layer("aimd", |options| {
+        let mut builder = AimdLayer::builder();
+        let parse_number = |option, value: &str| {
+            value.parse::<f64>().map_err(|_| {
+                Error::new(ErrorKind::ConfigInvalid, "expected a number")
+                    .with_context("option", option)
+            })
+        };
+        if let Some(value) = options.get("initial_rate") {
+            builder = builder.initial_rate(parse_number("initial_rate", value)?);
+        }
+        if let Some(value) = options.get("min_rate") {
+            builder = builder.min_rate(parse_number("min_rate", value)?);
+        }
+        if let Some(value) = options.get("max_rate") {
+            builder = builder.max_rate(parse_number("max_rate", value)?);
+        }
+        if let Some(value) = options.get("decrease_factor") {
+            builder = builder.decrease_factor(parse_number("decrease_factor", value)?);
+        }
+        if let Some(value) = options.get("additive_increment") {
+            builder = builder.additive_increment(parse_number("additive_increment", value)?);
+        }
+        if let Some(value) = options.get("window") {
+            builder = builder.window(signed_to_duration(value).map_err(|_| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "window must be a positive duration",
+                )
+            })?);
+        }
+        if let Some(value) = options.get("burst") {
+            builder = builder.burst(value.parse().map_err(|_| {
+                Error::new(ErrorKind::ConfigInvalid, "burst must be a positive u32")
+            })?);
+        }
+        builder.build()
+    });
+}
 
 /// Adaptively pace HTTP storage requests using additive increase and
 /// multiplicative decrease (AIMD).

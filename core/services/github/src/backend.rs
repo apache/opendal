@@ -133,28 +133,18 @@ impl Builder for GithubBuilder {
         Ok(GithubBackend {
             core: Arc::new(GithubCore {
                 info: ServiceInfo::new(GITHUB_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    read: true,
-                    read_with_if_none_match: true,
-                    read_with_suffix: true,
-
-                    create_dir: true,
-
-                    write: true,
-                    write_can_empty: true,
-
-                    delete: true,
-                    delete_with_if_match: true,
-
-                    list: true,
-                    list_with_recursive: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_read_with_if_none_match(true)
+                    .with_read_with_suffix(true)
+                    .with_create_dir(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_delete(true)
+                    .with_delete_with_if_match(true)
+                    .with_list(true)
+                    .with_list_with_recursive(true),
                 root,
                 credential,
                 sign_context: Context::new(),
@@ -185,6 +175,10 @@ impl Service for GithubBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

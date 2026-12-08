@@ -190,7 +190,7 @@ pub async fn test_get_opts_with_invalid_range(store: OpendalStore) -> Result<()>
 }
 
 pub async fn test_get_opts_with_version(store: OpendalStore) -> Result<()> {
-    if !store.info().capability().read_with_version {
+    if !store.info().capability().read_with_version() {
         return Ok(());
     }
 
@@ -233,7 +233,7 @@ pub async fn test_get_opts_with_version(store: OpendalStore) -> Result<()> {
 }
 
 async fn test_get_ops_with_if_match(store: OpendalStore) -> Result<()> {
-    if !store.info().capability().read_with_if_match {
+    if !store.info().capability().read_with_if_match() {
         return Ok(());
     }
 
@@ -266,7 +266,7 @@ async fn test_get_ops_with_if_match(store: OpendalStore) -> Result<()> {
 }
 
 async fn test_get_ops_with_if_none_match(store: OpendalStore) -> Result<()> {
-    if !store.info().capability().read_with_if_none_match {
+    if !store.info().capability().read_with_if_none_match() {
         return Ok(());
     }
 
@@ -299,7 +299,7 @@ async fn test_get_ops_with_if_none_match(store: OpendalStore) -> Result<()> {
 }
 
 async fn test_get_opts_with_if_modified_since(store: OpendalStore) -> Result<()> {
-    if !store.info().capability().read_with_if_modified_since {
+    if !store.info().capability().read_with_if_modified_since() {
         return Ok(());
     }
 
@@ -333,7 +333,7 @@ async fn test_get_opts_with_if_modified_since(store: OpendalStore) -> Result<()>
 }
 
 async fn test_get_opts_with_if_unmodified_since(store: OpendalStore) -> Result<()> {
-    if !store.info().capability().read_with_if_unmodified_since {
+    if !store.info().capability().read_with_if_unmodified_since() {
         return Ok(());
     }
 
@@ -367,7 +367,7 @@ async fn test_get_opts_with_if_unmodified_since(store: OpendalStore) -> Result<(
 
 async fn test_get_opts_with_if_combined_dates(store: OpendalStore) -> Result<()> {
     let capability = store.info().capability();
-    if !capability.read_with_if_modified_since || !capability.read_with_if_unmodified_since {
+    if !capability.read_with_if_modified_since() || !capability.read_with_if_unmodified_since() {
         return Ok(());
     }
 

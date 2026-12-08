@@ -18,11 +18,30 @@
  */
 
 #include <limits>
+#include <type_traits>
 #include "gtest/gtest.h"
 
 extern "C" {
 #include "opendal.h"
 }
+
+namespace {
+
+template <typename T, typename = void>
+struct IsComplete : std::false_type { };
+
+template <typename T>
+struct IsComplete<T, decltype(void(sizeof(T)))> : std::true_type { };
+
+static_assert(!IsComplete<opendal_list_options>::value, "list options must be opaque");
+static_assert(!IsComplete<opendal_stat_options>::value, "stat options must be opaque");
+static_assert(!IsComplete<opendal_delete_options>::value, "delete options must be opaque");
+static_assert(!IsComplete<opendal_read_options>::value, "read options must be opaque");
+static_assert(!IsComplete<opendal_reader_options>::value, "reader options must be opaque");
+static_assert(!IsComplete<opendal_write_options>::value, "write options must be opaque");
+static_assert(!IsComplete<opendal_copy_options>::value, "copy options must be opaque");
+
+} // namespace
 
 class OpendalBddTest : public ::testing::Test {
 protected:
@@ -418,33 +437,6 @@ TEST_F(OpendalBddTest, OutputParametersAndFailureInitTest)
 
     EXPECT_EQ(opendal_operator_delete(this->p, "meta-write"), nullptr);
     EXPECT_EQ(opendal_operator_delete(this->p, "writer-meta"), nullptr);
-}
-
-TEST_F(OpendalBddTest, OptionStringSelfAliasingSafe)
-{
-    opendal_list_options* list_opts = opendal_list_options_new();
-    ASSERT_NE(list_opts, nullptr);
-    opendal_list_options_set_start_after(list_opts, "dir/file_a");
-    ASSERT_NE(list_opts->start_after, nullptr);
-    opendal_list_options_set_start_after(list_opts, list_opts->start_after);
-    EXPECT_STREQ(list_opts->start_after, "dir/file_a");
-    opendal_list_options_set_start_after(list_opts, list_opts->start_after + 4);
-    EXPECT_STREQ(list_opts->start_after, "file_a");
-    opendal_list_options_set_start_after(list_opts, nullptr);
-    EXPECT_EQ(list_opts->start_after, nullptr);
-    opendal_list_options_free(list_opts);
-
-    opendal_delete_options* del_opts = opendal_delete_options_new();
-    ASSERT_NE(del_opts, nullptr);
-    opendal_delete_options_set_version(del_opts, "v1/rev42");
-    ASSERT_NE(del_opts->version, nullptr);
-    opendal_delete_options_set_version(del_opts, del_opts->version);
-    EXPECT_STREQ(del_opts->version, "v1/rev42");
-    opendal_delete_options_set_version(del_opts, del_opts->version + 3);
-    EXPECT_STREQ(del_opts->version, "rev42");
-    opendal_delete_options_set_version(del_opts, nullptr);
-    EXPECT_EQ(del_opts->version, nullptr);
-    opendal_delete_options_free(del_opts);
 }
 
 TEST_F(OpendalBddTest, NullPointerGuards)

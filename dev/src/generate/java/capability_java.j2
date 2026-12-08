@@ -29,7 +29,8 @@ import lombok.Data;
 /**
  * Capability defines the supported operations and their constraints for a storage Operator.
  *
- * <p>Size limit fields ({@code long}) are set to {@code -1L} when the operator does not define a limit.
+ * <p>Size limit fields ({@code long}) use {@code -1L} when unset. Values above
+ * {@link Long#MAX_VALUE} are reported as {@code Long.MAX_VALUE}.
  */
 @Data
 @Builder(toBuilder = true)
@@ -54,6 +55,7 @@ public class Capability {
 
     /**
      * Creates capabilities with the read version and timestamp flags set to false.
+     * The retired presentation header, list limit, and shared parameters are ignored.
      *
      * @deprecated Use {@code Capability.builder()} instead.
      */
@@ -151,6 +153,7 @@ public class Capability {
 
     /**
      * Creates capabilities with the legacy 46-parameter signature.
+     * The retired presentation header, list limit, and shared parameters are ignored.
      *
      * @deprecated Use {@code Capability.builder()} instead.
      */

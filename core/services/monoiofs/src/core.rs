@@ -68,22 +68,16 @@ impl MonoiofsCore {
 
         Self {
             info: ServiceInfo::new(MONOIOFS_SCHEME, root.to_string_lossy(), ""),
-            capability: Capability {
-                stat: true,
-
-                read: true,
-
-                write: true,
-                write_can_append: true,
-
-                delete: true,
-                rename: true,
-                rename_with_if_not_exists: cfg!(target_os = "linux"),
-                create_dir: true,
-                copy: true,
-                shared: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_append(true)
+                .with_delete(true)
+                .with_rename(true)
+                .with_rename_with_if_not_exists(cfg!(target_os = "linux"))
+                .with_create_dir(true)
+                .with_copy(true),
             root,
             tx,
             threads,

@@ -6558,9 +6558,9 @@ dependencies = [
 
 [[package]]
 name = "metrics"
-version = "0.24.6"
+version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89550ee9f79e88fef3119de263694973a8adb26c21d75322164fb8c493039fe2"
+checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
 dependencies = [
  "portable-atomic",
  "rapidhash",
@@ -7121,15 +7121,12 @@ dependencies = [
  "log",
  "logforth",
  "opendal-core",
- "opendal-executor-compio",
  "opendal-executor-tokio",
- "opendal-http-transport-cyper",
  "opendal-http-transport-reqwest",
  "opendal-layer-aimd",
  "opendal-layer-async-backtrace",
  "opendal-layer-await-tree",
  "opendal-layer-cache",
- "opendal-layer-capability-check",
  "opendal-layer-chaos",
  "opendal-layer-checksum",
  "opendal-layer-concurrent-limit",
@@ -7429,18 +7426,11 @@ dependencies = [
  "http 1.5.0",
  "opendal-core",
  "opendal-executor-tokio",
+ "opendal-layer-checksum",
  "opendal-service-fs",
  "opendal-service-http",
  "sha2 0.11.2",
  "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "opendal-layer-capability-check"
-version = "0.59.5"
-dependencies = [
- "opendal-core",
  "tokio",
 ]
 
@@ -7461,9 +7451,9 @@ dependencies = [
  "md-5",
  "opendal-core",
  "opendal-executor-tokio",
- "opendal-layer-capability-check",
  "opendal-layer-retry",
  "opendal-layer-route",
+ "sha1 0.11.0",
  "sha2 0.11.2",
  "tokio",
 ]

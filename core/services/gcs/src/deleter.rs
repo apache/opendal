@@ -156,12 +156,10 @@ mod tests {
     fn deleter_with_body(boundary: &'static str, body: String) -> GcsDeleter {
         let core = Arc::new(GcsCore {
             info: ServiceInfo::new("gcs", "/", "test-bucket"),
-            capability: Capability {
-                delete: true,
-                delete_max_size: Some(100),
-                delete_with_if_version_match: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_delete(true)
+                .with_delete_max_size(Some(100))
+                .with_delete_with_if_version_match(true),
             endpoint: "https://storage.googleapis.com".to_string(),
             bucket: "test-bucket".to_string(),
             root: "/".to_string(),

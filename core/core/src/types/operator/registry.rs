@@ -24,7 +24,11 @@ use crate::types::builder::{Builder, Configurator};
 use crate::types::{IntoOperatorUri, OperatorUri};
 use crate::{Error, ErrorKind, OperationContext, Operator, Result};
 
-/// Factory signature used to construct [`Operator`] from a URI and extra options.
+/// Function pointer that constructs an [`Operator`] from an [`OperatorUri`].
+#[deprecated(
+    since = "0.60.0",
+    note = "Use `fn(&OperatorUri) -> Result<Operator>` directly."
+)]
 pub type OperatorFactory = fn(&OperatorUri) -> Result<Operator>;
 
 type ServiceFactory = fn(&OperatorUri) -> Result<Servicer>;

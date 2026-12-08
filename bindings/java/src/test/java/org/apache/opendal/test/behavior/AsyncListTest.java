@@ -255,7 +255,9 @@ class AsyncListTest extends BehaviorTestBase {
 
     @Test
     void testListWithLimitCollectsAllPages() {
-        assumeTrue(asyncOp().info.capability.listWithLimit);
+        assumeTrue(asyncOp().info.capability.list
+                && asyncOp().info.capability.write
+                && asyncOp().info.capability.createDir);
 
         String dir = String.format("%s/", UUID.randomUUID());
         asyncOp().createDir(dir).join();

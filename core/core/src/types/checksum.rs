@@ -189,21 +189,6 @@ impl WriteChecksum {
     }
 }
 
-/// A checksum requirement that a layer can apply to writes across an operator.
-///
-/// Convert a policy to [`WriteChecksum`] to apply it to an individual write.
-/// A caller-supplied digest applies to one write through [`WriteChecksum::Expected`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum WriteChecksumPolicy {
-    /// Apply [`WriteChecksum::Any`] to writes.
-    Any,
-    /// Apply [`WriteChecksum::Fast`] to writes.
-    Fast,
-    /// Apply [`WriteChecksum::Algo`] with this algorithm to writes.
-    Algo(ChecksumAlgo),
-}
-
 impl From<Checksum> for WriteChecksum {
     fn from(checksum: Checksum) -> Self {
         Self::Expected(checksum)
@@ -213,16 +198,6 @@ impl From<Checksum> for WriteChecksum {
 impl From<ChecksumAlgo> for WriteChecksum {
     fn from(algo: ChecksumAlgo) -> Self {
         Self::Algo(algo)
-    }
-}
-
-impl From<WriteChecksumPolicy> for WriteChecksum {
-    fn from(policy: WriteChecksumPolicy) -> Self {
-        match policy {
-            WriteChecksumPolicy::Any => Self::Any,
-            WriteChecksumPolicy::Fast => Self::Fast,
-            WriteChecksumPolicy::Algo(algo) => Self::Algo(algo),
-        }
     }
 }
 

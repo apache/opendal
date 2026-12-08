@@ -24,6 +24,7 @@ require "rubygems/ext"
 require "rubygems/ext/cargo_builder"
 require "rubygems/package"
 require "standard/rake"
+require "tmpdir"
 
 GEMSPEC = Gem::Specification.load("opendal.gemspec")
 PACKAGE_NAME = "opendal"
@@ -44,26 +45,16 @@ desc "Copy core files for compilation"
 task :copy_core do
   core_dir = "../../core"
   distributed_core_dir = "core"
+  core_entries = (Dir.children(core_dir) - ["target"]).map { |entry| File.join(core_dir, entry) }
 
-  puts "Copying core files from #{core_dir} to #{distributed_core_dir}..."
   FileUtils.rm_rf(distributed_core_dir, secure: true)
-  system("cp", "-Lr", core_dir, distributed_core_dir) # resolves symbolic links to a copy
+  FileUtils.mkdir_p(distributed_core_dir)
+  # Dereference symlinks so files such as LICENSE also work outside the source tree.
+  sh "cp", "-RL", *core_entries, distributed_core_dir
 
-  # Verify core files were copied
-  core_files_count = `git -C #{File.expand_path(core_dir, __dir__)} ls-files -z`.split("\x0").length
-  puts "Copied #{core_files_count} files from core directory"
-
-  # Patch Cargo.toml for source distribution
-  # When core files are copied locally, update Cargo.toml to reference the local copy
-  if File.directory?(distributed_core_dir)
-    cargo_toml = File.read("Cargo.toml")
-
-    # Only patch if we haven't already and we're using the relative path
-    if cargo_toml.include?('path = "../../core"')
-      puts "Patching Cargo.toml to use local core directory..."
-      cargo_toml.gsub!('path = "../../core"', 'path = "core"')
-      File.write("Cargo.toml", cargo_toml)
-    end
+  cargo_toml = File.read("Cargo.toml")
+  if cargo_toml.gsub!('path = "../../core"', 'path = "core"')
+    File.write("Cargo.toml", cargo_toml)
   end
 end
 
@@ -153,22 +144,50 @@ task compile: "compile:#{EXTENSION}"
 
 Rake::Task[:test].prerequisites << EXTENSION_PATH
 
-def stage_native_extensions
+def build_native_gems(variants, **package_options)
   missing_paths = NATIVE_EXTENSION_PATHS.reject { |path| File.file?(File.join(NATIVE_BUILD_DIR, path)) }
   unless missing_paths.empty?
     abort "Missing native extensions. Run rake native:compile with each supported Ruby.\n#{missing_paths.join("\n")}"
   end
 
-  extension_paths = NATIVE_EXTENSION_PATHS.map { |path| "lib/#{EXTENSION}/#{path}" }
-  FileUtils.mkdir_p "pkg"
-  NATIVE_EXTENSION_PATHS.zip(extension_paths).each do |source, destination|
-    FileUtils.mkdir_p File.dirname(destination)
-    FileUtils.cp File.join(NATIVE_BUILD_DIR, source), destination
-  end
+  platform = Gem::Platform.new(ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s))
+  runtime_files = GEMSPEC.files.grep(%r{\Alib/.*\.rb\z}) + %w[
+    DEPENDENCIES.md DEPENDENCIES.rust.tsv LICENSE LICENSE-MPL-2.0.txt NOTICE README.md
+  ]
+  package_dir = File.expand_path("pkg")
+  FileUtils.mkdir_p(package_dir)
 
-  yield extension_paths
-ensure
-  FileUtils.rm_f extension_paths if extension_paths
+  Dir.mktmpdir("native-", package_dir) do |staging_dir|
+    runtime_files.each do |path|
+      destination = File.join(staging_dir, path)
+      FileUtils.mkdir_p(File.dirname(destination))
+      FileUtils.cp(path, destination)
+    end
+
+    NATIVE_EXTENSION_PATHS.each do |path|
+      destination = File.join(staging_dir, "lib", EXTENSION, path)
+      FileUtils.mkdir_p(File.dirname(destination))
+      FileUtils.cp(File.join(NATIVE_BUILD_DIR, path), destination)
+    end
+
+    Dir.chdir(staging_dir) do
+      variants.each do |ruby_requirement, ruby_versions|
+        spec = GEMSPEC.dup
+        spec.platform = platform
+        spec.extensions = []
+        spec.requirements = []
+        spec.required_ruby_version = ruby_requirement
+        extensions = ruby_versions.map { |version| "lib/#{EXTENSION}/#{version}/#{EXTENSION_FILE}" }
+        spec.files = runtime_files + extensions + ["opendal.gemspec"]
+        spec.required_rubygems_version = Gem::Package::MINIMUM_RUBYGEMS_VERSION if package_options[:content_addressable]
+
+        # Bundler can load the unpacked gem as a path dependency without Cargo.toml.
+        File.write("opendal.gemspec", spec.to_ruby)
+        gem_file = Gem::Package.build(spec, **package_options)
+        FileUtils.mv(gem_file, package_dir)
+      end
+    end
+  end
 end
 
 namespace :native do
@@ -182,39 +201,17 @@ namespace :native do
 
   desc "Package the conventional native gem for #{ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)}"
   task PACKAGE_NAME do
-    platform = ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)
-    stage_native_extensions do |extension_paths|
-      spec = GEMSPEC.dup
-      spec.platform = Gem::Platform.new(platform)
-      spec.extensions = []
-      spec.requirements = []
-      # New Ruby ABIs need their own extension. The source gem has no upper bound.
-      spec.required_ruby_version = [*GEMSPEC.required_ruby_version.as_list, "< 4.1.dev"]
-      spec.files = GEMSPEC.files | extension_paths
-
-      gem_file = Gem::Package.build(spec)
-      FileUtils.mv gem_file, "pkg/#{File.basename(gem_file)}"
-    end
+    # New Ruby ABIs need their own extension. The source gem has no upper bound.
+    ruby_requirement = [*GEMSPEC.required_ruby_version.as_list, "< 4.1.dev"]
+    build_native_gems([[ruby_requirement, NATIVE_RUBY_VERSIONS]])
   end
 
   desc "Package content-addressable native gems for #{ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)}"
   task :content_addressable do
     abort "Content-addressable packaging requires RubyGems 4.1 or later" if Gem::Version.new(Gem::VERSION) < Gem::Version.new("4.1")
 
-    platform = ENV.fetch("OPENDAL_RUBY_PLATFORM", Gem::Platform.local.to_s)
-    stage_native_extensions do
-      NATIVE_RUBY_VERSIONS.each do |ruby_version|
-        spec = GEMSPEC.dup
-        spec.platform = Gem::Platform.new(platform)
-        spec.extensions = []
-        spec.requirements = []
-        spec.required_ruby_version = "~> #{ruby_version}.0"
-        spec.files = GEMSPEC.files | ["lib/#{EXTENSION}/#{ruby_version}/#{EXTENSION_FILE}"]
-
-        gem_file = Gem::Package.build(spec, content_addressable: true)
-        FileUtils.mv gem_file, "pkg/#{File.basename(gem_file)}"
-      end
-    end
+    variants = NATIVE_RUBY_VERSIONS.map { |version| ["~> #{version}.0", [version]] }
+    build_native_gems(variants, content_addressable: true)
   end
 end
 

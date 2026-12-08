@@ -155,12 +155,12 @@ impl GdriveBuilder {
         self
     }
 
-    /// Use a custom Google credential provider in place of the configured sources.
+    /// Use a custom Google credential provider or chain in place of the configured sources.
     ///
-    /// The builder ignores explicit token settings when this provider is set.
-    /// The provider must return a credential when an operation needs to sign a
-    /// request. Implement it against [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_google`] to use the same types as this service.
+    /// The last call wins. The selected provider replaces the configured tokens,
+    /// inline credentials, credentials file, and default credential discovery.
+    /// The service returns errors from the selected provider as signing errors.
+    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_google`].
     pub fn credential_provider(
         mut self,
         provider: impl ProvideCredential<Credential = Credential> + 'static,
@@ -178,30 +178,21 @@ impl Builder for GdriveBuilder {
         debug!("backend use root {root}");
 
         let info = ServiceInfo::new(GDRIVE_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-            stat_with_version: true,
-
-            read: true,
-            read_with_version: true,
-            read_with_suffix: true,
-
-            list: true,
-            list_with_recursive: true,
-
-            write: true,
-            write_can_multi: true,
-
-            create_dir: true,
-            delete: true,
-            delete_with_recursive: true,
-            rename: true,
-            copy: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_version(true)
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_read_with_suffix(true)
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_write(true)
+            .with_write_can_multi(true)
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_delete_with_recursive(true)
+            .with_rename(true)
+            .with_copy(true);
 
         let scope = self
             .config
@@ -299,6 +290,10 @@ impl Service for GdriveBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

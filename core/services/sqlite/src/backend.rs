@@ -188,18 +188,16 @@ pub struct SqliteBackend {
 impl SqliteBackend {
     fn new(core: SqliteCore, table: &str) -> Self {
         let info = ServiceInfo::new(SQLITE_SCHEME, "/", table);
-        let capability = Capability {
-            read: true,
-            write: true,
-            create_dir: true,
-            delete: true,
-            stat: true,
-            write_can_empty: true,
-            list: false,
-            rename: true,
-            rename_with_if_not_exists: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_stat(true)
+            .with_write_can_empty(true)
+            .with_list(false)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true);
 
         Self {
             core: Arc::new(core),
@@ -230,6 +228,12 @@ impl Service for SqliteBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_file_and_dir_coexist(true)
+            .with_dir_stat(true)
     }
 
     async fn stat(&self, _ctx: &OperationContext, path: &str, _: OpStat) -> Result<RpStat> {
@@ -398,10 +402,10 @@ mod test {
         // Verify basic properties
         assert_eq!(backend.root, "/");
         assert_eq!(backend.info.scheme(), SQLITE_SCHEME);
-        assert!(backend.capability().read);
-        assert!(backend.capability().write);
-        assert!(backend.capability().delete);
-        assert!(backend.capability().stat);
+        assert!(backend.capability().read());
+        assert!(backend.capability().write());
+        assert!(backend.capability().delete());
+        assert!(backend.capability().stat());
     }
 
     #[tokio::test]

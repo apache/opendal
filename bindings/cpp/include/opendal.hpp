@@ -207,6 +207,9 @@ class Operator {
   Lister GetLister(std::string_view path, const ListOptions &options);
   Capability Info();
 
+  /// Get the storage properties of the composed operator.
+  Hints GetHints() const;
+
   private:
    void Destroy() noexcept;
 

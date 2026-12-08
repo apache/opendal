@@ -52,18 +52,42 @@ impl Capability {
     pub fn {{ f.name }}(&self) -> bool {
 {%- else %}
     /// @return [Integer, nil]
-    pub fn {{ f.name }}(&self) -> Option<usize> {
+    pub fn {{ f.name }}(&self) -> Option<u64> {
 {%- endif %}
-        self.0.{{ f.name }}
+        self.0.{{ f.name }}()
     }
 {% endfor -%}
 }
 
-// includes class into the Ruby module
+/// @yard
+/// Storage properties of the composed operator.
+#[magnus::wrap(class = "OpenDal::Hints", free_immediately, size)]
+pub struct Hints(ocore::Hints);
+
+impl Hints {
+    pub fn new(hints: ocore::Hints) -> Self {
+        Self(hints)
+    }
+{% for f in hints %}
+    /// @yard
+    /// @def {{ f.name }}
+    /// {{ f.doc }}
+    /// @return [Boolean]
+    pub fn {{ f.name }}(&self) -> bool {
+        self.0.{{ f.name }}()
+    }
+{% endfor -%}
+}
+
 pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     let class = gem_module.define_class("Capability", ruby.class_object())?;
 {%- for f in fields %}
     class.define_method("{{ f.name }}", method!(Capability::{{ f.name }}, 0))?;
+{%- endfor %}
+
+    let class = gem_module.define_class("Hints", ruby.class_object())?;
+{%- for f in hints %}
+    class.define_method("{{ f.name }}", method!(Hints::{{ f.name }}, 0))?;
 {%- endfor %}
 
     Ok(())

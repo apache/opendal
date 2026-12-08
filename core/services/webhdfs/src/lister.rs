@@ -180,10 +180,7 @@ mod tests {
     fn lister_with_body(body: &str) -> WebhdfsLister {
         let core = Arc::new(WebhdfsCore {
             info: ServiceInfo::new("webhdfs", "/", ""),
-            capability: Capability {
-                list: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true),
             root: "/".to_string(),
             endpoint: "http://127.0.0.1:9870".to_string(),
             user_name: None,

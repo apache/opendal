@@ -25,9 +25,11 @@ pub const GIT_SCHEME: &str = "git";
 
 /// Register the Git service with an operator registry.
 ///
-/// Registration enables scheme-driven construction through
-/// [`opendal_core::Operator::via_iter`]. The service does not implement URI
-/// parsing, so `from_uri` remains unsupported.
+/// Registration enables [`opendal_core::Operator::via_iter`] and
+/// [`opendal_core::Operator::from_uri`] for the `git` scheme. Both require a
+/// `repository` option. With `from_uri`, supply `repository` and optional
+/// `root` in the query string or extra options. Git ignores the URI authority
+/// and path.
 pub fn register_git_service(registry: &opendal_core::OperatorRegistry) {
     registry.register::<Git>(GIT_SCHEME);
 }

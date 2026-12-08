@@ -18,7 +18,7 @@
 use std::sync::{Arc, RwLock};
 
 use opendal_core::raw::*;
-use opendal_core::{Capability, ErrorKind, OperationContext, Result};
+use opendal_core::{Capability, ErrorKind, Hints, OperationContext, Result};
 
 use crate::key::{is_immutable_version, subject};
 use crate::mutation::{CacheDeleter, Mutation};
@@ -45,6 +45,10 @@ impl Service for CacheService {
 
     fn capability(&self) -> Capability {
         self.inner.capability()
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn create_dir(
@@ -89,8 +93,8 @@ impl Service for CacheService {
             CacheDecision::CacheFor(ttl) => ttl,
         };
         let capability = self.inner.capability();
-        if !capability.read
-            || (args.version().is_some() && !capability.read_with_version)
+        if !capability.read()
+            || (args.version().is_some() && !capability.read_with_version())
             || args.version().is_some_and(|v| !is_immutable_version(v))
             || args.is_conditional()
             || args.override_content_type().is_some()

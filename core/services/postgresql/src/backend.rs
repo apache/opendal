@@ -169,18 +169,15 @@ pub struct PostgresqlBackend {
 impl PostgresqlBackend {
     pub fn new(core: PostgresqlCore, table: &str) -> Self {
         let info = ServiceInfo::new(POSTGRESQL_SCHEME, "/", table);
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
-            delete: true,
-            copy: true,
-            rename: true,
-            rename_with_if_not_exists: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_copy(true)
+            .with_rename(true)
+            .with_rename_with_if_not_exists(true);
 
         Self {
             core: Arc::new(core),
@@ -211,6 +208,12 @@ impl Service for PostgresqlBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(

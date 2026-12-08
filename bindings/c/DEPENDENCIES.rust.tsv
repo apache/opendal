@@ -357,6 +357,7 @@ opendal-service-persy@0.59.5		X
 opendal-service-postgresql@0.59.5		X															
 opendal-service-redb@0.59.5		X															
 opendal-service-redis@0.59.5		X															
+opendal-service-remotestorage@0.59.5		X															
 opendal-service-s3@0.59.5		X															
 opendal-service-seafile@0.59.5		X															
 opendal-service-sftp@0.59.5		X															

@@ -24,6 +24,7 @@ import org.apache.opendal.AsyncOperator;
 import org.apache.opendal.Layer;
 import org.apache.opendal.NativeObject;
 import org.apache.opendal.OpenDALException;
+import org.apache.opendal.Operator;
 
 /**
  * Routes storage operations by matching paths against glob patterns in the order the routes were added.
@@ -91,12 +92,28 @@ public final class RouteLayer extends Layer implements AutoCloseable {
          * Adds a route for paths matching the given glob. The target can be closed after this method returns.
          *
          * @param pattern the glob to match against paths relative to the operator root
-         * @param target the operator to use for matching paths
+         * @param target the asynchronous operator to use for matching paths
          * @return this builder
          * @throws NullPointerException if the pattern or target is null
          * @throws IllegalStateException if the builder or target is closed
          */
         public synchronized RouteLayerBuilder route(String pattern, AsyncOperator target) {
+            return addRoute(pattern, target);
+        }
+
+        /**
+         * Adds a route for paths matching the given glob. The target can be closed after this method returns.
+         * @param pattern the glob to match against paths relative to the operator root
+         * @param target the blocking operator to use for matching paths
+         * @return this builder
+         * @throws NullPointerException if the pattern or target is null
+         * @throws IllegalStateException if the builder or target is closed
+         */
+        public synchronized RouteLayerBuilder route(String pattern, Operator target) {
+            return addRoute(pattern, target);
+        }
+
+        private RouteLayerBuilder addRoute(String pattern, NativeObject target) {
             checkOpen();
             Objects.requireNonNull(pattern, "pattern");
             Objects.requireNonNull(target, "target");
@@ -104,7 +121,7 @@ public final class RouteLayer extends Layer implements AutoCloseable {
                 if (target.isDisposed()) {
                     throw new IllegalStateException("Route target is closed");
                 }
-                addRoute(nativeHandle, pattern, target);
+                addRouteTarget(nativeHandle, pattern, target, target instanceof Operator);
             }
             return this;
         }
@@ -144,7 +161,7 @@ public final class RouteLayer extends Layer implements AutoCloseable {
 
     private static native long createBuilder();
 
-    private static native void addRoute(long builder, String pattern, AsyncOperator target);
+    private static native void addRouteTarget(long builder, String pattern, NativeObject target, boolean blocking);
 
     private static native long buildLayer(long builder);
 

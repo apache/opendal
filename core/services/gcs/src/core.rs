@@ -53,13 +53,9 @@ use opendal_core::*;
 pub mod constants {
     pub const X_GOOG_GENERATION: &str = "x-goog-generation";
     pub const X_GOOG_HASH: &str = "x-goog-hash";
-    pub const GCS_REWRITE_MIN_CHUNK_SIZE: usize = 1024 * 1024;
-    #[cfg(target_pointer_width = "64")]
-    pub const GCS_REWRITE_MAX_CHUNK_SIZE: usize =
-        i64::MAX as usize / GCS_REWRITE_MIN_CHUNK_SIZE * GCS_REWRITE_MIN_CHUNK_SIZE;
-    #[cfg(not(target_pointer_width = "64"))]
-    pub const GCS_REWRITE_MAX_CHUNK_SIZE: usize =
-        usize::MAX / GCS_REWRITE_MIN_CHUNK_SIZE * GCS_REWRITE_MIN_CHUNK_SIZE;
+    pub const GCS_REWRITE_MIN_CHUNK_SIZE: u64 = 1024 * 1024;
+    pub const GCS_REWRITE_MAX_CHUNK_SIZE: u64 =
+        i64::MAX as u64 / GCS_REWRITE_MIN_CHUNK_SIZE * GCS_REWRITE_MIN_CHUNK_SIZE;
 
     pub const X_GOOG_ACL: &str = "x-goog-acl";
     pub const X_GOOG_GCS_IDEMPOTENCY_TOKEN: &str = "x-goog-gcs-idempotency-token";
@@ -904,7 +900,7 @@ impl GcsCore {
         from: &str,
         to: &str,
         args: &OpCopy,
-        max_bytes_rewritten_per_call: Option<usize>,
+        max_bytes_rewritten_per_call: Option<u64>,
         rewrite_token: Option<&str>,
     ) -> Result<Request<Buffer>> {
         let source = build_absolute_path(&self.root, from);
@@ -1428,42 +1424,36 @@ mod tests {
     fn test_core() -> GcsCore {
         GcsCore {
             info: ServiceInfo::new("gcs", "/", "test-bucket"),
-            capability: Capability {
-                write: true,
-                write_with_if_match: true,
-                write_with_if_none_match: true,
-                write_with_if_version_match: true,
-                write_with_if_version_not_match: true,
-                write_with_if_not_exists: true,
-                delete: true,
-                delete_with_version: true,
-                delete_with_if_match: true,
-                delete_with_if_none_match: true,
-                delete_with_if_version_match: true,
-                delete_with_if_version_not_match: true,
-                copy: true,
-                copy_with_if_match: true,
-                copy_with_if_none_match: true,
-                copy_with_if_version_match: true,
-                copy_with_if_version_not_match: true,
-                copy_with_if_not_exists: true,
-                copy_with_source_version: true,
-                copy_with_content_type: true,
-                copy_with_content_language: true,
-                copy_with_user_metadata: true,
-                compose: true,
-                compose_with_content_type: true,
-                compose_with_content_disposition: true,
-                compose_with_content_encoding: true,
-                compose_with_cache_control: true,
-                compose_with_user_metadata: true,
-                compose_with_if_match: true,
-                compose_with_if_none_match: true,
-                compose_with_if_version_match: true,
-                compose_with_if_version_not_match: true,
-                compose_with_if_not_exists: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_write(true)
+                .with_write_with_if_match(true)
+                .with_write_with_if_none_match(true)
+                .with_write_with_if_version_match(true)
+                .with_write_with_if_version_not_match(true)
+                .with_write_with_if_not_exists(true)
+                .with_delete(true)
+                .with_delete_with_version(true)
+                .with_delete_with_if_match(true)
+                .with_delete_with_if_none_match(true)
+                .with_delete_with_if_version_match(true)
+                .with_delete_with_if_version_not_match(true)
+                .with_copy(true)
+                .with_copy_with_if_match(true)
+                .with_copy_with_if_none_match(true)
+                .with_copy_with_if_version_match(true)
+                .with_copy_with_if_version_not_match(true)
+                .with_copy_with_if_not_exists(true)
+                .with_copy_with_source_version(true)
+                .with_copy_with_content_type(true)
+                .with_copy_with_content_language(true)
+                .with_copy_with_user_metadata(true)
+                .with_compose(true)
+                .with_compose_with_user_metadata(true)
+                .with_compose_with_if_match(true)
+                .with_compose_with_if_none_match(true)
+                .with_compose_with_if_version_match(true)
+                .with_compose_with_if_version_not_match(true)
+                .with_compose_with_if_not_exists(true),
             endpoint: "https://storage.googleapis.com".to_string(),
             bucket: "test-bucket".to_string(),
             root: "/".to_string(),

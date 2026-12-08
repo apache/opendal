@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { describe } from 'vitest'
+import { assert, describe, expect } from 'vitest'
 import { Operator, layers } from '../../index.mjs'
 import { checkRandomRootEnabled, generateRandomRoot, loadConfigFromEnv } from '../utils.mjs'
 
@@ -25,26 +25,17 @@ import { run as AsyncIOTestRun } from './async.suite.mjs'
 import { run as ServicesTestRun } from './services.suite.mjs'
 import { run as SyncIOTestRun } from './sync.suite.mjs'
 import { run as LayerTestRun } from './layer.suite.mjs'
-import { run as AsyncStatOptionsTestRun } from './asyncStatOptions.suite.mjs'
-import { run as SyncStatOptionsTestRun } from './syncStatOptions.suite.mjs'
-import { run as AsyncReadOptionsTestRun } from './asyncReadOptions.suite.mjs'
-import { run as SyncReadOptionsTestRun } from './syncReadOptions.suite.mjs'
-import { run as AsyncListOptionsTestRun } from './asyncListOptions.suite.mjs'
-import { run as SyncListOptionsTestRun } from './syncListOptions.suite.mjs'
+import { run as StatOptionsTestRun } from './statOptions.suite.mjs'
+import { run as ReadOptionsTestRun } from './readOptions.suite.mjs'
+import { run as ListOptionsTestRun } from './listOptions.suite.mjs'
 import { run as AsyncListerTestRun } from './asyncLister.suite.mjs'
 import { run as SyncListerTestRun } from './syncLister.suite.mjs'
-import { run as AsyncDeleteOptionsTestRun } from './asyncDeleteOptions.suite.mjs'
-import { run as SyncDeleteOptionsTestRun } from './syncDeleteOptions.suite.mjs'
-import { run as AsyncWriteOptionsTestRun } from './asyncWriteOptions.suite.mjs'
-import { run as SyncWriteOptionsTestRun } from './syncWriteOptions.suite.mjs'
-import { run as AsyncCopyOptionsTestRun } from './asyncCopyOptions.suite.mjs'
-import { run as SyncCopyOptionsTestRun } from './syncCopyOptions.suite.mjs'
-import { run as AsyncRenameOptionsTestRun } from './asyncRenameOptions.suite.mjs'
-import { run as SyncRenameOptionsTestRun } from './syncRenameOptions.suite.mjs'
-import { run as AsyncRestoreOptionsTestRun } from './asyncRestoreOptions.suite.mjs'
-import { run as SyncRestoreOptionsTestRun } from './syncRestoreOptions.suite.mjs'
-import { run as AsyncComposeTestRun } from './asyncCompose.suite.mjs'
-import { run as SyncComposeTestRun } from './syncCompose.suite.mjs'
+import { run as DeleteOptionsTestRun } from './deleteOptions.suite.mjs'
+import { run as WriteOptionsTestRun } from './writeOptions.suite.mjs'
+import { run as CopyOptionsTestRun } from './copyOptions.suite.mjs'
+import { run as RenameOptionsTestRun } from './renameOptions.suite.mjs'
+import { run as RestoreOptionsTestRun } from './restoreOptions.suite.mjs'
+import { run as ComposeTestRun } from './compose.suite.mjs'
 
 export function runner(testName, scheme) {
   if (!scheme) {
@@ -74,29 +65,48 @@ export function runner(testName, scheme) {
   }
 
   describe.skipIf(!operator)(testName, () => {
+    const capability = operator.capability()
+    const modes = [
+      {
+        mode: 'async',
+        bind: (name) => operator[name].bind(operator),
+        // Invoke the operation directly so a synchronous throw fails the test.
+        expectError: (call) => expect(call()).rejects,
+      },
+      {
+        mode: 'sync',
+        bind: (name) => {
+          const method = `${name}Sync`
+          return (...args) => {
+            const result = operator[method](...args)
+            // Shared test bodies await results from both modes.
+            assert.notInstanceOf(result, Promise, `${method} returns synchronously`)
+            return result
+          }
+        },
+        expectError: expect,
+      },
+    ]
+    const runBothModes = (run, scheme) => {
+      for (const mode of modes) {
+        run(capability, mode, scheme)
+      }
+    }
+
     AsyncIOTestRun(operator)
     ServicesTestRun(operator)
     SyncIOTestRun(operator)
     LayerTestRun(operator)
-    AsyncStatOptionsTestRun(operator)
-    SyncStatOptionsTestRun(operator)
-    AsyncReadOptionsTestRun(operator)
-    SyncReadOptionsTestRun(operator)
-    AsyncListOptionsTestRun(operator, scheme)
-    SyncListOptionsTestRun(operator, scheme)
+    runBothModes(StatOptionsTestRun)
+    runBothModes(ReadOptionsTestRun)
+    runBothModes(ListOptionsTestRun, scheme)
     AsyncListerTestRun(operator)
     SyncListerTestRun(operator)
-    AsyncDeleteOptionsTestRun(operator)
-    SyncDeleteOptionsTestRun(operator)
-    AsyncWriteOptionsTestRun(operator, scheme)
-    SyncWriteOptionsTestRun(operator, scheme)
-    AsyncCopyOptionsTestRun(operator)
-    SyncCopyOptionsTestRun(operator)
-    AsyncRenameOptionsTestRun(operator)
-    SyncRenameOptionsTestRun(operator)
-    AsyncRestoreOptionsTestRun(operator)
-    SyncRestoreOptionsTestRun(operator)
-    AsyncComposeTestRun(operator)
-    SyncComposeTestRun(operator)
+    runBothModes(DeleteOptionsTestRun)
+    runBothModes(WriteOptionsTestRun, scheme)
+    runBothModes(CopyOptionsTestRun)
+    runBothModes(RenameOptionsTestRun)
+    runBothModes(RestoreOptionsTestRun)
+    runBothModes(ComposeTestRun, scheme)
   })
 }

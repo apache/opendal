@@ -18,20 +18,14 @@
 use std::fmt;
 use std::sync::Arc;
 
-use serde_json::Map;
-use serde_json::Number;
-use serde_json::Value;
-
 use crate::raw::*;
 use crate::*;
 
-/// Layer for overriding an operator's effective capability.
+/// Layer for overriding an operator's effective capability and hints.
 ///
-/// This layer updates [`Capability`] exposed by
-/// [`OperatorInfo::capability`][crate::OperatorInfo::capability]
-/// without changing the service's native capability. It is useful when the
-/// backend implementation supports a capability, but the specific endpoint or
-/// test setup needs to disable or tune it.
+/// Use this layer to describe the capabilities and hints of a specific endpoint
+/// or test setup. [`OperatorInfo::capability`] and [`OperatorInfo::hints`]
+/// report the overridden values.
 ///
 /// # Examples
 ///
@@ -43,10 +37,9 @@ use crate::*;
 ///
 /// # fn main() -> Result<()> {
 /// let op = Operator::new(services::Memory::default())?
-///     .layer(CapabilityOverrideLayer::new(|mut cap| {
-///         cap.write_with_if_match = false;
-///         cap.delete_max_size = Some(700);
-///         cap
+///     .layer(CapabilityOverrideLayer::new(|cap| {
+///         cap.with_write_with_if_match(false)
+///             .with_delete_max_size(Some(700))
 ///     }));
 /// # Ok(())
 /// # }
@@ -54,6 +47,7 @@ use crate::*;
 #[derive(Clone)]
 pub struct CapabilityOverrideLayer {
     apply: Arc<dyn Fn(Capability) -> Capability + Send + Sync>,
+    apply_hints: Option<Arc<dyn Fn(Hints) -> Hints + Send + Sync>>,
 }
 
 impl fmt::Debug for CapabilityOverrideLayer {
@@ -68,20 +62,78 @@ impl CapabilityOverrideLayer {
     pub fn new(apply: impl Fn(Capability) -> Capability + Send + Sync + 'static) -> Self {
         Self {
             apply: Arc::new(apply),
+            apply_hints: None,
         }
     }
 
-    /// Create a new [`CapabilityOverrideLayer`] from capability override entries.
+    /// Set the function that updates the reported [`Hints`].
+    pub fn with_hints(mut self, apply: impl Fn(Hints) -> Hints + Send + Sync + 'static) -> Self {
+        self.apply_hints = Some(Arc::new(apply));
+        self
+    }
+
+    /// Create a layer from a comma-separated list of `key=value` assignments.
     ///
-    /// The input is a comma-separated list of capability assignments:
+    /// Assignments apply from left to right. Boolean capabilities and hints
+    /// accept `true` or `false`. Limits accept a non-negative integer, `none`,
+    /// `null`, or `unset`. Zero clears the limit. `presign=false` clears all
+    /// operation-specific presign capabilities.
     ///
-    /// - `read=true` sets a boolean capability to `true`
-    /// - `read=false` sets a boolean capability to `false`
-    /// - `delete_max_size=1000` sets a numeric capability
-    /// - `delete_max_size=none` unsets an optional capability
+    /// Returns [`ErrorKind::ConfigInvalid`] for unknown keys or invalid values,
+    /// including `presign=true`. To enable presigning, set the relevant
+    /// operation-specific capability instead.
     pub fn from_overrides(input: &str) -> Result<Self> {
-        let overrides = CapabilityOverrides::parse(input)?;
-        Ok(Self::new(move |cap| overrides.apply(cap)))
+        let mut capability_overrides = Vec::new();
+        let mut hint_overrides = Vec::new();
+        for token in input.split(',').map(str::trim).filter(|v| !v.is_empty()) {
+            let Some((name, value)) = token.split_once('=') else {
+                return Err(invalid_capability_override(token, "expected `key=value`"));
+            };
+            let value = value.trim();
+            let boolean = || {
+                parse_bool(value)
+                    .ok_or_else(|| invalid_capability_override(token, "expected a boolean"))
+            };
+            match override_field(name.trim()) {
+                Some(OverrideField::Flag(setter)) => {
+                    capability_overrides.push(CapabilityOverride::Flag(setter, boolean()?));
+                }
+                Some(OverrideField::Limit(setter)) => {
+                    let value = match value {
+                        "none" | "null" | "unset" => None,
+                        _ => Some(value.parse::<u64>().map_err(|_| {
+                            invalid_capability_override(
+                                token,
+                                "expected an unsigned limit or `none`",
+                            )
+                        })?),
+                    };
+                    capability_overrides.push(CapabilityOverride::Limit(setter, value));
+                }
+                Some(OverrideField::ClearPresign) => {
+                    if boolean()? {
+                        return Err(invalid_capability_override(
+                            token,
+                            "enable specific operations with `presign_read`, `presign_stat`, `presign_write`, or `presign_delete`",
+                        ));
+                    }
+                    capability_overrides.push(CapabilityOverride::ClearPresign);
+                }
+                Some(OverrideField::Hint(setter)) => hint_overrides.push((setter, boolean()?)),
+                None => return Err(invalid_capability_override(token, "unknown key")),
+            }
+        }
+
+        Ok(Self::new(move |cap| {
+            capability_overrides
+                .iter()
+                .fold(cap, |cap, assignment| assignment.apply(cap))
+        })
+        .with_hints(move |hints| {
+            hint_overrides
+                .iter()
+                .fold(hints, |hints, (setter, value)| setter(hints, *value))
+        }))
     }
 }
 
@@ -90,6 +142,7 @@ impl Layer for CapabilityOverrideLayer {
         Arc::new(CapabilityOverrideService {
             inner,
             apply: self.apply.clone(),
+            apply_hints: self.apply_hints.clone(),
         })
     }
 }
@@ -97,6 +150,7 @@ impl Layer for CapabilityOverrideLayer {
 struct CapabilityOverrideService {
     inner: Servicer,
     apply: Arc<dyn Fn(Capability) -> Capability + Send + Sync>,
+    apply_hints: Option<Arc<dyn Fn(Hints) -> Hints + Send + Sync>>,
 }
 
 impl fmt::Debug for CapabilityOverrideService {
@@ -121,6 +175,13 @@ impl Service for CapabilityOverrideService {
 
     fn capability(&self) -> Capability {
         (self.apply)(self.inner.capability())
+    }
+
+    fn hints(&self) -> Hints {
+        let hints = self.inner.hints();
+        self.apply_hints
+            .as_ref()
+            .map_or(hints, |apply| apply(hints))
     }
 
     async fn create_dir(
@@ -195,68 +256,20 @@ impl Service for CapabilityOverrideService {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-struct CapabilityOverrides {
-    values: Map<String, Value>,
+enum CapabilityOverride {
+    Flag(fn(Capability, bool) -> Capability, bool),
+    Limit(fn(Capability, Option<u64>) -> Capability, Option<u64>),
+    ClearPresign,
 }
 
-impl CapabilityOverrides {
-    fn parse(input: &str) -> Result<Self> {
-        let mut overrides = Self::default();
-
-        for token in input.split(',').map(str::trim).filter(|v| !v.is_empty()) {
-            let (name, value) = parse_capability_override(token)?;
-            overrides.values.insert(name.to_string(), value);
-            overrides.try_apply(Capability::default()).map_err(|err| {
-                invalid_capability_override(token, &format!("failed to apply override: {err}"))
-            })?;
-        }
-
-        Ok(overrides)
-    }
-
+impl CapabilityOverride {
     fn apply(&self, cap: Capability) -> Capability {
-        self.try_apply(cap)
-            .expect("capability overrides must be validated before applying")
+        match self {
+            Self::Flag(setter, value) => setter(cap, *value),
+            Self::Limit(setter, value) => setter(cap, *value),
+            Self::ClearPresign => cap.without_presign(),
+        }
     }
-
-    fn try_apply(&self, cap: Capability) -> Result<Capability> {
-        let mut value = serde_json::to_value(cap).map_err(|err| {
-            Error::new(
-                ErrorKind::Unexpected,
-                format!("failed to serialize capability: {err}"),
-            )
-        })?;
-        let object = value.as_object_mut().ok_or_else(|| {
-            Error::new(
-                ErrorKind::Unexpected,
-                "serialized capability must be a JSON object",
-            )
-        })?;
-        object.extend(self.values.clone());
-
-        serde_json::from_value(value).map_err(|err| {
-            Error::new(
-                ErrorKind::ConfigInvalid,
-                format!("failed to deserialize capability overrides: {err}"),
-            )
-        })
-    }
-}
-
-fn parse_capability_override(token: &str) -> Result<(&str, Value)> {
-    let Some((name, value)) = token.split_once('=') else {
-        return Err(invalid_capability_override(
-            token,
-            "expected `capability=value`",
-        ));
-    };
-
-    Ok((
-        name.trim(),
-        parse_capability_value(value.trim())
-            .map_err(|err| invalid_capability_override(token, &err.to_string()))?,
-    ))
 }
 
 fn invalid_capability_override(token: &str, reason: &str) -> Error {
@@ -266,20 +279,11 @@ fn invalid_capability_override(token: &str, reason: &str) -> Error {
     )
 }
 
-fn parse_capability_value(value: &str) -> Result<Value> {
+fn parse_bool(value: &str) -> Option<bool> {
     match value {
-        "true" | "on" | "yes" => Ok(Value::Bool(true)),
-        "false" | "off" | "no" => Ok(Value::Bool(false)),
-        "none" | "null" | "unset" => Ok(Value::Null),
-        _ => value
-            .parse::<usize>()
-            .map(|v| Value::Number(Number::from(v)))
-            .map_err(|_| {
-                Error::new(
-                    ErrorKind::ConfigInvalid,
-                    "expected a boolean, non-negative integer, or `none`",
-                )
-            }),
+        "true" | "on" | "yes" => Some(true),
+        "false" | "off" | "no" => Some(false),
+        _ => None,
     }
 }
 
@@ -321,13 +325,15 @@ mod tests {
         }
 
         fn capability(&self) -> Capability {
-            Capability {
-                copy: true,
-                copy_with_user_metadata: self.metadata,
-                copy_with_content_type: self.metadata,
-                copy_with_content_language: self.metadata,
-                ..Default::default()
-            }
+            Capability::new()
+                .with_copy(true)
+                .with_copy_with_user_metadata(self.metadata)
+                .with_copy_with_content_type(self.metadata)
+                .with_copy_with_content_language(self.metadata)
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -417,11 +423,10 @@ mod tests {
             metadata: true,
             copies: copies.clone(),
         })?
-        .layer(CapabilityOverrideLayer::new(|mut cap| {
-            cap.copy_with_user_metadata = false;
-            cap.copy_with_content_type = false;
-            cap.copy_with_content_language = false;
-            cap
+        .layer(CapabilityOverrideLayer::new(|cap| {
+            cap.with_copy_with_user_metadata(false)
+                .with_copy_with_content_type(false)
+                .with_copy_with_content_language(false)
         }));
 
         for res in copy_with_metadata(&op).await {
@@ -448,15 +453,11 @@ mod tests {
     #[test]
     fn capability_override_updates_capability() -> Result<()> {
         let op = Operator::new(services::Memory::default())?.layer(CapabilityOverrideLayer::new(
-            |mut cap| {
-                cap.read = false;
-                cap.delete_max_size = Some(7);
-                cap
-            },
+            |cap| cap.with_read(false).with_delete_max_size(Some(7)),
         ));
 
-        assert!(!op.info().capability().read);
-        assert_eq!(op.info().capability().delete_max_size, Some(7));
+        assert!(!op.info().capability().read());
+        assert_eq!(op.info().capability().delete_max_size(), Some(7));
 
         Ok(())
     }
@@ -468,9 +469,9 @@ mod tests {
         )?;
         let op = Operator::new(services::Memory::default())?.layer(layer);
 
-        assert!(!op.info().capability().read);
-        assert!(op.info().capability().write_can_append);
-        assert_eq!(op.info().capability().delete_max_size, Some(7));
+        assert!(!op.info().capability().read());
+        assert!(op.info().capability().write_can_append());
+        assert_eq!(op.info().capability().delete_max_size(), Some(7));
 
         Ok(())
     }
@@ -481,17 +482,54 @@ mod tests {
             CapabilityOverrideLayer::from_overrides("read=false,write=true,delete_max_size=none")?;
         let op = Operator::new(services::Memory::default())?.layer(layer);
 
-        assert!(!op.info().capability().read);
-        assert!(op.info().capability().write);
-        assert_eq!(op.info().capability().delete_max_size, None);
+        assert!(!op.info().capability().read());
+        assert!(op.info().capability().write());
+        assert_eq!(op.info().capability().delete_max_size(), None);
 
         Ok(())
     }
 
     #[test]
-    fn reject_unknown_capability() {
-        let err = CapabilityOverrideLayer::from_overrides("not_a_capability=false").unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    fn overrides_apply_in_input_order_to_the_composed_stack() -> Result<()> {
+        let op = Operator::new(services::Memory::default())?
+            .layer(
+                CapabilityOverrideLayer::new(|cap| {
+                    cap.with_presign_stat(true).with_presign_delete(true)
+                })
+                .with_hints(|hints| hints.with_dir_stat(true)),
+            )
+            .layer(CapabilityOverrideLayer::from_overrides(
+                "read=false,presign_write=true,presign=false,presign_read=true,\
+                 read=true,write_multi_max_size=5368709120,delete_max_size=8,delete_max_size=0,\
+                 shared=true,file_and_dir_coexist=true,file_and_dir_coexist=false",
+            )?);
+        let info = op.info();
+        let cap = info.capability();
+        assert!(cap.read());
+        assert!(cap.presign_read());
+        assert!(!cap.presign_stat());
+        assert!(!cap.presign_write());
+        assert!(!cap.presign_delete());
+        assert_eq!(cap.write_multi_max_size(), Some(5 << 30));
+        assert_eq!(cap.delete_max_size(), None);
+        assert!(info.hints().shared());
+        assert!(!info.hints().file_and_dir_coexist());
+        assert!(info.hints().dir_stat());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unknown_and_removed_keys_and_derived_presign_enabling() {
+        for assignment in [
+            "not_a_capability=false",
+            "write_with_content_type=false",
+            "presign=true",
+            "shared=1",
+            "delete_max_size=-1",
+        ] {
+            let err = CapabilityOverrideLayer::from_overrides(assignment).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid, "{assignment}");
+        }
     }
 
     #[test]
@@ -534,6 +572,10 @@ mod tests {
 
         fn capability(&self) -> Capability {
             self.capability
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -622,20 +664,18 @@ mod tests {
     async fn capability_override_enables_options_on_default_operator_stack() -> Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));
         // Underlying service reports no conditional/versioned capabilities.
-        let base_cap = Capability {
-            stat: true,
-            read: true,
-            write: true,
-            delete: true,
-            list: true,
-            copy: true,
-            rename: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-            presign_delete: true,
-            ..Default::default()
-        };
+        let base_cap = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_write(true)
+            .with_delete(true)
+            .with_list(true)
+            .with_copy(true)
+            .with_rename(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true)
+            .with_presign_delete(true);
 
         // Without override, every unsupported option fails before reaching the service.
         let base = Operator::new(CountingService {

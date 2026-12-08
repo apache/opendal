@@ -76,38 +76,25 @@ impl GhacWriter {
                 };
                 let azure_core = Arc::new(AzblobCore {
                     info: ServiceInfo::new("azblob", "/", container),
-                    capability: Capability {
-                        stat: true,
-                        stat_with_if_match: true,
-                        stat_with_if_none_match: true,
-
-                        read: true,
-
-                        read_with_if_match: true,
-                        read_with_if_none_match: true,
-                        read_with_override_content_disposition: true,
-                        read_with_if_modified_since: true,
-                        read_with_if_unmodified_since: true,
-
-                        write: true,
-                        write_can_append: true,
-                        write_can_empty: true,
-                        write_can_multi: true,
-                        write_with_cache_control: true,
-                        write_with_content_type: true,
-                        write_with_if_not_exists: true,
-                        write_with_if_none_match: true,
-                        write_with_user_metadata: true,
-
-                        copy: true,
-
-                        list: true,
-                        list_with_recursive: true,
-
-                        shared: true,
-
-                        ..Default::default()
-                    },
+                    capability: Capability::new()
+                        .with_stat(true)
+                        .with_stat_with_if_match(true)
+                        .with_stat_with_if_none_match(true)
+                        .with_read(true)
+                        .with_read_with_if_match(true)
+                        .with_read_with_if_none_match(true)
+                        .with_read_with_if_modified_since(true)
+                        .with_read_with_if_unmodified_since(true)
+                        .with_write(true)
+                        .with_write_can_append(true)
+                        .with_write_can_empty(true)
+                        .with_write_can_multi(true)
+                        .with_write_with_if_not_exists(true)
+                        .with_write_with_if_none_match(true)
+                        .with_write_with_user_metadata(true)
+                        .with_copy(true)
+                        .with_list(true)
+                        .with_list_with_recursive(true),
                     container: container.to_string(),
                     root: "/".to_string(),
                     endpoint,
@@ -327,14 +314,11 @@ mod tests {
     fn test_core(service_version: GhacVersion) -> Arc<GhacCore> {
         Arc::new(GhacCore {
             info: ServiceInfo::new("ghac", "/", "test-version"),
-            capability: Capability {
-                stat: true,
-                read: true,
-                write: true,
-                write_can_multi: true,
-                shared: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_stat(true)
+                .with_read(true)
+                .with_write(true)
+                .with_write_can_multi(true),
             root: "/".to_string(),
             cache_url: "https://results.actions.githubusercontent.com".to_string(),
             catch_token: "test-token".to_string(),

@@ -70,10 +70,8 @@ options that are all set on the builder, and the `role_arn` flow keep working.
 ECS instance RAM role credentials still load because they come from instance
 metadata instead of local configuration.
 
-[`OssBuilder::credential_provider_chain`] replaces this entire chain, including
-the additional AssumeRole provider. Explicit access keys,
-`ALIBABA_CLOUD_*` environment credentials, `role_arn`, OIDC settings, and ECS
-RAM Role settings do not override a custom chain. Set
+[`OssBuilder::credential_provider`] replaces this entire chain, including
+the additional AssumeRole provider. Set
 [`reqsign_aliyun_oss::Credential::expires_in`] for temporary credentials so that
 the reqsign signer can cache them and refresh them before expiration.
 
@@ -126,14 +124,14 @@ async fn main() -> Result<()> {
 }
 ```
 
-### Via Custom Credential Provider Chain
+### Via Custom Credential Provider
 
 ```rust,no_run
 use std::time::Duration;
 
 use opendal_core::reqsign_core;
 use opendal_core::reqsign_core::time::Timestamp;
-use opendal_core::reqsign_core::{Context, ProvideCredential, ProvideCredentialChain};
+use opendal_core::reqsign_core::{Context, ProvideCredential};
 use opendal_service_oss::Oss;
 use opendal_service_oss::reqsign_aliyun_oss::Credential;
 
@@ -158,12 +156,10 @@ impl ProvideCredential for CustomStsProvider {
     }
 }
 
-let chain = ProvideCredentialChain::new().push(CustomStsProvider);
 let _builder = Oss::default()
     .bucket("test")
     .endpoint("https://oss-cn-beijing.aliyuncs.com")
-    // This chain replaces, rather than extends, the default provider chain.
-    .credential_provider_chain(chain);
+    .credential_provider(CustomStsProvider);
 ```
 
 ## Restore

@@ -42,7 +42,7 @@ pub fn tests(store: &OpendalStore, tests: &mut Vec<Trial>) {
         store,
         test_put_opts_with_update,
     ));
-    if store.info().capability().write_with_user_metadata {
+    if store.info().capability().write_with_user_metadata() {
         tests.push(build_trail(
             "test_put_opts_with_user_metadata",
             store,
@@ -85,7 +85,7 @@ pub async fn test_put_opts_with_overwrite(store: OpendalStore) -> Result<()> {
 }
 
 pub async fn test_put_opts_with_create(store: OpendalStore) -> Result<()> {
-    if !store.info().capability().write_with_if_not_exists {
+    if !store.info().capability().write_with_if_not_exists() {
         return Ok(());
     }
 
@@ -150,7 +150,7 @@ async fn test_put_opts_with_user_metadata(store: OpendalStore) -> Result<()> {
 }
 
 pub async fn test_put_opts_with_update(store: OpendalStore) -> Result<()> {
-    if !store.info().capability().write_with_if_match {
+    if !store.info().capability().write_with_if_match() {
         return Ok(());
     }
 

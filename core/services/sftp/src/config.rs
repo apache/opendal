@@ -369,16 +369,4 @@ mod tests {
         assert_eq!(config.user.as_deref(), Some("alice"));
         assert_eq!(config.password, None);
     }
-
-    #[test]
-    fn capability_does_not_advertise_list_with_limit() {
-        use opendal_core::Builder;
-        use opendal_core::raw::Service;
-
-        let service = SftpBuilder::default().endpoint("host").build().unwrap();
-        assert!(!service.capability().list_with_limit);
-
-        let op = opendal_core::Operator::new(SftpBuilder::default().endpoint("host")).unwrap();
-        assert!(!op.info().capability().list_with_limit);
-    }
 }

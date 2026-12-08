@@ -34,7 +34,7 @@ use bytes::Buf;
 use http::StatusCode;
 use opendal_core::OperationContext;
 use opendal_core::raw::*;
-use opendal_core::{Buffer, Builder, Capability, Error, ErrorKind, Result};
+use opendal_core::{Buffer, Builder, Capability, Error, ErrorKind, Hints, Result};
 use reqsign_core::OsEnv;
 use reqsign_file_read_tokio::TokioFileRead;
 use reqsign_volcengine_tos::{DefaultCredentialProvider, RequestSigner, StaticCredentialProvider};
@@ -186,73 +186,48 @@ impl Builder for TosBuilder {
         let request_signer = Arc::new(RequestSigner::new(&region));
 
         let info = ServiceInfo::new(TOS_SCHEME, &root, &bucket);
-        let capability = Capability {
-            stat_with_version: true,
-
-            read: true,
-            read_with_suffix: true,
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-            read_with_version: true,
-
-            write: true,
-            write_can_empty: true,
-            write_can_multi: true,
-            write_with_cache_control: true,
-            write_with_checksum: !config.skip_signature,
-            write_with_content_type: true,
-            write_with_content_encoding: true,
-            write_with_if_match: true,
-            write_with_if_not_exists: true,
-            write_with_user_metadata: true,
-            write_multi_min_size: Some(5 * 1024 * 1024),
-            write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                Some(5 * 1024 * 1024 * 1024)
-            } else {
-                Some(usize::MAX)
-            },
-
-            delete: true,
-            delete_max_size: Some(1000),
-            delete_with_version: true,
-
-            copy: true,
-            copy_can_multi: true,
-            copy_multi_min_size: Some(5 * 1024 * 1024),
-            copy_multi_max_size: if cfg!(target_pointer_width = "64") {
-                Some(5 * 1024 * 1024 * 1024)
-            } else {
-                Some(usize::MAX)
-            },
-
-            restore: true,
-            restore_with_version: true,
-
-            list: true,
-            list_with_limit: true,
-            list_with_start_after: true,
-            list_with_recursive: true,
-            list_with_versions: true,
-            list_with_deleted: true,
-
-            presign: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-            presign_delete: true,
-
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat_with_version(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_read_with_version(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(true)
+            .with_write_with_checksum(!config.skip_signature)
+            .with_write_with_if_match(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_user_metadata(true)
+            .with_write_multi_min_size(Some(5 * 1024 * 1024))
+            .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+            .with_delete(true)
+            .with_delete_max_size(Some(1000))
+            .with_delete_with_version(true)
+            .with_copy(true)
+            .with_copy_can_multi(true)
+            .with_copy_multi_min_size(Some(5 * 1024 * 1024))
+            .with_copy_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+            .with_restore(true)
+            .with_restore_with_version(true)
+            .with_list(true)
+            .with_list_with_start_after(true)
+            .with_list_with_recursive(true)
+            .with_list_with_versions(true)
+            .with_list_with_deleted(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true)
+            .with_presign_delete(true)
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true);
 
         // Extract domain from endpoint, removing http:// or https:// prefix
         let endpoint_domain = if let Some(stripped) = endpoint.strip_prefix("http://") {
@@ -305,16 +280,19 @@ impl Service for TosBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -385,7 +363,7 @@ impl Service for TosBackend {
             let deleter = TosDeleter::new(self.core.clone(), ctx.clone());
             Ok(oio::BatchDeleter::new(
                 deleter,
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 

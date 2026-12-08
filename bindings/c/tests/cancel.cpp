@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -203,6 +204,45 @@ TEST_F(OpendalCancelTest, NullTokenNormalOperations)
     // Delete with NULL cancel token.
     err = opendal_operator_delete_with_cancel(this->op, "dir/", nullptr, nullptr);
     ASSERT_EQ(err, nullptr);
+}
+
+TEST_F(OpendalCancelTest, WriterAbortDiscardsDataAndRetainsHandle)
+{
+    auto expect_error = [](opendal_error* err, opendal_code code) {
+        ASSERT_NE(err, nullptr);
+        EXPECT_EQ(err->code, code);
+        opendal_error_free(err);
+    };
+
+    opendal_writer* raw = nullptr;
+    ASSERT_EQ(opendal_operator_writer(this->op, "abort.txt", &raw), nullptr);
+    std::unique_ptr<opendal_writer, decltype(&opendal_writer_free)> writer(raw, opendal_writer_free);
+    ASSERT_NE(writer, nullptr);
+
+    uint8_t payload[] = { 1, 2, 3 };
+    opendal_bytes data = { payload, sizeof(payload), sizeof(payload) };
+    uintptr_t nwritten = 0;
+    ASSERT_EQ(opendal_writer_write(writer.get(), &data, &nwritten), nullptr);
+    EXPECT_EQ(nwritten, sizeof(payload));
+
+    using CancelToken = std::unique_ptr<opendal_cancel_token, decltype(&opendal_cancel_token_free)>;
+    CancelToken cancelled(opendal_cancel_token_new(), opendal_cancel_token_free);
+    opendal_cancel_token_cancel(cancelled.get());
+    expect_error(opendal_writer_abort_with_cancel(writer.get(), cancelled.get()), OPENDAL_CANCELLED);
+
+    CancelToken fresh(opendal_cancel_token_new(), opendal_cancel_token_free);
+    ASSERT_EQ(opendal_writer_abort_with_cancel(writer.get(), fresh.get()), nullptr);
+    expect_error(opendal_writer_abort(writer.get()), OPENDAL_UNEXPECTED);
+    expect_error(opendal_writer_close(writer.get()), OPENDAL_UNEXPECTED);
+
+    bool exists = true;
+    ASSERT_EQ(opendal_operator_exists(this->op, "abort.txt", &exists), nullptr);
+    EXPECT_FALSE(exists);
+
+    ASSERT_EQ(opendal_operator_writer(this->op, "close.txt", &raw), nullptr);
+    writer.reset(raw);
+    ASSERT_EQ(opendal_writer_close(writer.get()), nullptr);
+    expect_error(opendal_writer_abort(writer.get()), OPENDAL_UNEXPECTED);
 }
 
 TEST_F(OpendalCancelTest, PreCancelledTokenReturnsCancelledAndZeroesOutputs)

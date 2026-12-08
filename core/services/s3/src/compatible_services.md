@@ -108,10 +108,9 @@ let op = op.layer(CapabilityOverrideLayer::from_overrides(
 The behavior tests for these options pass on AWS S3, Garage v2.1.0, SeaweedFS 4.52 and Silo. No known service rejects them so far. The other services in this list, and S3 Express One Zone directory buckets, are not verified. If a service ignores or rejects the directive, override the three capabilities to `false`:
 
 ```rust,ignore
-let op = Operator::new(builder)?.layer(CapabilityOverrideLayer::new(|mut cap| {
-    cap.copy_with_user_metadata = false;
-    cap.copy_with_content_type = false;
-    cap.copy_with_content_language = false;
-    cap
+let op = Operator::new(builder)?.layer(CapabilityOverrideLayer::new(|cap| {
+    cap.with_copy_with_user_metadata(false)
+        .with_copy_with_content_type(false)
+        .with_copy_with_content_language(false)
 }));
 ```

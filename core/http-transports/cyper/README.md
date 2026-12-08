@@ -3,8 +3,8 @@
 Cyper-based HTTP transport for [Apache OpenDAL](https://opendal.apache.org).
 
 `CyperTransport` implements OpenDAL's `HttpTransport` trait with
-[Cyper](https://crates.io/crates/cyper), an HTTP client for Compio 0.19. The
-crate and the `opendal` Cyper features require Rust 1.95 or later.
+[Cyper](https://crates.io/crates/cyper), an HTTP client for Compio 0.19. This
+crate requires Rust 1.95 or later.
 
 ## Use Cyper with an operator
 
@@ -34,19 +34,16 @@ Keep the originating Compio runtime running while consuming a streamed response.
 If an operation schedules additional HTTP requests through an OpenDAL executor,
 use an executor that starts those tasks on Compio.
 
-With the `opendal` facade, enable `http-transport-cyper` and `services-http` and
-import `opendal::CyperTransport`, `opendal::HttpTransporter`,
-`opendal::Operator`, and `opendal::services::Http`. Configure the operator the
-same way. The facade installs Reqwest as its process-wide transport when a
-Reqwest feature is enabled.
+With the `opendal` facade, add `opendal-http-transport-cyper` directly and
+enable `services-http` on `opendal`. Use `opendal::{HttpTransporter, Operator,
+services::Http}` for the core and service imports above. This operator uses
+Cyper even when the facade installs Reqwest as the process-wide default.
 
 ## TLS configuration
 
 The default `rustls` feature uses ring and platform certificate verification.
-Disable default features and enable `native-tls` to use platform TLS. The
-corresponding `opendal` facade features are `http-transport-cyper` and
-`http-transport-cyper-native-tls`. Rustls takes precedence when both Cyper TLS
-features are enabled.
+Disable default features and enable `native-tls` to use platform TLS. Rustls
+takes precedence when both Cyper TLS features are enabled.
 
 ## License and Trademarks
 

@@ -43,6 +43,36 @@ include_guard = "_OPENDAL_H"
 language = "C"
 no_includes = true
 sys_includes = ["stdint.h", "stddef.h", "stdbool.h"]
+trailer = """
+#ifndef OPENDAL_CAPABILITY_HELPERS_H
+#define OPENDAL_CAPABILITY_HELPERS_H
+
+/**
+ * Test a flag in the written prefix of a capability snapshot.
+ * A non-null snapshot must contain at least the complete struct_size field.
+ */
+static inline bool opendal_capability_has(const opendal_capability *cap, uint16_t bit) {
+    if (cap == NULL || bit >= 128) {
+        return false;
+    }
+    size_t word = bit / 64;
+    /* The flags offset is part of the ABI and is checked in Rust. */
+    if (cap->struct_size < 8u + (word + 1u) * sizeof(uint64_t)) {
+        return false;
+    }
+    return ((cap->flags[word] >> (bit % 64)) & 1u) != 0;
+}
+
+/** Test a flag in a hints snapshot. */
+static inline bool opendal_hints_has(uint64_t hints, uint16_t bit) {
+    return bit < 64 && ((hints >> bit) & 1u) != 0;
+}
+
+#endif  /* OPENDAL_CAPABILITY_HELPERS_H */
+"""
+
+[export]
+exclude = ["opendal_capability_has", "opendal_hints_has"]
 
 [parse]
 include = ["opendal"]

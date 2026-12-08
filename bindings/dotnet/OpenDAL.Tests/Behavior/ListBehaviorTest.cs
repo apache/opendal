@@ -98,9 +98,9 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     }
 
     [Fact]
-    public async Task ListBehavior_WithLimit_ReturnsAtMostRequestedSizeAsync()
+    public async Task ListBehavior_WithLimit_ReturnsAllPagesAsync()
     {
-        if (!Supports(c => c.List && c.ListWithLimit && c.Write))
+        if (!Supports(c => c.List && c.ListWithRecursive && c.Write))
         {
             return;
         }
@@ -122,9 +122,9 @@ public sealed class ListBehaviorTest : BehaviorTestBase
     }
 
     [Fact]
-    public void ListBehavior_WithLimit_ReturnsAtMostRequestedSize()
+    public void ListBehavior_WithLimit_ReturnsAllPages()
     {
-        if (!Supports(c => c.List && c.ListWithLimit && c.Write))
+        if (!Supports(c => c.List && c.ListWithRecursive && c.Write))
         {
             return;
         }

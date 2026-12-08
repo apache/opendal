@@ -23,8 +23,8 @@ use std::time::Duration;
 use opendal_core::raw::*;
 use opendal_core::services::Memory;
 use opendal_core::{
-    Buffer, BytesRange, Capability, Error, ErrorKind, MetadataBuilder, OperationContext, Operator,
-    Result,
+    Buffer, BytesRange, Capability, Error, ErrorKind, Hints, MetadataBuilder, OperationContext,
+    Operator, Result,
 };
 use opendal_layer_cache::CacheLayer;
 
@@ -176,15 +176,17 @@ impl Service for NullVersionService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            stat: true,
-            stat_with_version: true,
-            read: true,
-            read_with_version: true,
-            read_with_if_match: true,
-            write: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_stat(true)
+            .with_stat_with_version(true)
+            .with_read(true)
+            .with_read_with_version(true)
+            .with_read_with_if_match(true)
+            .with_write(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

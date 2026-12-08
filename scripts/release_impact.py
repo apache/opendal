@@ -25,6 +25,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from release_inventory import parse_package_versions
+
 PLAN_PATH = ".release/plan.json"
 NON_STANDALONE_COMPONENTS = {"bindings/ocaml", "bindings/zig"}
 
@@ -47,7 +49,7 @@ ARCHIVED_COMPATIBLE_PULLS = {
 
 def package_names():
     inventory = Path("dev/src/release/package.rs").read_text()
-    return set(re.findall(r'make_package\("([^"\n]+)", "[0-9]', inventory))
+    return set(parse_package_versions(inventory))
 
 
 def breaking_declaration(pull, packages):

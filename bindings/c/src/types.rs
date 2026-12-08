@@ -24,29 +24,24 @@ use opendal::{Error, ErrorKind};
 
 /// \brief A key-value pair for write user metadata.
 ///
-/// `opendal_write_options.user_metadata` points to an array of these pairs,
-/// and the operation reads the first `user_metadata_len` of them. A pair whose
+/// Pass an array of these pairs to `opendal_write_options_set_user_metadata()`,
+/// which copies the array and its strings before returning. A pair whose
 /// `key` or `value` is NULL is skipped.
 #[repr(C)]
 pub struct opendal_write_user_metadata_pair {
-    /// The metadata key. A non-null key must point to a nul-terminated UTF-8
-    /// string that stays valid until the function that takes the options
-    /// returns.
+    /// The metadata key as a nul-terminated UTF-8 string.
     pub key: *const c_char,
-    /// The metadata value. A non-null value must point to a nul-terminated
-    /// UTF-8 string that stays valid until the function that takes the options
-    /// returns.
+    /// The metadata value as a nul-terminated UTF-8 string.
     pub value: *const c_char,
 }
 
-pub(crate) fn optional_timestamp(
-    has: bool,
-    millis: i64,
+pub(crate) fn parse_timestamp(
+    millis: Option<i64>,
     field: &str,
 ) -> opendal::Result<Option<Timestamp>> {
-    if !has {
+    let Some(millis) = millis else {
         return Ok(None);
-    }
+    };
     Timestamp::from_millisecond(millis)
         .map(Some)
         .map_err(|err| {
@@ -154,7 +149,7 @@ impl opendal_operator_options {
 
 #[cfg(test)]
 mod option_tests {
-    use std::ffi::{CStr, CString};
+    use std::ffi::CString;
 
     use opendal::options;
 
@@ -168,47 +163,6 @@ mod option_tests {
         opendal_bytes, opendal_copy_options, opendal_delete_options, opendal_list_options,
         opendal_read_options, opendal_reader_options, opendal_stat_options, opendal_write_options,
     };
-
-    #[test]
-    fn test_list_options_set_start_after_self_alias_and_substring() {
-        unsafe {
-            // NULL opts is a safe no-op.
-            let initial = CString::new("dir/file_a").unwrap();
-            opendal_list_options::opendal_list_options_set_start_after(
-                std::ptr::null_mut(),
-                initial.as_ptr(),
-            );
-
-            let opts = opendal_list_options::opendal_list_options_new();
-            opendal_list_options::opendal_list_options_set_start_after(opts, initial.as_ptr());
-            assert_eq!(
-                CStr::from_ptr((*opts).start_after).to_str().unwrap(),
-                "dir/file_a"
-            );
-
-            // Self-alias: pass opts->start_after back into setter.
-            let self_ptr = (*opts).start_after;
-            opendal_list_options::opendal_list_options_set_start_after(opts, self_ptr);
-            assert_eq!(
-                CStr::from_ptr((*opts).start_after).to_str().unwrap(),
-                "dir/file_a"
-            );
-
-            // Substring alias: pass a pointer inside opts->start_after back into setter.
-            let sub_ptr = (*opts).start_after.add(4);
-            opendal_list_options::opendal_list_options_set_start_after(opts, sub_ptr);
-            assert_eq!(
-                CStr::from_ptr((*opts).start_after).to_str().unwrap(),
-                "file_a"
-            );
-
-            // NULL unsets the value.
-            opendal_list_options::opendal_list_options_set_start_after(opts, std::ptr::null());
-            assert!((*opts).start_after.is_null());
-
-            opendal_list_options::opendal_list_options_free(opts);
-        }
-    }
 
     #[test]
     fn test_list_options_to_core() {
@@ -277,12 +231,6 @@ mod option_tests {
                 opts,
                 content_disposition.as_ptr(),
             );
-            // The string setters borrow the caller's strings.
-            assert_eq!((*opts).version, version.as_ptr());
-            assert_eq!(
-                (*opts).override_content_disposition,
-                content_disposition.as_ptr()
-            );
             assert_eq!(
                 (*opts).to_core().unwrap(),
                 options::StatOptions {
@@ -302,7 +250,6 @@ mod option_tests {
                 }
             );
 
-            // `_free` leaves the borrowed strings to their owner.
             opendal_stat_options::opendal_stat_options_free(opts);
             assert_eq!(version.to_str().unwrap(), "v1");
             assert_eq!(content_disposition.to_str().unwrap(), "attachment");
@@ -319,7 +266,6 @@ mod option_tests {
             // away before the conversion.
             let version = CString::new("v1").unwrap();
             opendal_delete_options::opendal_delete_options_set_version(opts, version.as_ptr());
-            assert_ne!((*opts).version.cast_const(), version.as_ptr());
             drop(version);
             opendal_delete_options::opendal_delete_options_set_recursive(opts, true);
             assert_eq!(
@@ -383,12 +329,6 @@ mod option_tests {
             opendal_read_options::opendal_read_options_set_override_content_disposition(
                 opts,
                 content_disposition.as_ptr(),
-            );
-            // The string setters borrow the caller's strings.
-            assert_eq!((*opts).version, version.as_ptr());
-            assert_eq!(
-                (*opts).override_content_disposition,
-                content_disposition.as_ptr()
             );
             assert_eq!(
                 (*opts).to_core().unwrap(),
@@ -467,9 +407,6 @@ mod option_tests {
             opendal_reader_options::opendal_reader_options_set_chunk(opts, 1024);
             opendal_reader_options::opendal_reader_options_set_gap(opts, 512);
             opendal_reader_options::opendal_reader_options_set_prefetch(opts, 3);
-            // The string setters borrow the caller's strings.
-            assert_eq!((*opts).version, version.as_ptr());
-            assert_eq!((*opts).if_none_match, if_none_match.as_ptr());
             assert_eq!(
                 (*opts).to_core().unwrap(),
                 options::ReaderOptions {
@@ -645,43 +582,6 @@ mod option_tests {
     }
 
     #[test]
-    fn test_delete_options_set_version_self_alias_and_substring() {
-        unsafe {
-            let initial = CString::new("v1/rev42").unwrap();
-            opendal_delete_options::opendal_delete_options_set_version(
-                std::ptr::null_mut(),
-                initial.as_ptr(),
-            );
-
-            let opts = opendal_delete_options::opendal_delete_options_new();
-            opendal_delete_options::opendal_delete_options_set_version(opts, initial.as_ptr());
-            assert_eq!(
-                CStr::from_ptr((*opts).version).to_str().unwrap(),
-                "v1/rev42"
-            );
-
-            // Self-alias: pass opts->version back into setter.
-            let self_ptr = (*opts).version;
-            opendal_delete_options::opendal_delete_options_set_version(opts, self_ptr);
-            assert_eq!(
-                CStr::from_ptr((*opts).version).to_str().unwrap(),
-                "v1/rev42"
-            );
-
-            // Substring alias: pass a pointer inside opts->version back into setter.
-            let sub_ptr = (*opts).version.add(3);
-            opendal_delete_options::opendal_delete_options_set_version(opts, sub_ptr);
-            assert_eq!(CStr::from_ptr((*opts).version).to_str().unwrap(), "rev42");
-
-            // NULL unsets the value.
-            opendal_delete_options::opendal_delete_options_set_version(opts, std::ptr::null());
-            assert!((*opts).version.is_null());
-
-            opendal_delete_options::opendal_delete_options_free(opts);
-        }
-    }
-
-    #[test]
     fn test_operator_options_set_null_guards() {
         unsafe {
             let key = CString::new("root").unwrap();
@@ -733,80 +633,6 @@ mod option_tests {
 
     #[test]
     fn test_out_of_range_conditional_timestamps_rejected() {
-        let valid_ms = 1_700_000_000_000;
-
-        // StatOptions
-        let mut stat = opendal_stat_options {
-            has_if_modified_since: false,
-            if_modified_since: i64::MAX,
-            ..Default::default()
-        };
-        assert!(unsafe { stat.to_core() }
-            .unwrap()
-            .if_modified_since
-            .is_none());
-
-        stat.has_if_modified_since = true;
-        assert_eq!(
-            unsafe { stat.to_core() }.unwrap_err().kind(),
-            ErrorKind::ConfigInvalid
-        );
-
-        stat.if_modified_since = valid_ms;
-        stat.has_if_unmodified_since = true;
-        stat.if_unmodified_since = i64::MIN;
-        assert_eq!(
-            unsafe { stat.to_core() }.unwrap_err().kind(),
-            ErrorKind::ConfigInvalid
-        );
-
-        stat.if_unmodified_since = valid_ms;
-        let parsed = unsafe { stat.to_core() }.unwrap();
-        assert_eq!(
-            parsed.if_modified_since,
-            Some(Timestamp::from_millisecond(valid_ms).unwrap())
-        );
-        assert_eq!(
-            parsed.if_unmodified_since,
-            Some(Timestamp::from_millisecond(valid_ms).unwrap())
-        );
-
-        // ReadOptions
-        let mut read = opendal_read_options {
-            has_if_modified_since: true,
-            if_modified_since: i64::MAX,
-            ..Default::default()
-        };
-        assert_eq!(
-            unsafe { read.to_core() }.unwrap_err().kind(),
-            ErrorKind::ConfigInvalid
-        );
-        read.has_if_modified_since = false;
-        read.has_if_unmodified_since = true;
-        read.if_unmodified_since = i64::MIN;
-        assert_eq!(
-            unsafe { read.to_core() }.unwrap_err().kind(),
-            ErrorKind::ConfigInvalid
-        );
-
-        // ReaderOptions
-        let mut reader = opendal_reader_options {
-            has_if_modified_since: true,
-            if_modified_since: i64::MAX,
-            ..Default::default()
-        };
-        assert_eq!(
-            unsafe { reader.to_core() }.unwrap_err().kind(),
-            ErrorKind::ConfigInvalid
-        );
-        reader.has_if_modified_since = false;
-        reader.has_if_unmodified_since = true;
-        reader.if_unmodified_since = i64::MIN;
-        assert_eq!(
-            unsafe { reader.to_core() }.unwrap_err().kind(),
-            ErrorKind::ConfigInvalid
-        );
-
         // End-to-end FFI calls return OPENDAL_CONFIG_INVALID and initialize out params.
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -820,42 +646,72 @@ mod option_tests {
         let path = CString::new("test").unwrap();
 
         unsafe {
-            // Default options succeed on memory backend.
-            let default_stat = opendal_stat_options::default();
+            let stat = opendal_stat_options::opendal_stat_options_new();
             let mut meta = std::ptr::dangling_mut();
-            let err = opendal_operator_stat_with(&*c_op, path.as_ptr(), &default_stat, &mut meta);
+            let err = opendal_operator_stat_with(&*c_op, path.as_ptr(), stat, &mut meta);
             assert!(err.is_null());
             assert!(!meta.is_null());
             crate::metadata::opendal_metadata::opendal_metadata_free(meta);
 
             // Out-of-range timestamps must be rejected as ConfigInvalid instead of
             // being silently dropped and letting the request succeed unconditionally.
-            let bad_stat = opendal_stat_options {
-                has_if_modified_since: true,
-                if_modified_since: i64::MAX,
-                ..Default::default()
-            };
+            opendal_stat_options::opendal_stat_options_set_if_modified_since(stat, i64::MAX);
             let mut meta = std::ptr::dangling_mut();
-            let err = opendal_operator_stat_with(&*c_op, path.as_ptr(), &bad_stat, &mut meta);
+            let err = opendal_operator_stat_with(&*c_op, path.as_ptr(), stat, &mut meta);
             assert!(!err.is_null());
             assert_eq!((*err).code(), opendal_code::OPENDAL_CONFIG_INVALID);
             assert!(meta.is_null());
             opendal_error::opendal_error_free(err);
 
+            let valid_ms = 1_700_000_000_000;
+            opendal_stat_options::opendal_stat_options_set_if_modified_since(stat, valid_ms);
+            opendal_stat_options::opendal_stat_options_set_if_unmodified_since(stat, i64::MIN);
+            assert_eq!(
+                (*stat).to_core().unwrap_err().kind(),
+                ErrorKind::ConfigInvalid
+            );
+            opendal_stat_options::opendal_stat_options_set_if_unmodified_since(stat, valid_ms);
+            let parsed = (*stat).to_core().unwrap();
+            let valid = Some(Timestamp::from_millisecond(valid_ms).unwrap());
+            assert_eq!(parsed.if_modified_since, valid);
+            assert_eq!(parsed.if_unmodified_since, valid);
+            opendal_stat_options::opendal_stat_options_free(stat);
+
+            let read = opendal_read_options::opendal_read_options_new();
+            opendal_read_options::opendal_read_options_set_if_modified_since(read, i64::MAX);
+            assert_eq!(
+                (*read).to_core().unwrap_err().kind(),
+                ErrorKind::ConfigInvalid
+            );
+            opendal_read_options::opendal_read_options_set_if_modified_since(read, valid_ms);
+            opendal_read_options::opendal_read_options_set_if_unmodified_since(read, i64::MIN);
             let mut bytes = opendal_bytes {
                 data: std::ptr::dangling_mut(),
                 len: 99,
                 capacity: 99,
             };
-            let err = opendal_operator_read_with(&*c_op, path.as_ptr(), &read, &mut bytes);
+            let err = opendal_operator_read_with(&*c_op, path.as_ptr(), read, &mut bytes);
+            opendal_read_options::opendal_read_options_free(read);
             assert!(!err.is_null());
             assert_eq!((*err).code(), opendal_code::OPENDAL_CONFIG_INVALID);
             assert!(bytes.data.is_null());
             assert_eq!(bytes.len, 0);
             opendal_error::opendal_error_free(err);
 
+            let reader = opendal_reader_options::opendal_reader_options_new();
+            opendal_reader_options::opendal_reader_options_set_if_modified_since(reader, i64::MAX);
+            assert_eq!(
+                (*reader).to_core().unwrap_err().kind(),
+                ErrorKind::ConfigInvalid
+            );
+            opendal_reader_options::opendal_reader_options_set_if_modified_since(reader, valid_ms);
+            opendal_reader_options::opendal_reader_options_set_if_unmodified_since(
+                reader,
+                i64::MIN,
+            );
             let mut reader_ptr = std::ptr::dangling_mut();
-            let err = opendal_operator_reader_with(&*c_op, path.as_ptr(), &reader, &mut reader_ptr);
+            let err = opendal_operator_reader_with(&*c_op, path.as_ptr(), reader, &mut reader_ptr);
+            opendal_reader_options::opendal_reader_options_free(reader);
             assert!(!err.is_null());
             assert_eq!((*err).code(), opendal_code::OPENDAL_CONFIG_INVALID);
             assert!(reader_ptr.is_null());

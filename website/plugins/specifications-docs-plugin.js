@@ -26,6 +26,10 @@ const SPECIFICATIONS_DIR = path.resolve(
   REPOSITORY_DIR,
   "core/core/src/docs/specs"
 );
+const SPECIFICATION_PAGES_DIR = path.resolve(
+  __dirname,
+  "../docs/04-specifications"
+);
 
 let markdownParser;
 const lastUpdates = new Map();
@@ -154,6 +158,29 @@ module.exports = function specificationsDocsPlugin() {
     name: "opendal-specifications-docs",
     getPathsToWatch() {
       return [path.join(SPECIFICATIONS_DIR, "**/*.md")];
+    },
+    configureWebpack() {
+      // The remark plugin reads these inputs outside the MDX loader. Track them
+      // on the specification pages so unrelated pages stay cached.
+      const sources = fs
+        .globSync("**/*.md", { cwd: SPECIFICATIONS_DIR })
+        .sort()
+        .map(resolveSpecification);
+      return {
+        module: {
+          rules: [
+            {
+              test: /\.mdx?$/,
+              include: SPECIFICATION_PAGES_DIR,
+              enforce: "pre",
+              use: {
+                loader: require.resolve("./specifications-dependencies-loader"),
+                options: { sources },
+              },
+            },
+          ],
+        },
+      };
     },
   };
 };

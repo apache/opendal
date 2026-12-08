@@ -39,23 +39,45 @@ pub fn generate(workspace_dir: &Path) -> Result<()> {
 
 fn generate_capability(workspace_dir: &Path) -> Result<()> {
     let source = workspace_dir.join("core/core/src/types/capability.rs");
-    let fields = capability::parse(&source)?;
+    let manifest = capability::parse_manifest(&source)?;
+    for (name, rust_type, entries) in [
+        ("capability", "Capability", manifest.fields),
+        ("hints", "Hints", manifest.hints),
+    ] {
+        let fields: Vec<_> = entries
+            .into_iter()
+            .map(capability::CapabilityField::from)
+            .collect();
+        render_capability_view(workspace_dir, name, rust_type, &fields)?;
+    }
+    Ok(())
+}
 
+fn render_capability_view(
+    workspace_dir: &Path,
+    name: &str,
+    rust_type: &str,
+    fields: &[capability::CapabilityField],
+) -> Result<()> {
     let mut env = Environment::new();
     env.add_filter("ocaml_doc", ocaml_doc);
+    env.add_filter("ocaml_doc_comment", ocaml_doc_comment);
     env.add_template("capability_rs", include_str!("ocaml/capability_rs.j2"))?;
     env.add_template("capability_ml", include_str!("ocaml/capability_ml.j2"))?;
     env.add_template("capability_mli", include_str!("ocaml/capability_mli.j2"))?;
 
     let outputs = [
-        ("capability_rs", "bindings/ocaml/src/operator/capability.rs"),
-        ("capability_ml", "bindings/ocaml/lib/capability.ml"),
-        ("capability_mli", "bindings/ocaml/lib/capability.mli"),
+        (
+            "capability_rs",
+            format!("bindings/ocaml/src/operator/{name}.rs"),
+        ),
+        ("capability_ml", format!("bindings/ocaml/lib/{name}.ml")),
+        ("capability_mli", format!("bindings/ocaml/lib/{name}.mli")),
     ];
     for (template, relative) in outputs {
         let rendered = env
             .get_template(template)?
-            .render(context! { fields => Serde(&fields) })?;
+            .render(context! { fields => Serde(fields), name => name, rust_type => rust_type })?;
         fs::write(workspace_dir.join(relative), format!("{rendered}\n"))?;
     }
     Ok(())
@@ -193,6 +215,32 @@ fn ocaml_doc(doc: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Render a single-paragraph odoc comment within OCamlformat's default margin.
+fn ocaml_doc_comment(doc: &str) -> String {
+    const MARGIN: usize = 80;
+
+    let doc = ocaml_doc(doc);
+    let mut comment = String::from("(**");
+    let mut column = comment.len();
+    for word in doc.split_whitespace() {
+        if column + 1 + word.len() > MARGIN {
+            comment.push_str("\n    ");
+            column = 4;
+        } else {
+            comment.push(' ');
+            column += 1;
+        }
+        comment.push_str(word);
+        column += word.len();
+    }
+    if column + " *)".len() <= MARGIN {
+        comment.push_str(" *)");
+    } else {
+        comment.push_str("\n*)");
+    }
+    comment
 }
 
 #[cfg(test)]

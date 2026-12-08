@@ -17,12 +17,10 @@
  * under the License.
  */
 
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
-
 import { assert, describe, expect, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
+import { declared } from './declarations.mjs'
 
 // `StatOptions` and the stat methods as `generated.d.ts` declares them.
 // Callers pass these options as object literals or implement the interface
@@ -43,24 +41,14 @@ const FROZEN_MEMBERS = [
   ['overrideContentDisposition?: string', 'attachment', 'override_content_disposition', null],
   ['ifVersionMatch?: string', '7', 'if_version_match', 'statWithIfVersionMatch'],
   ['ifVersionNotMatch?: string', '7', 'if_version_not_match', 'statWithIfVersionNotMatch'],
-  // A hint: a service without checksum metadata ignores it.
-  ['checksum?: boolean', true, 'checksum', null],
+  // Metadata.checksum tests stat with the checksum hint on memory.
+  ['checksum?: boolean'],
 ]
 
 const FROZEN_SIGNATURES = [
   'stat(path: string, options?: StatOptions | undefined | null): Promise<Metadata>',
   'statSync(path: string, options?: StatOptions | undefined | null): Metadata',
 ]
-
-function declared(kind, name) {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(new RegExp(`^export ${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, 'm'))
-  assert.ok(body, `generated.d.ts declares ${kind} ${name}`)
-  return body[1]
-    .split('\n')
-    .filter((line) => /^ {2}\w/.test(line))
-    .map((line) => line.trim())
-}
 
 describe('StatOptions keeps its historical surface', () => {
   const op = new Operator('memory')
@@ -80,7 +68,7 @@ describe('StatOptions keeps its historical surface', () => {
     })
   }
 
-  for (const [member, value, coreOption, capability] of FROZEN_MEMBERS) {
+  for (const [member, value, coreOption, capability] of FROZEN_MEMBERS.filter(([, value]) => value !== undefined)) {
     const [, field] = member.match(/^(\w+)\?: /)
     const options = { [field]: value }
 

@@ -56,7 +56,8 @@ internal struct OpenDALOperatorInfoResult : INativeValueResult<OperatorInfo>
             Utilities.ReadUtf8(payload.Scheme),
             Utilities.ReadUtf8(payload.Root),
             Utilities.ReadUtf8(payload.Name),
-            new Capability(payload.Capability)
+            new Capability(payload.Capability),
+            new Hints(payload.Hints)
         );
     }
 }

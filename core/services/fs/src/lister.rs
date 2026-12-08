@@ -832,7 +832,7 @@ mod glob_tests {
         oio,
     };
     use opendal_core::{
-        Builder, Capability, EntryMode, ErrorKind, OperationContext, Operator, Result,
+        Builder, Capability, EntryMode, ErrorKind, Hints, OperationContext, Operator, Result,
     };
 
     use super::{FsLister, GlobLister};
@@ -870,8 +870,12 @@ mod glob_tests {
 
         fn capability(&self) -> Capability {
             let mut cap = self.inner.capability();
-            cap.list_with_glob = false;
+            cap = cap.with_list_with_glob(false);
             cap
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(
@@ -952,7 +956,7 @@ mod glob_tests {
                 .unwrap(),
         ) as Servicer;
         let op = Operator::from_parts(OperationContext::default(), service);
-        assert!(op.info().capability().list_with_glob);
+        assert!(op.info().capability().list_with_glob());
 
         op.write("a.jpg", "data").await.unwrap();
         op.write("sub/b.jpg", "data").await.unwrap();
@@ -987,11 +991,7 @@ mod glob_tests {
 
         let core = Arc::new(crate::core::FsCore {
             info: ServiceInfo::new(crate::FS_SCHEME, root.path().to_string_lossy(), ""),
-            capability: Capability {
-                list: true,
-                list_with_glob: true,
-                ..Default::default()
-            },
+            capability: Capability::new().with_list(true).with_list_with_glob(true),
             root: root.path().canonicalize().unwrap(),
             atomic_write_dir: None,
             direct_io: false,
@@ -1018,12 +1018,10 @@ mod glob_tests {
 
         // Pattern matching only `keep*` skips `skip/` completely.
         let list_args = OpList::from_options(
-            &Capability {
-                list: true,
-                list_with_glob: true,
-                list_with_start_after: true,
-                ..Default::default()
-            },
+            &Capability::new()
+                .with_list(true)
+                .with_list_with_glob(true)
+                .with_list_with_start_after(true),
             ListOptions {
                 glob: Some("keep*/*.jpg".to_string()),
                 start_after: Some(String::new()),

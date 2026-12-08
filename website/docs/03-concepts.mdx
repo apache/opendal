@@ -73,16 +73,25 @@ Operations are the verbs: `read`, `write`, `stat`, `list`, `delete`, `copy`,
 code written against one backend runs against any other that supports the same
 features.
 
-Not every service supports every operation or optional feature. Each operator
-carries a **capability** set describing what its service can do, and an
-unsupported call fails with an explicit error instead of silently misbehaving.
-Where a binding exposes capability inspection, check for optional behavior —
-such as conditional writes or multipart uploads — before relying on it, or
-compare backends in the [service capability matrix](/services/capabilities).
+An operator's **capabilities** describe the operations, strict options, and
+limits of its configured service and layers. Where your binding exposes
+capability inspection, check for support before using a strict option such
+as a conditional write. Passing an unsupported strict option returns an
+error. A best-effort option such as a write presentation header can be
+accepted even when the service ignores it.
 
-Paths follow one rule everywhere: they are always relative to the operator's
-root, and a trailing `/` means a directory. `logs/app/` is a directory;
-`logs/app` is a file.
+**Storage hints** describe properties such as whether independently created
+operators share storage, whether a file can coexist with a directory of the
+same name, and whether stat resolves directories. The
+[service capability matrix](/services/capabilities) lists the capabilities
+and hints declared by each service. Your binding's API exposes the effective
+values where it supports inspection.
+
+Paths are relative to the operator's root. A trailing `/` denotes a directory.
+For example, `logs/app/` addresses a directory and `logs/app` addresses a
+file. Directory creation requires its own capability. Some services can
+resolve a directory from the files under its prefix and return a directory
+stat even when explicit directory creation is unsupported.
 
 ## The model in code
 
@@ -95,6 +104,6 @@ directly. In a binding with a different surface — such as Dart's `Storage` and
 ## Next steps
 
 - [Services](/services) — every supported backend and its configuration.
-- [Service capabilities](/services/capabilities) — supported operations, conditions, and size limits across backends.
+- [Service capabilities](/services/capabilities) — operations, conditions, limits, and storage hints across backends.
 - [Rust core](./10-core/01-overview.md) — the reference implementation that powers every binding.
 - Pick your language from the sidebar — [Python](/docs/bindings/python), [Node.js](/docs/bindings/nodejs), [Java](/docs/bindings/java), and more.

@@ -35,6 +35,11 @@ on:
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_cpp.yml"
   workflow_call:
+    inputs:
+      skip_regeneration:
+        description: "The caller checks generated code separately"
+        type: boolean
+        default: false
   workflow_dispatch:
 
 concurrency:
@@ -72,6 +77,7 @@ jobs:
         run: cargo test
 
       - name: Regenerate code from core
+        if: github.event_name != 'pull_request' && !inputs.skip_regeneration
         run: |
           cargo run --manifest-path=dev/Cargo.toml -- generate -l cpp
           cargo fmt --manifest-path bindings/cpp/Cargo.toml --all

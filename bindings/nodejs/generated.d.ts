@@ -105,16 +105,8 @@ export declare class BlockingWriter {
 }
 
 /**
- * Capability is used to describe what operations are supported
- *  by the current Operator.
- *
- * Via capability, we can know:
- *
- * - Whether current Operator supports `read` or not.
- * - Whether current Operator supports `read` with if match or not.
- * - What's current Operator max supports batch operations count.
- *
- * Add fields of Capabilities to be public and can be accessed directly.
+ * The operations and constraints supported by the composed operator.
+ * Size limit getters return `null` when unset.
  *
  * These flags describe the underlying OpenDAL operator. A flag can be true even
  * when the Node.js binding does not expose the matching method (for example,
@@ -135,12 +127,6 @@ export declare class Capability {
   get statWithIfModifiedSince(): boolean
   /** Indicates if conditional stat operations using If-Unmodified-Since are supported. */
   get statWithIfUnmodifiedSince(): boolean
-  /** Indicates if Cache-Control header override is supported during stat operations. */
-  get statWithOverrideCacheControl(): boolean
-  /** Indicates if Content-Disposition header override is supported during stat operations. */
-  get statWithOverrideContentDisposition(): boolean
-  /** Indicates if Content-Type header override is supported during stat operations. */
-  get statWithOverrideContentType(): boolean
   /** Indicates if versions stat operations are supported. */
   get statWithVersion(): boolean
   /** Indicates if the operator supports read operations. */
@@ -157,18 +143,10 @@ export declare class Capability {
   get readWithIfModifiedSince(): boolean
   /** Indicates if conditional read operations using If-Unmodified-Since are supported. */
   get readWithIfUnmodifiedSince(): boolean
-  /** Indicates if Cache-Control header override is supported during read operations. */
-  get readWithOverrideCacheControl(): boolean
-  /** Indicates if Content-Disposition header override is supported during read operations. */
-  get readWithOverrideContentDisposition(): boolean
-  /** Indicates if Content-Type header override is supported during read operations. */
-  get readWithOverrideContentType(): boolean
   /** Indicates if versions read operations are supported. */
   get readWithVersion(): boolean
   /** Indicates if suffix read operations are supported. */
   get readWithSuffix(): boolean
-  /** Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested. */
-  get readWithChecksum(): boolean
   /** Indicates if the operator supports write operations. */
   get write(): boolean
   /** Indicates if multiple write operations can be performed on the same object. */
@@ -179,16 +157,6 @@ export declare class Capability {
   get writeCanAppend(): boolean
   /** Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability. */
   get writeCanCopyFrom(): boolean
-  /** Indicates if Content-Type can be specified during write operations. */
-  get writeWithContentType(): boolean
-  /** Indicates if Content-Disposition can be specified during write operations. */
-  get writeWithContentDisposition(): boolean
-  /** Indicates if Content-Encoding can be specified during write operations. */
-  get writeWithContentEncoding(): boolean
-  /** Indicates if a write can store Content-Language and a subsequent stat can retrieve it. */
-  get writeWithContentLanguage(): boolean
-  /** Indicates if Cache-Control can be specified during write operations. */
-  get writeWithCacheControl(): boolean
   /** Indicates if conditional write operations using If-Match are supported. */
   get writeWithIfMatch(): boolean
   /** Indicates if conditional write operations using If-None-Match are supported. */
@@ -205,14 +173,12 @@ export declare class Capability {
   get writeWithExpires(): boolean
   /** Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O. */
   get writeWithChecksum(): boolean
-  /** Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads. */
-  get writeMultiMaxSize(): bigint | null
   /** Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part. */
   get writeMultiMinSize(): bigint | null
+  /** Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads. */
+  get writeMultiMaxSize(): bigint | null
   /** Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit. */
   get writeTotalMaxSize(): bigint | null
-  /** Indicates if directory creation is supported. */
-  get createDir(): boolean
   /** Indicates if delete operations are supported. */
   get delete(): boolean
   /** Indicates if versions delete operations are supported. */
@@ -251,20 +217,12 @@ export declare class Capability {
   get copyWithContentLanguage(): boolean
   /** Indicates if copy operations can be split into multiple server-side tasks. */
   get copyCanMulti(): boolean
-  /** Maximum size supported for segmented copy tasks. */
-  get copyMultiMaxSize(): bigint | null
   /** Minimum size required for segmented copy tasks. */
   get copyMultiMinSize(): bigint | null
+  /** Maximum size supported for segmented copy tasks. */
+  get copyMultiMaxSize(): bigint | null
   /** Indicates if the operator supports composing complete source objects. */
   get compose(): boolean
-  /** Indicates if Content-Type can be specified during composition. */
-  get composeWithContentType(): boolean
-  /** Indicates if Content-Disposition can be specified during composition. */
-  get composeWithContentDisposition(): boolean
-  /** Indicates if Content-Encoding can be specified during composition. */
-  get composeWithContentEncoding(): boolean
-  /** Indicates if Cache-Control can be specified during composition. */
-  get composeWithCacheControl(): boolean
   /** Indicates if custom user metadata can be attached during composition. */
   get composeWithUserMetadata(): boolean
   /** Indicates if composition supports a destination ETag match condition. */
@@ -293,8 +251,6 @@ export declare class Capability {
   get renameWithIfNotExists(): boolean
   /** Indicates if list operations are supported. */
   get list(): boolean
-  /** Indicates if list operations support result limiting. */
-  get listWithLimit(): boolean
   /** Indicates if list operations support continuation from a specific point. */
   get listWithStartAfter(): boolean
   /** Indicates if recursive listing is supported. */
@@ -305,8 +261,6 @@ export declare class Capability {
   get listWithDeleted(): boolean
   /** Indicates if listing with a glob pattern is supported by this service stack. */
   get listWithGlob(): boolean
-  /** Indicates if presigned URL generation is supported. */
-  get presign(): boolean
   /** Indicates if presigned URLs for read operations are supported. */
   get presignRead(): boolean
   /** Indicates if presigned URLs for stat operations are supported. */
@@ -315,14 +269,16 @@ export declare class Capability {
   get presignWrite(): boolean
   /** Indicates if presigned URLs for delete operations are supported. */
   get presignDelete(): boolean
-  /** Indicate if the operator supports shared access. */
-  get shared(): boolean
+  /** Indicates if directory creation is supported. */
+  get createDir(): boolean
+  /** Indicates if any operation supports presigned URL generation. */
+  get presign(): boolean
 }
 
 /**
  * Capability override layer
  *
- * Override the full capability exposed by an operator.
+ * Override the capabilities and storage hints exposed by an operator.
  */
 export declare class CapabilityOverrideLayer {
   /** Create a new CapabilityOverrideLayer from capability override entries. */
@@ -405,6 +361,16 @@ export declare class Entry {
   name(): string
   /** Return the metadata of this entry. */
   metadata(): Metadata
+}
+
+/** Storage properties of the composed operator. */
+export declare class Hints {
+  /** Independently constructed operators with the same configuration share storage. */
+  get shared(): boolean
+  /** A file `a` and a directory prefix `a/b` can coexist. */
+  get fileAndDirCoexist(): boolean
+  /** Stat resolves existing directories and returns `NotFound` for absent ones. */
+  get dirStat(): boolean
 }
 
 /** A public layer wrapper */
@@ -542,8 +508,10 @@ export declare class Operator {
    * ```
    */
   static fromUri(uri: string, options?: Record<string, string> | undefined | null): Operator
-  /** Get current operator(service)'s full capability. */
+  /** Get the operations and constraints supported by this operator. */
   capability(): Capability
+  /** Get the storage properties of the composed operator. */
+  hints(): Hints
   /**
    * Get current path's metadata **without cache** directly.
    *
@@ -2001,19 +1969,13 @@ export interface ReaderOptions {
    */
   concurrent?: number
   /**
-   * Set `chunk` for the operation.
+   * Set the chunk size in bytes. An omitted value or `0` reads the file in a single request.
    *
-   * By default, OpenDAL reads each range with a single request instead of in chunks. Users can set
-   * chunk based on their own needs.
-   * `0` has the same behavior as omitting it.
-   *
-   * `reader()` and `readerSync()` with a positive `chunk` first stat the file
-   * to learn its length, unless `contentLengthHint` is set.
-   * That stat carries the reader's version and conditions, so each of them
-   * also needs its stat capability, such as
-   * `Capability.statWithIfModifiedSince` for
-   * `ifModifiedSince`; otherwise creating the reader fails with
-   * an error whose message includes `Unsupported`.
+   * `reader()` and `readerSync()` with a positive `chunk` first stat the file to learn
+   * its length, unless `contentLengthHint` is set. That stat carries the version and
+   * conditions. Missing stat support for any of them fails reader creation with an
+   * error whose message includes `Unsupported`. For example, `ifModifiedSince`
+   * requires `Capability.statWithIfModifiedSince`.
    */
   chunk?: number
   /**
@@ -2177,19 +2139,13 @@ export interface ReadOptions {
    */
   concurrent?: number
   /**
-   * Set `chunk` for the operation.
+   * Set the chunk size in bytes. An omitted value or `0` reads the range in a single request.
    *
-   * By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
-   * based on their own needs.
-   * `0` has the same behavior as omitting it.
-   *
-   * A read with a positive `chunk` and no `size` first
-   * stats the file to learn its length, unless `contentLengthHint` is set.
-   * That stat carries the read's version and conditions, so each of them
-   * also needs its stat capability, such as
-   * `Capability.statWithIfModifiedSince` for
-   * `ifModifiedSince`; otherwise the read returns
-   * an error whose message includes `Unsupported`.
+   * A read with a positive `chunk` and no `size` first stats the file to learn its
+   * length, unless `contentLengthHint` is set. That stat carries the read's version
+   * and conditions, and needs their stat capabilities, such as
+   * `Capability.statWithIfModifiedSince` for `ifModifiedSince`. Missing stat support
+   * fails the read with an error whose message includes `Unsupported`.
    */
   chunk?: number
   /** Each call to `read()` or `readSync()` reads a single byte range, so `gap` has no effect. */
@@ -2628,10 +2584,6 @@ export interface WriteOptions {
   /**
    * Sets `Content-Type` header for this write operation.
    *
-   * ## Capability
-   *
-   * Check `Capability.writeWithContentType` before using this feature.
-   *
    * ### Behavior
    *
    * - If supported, sets Content-Type as system metadata on the target file
@@ -2643,10 +2595,6 @@ export interface WriteOptions {
   contentType?: string
   /**
    * Sets Content-Disposition header for this write request.
-   *
-   * ### Capability
-   *
-   * Check `Capability.writeWithContentDisposition` before using this feature.
    *
    * ### Behavior
    *
@@ -2663,10 +2611,6 @@ export interface WriteOptions {
   contentDisposition?: string
   /**
    * Sets Cache-Control header for this write operation.
-   *
-   * ### Capability
-   *
-   * Check `Capability.writeWithCacheControl` before using this feature.
    *
    * ### Behavior
    *
@@ -2692,10 +2636,6 @@ export interface WriteOptions {
   /**
    * Sets Content-Encoding header for this write request.
    *
-   * ### Capability
-   *
-   * Check `Capability.writeWithContentEncoding` before using this feature.
-   *
    * ### Behavior
    *
    * - If supported, sets Content-Encoding as system metadata on the target file
@@ -2715,23 +2655,16 @@ export interface WriteOptions {
    *
    * ### Capability
    *
-   * Check `Capability.writeWithUserMetadata` before using this feature.
+   * Supplying a map, including an empty one, requires
+   * `Capability.writeWithUserMetadata`. The write returns
+   * an error whose message includes `Unsupported` when the operator lacks this capability.
    *
-   * ### Behavior
+   * Keys and values are strings. Services may limit their sizes or restrict
+   * which characters keys can contain. Some services, such as `s3`, return
+   * keys in lowercase.
    *
-   * - If supported, the user metadata will be attached to the object during write
-   * - Accepts key-value pairs where both key and value are strings
-   * - Some services, such as `s3`, return keys in lowercase
-   * - Services may have limitations for user metadata, for example:
-   *   - Key length is typically limited (e.g., 1024 bytes)
-   *   - Value length is typically limited (e.g., 4096 bytes)
-   *   - Total metadata size might be limited
-   *   - Some characters might be forbidden in keys
-   * - If not supported, the metadata will be ignored
-   *
-   * User metadata provides a way to attach custom metadata to objects during write operations.
-   * A later `stat()` or `statSync()` returns this metadata as `userMetadata`
-   * when the service exposes user metadata.
+   * A later `stat()` or `statSync()` returns the stored `userMetadata`
+   * when the service exposes it.
    */
   userMetadata?: Record<string, string>
   /**
@@ -2816,10 +2749,8 @@ export interface WriteOptions {
    * Sets Content-Language system metadata on the object being written.
    *
    * Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-   * Check `Capability.writeWithContentLanguage` for support. A
-   * subsequent `stat()` or `statSync()` can retrieve the stored value as
-   * `contentLanguage`.
-   * Services without support may ignore this option.
+   * A subsequent stat can retrieve the stored value with `Metadata.contentLanguage`.
+   * Services can ignore this best-effort option.
    */
   contentLanguage?: string
   /**

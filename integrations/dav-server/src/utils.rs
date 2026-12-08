@@ -38,7 +38,7 @@ pub(crate) async fn implicit_dir_exists(
     op: &Operator,
     dir_path: &str,
 ) -> dav_server::fs::FsResult<bool> {
-    if !op.info().capability().list {
+    if !op.info().capability().list() {
         return Ok(false);
     }
 
@@ -73,7 +73,7 @@ pub(crate) async fn implicit_dir_exists(
 /// Return whether `dir_path` (ending with `/`) exists as an explicit
 /// directory marker or an implicit prefix with children.
 pub(crate) async fn dir_exists(op: &Operator, dir_path: &str) -> dav_server::fs::FsResult<bool> {
-    if op.info().capability().stat {
+    if op.info().capability().stat() {
         match op.stat(dir_path).await {
             Ok(meta) => {
                 if meta.is_dir() {

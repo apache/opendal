@@ -19,60 +19,17 @@
 
 #include "common.hpp"
 #include "gtest/gtest.h"
-#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <type_traits>
-#include <utility>
 
 extern "C" {
 #include "opendal.h"
 }
 
-// opendal_list_options as released before options.rs was generated from core.
-// Its members are C ABI, so the generator must keep their order, types, and
-// offsets, and these functions with these exact prototypes.
 #define ASSERT_SIGNATURE(fn, type) \
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
-#define ASSERT_MEMBER_TYPE(member, type)                                             \
-    static_assert(std::is_same<decltype(opendal_list_options::member), type>::value, \
-        "opendal_list_options." #member " changed its type")
-
-ASSERT_MEMBER_TYPE(recursive, bool);
-ASSERT_MEMBER_TYPE(limit, uintptr_t);
-ASSERT_MEMBER_TYPE(start_after, char*);
-ASSERT_MEMBER_TYPE(versions, bool);
-ASSERT_MEMBER_TYPE(deleted, bool);
-
-// Converts to any member type, so brace initialization with N of these
-// compiles only when the aggregate has at least N members.
-struct any_member {
-    template <typename T>
-    operator T() const;
-};
-
-template <typename T, typename... Args>
-auto brace_initializable(int) -> decltype(void(T { std::declval<Args>()... }), std::true_type {});
-template <typename T, typename... Args>
-std::false_type brace_initializable(...);
-
-// Exactly the five members above: a sixth member, even one that fits into
-// the trailing padding, fails here.
-static_assert(decltype(brace_initializable<opendal_list_options,
-                  any_member, any_member, any_member, any_member, any_member>(0))::value,
-    "opendal_list_options lost a member");
-static_assert(!decltype(brace_initializable<opendal_list_options,
-                  any_member, any_member, any_member, any_member, any_member, any_member>(0))::value,
-    "opendal_list_options gained a member");
-
-#if UINTPTR_MAX == UINT64_MAX
-static_assert(sizeof(opendal_list_options) == 32, "opendal_list_options changed its size");
-static_assert(offsetof(opendal_list_options, recursive) == 0, "recursive moved");
-static_assert(offsetof(opendal_list_options, limit) == 8, "limit moved");
-static_assert(offsetof(opendal_list_options, start_after) == 16, "start_after moved");
-static_assert(offsetof(opendal_list_options, versions) == 24, "versions moved");
-static_assert(offsetof(opendal_list_options, deleted) == 25, "deleted moved");
-#endif
 
 ASSERT_SIGNATURE(opendal_list_options_new, struct opendal_list_options* (*)(void));
 ASSERT_SIGNATURE(opendal_list_options_set_recursive, void (*)(struct opendal_list_options*, bool));
@@ -172,6 +129,40 @@ TEST_F(OpendalListTest, ListDirTest)
         nullptr);
 
     opendal_lister_free(lister);
+}
+
+TEST_F(OpendalListTest, ReuseAfterReleasingMarker)
+{
+    uint8_t byte = 1;
+    opendal_bytes data = { .data = &byte, .len = 1 };
+    ASSERT_EQ(opendal_operator_write(this->p, "dir/a", &data), nullptr);
+    ASSERT_EQ(opendal_operator_write(this->p, "dir/b", &data), nullptr);
+
+    auto marker = std::make_unique<char[]>(sizeof("dir/a"));
+    std::strcpy(marker.get(), "dir/a");
+    opendal_list_options* opts = opendal_list_options_new();
+    opendal_list_options_set_start_after(nullptr, marker.get());
+    opendal_list_options_free(nullptr);
+    opendal_list_options_set_start_after(opts, marker.get());
+    marker.reset();
+
+    opendal_lister* after_marker = nullptr;
+    ASSERT_EQ(opendal_operator_list_with(this->p, "dir/", opts, &after_marker), nullptr);
+    opendal_list_options_set_start_after(opts, nullptr);
+    opendal_lister* from_start = nullptr;
+    ASSERT_EQ(opendal_operator_list_with(this->p, "dir/", opts, &from_start), nullptr);
+    opendal_list_options_free(opts);
+
+    for (auto lister : { after_marker, from_start }) {
+        opendal_entry* entry = nullptr;
+        ASSERT_EQ(opendal_lister_next(lister, &entry), nullptr);
+        ASSERT_NE(entry, nullptr);
+        char* path = opendal_entry_path(entry);
+        EXPECT_STREQ(path, lister == after_marker ? "dir/b" : "dir/a");
+        opendal_string_free(path);
+        opendal_entry_free(entry);
+        opendal_lister_free(lister);
+    }
 }
 
 // todo: Try list an empty directory

@@ -331,11 +331,9 @@ mod tests {
         let (transport, requests) = SequenceTransport::new(responses);
         let core = Arc::new(WebhdfsCore {
             info: ServiceInfo::new("webhdfs", "/", ""),
-            capability: Capability {
-                write: true,
-                write_can_multi: true,
-                ..Default::default()
-            },
+            capability: Capability::new()
+                .with_write(true)
+                .with_write_can_multi(true),
             root: "/".to_string(),
             endpoint: "http://127.0.0.1:9870".to_string(),
             user_name: None,

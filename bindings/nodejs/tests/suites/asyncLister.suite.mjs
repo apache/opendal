@@ -137,7 +137,7 @@ export function run(op) {
         await op.removeAll(dirname)
       })
 
-      test.runIf(capability.listWithLimit)('lister with limit', async () => {
+      test('page size hint returns all lister files', async () => {
         const dirname = `random_dir_${randomUUID()}/`
         await op.createDir(dirname)
 
@@ -153,8 +153,7 @@ export function run(op) {
           actual.push(entry.path())
         }
 
-        // With limit, we should get the paginated results
-        expect(actual.length).toBeGreaterThan(0)
+        expect(actual.filter((entry) => entry !== dirname).sort()).toEqual(given.sort())
 
         await op.removeAll(dirname)
       })

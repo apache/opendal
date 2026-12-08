@@ -29,6 +29,61 @@ use futures::stream::{FuturesUnordered, StreamExt};
 use opendal_core::raw::*;
 use opendal_core::*;
 
+/// Register the `hedge` layer with an operator registry.
+///
+/// Set options under `layer.hedge.*`. `delay`, `stat_delay`, and `read_delay`
+/// accept nonnegative durations such as `0ms`, `500ms`, or `PT1S`.
+/// `max_hedges` accepts a nonnegative integer. Zero disables hedging.
+/// `hedge_stat` and `hedge_read` accept `true`, `false`, `on`, and `off`,
+/// ignoring ASCII case. Omitted options use the defaults from [`HedgeLayer::new`].
+pub fn register_hedge_layer(registry: &OperatorRegistry) {
+    registry.register_layer("hedge", |options| {
+        let mut layer = HedgeLayer::new();
+        let parse_delay = |option, value: &str| {
+            signed_to_duration(value).map_err(|_| {
+                Error::new(ErrorKind::ConfigInvalid, "expected a nonnegative duration")
+                    .with_context("option", option)
+            })
+        };
+        if let Some(value) = options.get("delay") {
+            layer = layer.with_delay(parse_delay("delay", value)?);
+        }
+        if let Some(value) = options.get("stat_delay") {
+            layer = layer.with_stat_delay(parse_delay("stat_delay", value)?);
+        }
+        if let Some(value) = options.get("read_delay") {
+            layer = layer.with_read_delay(parse_delay("read_delay", value)?);
+        }
+        if let Some(value) = options.get("max_hedges") {
+            layer = layer.with_max_hedges(value.parse().map_err(|_| {
+                Error::new(
+                    ErrorKind::ConfigInvalid,
+                    "max_hedges must be a nonnegative integer",
+                )
+            })?);
+        }
+        for (option, enabled) in [
+            ("hedge_stat", &mut layer.hedge_stat),
+            ("hedge_read", &mut layer.hedge_read),
+        ] {
+            if let Some(value) = options.get(option) {
+                *enabled = match value.to_ascii_lowercase().as_str() {
+                    "true" | "on" => true,
+                    "false" | "off" => false,
+                    _ => {
+                        return Err(Error::new(
+                            ErrorKind::ConfigInvalid,
+                            "expected true, false, on, or off",
+                        )
+                        .with_context("option", option));
+                    }
+                };
+            }
+        }
+        Ok(layer)
+    });
+}
+
 /// Issues duplicate attempts for slow `stat` and read requests.
 ///
 /// By default the layer hedges both operations after five seconds, with at most
@@ -181,6 +236,10 @@ impl Service for HedgeService {
         self.inner.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.inner.hints()
+    }
+
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
         match self.stat_delay {
             Some(delay) => {
@@ -274,6 +333,10 @@ struct HedgeReader {
 }
 
 impl oio::Read for HedgeReader {
+    fn check_range(&self, range: BytesRange) -> Result<()> {
+        self.inner.check_range(range)
+    }
+
     async fn open(&self, range: BytesRange) -> Result<(RpRead, Box<dyn oio::ReadStreamDyn>)> {
         match self.delay {
             Some(delay) => {

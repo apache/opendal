@@ -17,12 +17,10 @@
  * under the License.
  */
 
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
-
 import { assert, describe, expect, test } from 'vitest'
 
 import { Operator, layers } from '../index.mjs'
+import { declared } from './declarations.mjs'
 
 // `ComposeOptions`, `ComposeSource`, and the compose methods as
 // `generated.d.ts` declares them. Callers pass these options as object
@@ -32,10 +30,10 @@ import { Operator, layers } from '../index.mjs'
 // Each `ComposeOptions` member comes with a value of its type and the core
 // option that core checks against a capability, or `null` when it checks none.
 const FROZEN_OPTIONS = [
-  ['cacheControl?: string', 'no-cache', 'cache_control'],
-  ['contentType?: string', 'text/plain', 'content_type'],
-  ['contentDisposition?: string', 'inline', 'content_disposition'],
-  ['contentEncoding?: string', 'gzip', 'content_encoding'],
+  ['cacheControl?: string', 'no-cache', null],
+  ['contentType?: string', 'text/plain', null],
+  ['contentDisposition?: string', 'inline', null],
+  ['contentEncoding?: string', 'gzip', null],
   ['userMetadata?: Record<string, string>', { key: 'value' }, 'user_metadata'],
   ['ifMatch?: string', '"etag"', 'if_match'],
   ['ifNoneMatch?: string', '"etag"', 'if_none_match'],
@@ -58,16 +56,6 @@ const COMPOSES = [
   ['compose', (op, sources, to, options) => op.compose(sources, to, options)],
   ['composeSync', async (op, sources, to, options) => op.composeSync(sources, to, options)],
 ]
-
-function declared(kind, name) {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(new RegExp(`^export ${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, 'm'))
-  assert.ok(body, `generated.d.ts declares ${kind} ${name}`)
-  return body[1]
-    .split('\n')
-    .filter((line) => /^ {2}\w/.test(line))
-    .map((line) => line.trim())
-}
 
 describe('compose keeps its surface', () => {
   const op = new Operator('memory')
@@ -98,7 +86,14 @@ describe('compose keeps its surface', () => {
         /^IsADirectory \(permanent\) at compose\b.* destination path is a directory/,
       )
       // The service runs once core accepts the options.
-      await expect(compose(advertised, ['a'], 'to', { concurrent: 4 })).rejects.toThrowError(
+      const bestEffort = {
+        concurrent: 4,
+        cacheControl: 'no-cache',
+        contentType: 'text/plain',
+        contentDisposition: 'inline',
+        contentEncoding: 'gzip',
+      }
+      await expect(compose(advertised, ['a'], 'to', bestEffort)).rejects.toThrowError(
         /^Unsupported \(permanent\) at compose\b.* operation is not supported/,
       )
     })

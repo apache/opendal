@@ -29,8 +29,9 @@ struct WriterInner {
 
 impl Drop for WriterInner {
     fn drop(&mut self) {
-        if let Some(v) = self.writer.take() {
-            self.handle.block_on(async move { drop(v) });
+        if let Some(writer) = self.writer.take() {
+            let _guard = self.handle.enter();
+            drop(writer);
         }
     }
 }
@@ -82,9 +83,9 @@ impl opendal_writer {
     /// cancellation).
     ///
     /// If cancelled mid-flight, the backend may already have accepted part or all of
-    /// the write; release the handle with `opendal_writer_free` and start a new writer
-    /// instead of continuing to write or close, which can duplicate or corrupt data on
-    /// streaming or append backends.
+    /// the write. Further writes or close can duplicate or corrupt data on streaming
+    /// or append backends. Call `opendal_writer_abort` to request cleanup, then release
+    /// the handle with `opendal_writer_free` and start a new writer.
     #[no_mangle]
     pub unsafe extern "C" fn opendal_writer_write_with_cancel(
         &mut self,
@@ -142,10 +143,10 @@ impl opendal_writer {
     /// discard the written object's metadata; when non-null, `*meta` receives the
     /// allocated `opendal_metadata *` on success or NULL on cancellation or failure.
     ///
-    /// If cancelled mid-flight, the finalization state on the backend is unknown;
-    /// release the handle with `opendal_writer_free` and start a new writer instead of
-    /// continuing to write or close, which can duplicate or corrupt data on streaming
-    /// or append backends.
+    /// If cancelled mid-flight, the finalization state on the backend is unknown.
+    /// Further writes or close can duplicate or corrupt data on streaming or append
+    /// backends. Call `opendal_writer_abort` to request cleanup, then release the
+    /// handle with `opendal_writer_free` and start a new writer.
     ///
     /// @param ptr The opendal_writer to close (NULL is a no-op returning NULL)
     /// @param cancel Optional cancel token, or NULL
@@ -177,7 +178,47 @@ impl opendal_writer {
         }
     }
 
+    /// \brief Discard buffered data and ask the backend to clean up the unfinished write.
+    ///
+    /// @see opendal_writer_abort_with_cancel()
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_writer_abort(ptr: *mut opendal_writer) -> *mut opendal_error {
+        Self::opendal_writer_abort_with_cancel(ptr, std::ptr::null())
+    }
+
+    /// \brief Abort the writer with optional cancellation.
+    ///
+    /// Aborting discards buffered data and asks the backend to clean up the unfinished write.
+    /// Already visible data may remain. Once abort starts, writes and close fail.
+    /// After successful close or abort, another abort returns `OPENDAL_UNEXPECTED`.
+    /// On failure, the caller can retry abort. On cancellation (`OPENDAL_CANCELLED`),
+    /// use a fresh cancel token or NULL to retry. The caller must still release the
+    /// handle with `opendal_writer_free`.
+    ///
+    /// @param ptr The writer to abort (NULL is a no-op returning NULL)
+    /// @param cancel Optional cancel token, or NULL
+    /// @return NULL on success, or an `opendal_error *` on cancellation or failure.
+    #[no_mangle]
+    pub unsafe extern "C" fn opendal_writer_abort_with_cancel(
+        ptr: *mut opendal_writer,
+        cancel: *const opendal_cancel_token,
+    ) -> *mut opendal_error {
+        if ptr.is_null() {
+            return std::ptr::null_mut();
+        }
+        let cancel_token = opendal_cancel_token::as_inner(cancel);
+        let inner = (*ptr).deref_mut();
+        let writer = inner.writer.as_mut().expect("writer has been dropped");
+        match block_on_cancellable(&inner.handle, cancel_token, writer.abort()) {
+            Ok(()) => std::ptr::null_mut(),
+            Err(e) => opendal_error::from_cancellable(e),
+        }
+    }
+
     /// \brief Frees the heap memory used by the opendal_writer.
+    ///
+    /// Before freeing the writer, call `opendal_writer_close` to commit the write
+    /// or `opendal_writer_abort` to request cleanup of an unfinished write.
     #[no_mangle]
     pub unsafe extern "C" fn opendal_writer_free(ptr: *mut opendal_writer) {
         unsafe {
@@ -244,10 +285,14 @@ mod tests {
         }
 
         fn capability(&self) -> core::Capability {
-            let mut cap = self.inner.capability();
-            cap.write = true;
-            cap.write_can_multi = true;
-            cap
+            self.inner
+                .capability()
+                .with_write(true)
+                .with_write_can_multi(true)
+        }
+
+        fn hints(&self) -> core::Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(

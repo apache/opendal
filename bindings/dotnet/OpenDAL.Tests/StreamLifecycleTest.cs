@@ -277,6 +277,80 @@ public sealed class StreamLifecycleTest
         Assert.False(await op.ExistsAsync(path, CT));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task OutputStream_AbortRemovesStagedWriteAndDiscardsManagedBuffer(bool useAsync, bool failFlush)
+    {
+        var root = Directory.CreateTempSubdirectory("opendal-abort-");
+        try
+        {
+            var storage = root.CreateSubdirectory("storage");
+            var staging = root.CreateSubdirectory("staging");
+            using var op = new Operator("fs", new Dictionary<string, string>
+            {
+                ["root"] = storage.FullName,
+                ["atomic_write_dir"] = staging.FullName,
+            });
+            const string path = "target.txt";
+            var committed = "previous contents"u8.ToArray();
+            op.Write(path, committed);
+            using var throttled = op.WithLayer(new ThrottleLayer(bandwidth: 4, burst: 4));
+
+            var output = throttled.OpenWriteStream(path, bufferSize: 16);
+            try
+            {
+                output.Write("part"u8);
+                output.Flush();
+                Assert.Single(staging.EnumerateFiles());
+
+                // This tail exceeds the throttle burst. Abort must discard it without flushing.
+                output.Write("discarded"u8);
+                if (failFlush)
+                {
+                    var error = await Assert.ThrowsAsync<OpenDALException>(() => output.FlushAsync(CT));
+                    Assert.Equal(ErrorCode.RateLimited, error.Code);
+                    Assert.False(output.CanWrite);
+                }
+
+                if (useAsync)
+                {
+                    await output.AbortAsync();
+                    await Assert.ThrowsAsync<InvalidOperationException>(output.AbortAsync);
+                }
+                else
+                {
+                    output.Abort();
+                    Assert.Throws<InvalidOperationException>(output.Abort);
+                }
+
+                Assert.False(output.CanWrite);
+                Assert.Throws<InvalidOperationException>(() => output.WriteByte(1));
+                Assert.Throws<InvalidOperationException>(output.Complete);
+                Assert.Empty(staging.EnumerateFiles());
+            }
+            finally
+            {
+                if (useAsync)
+                {
+                    await output.DisposeAsync();
+                }
+                else
+                {
+                    output.Dispose();
+                }
+            }
+
+            Assert.Throws<ObjectDisposedException>(output.Abort);
+            Assert.Equal(committed, op.Read(path));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     private static void ForceFullCollectionUntilCollected(params WeakReference[] refs)
     {
         for (var attempt = 0; attempt < 20; attempt++)

@@ -65,12 +65,12 @@ pub struct BatchDeleter<D: BatchDelete> {
 
 impl<D: BatchDelete> BatchDeleter<D> {
     /// Create a new batch deleter.
-    pub fn new(inner: D, max_batch_size: Option<usize>) -> Self {
+    pub fn new(inner: D, max_batch_size: Option<u64>) -> Self {
         debug_assert!(
             max_batch_size.is_some(),
             "BatchDeleter requires delete_max_size to be configured"
         );
-        let max_batch_size = max_batch_size.unwrap_or(1);
+        let max_batch_size = usize::try_from(max_batch_size.unwrap_or(1)).unwrap_or(usize::MAX);
 
         Self {
             inner,

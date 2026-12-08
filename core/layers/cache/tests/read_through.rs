@@ -15,8 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use opendal_core::options::ReadOptions;
@@ -26,6 +26,7 @@ use opendal_core::services::Memory;
 use opendal_core::*;
 use opendal_executor_tokio::TokioExecutor;
 use opendal_layer_cache::{CacheDecision, CacheLayer, CacheReadRequest};
+use opendal_layer_checksum::ChecksumLayer;
 use opendal_service_fs::Fs;
 use tokio::sync::Semaphore;
 
@@ -54,6 +55,15 @@ struct Probe {
     faults: Option<Arc<AtomicUsize>>,
     expose_version: bool,
     max_write_size: Option<usize>,
+    checksums: Option<Arc<ChecksumProbe>>,
+}
+
+#[derive(Debug, Default)]
+struct ChecksumProbe {
+    read: Mutex<Option<Checksum>>,
+    stat: Mutex<Option<Checksum>>,
+    read_hints: Mutex<Vec<(BytesRange, bool)>>,
+    stat_hints: Mutex<Vec<bool>>,
 }
 
 impl Probe {
@@ -61,6 +71,27 @@ impl Probe {
         Self {
             etag: Some(Arc::new(AtomicUsize::new(1))),
             ..Self::default()
+        }
+    }
+
+    fn checksum(&self, range: Option<BytesRange>, requested: bool) -> Option<Checksum> {
+        let Some(probe) = &self.checksums else {
+            return Some(Checksum::new(
+                ChecksumAlgo::Crc32c,
+                [0x12, 0x34, 0x56, 0x78],
+            ));
+        };
+        let checksum = if let Some(range) = range {
+            probe.read_hints.lock().unwrap().push((range, requested));
+            &probe.read
+        } else {
+            probe.stat_hints.lock().unwrap().push(requested);
+            &probe.stat
+        };
+        if requested {
+            checksum.lock().unwrap().clone()
+        } else {
+            None
         }
     }
 }
@@ -150,19 +181,23 @@ impl Service for ObservedService {
 
     fn capability(&self) -> Capability {
         let mut capability = self.inner.capability();
-        if self.probe.version.is_some() {
-            capability.read_with_if_match = true;
-            capability.read_with_override_content_type = true;
+        if self.probe.version.is_some() || self.probe.checksums.is_some() {
+            capability = capability.with_read_with_if_match(true);
         }
         if self.probe.expose_version {
-            capability.read_with_version = true;
-            capability.stat_with_version = true;
+            capability = capability.with_read_with_version(true);
+            capability = capability.with_stat_with_version(true);
         }
         if self.faults() & READ_ONLY != 0 {
-            capability.write = false;
+            capability = capability.with_write(false);
         }
-        capability.write_total_max_size = self.probe.max_write_size;
+        capability =
+            capability.with_write_total_max_size(self.probe.max_write_size.map(|size| size as u64));
         capability
+    }
+
+    fn hints(&self) -> Hints {
+        self.inner.hints()
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -183,6 +218,7 @@ impl Service for ObservedService {
                     etag.as_deref(),
                     version.as_deref(),
                     self.probe.expose_version,
+                    self.probe.checksum(None, args.checksum()),
                 )
             }))
     }
@@ -280,16 +316,16 @@ fn observed_metadata(
     etag: Option<&str>,
     version: Option<&str>,
     expose_version: bool,
+    checksum: Option<Checksum>,
 ) -> Metadata {
     let Some(etag) = etag else {
         return metadata;
     };
     let mut builder = metadata.into_builder();
     builder.etag(format!("\"{etag}\""));
-    builder.checksum(Checksum::new(
-        ChecksumAlgo::Crc32c,
-        [0x12, 0x34, 0x56, 0x78],
-    ));
+    if let Some(checksum) = checksum {
+        builder.checksum(checksum);
+    }
     if expose_version && let Some(version) = version {
         builder.version(version);
     }
@@ -340,6 +376,8 @@ impl Read for ObservedReader {
                     etag.as_deref(),
                     version.as_deref(),
                     self.probe.expose_version,
+                    self.probe
+                        .checksum(Some(range), self.args.checksum_for_range(range)),
                 );
                 if let Some(content_type) = self.args.override_content_type() {
                     self.probe
@@ -460,6 +498,16 @@ async fn memory_ranges_and_policy_use_cached_chunks() -> Result<()> {
         assert!(stream.read_all().await?.is_empty());
     }
     assert!(op.read("empty").await?.is_empty());
+    assert!(
+        op.read_with("empty")
+            .range(BytesRange::suffix(1))
+            .await?
+            .is_empty()
+    );
+    assert_eq!(cache.list("v1/meta/").await?.len(), 2);
+    assert!(op.read("empty").await?.is_empty());
+    let error = op.read_with("empty").range(0..1).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::RangeNotSatisfied);
     let reads = probe.observed.reads.load(Ordering::Relaxed);
     for _ in 0..2 {
         assert_eq!(op.read("bypass").await?.to_vec(), b"abcdefghij");
@@ -475,6 +523,7 @@ async fn chunk_size_controls_range_alignment_and_cache_keys() -> Result<()> {
 
     for (limit, sizes, expected_size) in [
         (None, &[0][..], DEFAULT_SIZE),
+        (Some(0), &[0][..], DEFAULT_SIZE),
         (None, &[3, 0][..], DEFAULT_SIZE),
         (None, &[3][..], 3),
         (Some(D1_MAX_WRITE_SIZE), &[][..], D1_MAX_WRITE_SIZE),
@@ -521,19 +570,6 @@ async fn chunk_size_controls_range_alignment_and_cache_keys() -> Result<()> {
             );
         }
     }
-    Ok(())
-}
-
-#[test]
-fn chunk_size_rejects_a_zero_cache_write_limit() -> Result<()> {
-    let cache = memory()?.layer(Probe {
-        max_write_size: Some(0),
-        ..Probe::default()
-    });
-    assert_eq!(
-        CacheLayer::new(cache).unwrap_err().kind(),
-        ErrorKind::ConfigInvalid
-    );
     Ok(())
 }
 
@@ -695,6 +731,208 @@ async fn etag_revalidation_and_stat_discard_old_chunks() -> Result<()> {
     probe.version.as_ref().unwrap().store(1, Ordering::Relaxed);
     assert_eq!(op.stat("object").await?.etag(), Some("\"1\""));
     assert_eq!(op.read("object").await?.to_vec(), b"abcdefgh");
+    Ok(())
+}
+
+fn opt_in_checksum_probe() -> (Probe, Arc<ChecksumProbe>) {
+    // CRC32C check value for "123456789".
+    let checksum = Checksum::new(ChecksumAlgo::Crc32c, [0xe3, 0x06, 0x92, 0x83]);
+    let checksums = Arc::new(ChecksumProbe {
+        read: Mutex::new(Some(checksum.clone())),
+        stat: Mutex::new(Some(checksum)),
+        ..Default::default()
+    });
+    let probe = Probe {
+        checksums: Some(checksums.clone()),
+        ..Probe::verifiable()
+    };
+    (probe, checksums)
+}
+
+#[tokio::test]
+async fn automatic_checksum_hint_preserves_a_fresh_cache_hit() -> Result<()> {
+    let root = tempfile::tempdir().unwrap();
+    let origin =
+        Operator::new(opendal_service_fs::Fs::default().root(root.path().to_str().unwrap()))?;
+    origin.write("object", "cached bytes").await?;
+    assert_eq!(origin.stat("object").await?.checksum(), None);
+
+    let reader = origin
+        .clone()
+        .layer(CacheLayer::new(memory()?)?.with_ttl(Duration::MAX))
+        .layer(ChecksumLayer::new());
+    assert_eq!(reader.read("object").await?.to_bytes(), "cached bytes");
+    origin.delete("object").await?;
+    assert_eq!(reader.read("object").await?.to_bytes(), "cached bytes");
+    assert_eq!(
+        reader
+            .read_with("object")
+            .checksum(true)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound,
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn checksum_hint_reaches_stat_for_stale_and_fresh_pointers() -> Result<()> {
+    for ttl in [Duration::ZERO, Duration::MAX] {
+        let (probe, checksums) = opt_in_checksum_probe();
+        let origin = memory()?.layer(probe);
+        origin.write("object", "123456789").await?;
+        let cached = origin.layer(CacheLayer::new(memory()?)?.with_ttl(ttl));
+        assert_eq!(cached.read("object").await?.to_bytes(), "123456789");
+
+        let verified = cached.layer(ChecksumLayer::new().with_require_read(true));
+        assert_eq!(verified.read("object").await?.to_bytes(), "123456789");
+        assert_eq!(*checksums.stat_hints.lock().unwrap(), [true]);
+        assert_eq!(checksums.read_hints.lock().unwrap().len(), 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn revalidation_keeps_checksum_only_for_the_same_object() -> Result<()> {
+    let (probe, checksums) = opt_in_checksum_probe();
+    let origin = memory()?.layer(probe);
+    origin.write("object", "123456789").await?;
+    let cache = memory()?;
+    let layer = CacheLayer::new(cache.clone())?;
+    let strict = ChecksumLayer::new().with_require_read(true);
+    let verified = origin
+        .clone()
+        .layer(layer.clone().with_ttl(Duration::ZERO))
+        .layer(strict.clone());
+    assert_eq!(verified.read("object").await?.to_bytes(), "123456789");
+
+    // Stat can confirm the identity without returning a checksum. Damage the
+    // cache without changing the chunk length so only verification can catch it.
+    *checksums.stat.lock().unwrap() = None;
+    *checksums.read.lock().unwrap() = None;
+    let chunks = cache.list_with("v1/data/").recursive(true).await?;
+    assert_eq!(chunks.len(), 1);
+    cache.write(chunks[0].path(), "12345678X").await?;
+    let error = verified.read("object").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ChecksumMismatch);
+    assert!(!error.is_temporary());
+
+    // A new operator reopens the persisted pointer after revalidation.
+    let warm = origin
+        .clone()
+        .layer(layer.with_ttl(Duration::MAX))
+        .layer(strict);
+    let error = warm.read("object").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ChecksumMismatch);
+
+    // Updating through the origin changes the ETag, even at the same length.
+    origin.write("object", "abcdefghi").await?;
+    let error = verified.read("object").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert_eq!(
+        verified.read_with("object").range(2..5).await?.to_bytes(),
+        "cde"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn fresh_pointer_without_checksum_cannot_reuse_chunks_for_a_new_identity() -> Result<()> {
+    for stat_returns_checksum in [true, false] {
+        let (probe, checksums) = opt_in_checksum_probe();
+        let origin = memory()?.layer(probe);
+        origin.write("object", "abcdefghi").await?;
+        let cached = origin
+            .clone()
+            .layer(CacheLayer::new(memory()?)?.with_ttl(Duration::MAX));
+        assert_eq!(cached.read("object").await?.to_bytes(), "abcdefghi");
+
+        // The source checksum now describes a different, equal-length object.
+        origin.write("object", "123456789").await?;
+        if !stat_returns_checksum {
+            *checksums.stat.lock().unwrap() = None;
+        }
+        let verified = cached.layer(ChecksumLayer::new().with_require_read(true));
+        assert_eq!(verified.read("object").await?.to_bytes(), "123456789");
+        assert_eq!(*checksums.stat_hints.lock().unwrap(), [true]);
+        let expected_range = if stat_returns_checksum {
+            (0..9).into()
+        } else {
+            BytesRange::default()
+        };
+        assert_eq!(
+            checksums.read_hints.lock().unwrap().last(),
+            Some(&(expected_range, true))
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn checksum_hints_keep_their_scope_when_cache_ranges_are_aligned() -> Result<()> {
+    for (range, explicit, aligned, expected_hint) in [
+        (0..2, false, 0..4, true),
+        (1..3, false, 0..4, false),
+        (4..6, false, 4..8, false),
+        (4..6, true, 4..8, true),
+    ] {
+        let (probe, checksums) = opt_in_checksum_probe();
+        let observations = probe.observed.clone();
+        let origin = memory()?.layer(probe);
+        origin.write("object", "123456789").await?;
+        let verified = origin
+            .layer(
+                CacheLayer::new(memory()?)?
+                    .with_chunk_size(4)
+                    .with_ttl(Duration::ZERO),
+            )
+            .layer(ChecksumLayer::new().with_require_read(true));
+
+        // Discover a pointer with a digest and cache only the last chunk.
+        assert_eq!(
+            verified
+                .read_with("object")
+                .range(8..9)
+                .checksum(true)
+                .await?
+                .to_bytes(),
+            "9"
+        );
+        checksums.read_hints.lock().unwrap().clear();
+        let expected = &b"123456789"[range.start as usize..range.end as usize];
+        assert_eq!(
+            verified
+                .read_with("object")
+                .range(range)
+                .checksum(explicit)
+                .await?
+                .to_vec(),
+            expected
+        );
+        assert_eq!(observations.pinned.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            *checksums.read_hints.lock().unwrap(),
+            [(aligned.into(), expected_hint)]
+        );
+        assert_eq!(*checksums.stat_hints.lock().unwrap(), [expected_hint]);
+    }
+
+    // A cold nonzero request can also align down to zero during discovery.
+    let (probe, checksums) = opt_in_checksum_probe();
+    let origin = memory()?.layer(probe);
+    origin.write("object", "123456789").await?;
+    let verified = origin
+        .layer(CacheLayer::new(memory()?)?.with_chunk_size(4))
+        .layer(ChecksumLayer::new().with_require_read(true));
+    assert_eq!(
+        verified.read_with("object").range(1..3).await?.to_bytes(),
+        "23"
+    );
+    assert_eq!(
+        *checksums.read_hints.lock().unwrap(),
+        [((0..4).into(), false)]
+    );
     Ok(())
 }
 
@@ -924,6 +1162,10 @@ async fn buffered_deleter_invalidates_again_on_close() -> Result<()> {
 
         fn capability(&self) -> Capability {
             self.inner.capability()
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
 
         async fn create_dir(
@@ -1215,6 +1457,10 @@ async fn discover_retries_condition_not_match_and_does_not_cache_on_stat_error()
         fn capability(&self) -> Capability {
             self.inner.capability()
         }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
+        }
         async fn create_dir(
             &self,
             ctx: &OperationContext,
@@ -1333,6 +1579,10 @@ async fn discover_retries_condition_not_match_and_does_not_cache_on_stat_error()
         }
         fn capability(&self) -> Capability {
             self.inner.capability()
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
         async fn create_dir(
             &self,
@@ -1683,13 +1933,17 @@ async fn mutation_invalidation_covers_copy_from_compose_restore_and_versioned_de
         }
         fn capability(&self) -> Capability {
             let mut cap = self.inner.capability();
-            cap.compose = true;
-            cap.restore = true;
-            cap.restore_with_version = true;
-            cap.read_with_version = true;
-            cap.delete_with_version = true;
-            cap.write_can_copy_from = true;
+            cap = cap.with_compose(true);
+            cap = cap.with_restore(true);
+            cap = cap.with_restore_with_version(true);
+            cap = cap.with_read_with_version(true);
+            cap = cap.with_delete_with_version(true);
+            cap = cap.with_write_can_copy_from(true);
             cap
+        }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
         }
         async fn create_dir(
             &self,
@@ -2094,6 +2348,10 @@ async fn partial_chunk_miss_reuses_cached_trailing_chunks_without_rereading() ->
         fn capability(&self) -> Capability {
             self.inner.capability()
         }
+
+        fn hints(&self) -> Hints {
+            self.inner.hints()
+        }
         async fn create_dir(
             &self,
             ctx: &OperationContext,
@@ -2369,8 +2627,12 @@ async fn copier_next_invalidates_cache_before_close_and_blocks_inflight_publish(
 
             fn capability(&self) -> Capability {
                 let mut cap = self.inner.capability();
-                cap.copy = true;
+                cap = cap.with_copy(true);
                 cap
+            }
+
+            fn hints(&self) -> Hints {
+                self.inner.hints()
             }
 
             async fn create_dir(
@@ -2566,9 +2828,13 @@ async fn writer_pre_close_write_invalidates_cache_and_blocks_inflight_publish() 
 
             fn capability(&self) -> Capability {
                 let mut cap = self.inner.capability();
-                cap.write = true;
-                cap.write_can_multi = true;
+                cap = cap.with_write(true);
+                cap = cap.with_write_can_multi(true);
                 cap
+            }
+
+            fn hints(&self) -> Hints {
+                self.inner.hints()
             }
 
             async fn create_dir(
@@ -2724,7 +2990,7 @@ async fn writer_pre_close_write_invalidates_cache_and_blocks_inflight_publish() 
 }
 
 #[tokio::test]
-async fn full_read_falls_back_when_http_source_ignores_range_probe() -> Result<()> {
+async fn full_read_falls_back_when_http_source_rejects_or_ignores_range_probe() -> Result<()> {
     use http::{Request, Response, StatusCode};
     use opendal_core::{HttpBody, HttpTransport, HttpTransporter};
     use opendal_service_http::Http;
@@ -2733,6 +2999,7 @@ async fn full_read_falls_back_when_http_source_ignores_range_probe() -> Result<(
     struct StaticHttpTransport {
         requests: Arc<AtomicUsize>,
         temporary_status: Arc<AtomicUsize>,
+        empty_ranges: Arc<Mutex<Vec<Option<http::HeaderValue>>>>,
     }
 
     impl HttpTransport for StaticHttpTransport {
@@ -2751,6 +3018,18 @@ async fn full_read_falls_back_when_http_source_ignores_range_probe() -> Result<(
             // Ignore `Range` and respond 200 OK like an HTTP endpoint without range support.
             let body: &'static [u8] = match req.uri().path() {
                 "/empty" => b"",
+                "/empty-416" => {
+                    let range = req.headers().get(http::header::RANGE);
+                    self.empty_ranges.lock().unwrap().push(range.cloned());
+                    if range.is_some() {
+                        return Ok(Response::builder()
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header(http::header::CONTENT_RANGE, "bytes */0")
+                            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                            .unwrap());
+                    }
+                    b""
+                }
                 "/hello" => b"hello world",
                 _ => {
                     return Ok(Response::builder()
@@ -2773,10 +3052,12 @@ async fn full_read_falls_back_when_http_source_ignores_range_probe() -> Result<(
 
     let requests = Arc::new(AtomicUsize::new(0));
     let temporary_status = Arc::new(AtomicUsize::new(0));
+    let empty_ranges = Arc::default();
     let origin = Operator::new(Http::default().endpoint("http://example.invalid"))?.with_context(
         OperationContext::new().with_http_transport(HttpTransporter::new(StaticHttpTransport {
             requests: requests.clone(),
             temporary_status: temporary_status.clone(),
+            empty_ranges: Arc::clone(&empty_ranges),
         })),
     );
     let op = origin
@@ -2788,6 +3069,15 @@ async fn full_read_falls_back_when_http_source_ignores_range_probe() -> Result<(
     assert_eq!(op.read("hello").await?.to_vec(), b"hello world");
     assert!(origin.read("empty").await?.is_empty());
     assert!(op.read("empty").await?.is_empty());
+
+    // A 416 from the synthetic range probe also falls back to an unbounded GET.
+    assert!(op.read("empty-416").await?.is_empty());
+    assert!(matches!(
+        empty_ranges.lock().unwrap().as_slice(),
+        [Some(_), None]
+    ));
+    let error = op.read_with("empty-416").range(0..1).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::RangeNotSatisfied);
 
     // Explicit ranged reads preserve the source's Unexpected error without a duplicate request.
     requests.store(0, Ordering::Relaxed);

@@ -128,14 +128,11 @@ impl Builder for GitBuilder {
         ));
 
         let info = ServiceInfo::new(GIT_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-            read: true,
-            list: true,
-            list_with_glob: true,
-            shared: true,
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_list(true)
+            .with_list_with_glob(true);
 
         debug!("git backend build finished");
         Ok(GitBackend {
@@ -168,6 +165,10 @@ impl Service for GitBackend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -620,10 +621,7 @@ mod tests {
             .resolve_lfs(resolve_lfs)
             .build()
             .unwrap();
-        let capability = Capability {
-            list_with_glob: false,
-            ..native.capability()
-        };
+        let capability = native.capability().with_list_with_glob(false);
         let native = Operator::from_parts(OperationContext::default(), Arc::new(native))
             .layer(SimulateLayer::default().with_list_glob(false));
 
@@ -775,7 +773,7 @@ mod tests {
         for resolve_lfs in [true, false] {
             for (root, cases) in [("/", root_cases), ("/a/", nested_root_cases)] {
                 let (native, simulated) = glob_operators(&dir, root, resolve_lfs);
-                assert!(native.info().capability().list_with_glob);
+                assert!(native.info().capability().list_with_glob());
                 for &(path, glob, recursive) in cases {
                     let actual = glob_list(&native, path, glob, recursive).await;
                     let expected = glob_list(&simulated, path, glob, recursive).await;

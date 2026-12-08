@@ -117,6 +117,7 @@ services-go-common = [
   "opendal/services-r2",
   "opendal/services-redb",
   "opendal/services-redis",
+  "opendal/services-remotestorage",
   "opendal/services-rustfs",
   "opendal/services-s3",
   "opendal/services-scaleway",

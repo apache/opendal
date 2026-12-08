@@ -139,18 +139,20 @@ impl Service for CancelService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_multi: true,
-            write_can_copy_from: true,
-            delete: true,
-            delete_max_size: Some(10),
-            list: true,
-            copy: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_multi(true)
+            .with_write_can_copy_from(true)
+            .with_delete(true)
+            .with_delete_max_size(Some(10))
+            .with_list(true)
+            .with_copy(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

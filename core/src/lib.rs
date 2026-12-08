@@ -23,20 +23,6 @@
 
 pub use opendal_core::*;
 
-/// Runtime executor implementations.
-pub mod executors {
-    #[cfg(all(feature = "executors-compio", not(target_arch = "wasm32")))]
-    pub use opendal_executor_compio::CompioExecutor;
-    #[cfg(feature = "executors-tokio")]
-    pub use opendal_executor_tokio::TokioExecutor;
-}
-
-#[cfg(any(
-    feature = "http-transport-cyper-native-tls",
-    feature = "http-transport-cyper-rustls"
-))]
-pub use opendal_http_transport_cyper::CyperTransport;
-
 #[cfg(feature = "tests")]
 pub extern crate opendal_testkit as tests;
 
@@ -428,11 +414,20 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
     #[cfg(any(feature = "services-redis", feature = "services-redis-native-tls"))]
     opendal_service_redis::register_redis_service(registry);
 
+    #[cfg(feature = "layers-aimd")]
+    opendal_layer_aimd::register_aimd_layer(registry);
+
     #[cfg(feature = "layers-chaos")]
     opendal_layer_chaos::register_chaos_layer(registry);
 
+    #[cfg(feature = "layers-checksum")]
+    opendal_layer_checksum::register_checksum_layer(registry);
+
     #[cfg(feature = "layers-concurrent-limit")]
     opendal_layer_concurrent_limit::register_concurrent_limit_layer(registry);
+
+    #[cfg(feature = "layers-hedge")]
+    opendal_layer_hedge::register_hedge_layer(registry);
 
     #[cfg(feature = "layers-logging")]
     opendal_layer_logging::register_logging_layer(registry);
@@ -442,6 +437,12 @@ fn init_default_registry_inner(registry: &OperatorRegistry) {
 
     #[cfg(feature = "layers-retry")]
     opendal_layer_retry::register_retry_layer(registry);
+
+    #[cfg(feature = "layers-sanity-check")]
+    opendal_layer_sanity_check::register_sanity_check_layer(registry);
+
+    #[cfg(feature = "layers-tail-cut")]
+    opendal_layer_tail_cut::register_tail_cut_layer(registry);
 
     #[cfg(feature = "layers-throttle")]
     opendal_layer_throttle::register_throttle_layer(registry);
@@ -570,7 +571,7 @@ pub mod services {
     pub use opendal_service_postgresql::*;
     #[cfg(feature = "services-redb")]
     pub use opendal_service_redb::*;
-    #[cfg(feature = "services-redis")]
+    #[cfg(any(feature = "services-redis", feature = "services-redis-native-tls"))]
     pub use opendal_service_redis::*;
     #[cfg(feature = "services-remotestorage")]
     pub use opendal_service_remotestorage::*;
@@ -705,7 +706,11 @@ mod service_feature_tests {
         {
             let chain =
                 reqsign_core::ProvideCredentialChain::<services::reqsign_aws_v4::Credential>::new();
-            let _ = services::S3::default().credential_provider_chain(chain);
+            let _ = services::S3::default()
+                .credential_provider(services::reqsign_aws_v4::StaticCredentialProvider::new(
+                    "ak", "sk",
+                ))
+                .credential_provider(chain);
             assert!(schemes.contains("s3"));
         }
         #[cfg(not(feature = "services-s3"))]
@@ -929,12 +934,10 @@ pub mod layers {
     pub use opendal_layer_await_tree::*;
     #[cfg(feature = "layers-cache")]
     pub use opendal_layer_cache::{CacheDecision, CacheLayer, CachePolicy, CacheReadRequest};
-    #[cfg(feature = "layers-capability-check")]
-    pub use opendal_layer_capability_check::*;
     #[cfg(feature = "layers-chaos")]
     pub use opendal_layer_chaos::*;
     #[cfg(feature = "layers-checksum")]
-    pub use opendal_layer_checksum::ChecksumLayer;
+    pub use opendal_layer_checksum::{ChecksumLayer, WriteChecksumPolicy};
     #[cfg(feature = "layers-concurrent-limit")]
     pub use opendal_layer_concurrent_limit::*;
     #[cfg(all(target_os = "linux", feature = "layers-dtrace"))]

@@ -36,11 +36,9 @@ pub mod services;
 
 /// Re-export of the [`reqsign_core`] crate that services sign requests with.
 ///
-/// Service builders that accept credentials from the application take `reqsign`
-/// types in their signatures, such as `ProvideCredentialChain` in
-/// `opendal_service_s3::S3::credential_provider_chain`. Implement providers
-/// against this re-export rather than depending on `reqsign-core` directly, so
-/// that the types always match the ones the services are built with.
+/// Service builders that accept custom credentials use the `ProvideCredential`
+/// trait in their `credential_provider` methods. Implement providers against
+/// this re-export so their types match those used by the services.
 #[cfg(feature = "reqsign")]
 pub use reqsign_core;
 

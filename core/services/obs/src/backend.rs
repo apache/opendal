@@ -228,54 +228,37 @@ impl Builder for ObsBuilder {
         }));
 
         let info = ServiceInfo::new(OBS_SCHEME, &root, &bucket);
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-
-            read: true,
-            read_with_suffix: true,
-
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-
-            write: true,
-            write_can_empty: true,
-            write_can_append: true,
-            write_can_multi: true,
-            write_with_content_type: true,
-            write_with_cache_control: true,
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_append(true)
+            .with_write_can_multi(true)
             // The min multipart size of OBS is 5 MiB.
             //
             // ref: <https://support.huaweicloud.com/intl/en-us/ugobs-obs/obs_41_0021.html>
-            write_multi_min_size: Some(5 * 1024 * 1024),
+            .with_write_multi_min_size(Some(5 * 1024 * 1024))
             // The max multipart size of OBS is 5 GiB.
             //
             // ref: <https://support.huaweicloud.com/intl/en-us/ugobs-obs/obs_41_0021.html>
-            write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                Some(5 * 1024 * 1024 * 1024)
-            } else {
-                Some(usize::MAX)
-            },
-            write_with_user_metadata: true,
-
-            delete: true,
-            copy: true,
-
-            list: true,
-            list_with_recursive: true,
-
-            presign: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+            .with_write_with_user_metadata(true)
+            .with_delete(true)
+            .with_copy(true)
+            .with_list(true)
+            .with_list_with_recursive(true)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true);
 
         debug!("backend build finished");
         Ok(ObsBackend {
@@ -342,16 +325,19 @@ impl Service for ObsBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {

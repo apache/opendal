@@ -28,6 +28,8 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 
@@ -35,6 +37,9 @@
 #include "gtest/gtest.h"
 #include "opendal.hpp"
 #include "utils/options_converter.hpp"
+
+using OptionalString = std::optional<std::string>;
+using OptionalTimestamp = std::optional<std::chrono::system_clock::time_point>;
 
 TEST(OptionsTest, ListOptionsPositionalInitializerReachesBridge) {
   // Every member in the order `data_structure.hpp` declared them before
@@ -61,6 +66,13 @@ TEST(OptionsTest, ListOptionsPositionalInitializerReachesBridge) {
 TEST(OptionsTest, ListOptionsStructuredBindingsKeepMemberOrder) {
   opendal::ListOptions options;
   auto &[limit, start_after, recursive, versions, deleted] = options;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(limit), decltype(start_after),
+                                decltype(recursive), decltype(versions),
+                                decltype(deleted)>,
+                     std::tuple<std::optional<std::size_t>, OptionalString,
+                                bool, bool, bool>>);
 
   EXPECT_EQ(&limit, &options.limit);
   EXPECT_EQ(&start_after, &options.start_after);
@@ -142,6 +154,17 @@ TEST(OptionsTest, StatOptionsStructuredBindingsKeepMemberOrder) {
   auto &[version, if_match, if_none_match, if_modified_since,
          if_unmodified_since, override_content_type, override_cache_control,
          override_content_disposition] = options;
+
+  static_assert(
+      std::is_same_v<
+          std::tuple<
+              decltype(version), decltype(if_match), decltype(if_none_match),
+              decltype(if_modified_since), decltype(if_unmodified_since),
+              decltype(override_content_type), decltype(override_cache_control),
+              decltype(override_content_disposition)>,
+          std::tuple<OptionalString, OptionalString, OptionalString,
+                     OptionalTimestamp, OptionalTimestamp, OptionalString,
+                     OptionalString, OptionalString>>);
 
   EXPECT_EQ(&version, &options.version);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -249,6 +272,10 @@ TEST(OptionsTest, DeleteOptionsPositionalInitializerReachesBridge) {
 TEST(OptionsTest, DeleteOptionsStructuredBindingsKeepMemberOrder) {
   opendal::DeleteOptions options;
   auto &[version, recursive] = options;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(version), decltype(recursive)>,
+                     std::tuple<OptionalString, bool>>);
 
   EXPECT_EQ(&version, &options.version);
   EXPECT_EQ(&recursive, &options.recursive);
@@ -394,6 +421,21 @@ TEST(OptionsTest, ReadOptionsStructuredBindingsKeepMemberOrder) {
          override_content_type, override_cache_control,
          override_content_disposition] = options;
 
+  static_assert(
+      std::is_same_v<
+          std::tuple<
+              decltype(range), decltype(version), decltype(if_match),
+              decltype(if_none_match), decltype(if_modified_since),
+              decltype(if_unmodified_since), decltype(content_length_hint),
+              decltype(concurrent), decltype(chunk), decltype(gap),
+              decltype(override_content_type), decltype(override_cache_control),
+              decltype(override_content_disposition)>,
+          std::tuple<opendal::ReadRange, OptionalString, OptionalString,
+                     OptionalString, OptionalTimestamp, OptionalTimestamp,
+                     std::optional<std::uint64_t>, std::size_t,
+                     std::optional<std::size_t>, std::optional<std::size_t>,
+                     OptionalString, OptionalString, OptionalString>>);
+
   EXPECT_EQ(&range, &options.range);
   EXPECT_EQ(&version, &options.version);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -430,6 +472,40 @@ TEST(OptionsTest, DefaultReadOptionsReachBridgeAbsent) {
   EXPECT_FALSE(ffi.override_content_type.has_value);
   EXPECT_FALSE(ffi.override_cache_control.has_value);
   EXPECT_FALSE(ffi.override_content_disposition.has_value);
+}
+
+TEST(OptionsTest, ReadRangeKeepsPublicLayout) {
+  using Range = opendal::ReadRange;
+  using Type = Range::Type;
+  static_assert(std::is_same_v<std::underlying_type_t<Type>, std::uint8_t>);
+  static_assert(!std::is_convertible_v<Type, std::uint8_t>);
+  static_assert(static_cast<std::uint8_t>(Type::FULL) == 0);
+  static_assert(static_cast<std::uint8_t>(Type::OFFSET) == 1);
+  static_assert(static_cast<std::uint8_t>(Type::RANGE) == 2);
+  static_assert(static_cast<std::uint8_t>(Type::SUFFIX) == 3);
+  static_assert(std::is_same_v<decltype(&Range::Full), Range (*)()>);
+  static_assert(
+      std::is_same_v<decltype(&Range::Offset), Range (*)(std::uint64_t)>);
+  static_assert(std::is_same_v<decltype(&Range::Range),
+                               Range (*)(std::uint64_t, std::uint64_t)>);
+  static_assert(
+      std::is_same_v<decltype(&Range::Suffix), Range (*)(std::uint64_t)>);
+
+  Range range;
+  auto &[type, start, end] = range;
+  static_assert(std::is_same_v<decltype(type), Type>);
+  static_assert(std::is_same_v<decltype(start), std::uint64_t>);
+  static_assert(std::is_same_v<decltype(end), std::uint64_t>);
+  EXPECT_EQ(&type, &range.type);
+  EXPECT_EQ(&start, &range.start);
+  EXPECT_EQ(&end, &range.end);
+
+  const auto full = Range::Full();
+  EXPECT_EQ(full.type, Type::FULL);
+  EXPECT_EQ(full.start, std::uint64_t{0});
+  EXPECT_EQ(full.end, std::uint64_t{0});
+  EXPECT_EQ(Range::Offset(7).end, std::uint64_t{0});
+  EXPECT_EQ(Range::Suffix(2).start, std::uint64_t{0});
 }
 
 TEST(OptionsTest, ReadOptionsRangesReadOnMemory) {
@@ -622,6 +698,18 @@ TEST(OptionsTest, ReaderOptionsStructuredBindingsKeepMemberOrder) {
   auto &[version, if_match, if_none_match, if_modified_since,
          if_unmodified_since, content_length_hint, concurrent, chunk, gap,
          prefetch] = options;
+
+  static_assert(std::is_same_v<
+                std::tuple<decltype(version), decltype(if_match),
+                           decltype(if_none_match), decltype(if_modified_since),
+                           decltype(if_unmodified_since),
+                           decltype(content_length_hint), decltype(concurrent),
+                           decltype(chunk), decltype(gap), decltype(prefetch)>,
+                std::tuple<OptionalString, OptionalString, OptionalString,
+                           OptionalTimestamp, OptionalTimestamp,
+                           std::optional<std::uint64_t>, std::size_t,
+                           std::optional<std::size_t>,
+                           std::optional<std::size_t>, std::size_t>>);
 
   EXPECT_EQ(&version, &options.version);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -947,6 +1035,21 @@ TEST(OptionsTest, WriteOptionsStructuredBindingsKeepMemberOrder) {
          content_encoding, user_metadata, if_match, if_none_match,
          if_not_exists, concurrent, chunk] = options;
 
+  static_assert(
+      std::is_same_v<
+          std::tuple<decltype(append), decltype(cache_control),
+                     decltype(content_type), decltype(content_disposition),
+                     decltype(content_encoding), decltype(user_metadata),
+                     decltype(if_match), decltype(if_none_match),
+                     decltype(if_not_exists), decltype(concurrent),
+                     decltype(chunk)>,
+          std::tuple<
+              bool, OptionalString, OptionalString, OptionalString,
+              OptionalString,
+              std::optional<std::unordered_map<std::string, std::string>>,
+              OptionalString, OptionalString, bool, std::size_t,
+              std::optional<std::size_t>>>);
+
   EXPECT_EQ(&append, &options.append);
   EXPECT_EQ(&cache_control, &options.cache_control);
   EXPECT_EQ(&content_type, &options.content_type);
@@ -1092,24 +1195,28 @@ TEST(OptionsTest, WriteOptionsErrorsStartWithErrorKind) {
   EXPECT_EQ(op.Read("write_errors"), "hello");
 }
 
-TEST(OptionsTest, WriteOptionsWithoutCapabilityAreIgnored) {
-  // `dashmap` cannot store user metadata, and `fs` stores none of these
-  // headers, so each write succeeds without them.
-  ReaderOptionsTempDir dir;
-  opendal::Operator dashmap("dashmap");
-  opendal::Operator fs("fs", {{"root", dir.path()}});
-  ASSERT_FALSE(dashmap.Info().write_with_user_metadata);
-  const auto info = fs.Info();
-  ASSERT_FALSE(info.write_with_cache_control || info.write_with_content_type ||
-               info.write_with_content_disposition ||
-               info.write_with_content_encoding);
+TEST(OptionsTest, SuppliedUserMetadataRequiresCapability) {
+  using ::testing::AllOf;
+  using ::testing::HasSubstr;
+  using ::testing::StartsWith;
+  using ::testing::ThrowsMessage;
 
-  opendal::WriteOptions user_metadata;
-  user_metadata.user_metadata =
-      std::unordered_map<std::string, std::string>{{"owner", "cpp"}};
-  dashmap.Write("ignored", "data", user_metadata);
-  EXPECT_EQ(dashmap.Read("ignored"), "data");
-  EXPECT_EQ(dashmap.Stat("ignored").user_metadata, std::nullopt);
+  opendal::Operator dashmap("dashmap");
+  ASSERT_FALSE(dashmap.Info().write_with_user_metadata);
+  dashmap.Write("file", "existing");
+
+  opendal::WriteOptions options;
+  options.user_metadata.emplace();
+  EXPECT_THAT([&] { dashmap.Write("file", "new", options); },
+              ThrowsMessage<std::exception>(AllOf(
+                  StartsWith("Unsupported"),
+                  HasSubstr("with the arguments user_metadata"))));
+  EXPECT_EQ(dashmap.Read("file"), "existing");
+}
+
+TEST(OptionsTest, FilesystemAcceptsBestEffortWriteHeaders) {
+  ReaderOptionsTempDir dir;
+  opendal::Operator fs("fs", {{"root", dir.path()}});
 
   opendal::WriteOptions headers;
   headers.cache_control = "max-age=60";
@@ -1119,10 +1226,8 @@ TEST(OptionsTest, WriteOptionsWithoutCapabilityAreIgnored) {
   fs.Write("ignored", "data", headers);
   EXPECT_EQ(fs.Read("ignored"), "data");
   const auto metadata = fs.Stat("ignored");
-  EXPECT_EQ(metadata.cache_control, std::nullopt);
-  EXPECT_EQ(metadata.content_type, std::nullopt);
-  EXPECT_EQ(metadata.content_disposition, std::nullopt);
-  EXPECT_EQ(metadata.content_encoding, std::nullopt);
+  EXPECT_TRUE(metadata.IsFile());
+  EXPECT_EQ(metadata.ContentLength(), 4);
 }
 
 TEST(OptionsTest, WriteOptionsAppendAndConditionOnFs) {
@@ -1185,6 +1290,15 @@ TEST(OptionsTest, CopyOptionsStructuredBindingsKeepMemberOrder) {
   opendal::CopyOptions options;
   auto &[if_not_exists, if_match, source_version, source_content_length_hint,
          concurrent, chunk] = options;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(if_not_exists), decltype(if_match),
+                                decltype(source_version),
+                                decltype(source_content_length_hint),
+                                decltype(concurrent), decltype(chunk)>,
+                     std::tuple<bool, OptionalString, OptionalString,
+                                std::optional<std::uint64_t>, std::size_t,
+                                std::optional<std::size_t>>>);
 
   EXPECT_EQ(&if_not_exists, &options.if_not_exists);
   EXPECT_EQ(&if_match, &options.if_match);
@@ -1295,6 +1409,9 @@ TEST(OptionsTest, RenameOptionsPositionalInitializerReachesBridge) {
 TEST(OptionsTest, RenameOptionsStructuredBindingsKeepMemberOrder) {
   opendal::RenameOptions options;
   auto &[if_not_exists] = options;
+
+  static_assert(
+      std::is_same_v<std::tuple<decltype(if_not_exists)>, std::tuple<bool>>);
 
   EXPECT_EQ(&if_not_exists, &options.if_not_exists);
 }

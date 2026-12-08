@@ -4,6 +4,17 @@
 
 ### Breaking Changes
 
+#### Capabilities and storage hints
+
+Use `Operator.Hints.shared (Operator.OperatorInfo.hints (Operator.info op))`
+in place of `Operator.Capability.shared` on the capability snapshot. The
+`Hints` module also exposes `file_and_dir_coexist` and `dir_stat`.
+
+Size limits remain `int64 option`. A present limit is an unsigned 64-bit
+value. Use operations such as `Int64.unsigned_compare` when processing it.
+Services may ignore best-effort options such as presentation headers and
+page-size hints. Their capability predicates have been removed.
+
 #### `Operator.Metadata` gains accessors and the `entry_mode` type
 
 `Operator.Metadata` is now generated from core. It keeps every existing

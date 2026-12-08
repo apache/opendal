@@ -17,12 +17,10 @@
  * under the License.
  */
 
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
-
 import { assert, describe, expect, test } from 'vitest'
 
 import { Operator } from '../index.mjs'
+import { declared } from './declarations.mjs'
 
 const content = '0123456789abcdef'
 
@@ -68,16 +66,6 @@ const READS = [
   ['readSync', async (op, path, options) => op.readSync(path, options)],
 ]
 
-function declared(kind, name) {
-  const dts = readFileSync(path.resolve(__dirname, '../generated.d.ts'), 'utf8')
-  const body = dts.match(new RegExp(`^export ${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, 'm'))
-  assert.ok(body, `generated.d.ts declares ${kind} ${name}`)
-  return body[1]
-    .split('\n')
-    .filter((line) => /^ {2}\w/.test(line))
-    .map((line) => line.trim())
-}
-
 describe('ReadOptions keeps its historical surface', () => {
   const op = new Operator('memory')
   const file = 'read-options-surface'
@@ -119,9 +107,6 @@ describe('ReadOptions keeps its historical surface', () => {
 
   for (const [method, read] of READS) {
     test(`${method} converts each member as main did`, async () => {
-      // `offset` and `size` select one byte range together.
-      assert.equal((await read(op, file, { offset: 3n, size: 4n })).toString(), '3456')
-      assert.equal((await read(op, file, { chunk: 0, concurrent: 0 })).toString(), content)
       assert.equal((await read(op, file, { chunk: 4, concurrent: 2 })).toString(), content)
       // `chunk` reaches core: only a chunked read checks an offset past the
       // end against the file size on memory, and a zero `chunk` reads as if

@@ -534,6 +534,7 @@ module.exports.Capability = nativeBinding.Capability
 module.exports.CapabilityOverrideLayer = nativeBinding.CapabilityOverrideLayer
 module.exports.ConcurrentLimitLayer = nativeBinding.ConcurrentLimitLayer
 module.exports.Entry = nativeBinding.Entry
+module.exports.Hints = nativeBinding.Hints
 module.exports.Layer = nativeBinding.Layer
 module.exports.Lister = nativeBinding.Lister
 module.exports.LoggingLayer = nativeBinding.LoggingLayer

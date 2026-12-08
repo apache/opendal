@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include <cstddef>
+#include <cstdint>
 
 namespace opendal {
 
@@ -36,9 +36,8 @@ namespace opendal {
  * even when the C++ binding does not expose the matching method (for example,
  * `restore`).
  *
- * Members that existed before this class was generated come first, in their
- * original order, so positional brace-initialization keeps its meaning. Newer
- * members are appended at the end in a fixed order.
+ * Retained members keep their relative order. Read and assign members by name
+ * when migrating from an earlier version.
  */
 class Capability {
  public:
@@ -49,8 +48,18 @@ class Capability {
 {%- if f.is_bool %}
   bool {{ f.cpp_name }}{false};
 {%- else %}
-  size_t {{ f.cpp_name }}{0};
+  std::uint64_t {{ f.cpp_name }}{0};
 {%- endif %}
+{%- endfor %}
+};
+
+/// Storage properties of the composed operator.
+struct Hints {
+{%- for f in hints %}
+{%- for line in f.hpp_doc_lines %}
+  /// {{ line }}
+{%- endfor %}
+  bool {{ f.cpp_name }}{false};
 {%- endfor %}
 };
 

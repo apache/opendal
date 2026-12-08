@@ -43,12 +43,10 @@ func testsList(cap *opendal.Capability) []behaviorTest {
 		testListDirWithFilePath,
 		testListEntryMetadata,
 		testListWithDefaultOptions,
+		testListWithLimit,
 	}
 	if cap.ListWithRecursive() {
 		tests = append(tests, testListWithRecursive)
-	}
-	if cap.ListWithLimit() {
-		tests = append(tests, testListWithLimit)
 	}
 	if cap.ListWithStartAfter() {
 		tests = append(tests, testListWithStartAfter)

@@ -44,11 +44,17 @@ public sealed class OperatorInfo
     /// </summary>
     public Capability Capability { get; }
 
-    internal OperatorInfo(string scheme, string root, string name, Capability capability)
+    /// <summary>
+    /// Gets the storage properties of the composed operator.
+    /// </summary>
+    public Hints Hints { get; }
+
+    internal OperatorInfo(string scheme, string root, string name, Capability capability, Hints hints)
     {
         Scheme = scheme;
         Root = root;
         Name = name;
         Capability = capability;
+        Hints = hints;
     }
 }

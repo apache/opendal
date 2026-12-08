@@ -47,9 +47,8 @@ pub use config::GcsGrpcConfig;
 /// Re-export of the [`reqsign_google`] crate that this service signs requests
 /// with.
 ///
-/// [`GcsGrpc::credential_provider`] and [`GcsGrpc::credential_provider_chain`]
-/// take providers for [`reqsign_google::Credential`]. Implement providers against
-/// this re-export and [`opendal_core::reqsign_core`] rather than depending on the
-/// `reqsign` crates directly, so that the types always match the ones this
-/// service is built with.
+/// [`GcsGrpc::credential_provider`] takes a provider or chain for
+/// [`reqsign_google::Credential`]. Implement providers against this re-export
+/// and [`opendal_core::reqsign_core`] so the types match those used by this
+/// service.
 pub use reqsign_google;

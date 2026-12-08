@@ -135,7 +135,7 @@ public class BlockingListTest extends BehaviorTestBase {
 
     @Test
     void testListWithLimitCollectsAllPages() {
-        assumeTrue(op().info.capability.listWithLimit);
+        assumeTrue(op().info.capability.list && op().info.capability.write && op().info.capability.createDir);
 
         String dir = String.format("%s/", UUID.randomUUID());
         op().createDir(dir);

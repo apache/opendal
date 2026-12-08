@@ -159,7 +159,7 @@ impl opendal_core::Configurator for OssConfig {
     fn into_builder(self) -> Self::Builder {
         OssBuilder {
             config: self,
-            credential_providers: None,
+            credential_provider: None,
         }
     }
 }

@@ -105,22 +105,22 @@ impl Service for BaiduNetdiskBackend {
         self.core.info.clone()
     }
     fn capability(&self) -> Capability {
-        Capability {
-            stat: true,
-            read: true,
-            read_with_suffix: true,
-            write: true,
-            write_can_empty: true,
-            write_total_max_size: Some(MAX_WRITE_SIZE),
-            create_dir: true,
-            list: true,
-            list_with_limit: true,
-            delete: true,
-            delete_with_recursive: true,
-            copy: true,
-            shared: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_write_total_max_size(Some(MAX_WRITE_SIZE as u64))
+            .with_create_dir(true)
+            .with_list(true)
+            .with_delete(true)
+            .with_delete_with_recursive(true)
+            .with_copy(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
     async fn presign(&self, _: &OperationContext, _: &str, _: OpPresign) -> Result<RpPresign> {
         Err(Error::new(

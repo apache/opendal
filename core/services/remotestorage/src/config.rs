@@ -53,7 +53,6 @@ pub struct RemoteStorageConfig {
 impl Debug for RemoteStorageConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteStorageConfig")
-            .field("endpoint", &self.endpoint)
             .field("root", &self.root)
             .field("origin", &self.origin)
             .finish_non_exhaustive()
@@ -89,6 +88,7 @@ impl opendal_core::Configurator for RemoteStorageConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opendal_core::Builder;
     use opendal_core::Configurator;
     use opendal_core::OperatorUri;
 
@@ -110,12 +110,19 @@ mod tests {
     }
 
     #[test]
-    fn debug_redacts_token() {
-        let cfg = RemoteStorageConfig {
-            endpoint: Some("https://storage.example.com/alice".to_string()),
-            token: Some("secret-token".to_string()),
-            ..Default::default()
-        };
-        assert!(!format!("{cfg:?}").contains("secret-token"));
+    fn debug_omits_endpoint_and_token() {
+        let builder = RemoteStorageBuilder::default()
+            .endpoint("https://storage-user-marker@storage.invalid/account")
+            .token("secret-token")
+            .root("/diagnostics/");
+        for rendered in [
+            format!("{:?}", builder.config),
+            format!("{builder:#?}"),
+            format!("{:#?}", builder.build().unwrap()),
+        ] {
+            assert!(rendered.contains("/diagnostics/"), "{rendered}");
+            assert!(!rendered.contains("storage-user-marker"), "{rendered}");
+            assert!(!rendered.contains("secret-token"), "{rendered}");
+        }
     }
 }

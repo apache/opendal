@@ -298,8 +298,8 @@ def check(release, target, bundle, work):
     fixture.write_text(
         "#include <stdint.h>\n"
         "#ifdef _WIN32\n#define EXPORT __declspec(dllexport)\n#else\n#define EXPORT\n#endif\n"
-        "EXPORT uint32_t opendal_c_abi_version(void) { return 2; }\n"
-        "EXPORT uintptr_t opendal_c_capability_size(void) { return 152; }\n"
+        "EXPORT uint32_t opendal_c_abi_version(void) { return 3; }\n"
+        "EXPORT uintptr_t opendal_c_capability_size(void) { return 72; }\n"
         'EXPORT const char *opendal_c_version(void) { return "abi-test"; }\n'
     )
     bad_library = mismatch / library.name
@@ -313,7 +313,7 @@ def check(release, target, bundle, work):
     result = subprocess.run(
         [executable], env=bundled, text=True, capture_output=True, check=False
     )
-    if result.returncode == 0 or "ABI version 2, want 1" not in result.stderr:
+    if result.returncode == 0 or "ABI version 3, want 2" not in result.stderr:
         raise ValueError(
             f"incompatible MVS upgrade was not rejected by the ABI handshake: {result.stderr}"
         )

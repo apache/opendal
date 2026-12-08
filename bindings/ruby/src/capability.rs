@@ -49,7 +49,7 @@ impl Capability {
     /// Indicates if the operator supports metadata retrieval operations.
     /// @return [Boolean]
     pub fn stat(&self) -> bool {
-        self.0.stat
+        self.0.stat()
     }
 
     /// @yard
@@ -57,7 +57,7 @@ impl Capability {
     /// Indicates if conditional stat operations using If-Match are supported.
     /// @return [Boolean]
     pub fn stat_with_if_match(&self) -> bool {
-        self.0.stat_with_if_match
+        self.0.stat_with_if_match()
     }
 
     /// @yard
@@ -65,7 +65,7 @@ impl Capability {
     /// Indicates if conditional stat operations using If-None-Match are supported.
     /// @return [Boolean]
     pub fn stat_with_if_none_match(&self) -> bool {
-        self.0.stat_with_if_none_match
+        self.0.stat_with_if_none_match()
     }
 
     /// @yard
@@ -73,7 +73,7 @@ impl Capability {
     /// Indicates if conditional stat operations using version match are supported.
     /// @return [Boolean]
     pub fn stat_with_if_version_match(&self) -> bool {
-        self.0.stat_with_if_version_match
+        self.0.stat_with_if_version_match()
     }
 
     /// @yard
@@ -81,7 +81,7 @@ impl Capability {
     /// Indicates if conditional stat operations using version non-match are supported.
     /// @return [Boolean]
     pub fn stat_with_if_version_not_match(&self) -> bool {
-        self.0.stat_with_if_version_not_match
+        self.0.stat_with_if_version_not_match()
     }
 
     /// @yard
@@ -89,7 +89,7 @@ impl Capability {
     /// Indicates if conditional stat operations using If-Modified-Since are supported.
     /// @return [Boolean]
     pub fn stat_with_if_modified_since(&self) -> bool {
-        self.0.stat_with_if_modified_since
+        self.0.stat_with_if_modified_since()
     }
 
     /// @yard
@@ -97,31 +97,7 @@ impl Capability {
     /// Indicates if conditional stat operations using If-Unmodified-Since are supported.
     /// @return [Boolean]
     pub fn stat_with_if_unmodified_since(&self) -> bool {
-        self.0.stat_with_if_unmodified_since
-    }
-
-    /// @yard
-    /// @def stat_with_override_cache_control
-    /// Indicates if Cache-Control header override is supported during stat operations.
-    /// @return [Boolean]
-    pub fn stat_with_override_cache_control(&self) -> bool {
-        self.0.stat_with_override_cache_control
-    }
-
-    /// @yard
-    /// @def stat_with_override_content_disposition
-    /// Indicates if Content-Disposition header override is supported during stat operations.
-    /// @return [Boolean]
-    pub fn stat_with_override_content_disposition(&self) -> bool {
-        self.0.stat_with_override_content_disposition
-    }
-
-    /// @yard
-    /// @def stat_with_override_content_type
-    /// Indicates if Content-Type header override is supported during stat operations.
-    /// @return [Boolean]
-    pub fn stat_with_override_content_type(&self) -> bool {
-        self.0.stat_with_override_content_type
+        self.0.stat_with_if_unmodified_since()
     }
 
     /// @yard
@@ -129,7 +105,7 @@ impl Capability {
     /// Indicates if versions stat operations are supported.
     /// @return [Boolean]
     pub fn stat_with_version(&self) -> bool {
-        self.0.stat_with_version
+        self.0.stat_with_version()
     }
 
     /// @yard
@@ -137,7 +113,7 @@ impl Capability {
     /// Indicates if the operator supports read operations.
     /// @return [Boolean]
     pub fn read(&self) -> bool {
-        self.0.read
+        self.0.read()
     }
 
     /// @yard
@@ -145,7 +121,7 @@ impl Capability {
     /// Indicates if conditional read operations using If-Match are supported.
     /// @return [Boolean]
     pub fn read_with_if_match(&self) -> bool {
-        self.0.read_with_if_match
+        self.0.read_with_if_match()
     }
 
     /// @yard
@@ -153,7 +129,7 @@ impl Capability {
     /// Indicates if conditional read operations using If-None-Match are supported.
     /// @return [Boolean]
     pub fn read_with_if_none_match(&self) -> bool {
-        self.0.read_with_if_none_match
+        self.0.read_with_if_none_match()
     }
 
     /// @yard
@@ -161,7 +137,7 @@ impl Capability {
     /// Indicates if conditional read operations using version match are supported.
     /// @return [Boolean]
     pub fn read_with_if_version_match(&self) -> bool {
-        self.0.read_with_if_version_match
+        self.0.read_with_if_version_match()
     }
 
     /// @yard
@@ -169,7 +145,7 @@ impl Capability {
     /// Indicates if conditional read operations using version non-match are supported.
     /// @return [Boolean]
     pub fn read_with_if_version_not_match(&self) -> bool {
-        self.0.read_with_if_version_not_match
+        self.0.read_with_if_version_not_match()
     }
 
     /// @yard
@@ -177,7 +153,7 @@ impl Capability {
     /// Indicates if conditional read operations using If-Modified-Since are supported.
     /// @return [Boolean]
     pub fn read_with_if_modified_since(&self) -> bool {
-        self.0.read_with_if_modified_since
+        self.0.read_with_if_modified_since()
     }
 
     /// @yard
@@ -185,31 +161,7 @@ impl Capability {
     /// Indicates if conditional read operations using If-Unmodified-Since are supported.
     /// @return [Boolean]
     pub fn read_with_if_unmodified_since(&self) -> bool {
-        self.0.read_with_if_unmodified_since
-    }
-
-    /// @yard
-    /// @def read_with_override_cache_control
-    /// Indicates if Cache-Control header override is supported during read operations.
-    /// @return [Boolean]
-    pub fn read_with_override_cache_control(&self) -> bool {
-        self.0.read_with_override_cache_control
-    }
-
-    /// @yard
-    /// @def read_with_override_content_disposition
-    /// Indicates if Content-Disposition header override is supported during read operations.
-    /// @return [Boolean]
-    pub fn read_with_override_content_disposition(&self) -> bool {
-        self.0.read_with_override_content_disposition
-    }
-
-    /// @yard
-    /// @def read_with_override_content_type
-    /// Indicates if Content-Type header override is supported during read operations.
-    /// @return [Boolean]
-    pub fn read_with_override_content_type(&self) -> bool {
-        self.0.read_with_override_content_type
+        self.0.read_with_if_unmodified_since()
     }
 
     /// @yard
@@ -217,7 +169,7 @@ impl Capability {
     /// Indicates if versions read operations are supported.
     /// @return [Boolean]
     pub fn read_with_version(&self) -> bool {
-        self.0.read_with_version
+        self.0.read_with_version()
     }
 
     /// @yard
@@ -225,15 +177,7 @@ impl Capability {
     /// Indicates if suffix read operations are supported.
     /// @return [Boolean]
     pub fn read_with_suffix(&self) -> bool {
-        self.0.read_with_suffix
-    }
-
-    /// @yard
-    /// @def read_with_checksum
-    /// Indicates if the operator supports requesting stored full-file checksum metadata. Stat and read responses may include that metadata when requested.
-    /// @return [Boolean]
-    pub fn read_with_checksum(&self) -> bool {
-        self.0.read_with_checksum
+        self.0.read_with_suffix()
     }
 
     /// @yard
@@ -241,7 +185,7 @@ impl Capability {
     /// Indicates if the operator supports write operations.
     /// @return [Boolean]
     pub fn write(&self) -> bool {
-        self.0.write
+        self.0.write()
     }
 
     /// @yard
@@ -249,7 +193,7 @@ impl Capability {
     /// Indicates if multiple write operations can be performed on the same object.
     /// @return [Boolean]
     pub fn write_can_multi(&self) -> bool {
-        self.0.write_can_multi
+        self.0.write_can_multi()
     }
 
     /// @yard
@@ -257,7 +201,7 @@ impl Capability {
     /// Indicates if writing empty content is supported.
     /// @return [Boolean]
     pub fn write_can_empty(&self) -> bool {
-        self.0.write_can_empty
+        self.0.write_can_empty()
     }
 
     /// @yard
@@ -265,7 +209,7 @@ impl Capability {
     /// Indicates if append operations are supported.
     /// @return [Boolean]
     pub fn write_can_append(&self) -> bool {
-        self.0.write_can_append
+        self.0.write_can_append()
     }
 
     /// @yard
@@ -273,47 +217,7 @@ impl Capability {
     /// Indicates if an open, non-append writer can copy eligible byte ranges from existing objects without transferring the copied bytes through the client. Whole-object copy is a separate capability.
     /// @return [Boolean]
     pub fn write_can_copy_from(&self) -> bool {
-        self.0.write_can_copy_from
-    }
-
-    /// @yard
-    /// @def write_with_content_type
-    /// Indicates if Content-Type can be specified during write operations.
-    /// @return [Boolean]
-    pub fn write_with_content_type(&self) -> bool {
-        self.0.write_with_content_type
-    }
-
-    /// @yard
-    /// @def write_with_content_disposition
-    /// Indicates if Content-Disposition can be specified during write operations.
-    /// @return [Boolean]
-    pub fn write_with_content_disposition(&self) -> bool {
-        self.0.write_with_content_disposition
-    }
-
-    /// @yard
-    /// @def write_with_content_encoding
-    /// Indicates if Content-Encoding can be specified during write operations.
-    /// @return [Boolean]
-    pub fn write_with_content_encoding(&self) -> bool {
-        self.0.write_with_content_encoding
-    }
-
-    /// @yard
-    /// @def write_with_content_language
-    /// Indicates if a write can store Content-Language and a subsequent stat can retrieve it.
-    /// @return [Boolean]
-    pub fn write_with_content_language(&self) -> bool {
-        self.0.write_with_content_language
-    }
-
-    /// @yard
-    /// @def write_with_cache_control
-    /// Indicates if Cache-Control can be specified during write operations.
-    /// @return [Boolean]
-    pub fn write_with_cache_control(&self) -> bool {
-        self.0.write_with_cache_control
+        self.0.write_can_copy_from()
     }
 
     /// @yard
@@ -321,7 +225,7 @@ impl Capability {
     /// Indicates if conditional write operations using If-Match are supported.
     /// @return [Boolean]
     pub fn write_with_if_match(&self) -> bool {
-        self.0.write_with_if_match
+        self.0.write_with_if_match()
     }
 
     /// @yard
@@ -329,7 +233,7 @@ impl Capability {
     /// Indicates if conditional write operations using If-None-Match are supported.
     /// @return [Boolean]
     pub fn write_with_if_none_match(&self) -> bool {
-        self.0.write_with_if_none_match
+        self.0.write_with_if_none_match()
     }
 
     /// @yard
@@ -337,7 +241,7 @@ impl Capability {
     /// Indicates if conditional write operations using version match are supported.
     /// @return [Boolean]
     pub fn write_with_if_version_match(&self) -> bool {
-        self.0.write_with_if_version_match
+        self.0.write_with_if_version_match()
     }
 
     /// @yard
@@ -345,7 +249,7 @@ impl Capability {
     /// Indicates if conditional write operations using version non-match are supported.
     /// @return [Boolean]
     pub fn write_with_if_version_not_match(&self) -> bool {
-        self.0.write_with_if_version_not_match
+        self.0.write_with_if_version_not_match()
     }
 
     /// @yard
@@ -353,7 +257,7 @@ impl Capability {
     /// Indicates if write operations can be conditional on object non-existence.
     /// @return [Boolean]
     pub fn write_with_if_not_exists(&self) -> bool {
-        self.0.write_with_if_not_exists
+        self.0.write_with_if_not_exists()
     }
 
     /// @yard
@@ -361,7 +265,7 @@ impl Capability {
     /// Indicates if custom user metadata can be attached during write operations.
     /// @return [Boolean]
     pub fn write_with_user_metadata(&self) -> bool {
-        self.0.write_with_user_metadata
+        self.0.write_with_user_metadata()
     }
 
     /// @yard
@@ -369,7 +273,7 @@ impl Capability {
     /// Indicates if writes can set a lifetime for the new file.
     /// @return [Boolean]
     pub fn write_with_expires(&self) -> bool {
-        self.0.write_with_expires
+        self.0.write_with_expires()
     }
 
     /// @yard
@@ -377,39 +281,31 @@ impl Capability {
     /// Indicates if non-append writes support native verification with a checksum algorithm selected by the service. Verification may cover only individual upload requests, parts, or blocks. Support for caller-selected algorithms and full-object verification depends on the service and write mode. OpenDAL rejects unsupported explicit checksum requests before performing I/O.
     /// @return [Boolean]
     pub fn write_with_checksum(&self) -> bool {
-        self.0.write_with_checksum
-    }
-
-    /// @yard
-    /// @def write_multi_max_size
-    /// Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
-    /// @return [Integer, nil]
-    pub fn write_multi_max_size(&self) -> Option<usize> {
-        self.0.write_multi_max_size
+        self.0.write_with_checksum()
     }
 
     /// @yard
     /// @def write_multi_min_size
     /// Minimum size required for multipart uploads (except for the last part). For example, AWS S3 requires at least 5MiB per part.
     /// @return [Integer, nil]
-    pub fn write_multi_min_size(&self) -> Option<usize> {
-        self.0.write_multi_min_size
+    pub fn write_multi_min_size(&self) -> Option<u64> {
+        self.0.write_multi_min_size()
+    }
+
+    /// @yard
+    /// @def write_multi_max_size
+    /// Maximum size supported for multipart uploads. For example, AWS S3 supports up to 5GiB per part in multipart uploads.
+    /// @return [Integer, nil]
+    pub fn write_multi_max_size(&self) -> Option<u64> {
+        self.0.write_multi_max_size()
     }
 
     /// @yard
     /// @def write_total_max_size
     /// Maximum total size supported for write operations. For example, Cloudflare D1 has a 1MB total size limit.
     /// @return [Integer, nil]
-    pub fn write_total_max_size(&self) -> Option<usize> {
-        self.0.write_total_max_size
-    }
-
-    /// @yard
-    /// @def create_dir
-    /// Indicates if directory creation is supported.
-    /// @return [Boolean]
-    pub fn create_dir(&self) -> bool {
-        self.0.create_dir
+    pub fn write_total_max_size(&self) -> Option<u64> {
+        self.0.write_total_max_size()
     }
 
     /// @yard
@@ -417,7 +313,7 @@ impl Capability {
     /// Indicates if delete operations are supported.
     /// @return [Boolean]
     pub fn delete(&self) -> bool {
-        self.0.delete
+        self.0.delete()
     }
 
     /// @yard
@@ -425,7 +321,7 @@ impl Capability {
     /// Indicates if versions delete operations are supported.
     /// @return [Boolean]
     pub fn delete_with_version(&self) -> bool {
-        self.0.delete_with_version
+        self.0.delete_with_version()
     }
 
     /// @yard
@@ -433,7 +329,7 @@ impl Capability {
     /// Indicates if recursive delete operations are supported.
     /// @return [Boolean]
     pub fn delete_with_recursive(&self) -> bool {
-        self.0.delete_with_recursive
+        self.0.delete_with_recursive()
     }
 
     /// @yard
@@ -441,7 +337,7 @@ impl Capability {
     /// Indicates if conditional delete operations using If-Match are supported.
     /// @return [Boolean]
     pub fn delete_with_if_match(&self) -> bool {
-        self.0.delete_with_if_match
+        self.0.delete_with_if_match()
     }
 
     /// @yard
@@ -449,7 +345,7 @@ impl Capability {
     /// Indicates if conditional delete operations using If-None-Match are supported.
     /// @return [Boolean]
     pub fn delete_with_if_none_match(&self) -> bool {
-        self.0.delete_with_if_none_match
+        self.0.delete_with_if_none_match()
     }
 
     /// @yard
@@ -457,7 +353,7 @@ impl Capability {
     /// Indicates if conditional delete operations using version match are supported.
     /// @return [Boolean]
     pub fn delete_with_if_version_match(&self) -> bool {
-        self.0.delete_with_if_version_match
+        self.0.delete_with_if_version_match()
     }
 
     /// @yard
@@ -465,15 +361,15 @@ impl Capability {
     /// Indicates if conditional delete operations using version non-match are supported.
     /// @return [Boolean]
     pub fn delete_with_if_version_not_match(&self) -> bool {
-        self.0.delete_with_if_version_not_match
+        self.0.delete_with_if_version_not_match()
     }
 
     /// @yard
     /// @def delete_max_size
     /// Maximum size supported for single delete operations.
     /// @return [Integer, nil]
-    pub fn delete_max_size(&self) -> Option<usize> {
-        self.0.delete_max_size
+    pub fn delete_max_size(&self) -> Option<u64> {
+        self.0.delete_max_size()
     }
 
     /// @yard
@@ -481,7 +377,7 @@ impl Capability {
     /// Indicates if copy operations are supported.
     /// @return [Boolean]
     pub fn copy(&self) -> bool {
-        self.0.copy
+        self.0.copy()
     }
 
     /// @yard
@@ -489,7 +385,7 @@ impl Capability {
     /// Indicates if conditional copy operations with if-not-exists are supported.
     /// @return [Boolean]
     pub fn copy_with_if_not_exists(&self) -> bool {
-        self.0.copy_with_if_not_exists
+        self.0.copy_with_if_not_exists()
     }
 
     /// @yard
@@ -497,7 +393,7 @@ impl Capability {
     /// Indicates if conditional copy operations with if-match are supported.
     /// @return [Boolean]
     pub fn copy_with_if_match(&self) -> bool {
-        self.0.copy_with_if_match
+        self.0.copy_with_if_match()
     }
 
     /// @yard
@@ -505,7 +401,7 @@ impl Capability {
     /// Indicates if conditional copy operations with if-none-match are supported.
     /// @return [Boolean]
     pub fn copy_with_if_none_match(&self) -> bool {
-        self.0.copy_with_if_none_match
+        self.0.copy_with_if_none_match()
     }
 
     /// @yard
@@ -513,7 +409,7 @@ impl Capability {
     /// Indicates if conditional copy operations using version match are supported.
     /// @return [Boolean]
     pub fn copy_with_if_version_match(&self) -> bool {
-        self.0.copy_with_if_version_match
+        self.0.copy_with_if_version_match()
     }
 
     /// @yard
@@ -521,7 +417,7 @@ impl Capability {
     /// Indicates if conditional copy operations using version non-match are supported.
     /// @return [Boolean]
     pub fn copy_with_if_version_not_match(&self) -> bool {
-        self.0.copy_with_if_version_not_match
+        self.0.copy_with_if_version_not_match()
     }
 
     /// @yard
@@ -529,7 +425,7 @@ impl Capability {
     /// Indicates if copy operations from a specific source version are supported.
     /// @return [Boolean]
     pub fn copy_with_source_version(&self) -> bool {
-        self.0.copy_with_source_version
+        self.0.copy_with_source_version()
     }
 
     /// @yard
@@ -537,7 +433,7 @@ impl Capability {
     /// Indicates if copy operations can replace the destination's user metadata.
     /// @return [Boolean]
     pub fn copy_with_user_metadata(&self) -> bool {
-        self.0.copy_with_user_metadata
+        self.0.copy_with_user_metadata()
     }
 
     /// @yard
@@ -545,7 +441,7 @@ impl Capability {
     /// Indicates if copy operations can replace the destination's Content-Type.
     /// @return [Boolean]
     pub fn copy_with_content_type(&self) -> bool {
-        self.0.copy_with_content_type
+        self.0.copy_with_content_type()
     }
 
     /// @yard
@@ -553,7 +449,7 @@ impl Capability {
     /// Indicates if copy operations can replace the destination's Content-Language.
     /// @return [Boolean]
     pub fn copy_with_content_language(&self) -> bool {
-        self.0.copy_with_content_language
+        self.0.copy_with_content_language()
     }
 
     /// @yard
@@ -561,23 +457,23 @@ impl Capability {
     /// Indicates if copy operations can be split into multiple server-side tasks.
     /// @return [Boolean]
     pub fn copy_can_multi(&self) -> bool {
-        self.0.copy_can_multi
-    }
-
-    /// @yard
-    /// @def copy_multi_max_size
-    /// Maximum size supported for segmented copy tasks.
-    /// @return [Integer, nil]
-    pub fn copy_multi_max_size(&self) -> Option<usize> {
-        self.0.copy_multi_max_size
+        self.0.copy_can_multi()
     }
 
     /// @yard
     /// @def copy_multi_min_size
     /// Minimum size required for segmented copy tasks.
     /// @return [Integer, nil]
-    pub fn copy_multi_min_size(&self) -> Option<usize> {
-        self.0.copy_multi_min_size
+    pub fn copy_multi_min_size(&self) -> Option<u64> {
+        self.0.copy_multi_min_size()
+    }
+
+    /// @yard
+    /// @def copy_multi_max_size
+    /// Maximum size supported for segmented copy tasks.
+    /// @return [Integer, nil]
+    pub fn copy_multi_max_size(&self) -> Option<u64> {
+        self.0.copy_multi_max_size()
     }
 
     /// @yard
@@ -585,39 +481,7 @@ impl Capability {
     /// Indicates if the operator supports composing complete source objects.
     /// @return [Boolean]
     pub fn compose(&self) -> bool {
-        self.0.compose
-    }
-
-    /// @yard
-    /// @def compose_with_content_type
-    /// Indicates if Content-Type can be specified during composition.
-    /// @return [Boolean]
-    pub fn compose_with_content_type(&self) -> bool {
-        self.0.compose_with_content_type
-    }
-
-    /// @yard
-    /// @def compose_with_content_disposition
-    /// Indicates if Content-Disposition can be specified during composition.
-    /// @return [Boolean]
-    pub fn compose_with_content_disposition(&self) -> bool {
-        self.0.compose_with_content_disposition
-    }
-
-    /// @yard
-    /// @def compose_with_content_encoding
-    /// Indicates if Content-Encoding can be specified during composition.
-    /// @return [Boolean]
-    pub fn compose_with_content_encoding(&self) -> bool {
-        self.0.compose_with_content_encoding
-    }
-
-    /// @yard
-    /// @def compose_with_cache_control
-    /// Indicates if Cache-Control can be specified during composition.
-    /// @return [Boolean]
-    pub fn compose_with_cache_control(&self) -> bool {
-        self.0.compose_with_cache_control
+        self.0.compose()
     }
 
     /// @yard
@@ -625,7 +489,7 @@ impl Capability {
     /// Indicates if custom user metadata can be attached during composition.
     /// @return [Boolean]
     pub fn compose_with_user_metadata(&self) -> bool {
-        self.0.compose_with_user_metadata
+        self.0.compose_with_user_metadata()
     }
 
     /// @yard
@@ -633,7 +497,7 @@ impl Capability {
     /// Indicates if composition supports a destination ETag match condition.
     /// @return [Boolean]
     pub fn compose_with_if_match(&self) -> bool {
-        self.0.compose_with_if_match
+        self.0.compose_with_if_match()
     }
 
     /// @yard
@@ -641,7 +505,7 @@ impl Capability {
     /// Indicates if composition supports a destination ETag non-match condition.
     /// @return [Boolean]
     pub fn compose_with_if_none_match(&self) -> bool {
-        self.0.compose_with_if_none_match
+        self.0.compose_with_if_none_match()
     }
 
     /// @yard
@@ -649,7 +513,7 @@ impl Capability {
     /// Indicates if composition supports a destination version match condition.
     /// @return [Boolean]
     pub fn compose_with_if_version_match(&self) -> bool {
-        self.0.compose_with_if_version_match
+        self.0.compose_with_if_version_match()
     }
 
     /// @yard
@@ -657,7 +521,7 @@ impl Capability {
     /// Indicates if composition supports a destination version non-match condition.
     /// @return [Boolean]
     pub fn compose_with_if_version_not_match(&self) -> bool {
-        self.0.compose_with_if_version_not_match
+        self.0.compose_with_if_version_not_match()
     }
 
     /// @yard
@@ -665,7 +529,7 @@ impl Capability {
     /// Indicates if composition can require a missing destination.
     /// @return [Boolean]
     pub fn compose_with_if_not_exists(&self) -> bool {
-        self.0.compose_with_if_not_exists
+        self.0.compose_with_if_not_exists()
     }
 
     /// @yard
@@ -673,7 +537,7 @@ impl Capability {
     /// Indicates if composition can select a specific source version.
     /// @return [Boolean]
     pub fn compose_with_source_version(&self) -> bool {
-        self.0.compose_with_source_version
+        self.0.compose_with_source_version()
     }
 
     /// @yard
@@ -681,7 +545,7 @@ impl Capability {
     /// Indicates if composition supports a source ETag match condition.
     /// @return [Boolean]
     pub fn compose_with_source_if_match(&self) -> bool {
-        self.0.compose_with_source_if_match
+        self.0.compose_with_source_if_match()
     }
 
     /// @yard
@@ -689,7 +553,7 @@ impl Capability {
     /// Indicates if restore operations are supported.
     /// @return [Boolean]
     pub fn restore(&self) -> bool {
-        self.0.restore
+        self.0.restore()
     }
 
     /// @yard
@@ -697,7 +561,7 @@ impl Capability {
     /// Indicates if restoring a specific version is supported.
     /// @return [Boolean]
     pub fn restore_with_version(&self) -> bool {
-        self.0.restore_with_version
+        self.0.restore_with_version()
     }
 
     /// @yard
@@ -705,7 +569,7 @@ impl Capability {
     /// Indicates if conditional restore operations using if-not-exists are supported.
     /// @return [Boolean]
     pub fn restore_with_if_not_exists(&self) -> bool {
-        self.0.restore_with_if_not_exists
+        self.0.restore_with_if_not_exists()
     }
 
     /// @yard
@@ -713,7 +577,7 @@ impl Capability {
     /// Indicates if rename operations are supported.
     /// @return [Boolean]
     pub fn rename(&self) -> bool {
-        self.0.rename
+        self.0.rename()
     }
 
     /// @yard
@@ -721,7 +585,7 @@ impl Capability {
     /// Indicates if conditional rename operations with if-not-exists are supported.
     /// @return [Boolean]
     pub fn rename_with_if_not_exists(&self) -> bool {
-        self.0.rename_with_if_not_exists
+        self.0.rename_with_if_not_exists()
     }
 
     /// @yard
@@ -729,15 +593,7 @@ impl Capability {
     /// Indicates if list operations are supported.
     /// @return [Boolean]
     pub fn list(&self) -> bool {
-        self.0.list
-    }
-
-    /// @yard
-    /// @def list_with_limit
-    /// Indicates if list operations support result limiting.
-    /// @return [Boolean]
-    pub fn list_with_limit(&self) -> bool {
-        self.0.list_with_limit
+        self.0.list()
     }
 
     /// @yard
@@ -745,7 +601,7 @@ impl Capability {
     /// Indicates if list operations support continuation from a specific point.
     /// @return [Boolean]
     pub fn list_with_start_after(&self) -> bool {
-        self.0.list_with_start_after
+        self.0.list_with_start_after()
     }
 
     /// @yard
@@ -753,7 +609,7 @@ impl Capability {
     /// Indicates if recursive listing is supported.
     /// @return [Boolean]
     pub fn list_with_recursive(&self) -> bool {
-        self.0.list_with_recursive
+        self.0.list_with_recursive()
     }
 
     /// @yard
@@ -761,7 +617,7 @@ impl Capability {
     /// Indicates if listing with versions included is supported.
     /// @return [Boolean]
     pub fn list_with_versions(&self) -> bool {
-        self.0.list_with_versions
+        self.0.list_with_versions()
     }
 
     /// @yard
@@ -769,7 +625,7 @@ impl Capability {
     /// Indicates if listing with deleted files included is supported.
     /// @return [Boolean]
     pub fn list_with_deleted(&self) -> bool {
-        self.0.list_with_deleted
+        self.0.list_with_deleted()
     }
 
     /// @yard
@@ -777,15 +633,7 @@ impl Capability {
     /// Indicates if listing with a glob pattern is supported by this service stack.
     /// @return [Boolean]
     pub fn list_with_glob(&self) -> bool {
-        self.0.list_with_glob
-    }
-
-    /// @yard
-    /// @def presign
-    /// Indicates if presigned URL generation is supported.
-    /// @return [Boolean]
-    pub fn presign(&self) -> bool {
-        self.0.presign
+        self.0.list_with_glob()
     }
 
     /// @yard
@@ -793,7 +641,7 @@ impl Capability {
     /// Indicates if presigned URLs for read operations are supported.
     /// @return [Boolean]
     pub fn presign_read(&self) -> bool {
-        self.0.presign_read
+        self.0.presign_read()
     }
 
     /// @yard
@@ -801,7 +649,7 @@ impl Capability {
     /// Indicates if presigned URLs for stat operations are supported.
     /// @return [Boolean]
     pub fn presign_stat(&self) -> bool {
-        self.0.presign_stat
+        self.0.presign_stat()
     }
 
     /// @yard
@@ -809,7 +657,7 @@ impl Capability {
     /// Indicates if presigned URLs for write operations are supported.
     /// @return [Boolean]
     pub fn presign_write(&self) -> bool {
-        self.0.presign_write
+        self.0.presign_write()
     }
 
     /// @yard
@@ -817,19 +665,61 @@ impl Capability {
     /// Indicates if presigned URLs for delete operations are supported.
     /// @return [Boolean]
     pub fn presign_delete(&self) -> bool {
-        self.0.presign_delete
+        self.0.presign_delete()
+    }
+
+    /// @yard
+    /// @def create_dir
+    /// Indicates if directory creation is supported.
+    /// @return [Boolean]
+    pub fn create_dir(&self) -> bool {
+        self.0.create_dir()
+    }
+
+    /// @yard
+    /// @def presign
+    /// Indicates if any operation supports presigned URL generation.
+    /// @return [Boolean]
+    pub fn presign(&self) -> bool {
+        self.0.presign()
+    }
+}
+
+/// @yard
+/// Storage properties of the composed operator.
+#[magnus::wrap(class = "OpenDal::Hints", free_immediately, size)]
+pub struct Hints(ocore::Hints);
+
+impl Hints {
+    pub fn new(hints: ocore::Hints) -> Self {
+        Self(hints)
     }
 
     /// @yard
     /// @def shared
-    /// Indicate if the operator supports shared access.
+    /// Independently constructed operators with the same configuration share storage.
     /// @return [Boolean]
     pub fn shared(&self) -> bool {
-        self.0.shared
+        self.0.shared()
+    }
+
+    /// @yard
+    /// @def file_and_dir_coexist
+    /// A file `a` and a directory prefix `a/b` can coexist.
+    /// @return [Boolean]
+    pub fn file_and_dir_coexist(&self) -> bool {
+        self.0.file_and_dir_coexist()
+    }
+
+    /// @yard
+    /// @def dir_stat
+    /// Stat resolves existing directories and returns `NotFound` for absent ones.
+    /// @return [Boolean]
+    pub fn dir_stat(&self) -> bool {
+        self.0.dir_stat()
     }
 }
 
-// includes class into the Ruby module
 pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     let class = gem_module.define_class("Capability", ruby.class_object())?;
     class.define_method("stat", method!(Capability::stat, 0))?;
@@ -856,18 +746,6 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     class.define_method(
         "stat_with_if_unmodified_since",
         method!(Capability::stat_with_if_unmodified_since, 0),
-    )?;
-    class.define_method(
-        "stat_with_override_cache_control",
-        method!(Capability::stat_with_override_cache_control, 0),
-    )?;
-    class.define_method(
-        "stat_with_override_content_disposition",
-        method!(Capability::stat_with_override_content_disposition, 0),
-    )?;
-    class.define_method(
-        "stat_with_override_content_type",
-        method!(Capability::stat_with_override_content_type, 0),
     )?;
     class.define_method(
         "stat_with_version",
@@ -899,26 +777,10 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
         method!(Capability::read_with_if_unmodified_since, 0),
     )?;
     class.define_method(
-        "read_with_override_cache_control",
-        method!(Capability::read_with_override_cache_control, 0),
-    )?;
-    class.define_method(
-        "read_with_override_content_disposition",
-        method!(Capability::read_with_override_content_disposition, 0),
-    )?;
-    class.define_method(
-        "read_with_override_content_type",
-        method!(Capability::read_with_override_content_type, 0),
-    )?;
-    class.define_method(
         "read_with_version",
         method!(Capability::read_with_version, 0),
     )?;
     class.define_method("read_with_suffix", method!(Capability::read_with_suffix, 0))?;
-    class.define_method(
-        "read_with_checksum",
-        method!(Capability::read_with_checksum, 0),
-    )?;
     class.define_method("write", method!(Capability::write, 0))?;
     class.define_method("write_can_multi", method!(Capability::write_can_multi, 0))?;
     class.define_method("write_can_empty", method!(Capability::write_can_empty, 0))?;
@@ -926,26 +788,6 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     class.define_method(
         "write_can_copy_from",
         method!(Capability::write_can_copy_from, 0),
-    )?;
-    class.define_method(
-        "write_with_content_type",
-        method!(Capability::write_with_content_type, 0),
-    )?;
-    class.define_method(
-        "write_with_content_disposition",
-        method!(Capability::write_with_content_disposition, 0),
-    )?;
-    class.define_method(
-        "write_with_content_encoding",
-        method!(Capability::write_with_content_encoding, 0),
-    )?;
-    class.define_method(
-        "write_with_content_language",
-        method!(Capability::write_with_content_language, 0),
-    )?;
-    class.define_method(
-        "write_with_cache_control",
-        method!(Capability::write_with_cache_control, 0),
     )?;
     class.define_method(
         "write_with_if_match",
@@ -980,18 +822,17 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
         method!(Capability::write_with_checksum, 0),
     )?;
     class.define_method(
-        "write_multi_max_size",
-        method!(Capability::write_multi_max_size, 0),
-    )?;
-    class.define_method(
         "write_multi_min_size",
         method!(Capability::write_multi_min_size, 0),
+    )?;
+    class.define_method(
+        "write_multi_max_size",
+        method!(Capability::write_multi_max_size, 0),
     )?;
     class.define_method(
         "write_total_max_size",
         method!(Capability::write_total_max_size, 0),
     )?;
-    class.define_method("create_dir", method!(Capability::create_dir, 0))?;
     class.define_method("delete", method!(Capability::delete, 0))?;
     class.define_method(
         "delete_with_version",
@@ -1057,30 +898,14 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     )?;
     class.define_method("copy_can_multi", method!(Capability::copy_can_multi, 0))?;
     class.define_method(
-        "copy_multi_max_size",
-        method!(Capability::copy_multi_max_size, 0),
-    )?;
-    class.define_method(
         "copy_multi_min_size",
         method!(Capability::copy_multi_min_size, 0),
     )?;
+    class.define_method(
+        "copy_multi_max_size",
+        method!(Capability::copy_multi_max_size, 0),
+    )?;
     class.define_method("compose", method!(Capability::compose, 0))?;
-    class.define_method(
-        "compose_with_content_type",
-        method!(Capability::compose_with_content_type, 0),
-    )?;
-    class.define_method(
-        "compose_with_content_disposition",
-        method!(Capability::compose_with_content_disposition, 0),
-    )?;
-    class.define_method(
-        "compose_with_content_encoding",
-        method!(Capability::compose_with_content_encoding, 0),
-    )?;
-    class.define_method(
-        "compose_with_cache_control",
-        method!(Capability::compose_with_cache_control, 0),
-    )?;
     class.define_method(
         "compose_with_user_metadata",
         method!(Capability::compose_with_user_metadata, 0),
@@ -1128,7 +953,6 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
         method!(Capability::rename_with_if_not_exists, 0),
     )?;
     class.define_method("list", method!(Capability::list, 0))?;
-    class.define_method("list_with_limit", method!(Capability::list_with_limit, 0))?;
     class.define_method(
         "list_with_start_after",
         method!(Capability::list_with_start_after, 0),
@@ -1146,12 +970,20 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
         method!(Capability::list_with_deleted, 0),
     )?;
     class.define_method("list_with_glob", method!(Capability::list_with_glob, 0))?;
-    class.define_method("presign", method!(Capability::presign, 0))?;
     class.define_method("presign_read", method!(Capability::presign_read, 0))?;
     class.define_method("presign_stat", method!(Capability::presign_stat, 0))?;
     class.define_method("presign_write", method!(Capability::presign_write, 0))?;
     class.define_method("presign_delete", method!(Capability::presign_delete, 0))?;
-    class.define_method("shared", method!(Capability::shared, 0))?;
+    class.define_method("create_dir", method!(Capability::create_dir, 0))?;
+    class.define_method("presign", method!(Capability::presign, 0))?;
+
+    let class = gem_module.define_class("Hints", ruby.class_object())?;
+    class.define_method("shared", method!(Hints::shared, 0))?;
+    class.define_method(
+        "file_and_dir_coexist",
+        method!(Hints::file_and_dir_coexist, 0),
+    )?;
+    class.define_method("dir_stat", method!(Hints::dir_stat, 0))?;
 
     Ok(())
 }

@@ -753,7 +753,7 @@ mod tests {
                 .body(bytes::Bytes::new())
                 .unwrap(),
         ]);
-        let builder = Azdls::default().credential_provider_chain(
+        let builder = Azdls::default().credential_provider(
             ProvideCredentialChain::new().push(RotatingCredential(loads.clone())),
         );
         let op = test_operator_with_builder(builder, transport.clone());

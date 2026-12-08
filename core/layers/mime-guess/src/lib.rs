@@ -40,8 +40,7 @@ pub fn register_mime_guess_layer(registry: &OperatorRegistry) {
 ///
 /// The layer preserves any `content_type` that callers or services set.
 ///
-/// On `write`, the layer only injects a guessed `content_type` when the
-/// underlying service reports [`Capability::write_with_content_type`].
+/// Inferred `content_type` on writes and compositions is best-effort.
 ///
 /// For example, object storage services often return `content_type` from `stat`.
 /// In that case, the layer keeps the service's value and skips MIME guessing.
@@ -149,6 +148,10 @@ impl Service for MimeGuessService {
         self.0.capability()
     }
 
+    fn hints(&self) -> Hints {
+        self.0.hints()
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
@@ -163,12 +166,7 @@ impl Service for MimeGuessService {
     }
 
     fn write(&self, ctx: &OperationContext, path: &str, args: OpWrite) -> Result<Self::Writer> {
-        let args = if self.0.capability().write_with_content_type {
-            opwrite_with_mime(path, args)
-        } else {
-            args
-        };
-        self.0.write(ctx, path, args)
+        self.0.write(ctx, path, opwrite_with_mime(path, args))
     }
 
     fn copy(
@@ -295,6 +293,10 @@ mod tests {
 
         fn capability(&self) -> Capability {
             self.capability
+        }
+
+        fn hints(&self) -> Hints {
+            Hints::new()
         }
 
         async fn create_dir(
@@ -436,38 +438,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_write_respects_capability() -> Result<()> {
+    async fn test_write_guesses_mime_and_preserves_explicit_content_type() -> Result<()> {
         let recorded = Arc::new(Mutex::new(None));
         let op = Operator::new(MockBuilder {
             service: MockService {
-                capability: Capability {
-                    write: true,
-                    write_with_content_type: false,
-                    ..Default::default()
-                },
-                last_write_content_type: recorded.clone(),
-                ..Default::default()
-            },
-        })?
-        .layer(MimeGuessLayer::new());
-
-        op.write("index.html", "hi").await?;
-        assert_eq!(recorded.lock().unwrap().as_deref(), None);
-
-        // Preserve caller-supplied content_type unchanged even when capability is false.
-        op.write_with("index.html", "hi")
-            .content_type(CUSTOM)
-            .await?;
-        assert_eq!(recorded.lock().unwrap().as_deref(), Some(CUSTOM));
-
-        let recorded = Arc::new(Mutex::new(None));
-        let op = Operator::new(MockBuilder {
-            service: MockService {
-                capability: Capability {
-                    write: true,
-                    write_with_content_type: true,
-                    ..Default::default()
-                },
+                capability: Capability::new().with_write(true),
                 last_write_content_type: recorded.clone(),
                 ..Default::default()
             },
@@ -490,11 +465,7 @@ mod tests {
         let recorded = Arc::new(Mutex::new(None));
         let op = Operator::new(MockBuilder {
             service: MockService {
-                capability: Capability {
-                    compose: true,
-                    compose_with_content_type: true,
-                    ..Default::default()
-                },
+                capability: Capability::new().with_compose(true),
                 last_compose_content_type: recorded.clone(),
                 ..Default::default()
             },

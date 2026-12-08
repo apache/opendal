@@ -28,12 +28,23 @@ public class OperatorInfo {
     public final String root;
     public final String name;
     public final Capability capability;
+    /** Storage properties of the composed operator. */
+    public final Hints hints;
+
+    public OperatorInfo(String scheme, String root, String name, Capability capability) {
+        this(scheme, root, name, capability, Hints.builder().build());
+    }
 
     public OperatorInfo(
-            @NonNull String scheme, @NonNull String root, @NonNull String name, @NonNull Capability capability) {
+            @NonNull String scheme,
+            @NonNull String root,
+            @NonNull String name,
+            @NonNull Capability capability,
+            @NonNull Hints hints) {
         this.scheme = scheme;
         this.root = root;
         this.name = name;
         this.capability = capability;
+        this.hints = hints;
     }
 }

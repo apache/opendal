@@ -19,7 +19,9 @@ use std::sync::Arc;
 use std::vec::IntoIter;
 
 use opendal_core::raw::*;
-use opendal_core::{Capability, ErrorKind, MetadataBuilder, OperationContext, Operator, Result};
+use opendal_core::{
+    Capability, ErrorKind, Hints, MetadataBuilder, OperationContext, Operator, Result,
+};
 use opendal_layer_sanity_check::SanityCheckLayer;
 
 #[derive(Debug)]
@@ -38,12 +40,14 @@ impl Service for ListService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            list: true,
-            list_with_versions: true,
-            list_with_deleted: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_list(true)
+            .with_list_with_versions(true)
+            .with_list_with_deleted(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

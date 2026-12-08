@@ -38,6 +38,7 @@ use reqsign_aws_v4::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
 use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
@@ -81,7 +82,7 @@ const DEFAULT_BATCH_MAX_OPERATIONS: usize = 1000;
 #[derive(Default)]
 pub struct S3Builder {
     pub(super) config: S3Config,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for S3Builder {
@@ -167,7 +168,7 @@ impl S3Builder {
     /// files, SSO, and external process credentials.
     ///
     /// This setting has no effect when [`Self::disable_config_load`] is set or
-    /// when [`Self::credential_provider_chain`] replaces the default chain.
+    /// when [`Self::credential_provider`] replaces the default chain.
     pub fn profile(mut self, profile: &str) -> Self {
         if !profile.is_empty() {
             self.config.profile = Some(profile.to_string())
@@ -577,13 +578,17 @@ impl S3Builder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_aws_v4`] so that its types match the ones this service is
-    /// built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    /// The last call wins. The custom provider replaces explicit access keys,
+    /// default credential discovery, and the configured AssumeRole provider.
+    /// S3 Express uses the selected credentials to create a session.
+    /// Use the types from [`opendal_core::reqsign_core`] and [`crate::reqsign_aws_v4`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -980,8 +985,9 @@ impl S3Builder {
     ) -> Self {
         Self {
             config,
-            credential_providers: Some(credential_providers),
+            credential_provider: None,
         }
+        .credential_provider(credential_providers)
     }
 
     pub(crate) fn build_with_scheme(self, scheme: &'static str) -> Result<S3Backend> {
@@ -1009,7 +1015,7 @@ impl S3Builder {
 
         let S3Builder {
             mut config,
-            credential_providers,
+            credential_provider,
         } = self;
 
         #[allow(deprecated)]
@@ -1210,8 +1216,8 @@ impl S3Builder {
         let (base_provider, assume_role): (
             Arc<dyn ProvideCredentialDyn<Credential = Credential>>,
             Option<S3AssumeRoleConfig>,
-        ) = if let Some(chain) = credential_providers {
-            (Arc::new(chain), None)
+        ) = if let Some(provider) = credential_provider {
+            (provider, None)
         } else {
             let assume_role = config.role_arn.map(|role_arn| S3AssumeRoleConfig {
                 role_arn,
@@ -1252,128 +1258,86 @@ impl S3Builder {
             )
         };
 
-        let mut capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-            stat_with_override_cache_control: true,
-            stat_with_override_content_disposition: true,
-            stat_with_override_content_type: true,
-            stat_with_version: !is_s3_express,
-
-            read: true,
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-            read_with_override_cache_control: true,
-            read_with_override_content_disposition: true,
-            read_with_override_content_type: true,
-            read_with_version: !is_s3_express,
-            read_with_suffix: true,
-            read_with_checksum: read_checksum_mode,
-
-            write: true,
-            write_can_empty: true,
-            write_can_multi: s3_write_can_multi,
-            write_can_append: true,
-            write_can_copy_from: checksum_algorithm.is_none(),
-
-            write_with_cache_control: true,
-            write_with_content_type: true,
-            write_with_content_disposition: true,
-            write_with_content_encoding: !is_s3_express,
-            write_with_content_language: true,
-            write_with_if_match: true,
-            write_with_if_not_exists: true,
-            write_with_user_metadata: true,
-
-            write_with_checksum: s3_can_checksum,
-
+        let mut capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_stat_with_version(!is_s3_express)
+            .with_read(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_read_with_version(!is_s3_express)
+            .with_read_with_suffix(true)
+            .with_write(true)
+            .with_create_dir(true)
+            .with_write_can_empty(true)
+            .with_write_can_multi(s3_write_can_multi)
+            .with_write_can_append(true)
+            .with_write_can_copy_from(checksum_algorithm.is_none())
+            .with_write_with_if_match(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_user_metadata(true)
+            .with_write_with_checksum(s3_can_checksum)
             // The min multipart size of S3 is 5 MiB.
             //
             // ref: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html>
-            write_multi_min_size: Some(5 * 1024 * 1024),
+            .with_write_multi_min_size(Some(5 * 1024 * 1024))
             // The max multipart size of S3 is 5 GiB.
             //
             // ref: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html>
-            write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                Some(5 * 1024 * 1024 * 1024)
-            } else {
-                Some(usize::MAX)
-            },
+            .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
             // S3 allows at most 10,000 parts and 5 GiB for each part.
             //
             // ref: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html>
-            write_total_max_size: if cfg!(target_pointer_width = "64") {
-                Some(10_000 * 5 * 1024 * 1024 * 1024)
-            } else {
-                None
-            },
-
-            delete: true,
-            delete_max_size: Some(DEFAULT_BATCH_MAX_OPERATIONS),
-            delete_with_version: !is_s3_express,
-            delete_with_if_match: true,
-
-            copy: true,
-            copy_can_multi: true,
-            copy_with_if_not_exists: true,
-            copy_with_if_match: true,
-            copy_with_source_version: !is_s3_express,
-            copy_with_user_metadata: true,
-            copy_with_content_type: true,
-            copy_with_content_language: true,
+            .with_write_total_max_size(Some(10_000 * 5 * 1024 * 1024 * 1024))
+            .with_delete(true)
+            .with_delete_max_size(Some(DEFAULT_BATCH_MAX_OPERATIONS as u64))
+            .with_delete_with_version(!is_s3_express)
+            .with_delete_with_if_match(true)
+            .with_copy(true)
+            .with_copy_can_multi(true)
+            .with_copy_with_if_not_exists(true)
+            .with_copy_with_if_match(true)
+            .with_copy_with_source_version(!is_s3_express)
+            .with_copy_with_user_metadata(true)
+            .with_copy_with_content_type(true)
+            .with_copy_with_content_language(true)
             // The min multipart size of S3 is 5 MiB.
             //
             // ref: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html>
-            copy_multi_min_size: Some(5 * 1024 * 1024),
+            .with_copy_multi_min_size(Some(5 * 1024 * 1024))
             // The max multipart size of S3 is 5 GiB.
             //
             // ref: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html>
-            copy_multi_max_size: if cfg!(target_pointer_width = "64") {
-                Some(5 * 1024 * 1024 * 1024)
-            } else {
-                Some(usize::MAX)
-            },
-
-            restore: !is_s3_express,
-            restore_with_version: !is_s3_express,
-            restore_with_if_not_exists: !is_s3_express,
-
-            list: true,
-            list_with_limit: true,
-            list_with_start_after: !is_s3_express,
-            list_with_recursive: !is_s3_express,
-            list_with_versions: !is_s3_express,
-            list_with_deleted: !is_s3_express,
-
-            presign: true,
-            presign_stat: true,
-            presign_read: true,
-            presign_write: true,
-            presign_delete: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_copy_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+            .with_restore(!is_s3_express)
+            .with_restore_with_version(!is_s3_express)
+            .with_restore_with_if_not_exists(!is_s3_express)
+            .with_list(true)
+            .with_list_with_start_after(!is_s3_express)
+            .with_list_with_recursive(!is_s3_express)
+            .with_list_with_versions(!is_s3_express)
+            .with_list_with_deleted(!is_s3_express)
+            .with_presign_stat(true)
+            .with_presign_read(true)
+            .with_presign_write(true)
+            .with_presign_delete(true);
 
         if !s3_write_can_multi {
-            capability.write_multi_min_size = None;
-            capability.write_multi_max_size = None;
-            #[cfg(target_pointer_width = "64")]
-            {
-                capability.write_total_max_size = Some(5 * 1024 * 1024 * 1024);
-            }
+            capability = capability.with_write_multi_min_size(None);
+            capability = capability.with_write_multi_max_size(None);
+            capability = capability.with_write_total_max_size(Some(5 * 1024 * 1024 * 1024));
         }
 
         Ok(S3Backend {
             core: Arc::new(S3Core {
                 info: ServiceInfo::new(scheme, &root, bucket),
                 capability,
+                read_checksum_mode,
                 bucket: bucket.to_string(),
                 endpoint,
                 root,
@@ -1422,22 +1386,30 @@ impl Service for S3Backend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        let s3_file_and_dir_coexist = !self.core.signer_spec.is_express
+            && !matches!(
+                self.core.info.scheme(),
+                crate::MINIO_SCHEME | crate::SEAWEEDFS_SCHEME
+            );
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(s3_file_and_dir_coexist)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
         let error_ctx = ErrorContext::new(ServiceOperation("HeadObject"))
             .with_caller_condition(args.is_conditional());
-        let checksum = args.checksum() && self.core.capability.read_with_checksum;
+        let checksum = args.checksum() && self.core.read_checksum_mode;
         // S3 can return 200 when If-Match passes and If-Unmodified-Since fails.
         let if_unmodified_since = args.if_match().and_then(|_| args.if_unmodified_since());
         let resp = self.core.s3_head_object(ctx, path, args).await?;
@@ -1498,7 +1470,7 @@ impl Service for S3Backend {
         let output: oio::BatchDeleter<S3Deleter> = {
             Ok(oio::BatchDeleter::new(
                 S3Deleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 
@@ -1894,7 +1866,6 @@ mod tests {
             op.read_with("object").checksum(true).await?.to_bytes(),
             "123456789"
         );
-        assert!(op.info().capability().read_with_checksum);
 
         let (ctx, service) = op.into_parts();
         let reader = service.read(
@@ -1921,7 +1892,6 @@ mod tests {
                 .disable_config_load(),
         )?
         .with_context(OperationContext::new().with_http_transport(transport));
-        assert!(!preset.info().capability().read_with_checksum);
         assert_eq!(
             preset.stat_with("object").checksum(true).await?.checksum(),
             None
@@ -1953,12 +1923,7 @@ mod tests {
                 .disable_config_load()
                 .disable_ec2_metadata()
         };
-        assert!(
-            builder()
-                .build_inner(S3_SCHEME)?
-                .capability()
-                .read_with_checksum
-        );
+        assert!(builder().build_inner(S3_SCHEME)?.core.read_checksum_mode);
         for endpoint in [
             "s3.amazonaws.com",
             "https://s3.us-west-2.amazonaws.com",
@@ -1969,8 +1934,8 @@ mod tests {
                 .endpoint(endpoint)
                 .enable_virtual_host_style()
                 .build_inner(S3_SCHEME)?;
-            assert!(path_style.capability().read_with_checksum);
-            assert!(virtual_style.capability().read_with_checksum);
+            assert!(path_style.core.read_checksum_mode);
+            assert!(virtual_style.core.read_checksum_mode);
         }
         for endpoint in [
             "https://s3.us-west-2.amazonaws.com.example.test",
@@ -1980,14 +1945,14 @@ mod tests {
             "http://s3.us-west-2.amazonaws.com",
         ] {
             let backend = builder().endpoint(endpoint).build_inner(S3_SCHEME)?;
-            assert!(!backend.capability().read_with_checksum);
+            assert!(!backend.core.read_checksum_mode);
         }
         let anonymous = builder().skip_signature().build_inner(S3_SCHEME)?;
         let express = builder()
             .bucket("example--usw2-az1--x-s3")
             .build_inner(S3_SCHEME)?;
-        assert!(!anonymous.capability().read_with_checksum);
-        assert!(!express.capability().read_with_checksum);
+        assert!(!anonymous.core.read_checksum_mode);
+        assert!(!express.core.read_checksum_mode);
         Ok(())
     }
 
@@ -3877,7 +3842,11 @@ mod tests {
                 .access_key_id("test-access-key")
                 .secret_access_key("test-secret-key")
                 .role_arn("arn:aws:iam::000000000000:role/example")
-                .credential_provider_chain(chain),
+                .credential_provider(StaticCredentialProvider::new(
+                    "previous-access-key",
+                    "previous-secret-key",
+                ))
+                .credential_provider(chain),
         )
         .unwrap();
 
@@ -3960,7 +3929,7 @@ mod tests {
                 .region("us-west-2")
                 .disable_config_load()
                 .disable_ec2_metadata()
-                .credential_provider_chain(chain),
+                .credential_provider(chain),
         )
         .unwrap()
         .with_context(OperationContext::new().with_http_transport(t1));
@@ -4161,7 +4130,7 @@ mod tests {
                 .disable_ec2_metadata(),
         )
         .unwrap();
-        assert!(op.info().capability().write_can_append);
+        assert!(op.info().capability().write_can_append());
 
         let result = op
             .presign_write_options(
@@ -4228,7 +4197,7 @@ mod tests {
             .bucket("test")
             .region("us-east-1")
             .build()?;
-        assert!(s3.capability().write_with_checksum);
+        assert!(s3.capability().write_with_checksum());
 
         let endpoint = "http://127.0.0.1:9000";
         for op in [
@@ -4253,8 +4222,7 @@ mod tests {
             Operator::new(crate::Rustfs::default().bucket("test").endpoint(endpoint))?,
         ] {
             let info = op.info();
-            assert!(info.capability().write_with_checksum, "{}", info.scheme());
-            assert!(!info.capability().read_with_checksum, "{}", info.scheme());
+            assert!(info.capability().write_with_checksum(), "{}", info.scheme());
         }
         Ok(())
     }
@@ -4302,13 +4270,16 @@ mod tests {
             .endpoint("http://127.0.0.1:9000")
             .build()
             .unwrap();
-        assert!(backend.capability().write_can_copy_from);
-        assert!(backend.capability().write_can_multi);
+        assert!(backend.capability().write_can_copy_from());
+        assert!(backend.capability().write_can_multi());
         assert_eq!(
-            backend.capability().write_multi_min_size,
+            backend.capability().write_multi_min_size(),
             Some(5 * 1024 * 1024)
         );
-        assert!(backend.capability().write_multi_max_size.is_some());
+        assert_eq!(
+            backend.capability().write_multi_max_size(),
+            Some(5_u64 << 30)
+        );
 
         let backend = S3Builder::default()
             .bucket("test")
@@ -4317,10 +4288,10 @@ mod tests {
             .checksum_algorithm("crc32c")
             .build()
             .unwrap();
-        assert!(!backend.capability().write_can_copy_from);
-        assert!(backend.capability().write_can_multi);
+        assert!(!backend.capability().write_can_copy_from());
+        assert!(backend.capability().write_can_multi());
         assert_eq!(
-            backend.capability().write_multi_min_size,
+            backend.capability().write_multi_min_size(),
             Some(5 * 1024 * 1024)
         );
 
@@ -4331,13 +4302,12 @@ mod tests {
             .checksum_algorithm("md5")
             .build()
             .unwrap();
-        assert!(!backend.capability().write_can_copy_from);
-        assert!(!backend.capability().write_can_multi);
-        assert_eq!(backend.capability().write_multi_min_size, None);
-        assert_eq!(backend.capability().write_multi_max_size, None);
-        #[cfg(target_pointer_width = "64")]
+        assert!(!backend.capability().write_can_copy_from());
+        assert!(!backend.capability().write_can_multi());
+        assert_eq!(backend.capability().write_multi_min_size(), None);
+        assert_eq!(backend.capability().write_multi_max_size(), None);
         assert_eq!(
-            backend.capability().write_total_max_size,
+            backend.capability().write_total_max_size(),
             Some(5 * 1024 * 1024 * 1024)
         );
     }
@@ -4486,20 +4456,18 @@ mod tests {
             .expect("S3 Express backend must build");
         let capability = backend.capability();
 
-        assert!(capability.write_with_checksum);
-        assert!(!capability.read_with_checksum);
-        assert!(!capability.stat_with_version);
-        assert!(!capability.read_with_version);
-        assert!(!capability.write_with_content_encoding);
-        assert!(!capability.delete_with_version);
-        assert!(!capability.copy_with_source_version);
-        assert!(!capability.restore);
-        assert!(!capability.restore_with_version);
-        assert!(!capability.restore_with_if_not_exists);
-        assert!(!capability.list_with_start_after);
-        assert!(!capability.list_with_recursive);
-        assert!(!capability.list_with_versions);
-        assert!(!capability.list_with_deleted);
+        assert!(capability.write_with_checksum());
+        assert!(!capability.stat_with_version());
+        assert!(!capability.read_with_version());
+        assert!(!capability.delete_with_version());
+        assert!(!capability.copy_with_source_version());
+        assert!(!capability.restore());
+        assert!(!capability.restore_with_version());
+        assert!(!capability.restore_with_if_not_exists());
+        assert!(!capability.list_with_start_after());
+        assert!(!capability.list_with_recursive());
+        assert!(!capability.list_with_versions());
+        assert!(!capability.list_with_deleted());
     }
 
     #[tokio::test]

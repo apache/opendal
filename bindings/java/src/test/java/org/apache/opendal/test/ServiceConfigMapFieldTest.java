@@ -21,6 +21,9 @@ package org.apache.opendal.test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -135,5 +138,83 @@ public class ServiceConfigMapFieldTest {
         assertThatThrownBy(() -> AsyncOperator.of(config))
                 .is(OpenDALExceptionCondition.ofSync(OpenDALException.Code.ConfigInvalid))
                 .hasMessageContaining("assume_role_session_tags");
+    }
+
+    @Test
+    void gdriveHidesCredentialsFromConfigAndBuilderStrings() {
+        final String credential = Base64.getEncoder()
+                .encodeToString("{\"private_key\":\"fixture-key\"}".getBytes(StandardCharsets.UTF_8));
+        final String accessToken = "fixture-access-value";
+        final String refreshToken = "fixture-refresh-value";
+        final String clientSecret = "fixture-client-secret";
+        final String credentialPath = "fixture/credentials.json";
+        final ServiceConfig.Gdrive.GdriveBuilder builder = ServiceConfig.Gdrive.builder()
+                .credential(credential)
+                .accessToken(accessToken)
+                .refreshToken(refreshToken)
+                .clientId("fixture-client-id")
+                .clientSecret(clientSecret)
+                .credentialPath(credentialPath);
+        final ServiceConfig.Gdrive config = builder.build();
+
+        assertAll(
+                () -> assertThat(config.toString()).doesNotContain(credential, accessToken, refreshToken, clientSecret),
+                () -> assertThat(builder.toString())
+                        .doesNotContain(credential, accessToken, refreshToken, clientSecret),
+                () -> assertThat(config.configMap())
+                        .containsEntry("credential", credential)
+                        .containsEntry("access_token", accessToken)
+                        .containsEntry("refresh_token", refreshToken)
+                        .containsEntry("client_id", "fixture-client-id")
+                        .containsEntry("client_secret", clientSecret)
+                        .containsEntry("credential_path", credentialPath));
+    }
+
+    @Test
+    void remotestorageHidesTokenFromConfigAndBuilderStrings() {
+        final String token = "remotestorage-fixture-token";
+        final ServiceConfig.Remotestorage.RemotestorageBuilder builder = ServiceConfig.Remotestorage.builder()
+                .endpoint("https://fixture.invalid/alice")
+                .token(token);
+        final ServiceConfig.Remotestorage config = builder.build();
+
+        assertAll(
+                () -> assertThat(config.toString()).doesNotContain(token),
+                () -> assertThat(builder.toString()).doesNotContain(token),
+                () -> assertThat(config.configMap()).containsEntry("token", token));
+    }
+
+    @Test
+    void sftpHidesPasswordFromConfigAndBuilderStrings() {
+        final String password = "sftp-fixture-password";
+        final ServiceConfig.Sftp.SftpBuilder builder =
+                ServiceConfig.Sftp.builder().endpoint("fixture.invalid").password(password);
+        final ServiceConfig.Sftp config = builder.build();
+
+        assertAll(
+                () -> assertThat(config.toString()).doesNotContain(password),
+                () -> assertThat(builder.toString()).doesNotContain(password),
+                () -> assertThat(config.configMap()).containsEntry("password", password));
+    }
+
+    @Test
+    void swiftHidesCredentialsFromConfigAndBuilderStrings() {
+        final String password = "fixture-keystone-value";
+        final String token = "fixture-token-value";
+        final String tempUrlKey = "fixture-tempurl-value";
+        final ServiceConfig.Swift.SwiftBuilder builder = ServiceConfig.Swift.builder()
+                .container("fixture-container")
+                .password(password)
+                .token(token)
+                .tempUrlKey(tempUrlKey);
+        final ServiceConfig.Swift config = builder.build();
+
+        assertAll(
+                () -> assertThat(config.toString()).doesNotContain(password, token, tempUrlKey),
+                () -> assertThat(builder.toString()).doesNotContain(password, token, tempUrlKey),
+                () -> assertThat(config.configMap())
+                        .containsEntry("password", password)
+                        .containsEntry("token", token)
+                        .containsEntry("temp_url_key", tempUrlKey));
     }
 }

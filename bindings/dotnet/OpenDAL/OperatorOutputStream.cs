@@ -51,12 +51,20 @@ public sealed class OperatorOutputStream : Stream
 {
     internal const int DefaultBufferSize = 16 * 1024; // 16 KiB
 
+    private enum WriteState
+    {
+        Open,
+        Completed,
+        Abandoned,
+        Aborting,
+        Aborted,
+    }
+
     private readonly OutputStreamHandle handle;
-    private bool disposed;
-    private bool completed;
-    private bool abandoned;
     private readonly byte[] buffer;
+    private WriteState writeState;
     private int buffered;
+    private bool disposed;
 
     internal OperatorOutputStream(OutputStreamHandle handle, byte[] buffer)
     {
@@ -80,7 +88,7 @@ public sealed class OperatorOutputStream : Stream
 
     public override bool CanSeek => false;
 
-    public override bool CanWrite => !disposed && !completed && !abandoned;
+    public override bool CanWrite => !disposed && writeState == WriteState.Open;
 
     public override long Length => throw new NotSupportedException();
 
@@ -98,7 +106,7 @@ public sealed class OperatorOutputStream : Stream
 
     public override void Write(ReadOnlySpan<byte> source)
     {
-        ThrowIfDisposed();
+        ThrowIfNotWritable();
         while (!source.IsEmpty)
         {
             var writable = buffer.Length - buffered;
@@ -123,7 +131,7 @@ public sealed class OperatorOutputStream : Stream
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> source, CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed();
+        ThrowIfNotWritable();
         cancellationToken.ThrowIfCancellationRequested();
 
         while (!source.IsEmpty)
@@ -152,7 +160,7 @@ public sealed class OperatorOutputStream : Stream
     /// </remarks>
     public override void Flush()
     {
-        ThrowIfDisposed();
+        ThrowIfNotWritable();
         FlushBuffered();
         var result = NativeMethods.operator_output_stream_flush(handle);
         Operator.ThrowIfErrorAndRelease(result);
@@ -161,7 +169,7 @@ public sealed class OperatorOutputStream : Stream
     /// <inheritdoc cref="Flush" />
     public override async Task FlushAsync(CancellationToken cancellationToken)
     {
-        ThrowIfDisposed();
+        ThrowIfNotWritable();
         cancellationToken.ThrowIfCancellationRequested();
         await FlushBufferedAsync(cancellationToken).ConfigureAwait(false);
         var result = NativeMethods.operator_output_stream_flush(handle);
@@ -179,11 +187,11 @@ public sealed class OperatorOutputStream : Stream
     /// resources.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The stream has been disposed.</exception>
-    /// <exception cref="InvalidOperationException">The stream was already completed.</exception>
+    /// <exception cref="InvalidOperationException">The stream no longer accepts writes.</exception>
     /// <exception cref="OpenDALException">Native close fails.</exception>
     public void Complete()
     {
-        ThrowIfDisposed();
+        ThrowIfNotWritable();
         FlushBuffered();
         try
         {
@@ -192,18 +200,18 @@ public sealed class OperatorOutputStream : Stream
         }
         catch
         {
-            abandoned = true;
+            writeState = WriteState.Abandoned;
             throw;
         }
 
-        completed = true;
+        writeState = WriteState.Completed;
     }
 
     /// <inheritdoc cref="Complete" />
     /// <param name="cancellationToken">Cancellation token for the managed task.</param>
     public async Task CompleteAsync(CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed();
+        ThrowIfNotWritable();
         cancellationToken.ThrowIfCancellationRequested();
         await FlushBufferedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -222,7 +230,7 @@ public sealed class OperatorOutputStream : Stream
         catch
         {
             AsyncStateRegistry.Unregister(context);
-            abandoned = true;
+            writeState = WriteState.Abandoned;
             throw;
         }
 
@@ -233,11 +241,71 @@ public sealed class OperatorOutputStream : Stream
         }
         catch
         {
-            abandoned = true;
+            writeState = WriteState.Abandoned;
             throw;
         }
 
-        completed = true;
+        writeState = WriteState.Completed;
+    }
+
+    /// <summary>
+    /// Discards buffered bytes and asks the backend to clean up the unfinished write.
+    /// </summary>
+    /// <remarks>
+    /// Already visible data may remain. Abort can be retried after a cleanup
+    /// failure. Once abort starts, the stream rejects writes and disposal only
+    /// releases the native handle.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The stream has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">The stream was completed, was aborted, or is aborting.</exception>
+    /// <exception cref="OpenDALException">Backend cleanup fails.</exception>
+    public void Abort()
+    {
+        BeginAbort();
+        try
+        {
+            Operator.ThrowIfErrorAndRelease(NativeMethods.operator_output_stream_abort(handle));
+            writeState = WriteState.Aborted;
+        }
+        catch
+        {
+            writeState = WriteState.Abandoned;
+            throw;
+        }
+    }
+
+    /// <inheritdoc cref="Abort" />
+    /// <returns>A task that completes when the backend reports the cleanup result.</returns>
+    public async Task AbortAsync()
+    {
+        BeginAbort();
+        var context = AsyncStateRegistry.Register<bool>(out var state);
+        try
+        {
+            OpenDALResult submit;
+            unsafe
+            {
+                submit = NativeMethods.operator_output_stream_abort_async(
+                    handle, &OnStreamWriteCompleted, context);
+            }
+
+            Operator.ThrowIfErrorAndRelease(submit);
+            await state.Completion.Task.ConfigureAwait(false);
+            writeState = WriteState.Aborted;
+        }
+        catch
+        {
+            AsyncStateRegistry.Unregister(context);
+            writeState = WriteState.Abandoned;
+            throw;
+        }
+    }
+
+    private void BeginAbort()
+    {
+        ThrowIfTerminated();
+        buffered = 0;
+        writeState = WriteState.Aborting;
     }
 
     /// <summary>
@@ -266,7 +334,7 @@ public sealed class OperatorOutputStream : Stream
         catch
         {
             AsyncStateRegistry.Unregister(context);
-            abandoned = true;
+            writeState = WriteState.Abandoned;
             buffered = 0;
             throw;
         }
@@ -281,7 +349,7 @@ public sealed class OperatorOutputStream : Stream
             // The submitted bytes already belong to the native writer, so the
             // stream cannot tell what landed. Poison it rather than risk
             // flushing the same bytes twice.
-            abandoned = true;
+            writeState = WriteState.Abandoned;
             buffered = 0;
             throw;
         }
@@ -327,7 +395,7 @@ public sealed class OperatorOutputStream : Stream
         }
         catch
         {
-            abandoned = true;
+            writeState = WriteState.Abandoned;
             buffered = 0;
             throw;
         }
@@ -335,28 +403,35 @@ public sealed class OperatorOutputStream : Stream
         buffered = 0;
     }
 
-    private void ThrowIfDisposed()
+    private void ThrowIfNotWritable()
+    {
+        ThrowIfTerminated();
+        if (writeState == WriteState.Abandoned)
+        {
+            throw new InvalidOperationException(
+                "The stream no longer accepts writes after a failed flush, close, or abort.");
+        }
+    }
+
+    private void ThrowIfTerminated()
     {
         ObjectDisposedException.ThrowIf(disposed || handle.IsInvalid, this);
-        if (completed)
+        switch (writeState)
         {
-            throw new InvalidOperationException(
-                "The stream was already completed; open a new write stream for further writes.");
-        }
-
-        if (abandoned)
-        {
-            throw new InvalidOperationException(
-                "An abandoned flush or close left the native writer in an unknown state; dispose this stream and open a new one.");
+            case WriteState.Completed:
+                throw new InvalidOperationException("The stream was already completed. Open a new write stream for further writes.");
+            case WriteState.Aborting:
+                throw new InvalidOperationException("An abort is in progress.");
+            case WriteState.Aborted:
+                throw new InvalidOperationException("The stream was already aborted. Open a new write stream for further writes.");
         }
     }
 
     /// <summary>
-    /// Releases the stream. When the stream has not been completed, the
-    /// remaining bytes are closed out best-effort and errors are swallowed;
-    /// call <see cref="Complete"/> or <see cref="CompleteAsync"/> first when
-    /// close errors must surface. A stream poisoned by an abandoned flush or
-    /// close is released without closing.
+    /// Releases the stream. For an open stream, disposal closes the write
+    /// best-effort. Call <see cref="Complete"/> or <see cref="CompleteAsync"/>
+    /// to observe close errors. After abort or a failed flush or close,
+    /// disposal releases the handle without committing the write.
     /// </summary>
     protected override void Dispose(bool disposing)
     {
@@ -364,7 +439,7 @@ public sealed class OperatorOutputStream : Stream
         {
             try
             {
-                if (disposing && !completed && !abandoned)
+                if (disposing && writeState == WriteState.Open)
                 {
                     FlushBuffered();
                     var close = NativeMethods.operator_output_stream_close(handle);
@@ -392,7 +467,7 @@ public sealed class OperatorOutputStream : Stream
     /// <inheritdoc cref="Dispose(bool)" />
     public override async ValueTask DisposeAsync()
     {
-        if (!disposed && !completed && !abandoned)
+        if (!disposed && writeState == WriteState.Open)
         {
             try
             {

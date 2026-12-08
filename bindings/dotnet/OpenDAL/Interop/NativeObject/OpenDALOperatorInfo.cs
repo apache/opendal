@@ -34,4 +34,6 @@ internal struct OpenDALOperatorInfo
     public IntPtr Name;
 
     public OpenDALCapability Capability;
+
+    public OpenDALHints Hints;
 }

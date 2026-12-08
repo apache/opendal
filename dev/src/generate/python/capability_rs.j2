@@ -38,7 +38,7 @@ pub struct Capability {
 {%- if f.is_bool %}
     pub {{ f.name }}: bool,
 {%- else %}
-    pub {{ f.name }}: Option<usize>,
+    pub {{ f.name }}: Option<u64>,
 {%- endif %}
 {%- endfor %}
 }
@@ -47,7 +47,26 @@ impl Capability {
     pub fn new(capability: opendal::Capability) -> Self {
         Self {
 {%- for f in fields %}
-            {{ f.name }}: capability.{{ f.name }},
+            {{ f.name }}: capability.{{ f.name }}(),
+{%- endfor %}
+        }
+    }
+}
+
+/// Storage properties of the composed operator.
+#[pyclass(get_all, module = "opendal.capability")]
+pub struct Hints {
+{%- for f in hints %}
+    /// {{ f.doc }}
+    pub {{ f.name }}: bool,
+{%- endfor %}
+}
+
+impl Hints {
+    pub fn new(hints: opendal::Hints) -> Self {
+        Self {
+{%- for f in hints %}
+            {{ f.name }}: hints.{{ f.name }}(),
 {%- endfor %}
         }
     }

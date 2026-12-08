@@ -28,7 +28,9 @@ use reqsign_azure_storage::StaticCredentialProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_core::OsEnv;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredentialDyn;
 use reqsign_file_read_tokio::TokioFileRead;
 
 use super::AZDLS_SCHEME;
@@ -70,7 +72,7 @@ impl From<AzureConnectionConfig> for AzdlsConfig {
 #[derive(Default)]
 pub struct AzdlsBuilder {
     pub(super) config: AzdlsConfig,
-    pub(super) credential_providers: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
 }
 
 impl Debug for AzdlsBuilder {
@@ -189,13 +191,17 @@ impl AzdlsBuilder {
         self
     }
 
-    /// Replace the credential providers with a custom chain.
+    /// Use a custom credential provider or chain in place of the configured sources.
     ///
-    /// Build the chain from [`opendal_core::reqsign_core`] and
-    /// [`crate::reqsign_azure_storage`] so that its types match the ones this
-    /// service is built with.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_providers = Some(chain);
+    /// The last call wins. The custom provider replaces shared keys, SAS tokens,
+    /// client secrets, and default credential discovery.
+    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_azure_storage`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -352,49 +358,36 @@ impl AzdlsBuilder {
                 credential_providers.push_front(StaticCredentialProvider::new_sas_token(sas_token));
         }
 
-        if let Some(customized_credential_chain) = self.credential_providers {
-            credential_providers = customized_credential_chain;
-        }
-
         let sign_ctx = ctx;
-        let credential_provider = Arc::new(credential_providers);
+        let credential_provider = self
+            .credential_provider
+            .unwrap_or_else(|| Arc::new(credential_providers));
         let request_signer = Arc::new(RequestSigner::new());
 
         let info = ServiceInfo::new(AZDLS_SCHEME, &root, filesystem);
-        let capability = Capability {
-            stat: true,
-            stat_with_if_match: true,
-            stat_with_if_none_match: true,
-            stat_with_if_modified_since: true,
-            stat_with_if_unmodified_since: true,
-
-            read: true,
-            read_with_if_match: true,
-            read_with_if_none_match: true,
-            read_with_if_modified_since: true,
-            read_with_if_unmodified_since: true,
-
-            write: true,
-            write_can_append: true,
-            write_can_multi: true,
-            write_with_if_none_match: true,
-            write_with_if_not_exists: true,
-            write_with_user_metadata: true,
-
-            create_dir: true,
-
-            delete: true,
-            delete_with_if_match: true,
-            delete_with_recursive: true,
-
-            rename: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_stat_with_if_match(true)
+            .with_stat_with_if_none_match(true)
+            .with_stat_with_if_modified_since(true)
+            .with_stat_with_if_unmodified_since(true)
+            .with_read(true)
+            .with_read_with_if_match(true)
+            .with_read_with_if_none_match(true)
+            .with_read_with_if_modified_since(true)
+            .with_read_with_if_unmodified_since(true)
+            .with_write(true)
+            .with_write_can_append(true)
+            .with_write_can_multi(true)
+            .with_write_with_if_none_match(true)
+            .with_write_with_if_not_exists(true)
+            .with_write_with_user_metadata(true)
+            .with_create_dir(true)
+            .with_delete(true)
+            .with_delete_with_if_match(true)
+            .with_delete_with_recursive(true)
+            .with_rename(true)
+            .with_list(true);
 
         Ok(AzdlsBackend {
             core: Arc::new(AzdlsCore {
@@ -433,6 +426,10 @@ impl Service for AzdlsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -772,7 +769,7 @@ mod tests {
                     sas_token: Some(sas_token.to_string()),
                     ..Default::default()
                 },
-                credential_providers: None,
+                credential_provider: None,
             };
             let connection_string = AzdlsBuilder::from_connection_string(&format!(
                 "AccountName=account;AccountKey=a2V5;EndpointSuffix=core.windows.net;SharedAccessSignature={sas_token}"

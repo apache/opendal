@@ -234,4 +234,8 @@ Capability Operator::Info() {
   return utils::parse_capability(CheckedOperator(operator_).info());
 }
 
+Hints Operator::GetHints() const {
+  return utils::parse_hints(CheckedOperator(operator_).hints());
+}
+
 }  // namespace opendal

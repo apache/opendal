@@ -111,18 +111,11 @@ impl Builder for IpfsBuilder {
         debug!("backend use endpoint {}", endpoint);
 
         let info = ServiceInfo::new(IPFS_SCHEME, &root, "");
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-            read_with_suffix: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
+            .with_list(true);
 
         let accessor_info = info;
         let core = Arc::new(IpfsCore {
@@ -156,6 +149,10 @@ impl Service for IpfsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -461,11 +458,7 @@ mod tests {
 
             let core = Arc::new(IpfsCore {
                 info: ServiceInfo::new(IPFS_SCHEME, TEST_ROOT, ""),
-                capability: Capability {
-                    stat: true,
-                    list: true,
-                    ..Default::default()
-                },
+                capability: Capability::new().with_stat(true).with_list(true),
                 endpoint: "https://ipfs.io".to_string(),
                 root: TEST_ROOT.to_string(),
             });

@@ -21,6 +21,17 @@ package main
 /*
 #include "opendal.h"
 enum { capability_align = _Alignof(opendal_capability) };
+_Static_assert(sizeof(opendal_capability) == 72, "capability size");
+_Static_assert(offsetof(opendal_capability, struct_size) == 0, "size offset");
+_Static_assert(offsetof(opendal_capability, reserved) == 4, "reserved offset");
+_Static_assert(offsetof(opendal_capability, flags[0]) == 8, "low flags offset");
+_Static_assert(offsetof(opendal_capability, flags[1]) == 16, "high flags offset");
+_Static_assert(offsetof(opendal_capability, write_multi_min_size) == 24, "write min offset");
+_Static_assert(offsetof(opendal_capability, write_multi_max_size) == 32, "write max offset");
+_Static_assert(offsetof(opendal_capability, write_total_max_size) == 40, "write total offset");
+_Static_assert(offsetof(opendal_capability, copy_multi_min_size) == 48, "copy min offset");
+_Static_assert(offsetof(opendal_capability, copy_multi_max_size) == 56, "copy max offset");
+_Static_assert(offsetof(opendal_capability, delete_max_size) == 64, "delete max offset");
 */
 import "C"
 
@@ -57,10 +68,12 @@ func checkLayout() error {
 		goField := goLayout.Field(goIndex)
 		var goType reflect.Type
 		switch cField.Type {
-		case reflect.TypeFor[C.bool]():
-			goType = reflect.TypeFor[uint8]()
-		case reflect.TypeFor[C.uintptr_t]():
-			goType = reflect.TypeFor[uint]()
+		case reflect.TypeFor[C.uint32_t]():
+			goType = reflect.TypeFor[uint32]()
+		case reflect.TypeFor[C.uint64_t]():
+			goType = reflect.TypeFor[uint64]()
+		case reflect.TypeFor[[2]C.uint64_t]():
+			goType = reflect.TypeFor[[2]uint64]()
 		default:
 			return fmt.Errorf("unsupported C capability field %s: %s", cField.Name, cField.Type)
 		}
@@ -79,8 +92,10 @@ func checkLayout() error {
 }
 
 func goFieldName(cName string) string {
-	// cbindgen adds a trailing underscore to C++ keywords such as delete_.
-	parts := strings.Split(strings.TrimSuffix(cName, "_"), "_")
+	if cName == "reserved" {
+		return "_"
+	}
+	parts := strings.Split(cName, "_")
 	for i := 1; i < len(parts); i++ {
 		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
 	}

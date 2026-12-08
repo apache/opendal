@@ -148,34 +148,25 @@ impl Builder for CloudflareKvBuilder {
                 namespace_id,
                 expiration_ttl: self.config.default_ttl,
                 info: ServiceInfo::new(CLOUDFLARE_KV_SCHEME, &root, ""),
-                capability: Capability {
-                    create_dir: true,
-
-                    stat: true,
-                    stat_with_if_match: true,
-                    stat_with_if_none_match: true,
-                    stat_with_if_modified_since: true,
-                    stat_with_if_unmodified_since: true,
-
-                    read: true,
-                    read_with_if_match: true,
-                    read_with_if_none_match: true,
-                    read_with_if_modified_since: true,
-                    read_with_if_unmodified_since: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_total_max_size: Some(25 * 1024 * 1024),
-
-                    list: true,
-                    list_with_limit: true,
-                    list_with_recursive: true,
-
-                    delete: true,
-                    delete_max_size: Some(10000),
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_create_dir(true)
+                    .with_stat(true)
+                    .with_stat_with_if_match(true)
+                    .with_stat_with_if_none_match(true)
+                    .with_stat_with_if_modified_since(true)
+                    .with_stat_with_if_unmodified_since(true)
+                    .with_read(true)
+                    .with_read_with_if_match(true)
+                    .with_read_with_if_none_match(true)
+                    .with_read_with_if_modified_since(true)
+                    .with_read_with_if_unmodified_since(true)
+                    .with_write(true)
+                    .with_write_can_empty(true)
+                    .with_write_total_max_size(Some(25 * 1024 * 1024))
+                    .with_list(true)
+                    .with_list_with_recursive(true)
+                    .with_delete(true)
+                    .with_delete_max_size(Some(10000)),
             }),
         })
     }
@@ -202,32 +193,25 @@ impl Service for CloudflareKvBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+            .with_dir_stat(true)
+    }
+
     async fn create_dir(
         &self,
         ctx: &OperationContext,
         path: &str,
         _args: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        let path = build_absolute_path(&self.core.info.root(), path);
-
-        if path == build_absolute_path(&self.core.info.root(), "") {
+        if path == "/" || path.is_empty() {
             return Ok(RpCreateDir::default());
         }
 
-        // Split path into segments and create directories for each level
-        let segments: Vec<&str> = path
-            .trim_start_matches('/')
-            .trim_end_matches('/')
-            .split('/')
-            .collect();
-
-        // Create each directory level
-        let mut current_path = String::from("/");
-        for segment in segments {
-            // Build the current directory path
-            if !current_path.ends_with('/') {
-                current_path.push('/');
-            }
+        let mut current_path = build_absolute_path(&self.core.info.root(), "/");
+        for segment in path.trim_end_matches('/').split('/') {
             current_path.push_str(segment);
             current_path.push('/');
 
@@ -257,15 +241,13 @@ impl Service for CloudflareKvBackend {
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
         let path = build_absolute_path(&self.core.info.root(), path);
-        let new_path = path.trim_end_matches('/');
+        let resp = self.core.metadata(ctx, &path).await?;
 
-        let resp = self.core.metadata(ctx, new_path).await?;
-
-        // Handle non-OK response
         if resp.status() != StatusCode::OK {
-            // Special handling for potential directory paths
-            if path.ends_with('/') && resp.status() == StatusCode::NOT_FOUND {
-                // Try listing the path to check if it's a directory
+            if path.ends_with('/')
+                && resp.status() == StatusCode::NOT_FOUND
+                && !args.is_conditional()
+            {
                 let list_resp = self.core.list(ctx, &path, None, None).await?;
 
                 if list_resp.status() != StatusCode::OK {
@@ -420,7 +402,7 @@ impl Service for CloudflareKvBackend {
         let output: oio::BatchDeleter<CloudflareKvDeleter> = {
             Ok(oio::BatchDeleter::new(
                 CloudflareKvDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 
@@ -509,6 +491,7 @@ mod tests {
 
     struct SequenceTransport {
         responses: Mutex<VecDeque<(StatusCode, String)>>,
+        requests: Arc<Mutex<Vec<http::Uri>>>,
     }
 
     impl SequenceTransport {
@@ -520,12 +503,14 @@ mod tests {
                         .map(|(status, body)| (status, body.to_string()))
                         .collect(),
                 ),
+                requests: Arc::default(),
             }
         }
     }
 
     impl HttpTransport for SequenceTransport {
-        async fn fetch(&self, _req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
+        async fn fetch(&self, req: http::Request<Buffer>) -> Result<Response<HttpBody>> {
+            self.requests.lock().unwrap().push(req.uri().clone());
             let (status, body_str) = self
                 .responses
                 .lock()
@@ -630,6 +615,62 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stat_separates_file_and_directory_prefix() -> Result<()> {
+        let transport = SequenceTransport::new(vec![
+            (
+                StatusCode::OK,
+                r#"{"success":true,"result":{"etag":"file","last_modified":"2026-01-01T00:00:00Z","content_length":4,"is_dir":false}}"#,
+            ),
+            (StatusCode::NOT_FOUND, "no marker"),
+            (
+                StatusCode::OK,
+                r#"{"success":true,"result":[{"name":"root/a/b","metadata":{"etag":"child","last_modified":"2026-01-01T00:00:00Z","content_length":1,"is_dir":false}}]}"#,
+            ),
+            (StatusCode::NOT_FOUND, "no marker"),
+            (StatusCode::OK, r#"{"success":true,"result":[]}"#),
+            (StatusCode::OK, ""),
+            (StatusCode::OK, ""),
+        ]);
+        let requests = transport.requests.clone();
+        let ctx = OperationContext::default().with_http_transport(HttpTransporter::new(transport));
+        let mut backend = test_backend();
+        let core = Arc::get_mut(&mut backend.core).unwrap();
+        core.info = core.info.with_root("/root/");
+        for root in ["", "/"] {
+            backend.create_dir(&ctx, root, OpCreateDir::new()).await?;
+        }
+        assert!(requests.lock().unwrap().is_empty());
+        let op = Operator::from_parts(ctx, Arc::new(backend));
+
+        assert!(op.stat("a").await?.is_file());
+        assert!(op.stat("a/").await?.is_dir());
+        assert_eq!(op.stat("a/").await.unwrap_err().kind(), ErrorKind::NotFound);
+        op.create_dir("new/child/").await?;
+
+        let requests = requests.lock().unwrap();
+        let paths: Vec<_> = requests
+            .iter()
+            .map(|uri| uri.path().split_once("/ns456").unwrap().1)
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "/metadata/root/a",
+                "/metadata/root/a/",
+                "/keys",
+                "/metadata/root/a/",
+                "/keys",
+                "/values/root/new/",
+                "/values/root/new/child/",
+            ]
+        );
+        for request in [&requests[2], &requests[4]] {
+            assert!(request.query().unwrap().ends_with("prefix=root/a/"));
+        }
+        Ok(())
     }
 
     #[tokio::test]

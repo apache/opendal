@@ -56,7 +56,7 @@ func {{ f.go_option }}From(offset uint64) With{{ o.go_prefix }}Fn {
 {%- else %}
 func {{ f.go_option }}({{ f.go_param }} {{ f.go_param_type }}) With{{ o.go_prefix }}Fn {
 	return func(o *{{ o.go_private }}) {
-		o.{{ f.go_field }} = {{ "&" if f.repr in ["owned_string", "owned_string_keep_alive", "borrowed_string", "flagged_millis", "flagged_u64"] else "" }}{{ f.go_param }}
+		o.{{ f.go_field }} = {{ "&" if f.repr in ["string", "millis", "optional_u64"] else "" }}{{ f.go_param }}
 	}
 }
 {%- endif %}
@@ -78,41 +78,11 @@ func parse{{ o.go_prefix }}Options(opts ...With{{ o.go_prefix }}Fn) *{{ o.go_pri
 	}
 	return o
 }
-{%- if o.go_keep_alive_struct %}
 
-// {{ o.go_keep_alive_type }} holds the Go memory that the C options point to.
-type {{ o.go_keep_alive_type }} struct {
-{%- for line in o.go_keep_alive_struct %}
-	{{ line }}
-{%- endfor %}
-}
-{%- endif %}
-{%- set keep_alive_strings = "keepAlive.strings" if o.go_keep_alive_struct else "keepAlive" %}
-{%- set keep_alive_zero = o.go_keep_alive_type ~ "{}" if o.go_keep_alive_struct else "nil" %}
-{% if o.go_keep_alive %}
 // newOpendal{{ o.go_prefix }}Options builds the C options from o. On error it frees
-{%- if o.go_keep_alive_struct %}
-// them; otherwise the caller frees them. The C options borrow the returned
-// memory, so the caller keeps it alive until the C call that uses the options
-// returns.
-{%- elif o.go_borrows %}
-// them; otherwise the caller frees them. The C options borrow the returned
-// bytes, so the caller keeps them alive until the C call that uses the
-// options returns.
-{%- else %}
-// them; otherwise the caller frees them. The C setters copy the strings, and
-// the caller keeps the returned bytes alive until the C call that uses the
-// options returns.
-{%- endif %}
-func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_private }}) (*opendal{{ o.go_prefix }}Options, {{ o.go_keep_alive_type }}, error) {
-	cOpts := ffi.c{{ o.go_prefix }}OptionsNew()
-	var keepAlive {{ o.go_keep_alive_type }}
-{%- else %}
-// newOpendal{{ o.go_prefix }}Options builds the C options from o. On error it frees
-// them; otherwise the caller frees them.
+// them. On success, the caller frees the handle, which owns copies of its inputs.
 func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_private }}) (*opendal{{ o.go_prefix }}Options, error) {
 	cOpts := ffi.c{{ o.go_prefix }}OptionsNew()
-{%- endif %}
 {%- for f in o.fields %}
 {%- if f.repr == "range" %}
 	if o.hasRange {
@@ -124,61 +94,50 @@ func newOpendal{{ o.go_prefix }}Options(ffi *bindings, o *{{ o.go_private }}) (*
 	}
 {%- elif f.repr == "bool" %}
 	ffi.{{ f.go_ffi }}(cOpts, o.{{ f.go_field }})
-{%- elif f.repr in ["usize_zero_unset", "usize", "flagged_usize"] %}
+{%- elif f.repr in ["usize_zero_unset", "usize", "optional_usize"] %}
 	if o.{{ f.go_field }} != 0 {
 		ffi.{{ f.go_ffi }}(cOpts, o.{{ f.go_field }})
 	}
-{%- elif f.repr == "owned_string" %}
+{%- elif f.repr == "string" %}
 	if o.{{ f.go_field }} != nil {
 		ptr, err := BytePtrFromString(*o.{{ f.go_field }})
 		if err != nil {
 			ffi.c{{ o.go_prefix }}OptionsFree(cOpts)
-			return nil, {{ keep_alive_zero ~ ", " if o.go_keep_alive else "" }}err
+			return nil, err
 		}
 		ffi.{{ f.go_ffi }}(cOpts, ptr)
 		runtime.KeepAlive(ptr)
 	}
-{%- elif f.repr in ["owned_string_keep_alive", "borrowed_string"] %}
-	if o.{{ f.go_field }} != nil {
-		data, err := byteSliceFromString(*o.{{ f.go_field }})
-		if err != nil {
-			ffi.c{{ o.go_prefix }}OptionsFree(cOpts)
-			return nil, {{ keep_alive_zero }}, err
-		}
-		ffi.{{ f.go_ffi }}(cOpts, &data[0])
-		{{ keep_alive_strings }} = append({{ keep_alive_strings }}, data)
-	}
-{%- elif f.repr == "flagged_millis" %}
+{%- elif f.repr == "millis" %}
 	if o.{{ f.go_field }} != nil {
 		ffi.{{ f.go_ffi }}(cOpts, o.{{ f.go_field }}.UnixMilli())
 	}
-{%- elif f.repr == "flagged_u64" %}
+{%- elif f.repr == "optional_u64" %}
 	if o.{{ f.go_field }} != nil {
 		ffi.{{ f.go_ffi }}(cOpts, *o.{{ f.go_field }})
 	}
-{%- elif f.repr == "borrowed_pairs" %}
+{%- elif f.repr == "metadata_pairs" %}
 	if len(o.{{ f.go_field }}) > 0 {
-		keepAlive.{{ f.go_field }} = make([]{{ f.pair_go_type }}, 0, len(o.{{ f.go_field }}))
+		pairs := make([]{{ f.pair_go_type }}, 0, len(o.{{ f.go_field }}))
 		for key, value := range o.{{ f.go_field }} {
-			keyData, err := byteSliceFromString(key)
+			keyPtr, err := BytePtrFromString(key)
 			if err != nil {
 				ffi.c{{ o.go_prefix }}OptionsFree(cOpts)
-				return nil, {{ keep_alive_zero }}, err
+				return nil, err
 			}
-			valueData, err := byteSliceFromString(value)
+			valuePtr, err := BytePtrFromString(value)
 			if err != nil {
 				ffi.c{{ o.go_prefix }}OptionsFree(cOpts)
-				return nil, {{ keep_alive_zero }}, err
+				return nil, err
 			}
-			keepAlive.strings = append(keepAlive.strings, keyData, valueData)
-			keepAlive.{{ f.go_field }} = append(keepAlive.{{ f.go_field }}, {{ f.pair_go_type }}{key: &keyData[0], value: &valueData[0]})
+			pairs = append(pairs, {{ f.pair_go_type }}{key: keyPtr, value: valuePtr})
 		}
-		ffi.{{ f.go_ffi }}(cOpts, &keepAlive.{{ f.go_field }}[0], uint(len(keepAlive.{{ f.go_field }})))
-		runtime.KeepAlive(keepAlive.{{ f.go_field }})
+		ffi.{{ f.go_ffi }}(cOpts, &pairs[0], uint(len(pairs)))
+		runtime.KeepAlive(pairs)
 	}
 {%- endif %}
 {%- endfor %}
-	return cOpts, {{ "keepAlive, " if o.go_keep_alive else "" }}nil
+	return cOpts, nil
 }
 {%- endfor %}
 
@@ -188,9 +147,9 @@ type optionsBindings struct {
 {%- for o in options %}
 	{{ field("c" ~ o.go_prefix ~ "OptionsNew") }}func() *opendal{{ o.go_prefix }}Options
 {%- for f in o.fields %}
-{%- if f.repr in ["owned_string", "owned_string_keep_alive", "borrowed_string"] %}
+{%- if f.repr == "string" %}
 	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, *byte)
-{%- elif f.repr == "borrowed_pairs" %}
+{%- elif f.repr == "metadata_pairs" %}
 	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, *{{ f.pair_go_type }}, uint)
 {%- elif f.repr == "range" %}
 	{{ field(f.go_ffi) }}func(*opendal{{ o.go_prefix }}Options, uint64, uint64)

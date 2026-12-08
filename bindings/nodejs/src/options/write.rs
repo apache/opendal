@@ -96,10 +96,6 @@ pub struct WriteOptions {
 
     /// Sets `Content-Type` header for this write operation.
     ///
-    /// ## Capability
-    ///
-    /// Check `Capability.writeWithContentType` before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Content-Type as system metadata on the target file
@@ -110,10 +106,6 @@ pub struct WriteOptions {
     pub content_type: Option<String>,
 
     /// Sets Content-Disposition header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check `Capability.writeWithContentDisposition` before using this feature.
     ///
     /// ### Behavior
     ///
@@ -129,10 +121,6 @@ pub struct WriteOptions {
     pub content_disposition: Option<String>,
 
     /// Sets Cache-Control header for this write operation.
-    ///
-    /// ### Capability
-    ///
-    /// Check `Capability.writeWithCacheControl` before using this feature.
     ///
     /// ### Behavior
     ///
@@ -157,10 +145,6 @@ pub struct WriteOptions {
 
     /// Sets Content-Encoding header for this write request.
     ///
-    /// ### Capability
-    ///
-    /// Check `Capability.writeWithContentEncoding` before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Content-Encoding as system metadata on the target file
@@ -179,23 +163,16 @@ pub struct WriteOptions {
     ///
     /// ### Capability
     ///
-    /// Check `Capability.writeWithUserMetadata` before using this feature.
+    /// Supplying a map, including an empty one, requires
+    /// `Capability.writeWithUserMetadata`. The write returns
+    /// an error whose message includes `Unsupported` when the operator lacks this capability.
     ///
-    /// ### Behavior
+    /// Keys and values are strings. Services may limit their sizes or restrict
+    /// which characters keys can contain. Some services, such as `s3`, return
+    /// keys in lowercase.
     ///
-    /// - If supported, the user metadata will be attached to the object during write
-    /// - Accepts key-value pairs where both key and value are strings
-    /// - Some services, such as `s3`, return keys in lowercase
-    /// - Services may have limitations for user metadata, for example:
-    ///   - Key length is typically limited (e.g., 1024 bytes)
-    ///   - Value length is typically limited (e.g., 4096 bytes)
-    ///   - Total metadata size might be limited
-    ///   - Some characters might be forbidden in keys
-    /// - If not supported, the metadata will be ignored
-    ///
-    /// User metadata provides a way to attach custom metadata to objects during write operations.
-    /// A later `stat()` or `statSync()` returns this metadata as `userMetadata`
-    /// when the service exposes user metadata.
+    /// A later `stat()` or `statSync()` returns the stored `userMetadata`
+    /// when the service exposes it.
     pub user_metadata: Option<std::collections::HashMap<String, String>>,
 
     /// Write only when the file at the write path has this exact ETag.
@@ -275,10 +252,8 @@ pub struct WriteOptions {
     /// Sets Content-Language system metadata on the object being written.
     ///
     /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    /// Check `Capability.writeWithContentLanguage` for support. A
-    /// subsequent `stat()` or `statSync()` can retrieve the stored value as
-    /// `contentLanguage`.
-    /// Services without support may ignore this option.
+    /// A subsequent stat can retrieve the stored value with `Metadata.contentLanguage`.
+    /// Services can ignore this best-effort option.
     pub content_language: Option<String>,
 
     /// Sets how long the new file lives after the write commits.

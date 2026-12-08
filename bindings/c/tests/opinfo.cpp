@@ -17,6 +17,10 @@
  * under the License.
  */
 
+#include <algorithm>
+#include <array>
+#include <cstring>
+
 #include "gtest/gtest.h"
 extern "C" {
 #include "opendal.h"
@@ -62,16 +66,70 @@ protected:
 TEST_F(OpendalOperatorInfoTest, CapabilityTest)
 {
     opendal_capability cap = {};
-    opendal_operator_info_get_capability(this->info, &cap);
+    ASSERT_EQ(opendal_operator_info_get_capability(this->info, &cap, sizeof(cap)), sizeof(cap));
+    EXPECT_EQ(cap.struct_size, sizeof(cap));
+    EXPECT_EQ(cap.reserved, 0u);
+    EXPECT_EQ(cap.write_multi_min_size, 0u);
+    EXPECT_EQ(cap.write_multi_max_size, 0u);
+    EXPECT_EQ(cap.write_total_max_size, 0u);
+    EXPECT_EQ(cap.copy_multi_min_size, 0u);
+    EXPECT_EQ(cap.copy_multi_max_size, 0u);
+    EXPECT_EQ(cap.delete_max_size, 0u);
 
-    EXPECT_TRUE(cap.read);
-    EXPECT_TRUE(cap.stat);
-    EXPECT_TRUE(cap.write);
-    EXPECT_TRUE(cap.write_can_empty);
-    EXPECT_TRUE(cap.create_dir);
-    EXPECT_TRUE(cap.delete_);
-    EXPECT_TRUE(cap.list);
-    EXPECT_TRUE(cap.list_with_recursive);
+    EXPECT_TRUE(opendal_capability_has(&cap, OPENDAL_CAP_READ));
+    EXPECT_TRUE(opendal_capability_has(&cap, OPENDAL_CAP_STAT));
+    EXPECT_TRUE(opendal_capability_has(&cap, OPENDAL_CAP_WRITE));
+    EXPECT_TRUE(opendal_capability_has(&cap, OPENDAL_CAP_WRITE_CAN_EMPTY));
+    EXPECT_TRUE(opendal_capability_has(&cap, OPENDAL_CAP_CREATE_DIR));
+    EXPECT_TRUE(opendal_capability_has(&cap, OPENDAL_CAP_DELETE));
+    EXPECT_TRUE(opendal_capability_has(&cap, OPENDAL_CAP_LIST));
+    EXPECT_TRUE(opendal_capability_has(&cap, OPENDAL_CAP_LIST_WITH_RECURSIVE));
+}
+
+TEST_F(OpendalOperatorInfoTest, CapabilityLengthQueriesAndPrefixes)
+{
+    constexpr size_t required = sizeof(opendal_capability);
+    EXPECT_EQ(opendal_operator_info_get_capability(this->info, nullptr, 0), required);
+    EXPECT_EQ(opendal_operator_info_get_capability(this->info, nullptr, required), required);
+    EXPECT_EQ(opendal_operator_info_get_capability(nullptr, nullptr, 0), 0u);
+
+    std::array<unsigned char, required + 8> sentinel;
+    sentinel.fill(0xa5);
+    alignas(opendal_capability) auto buffer = sentinel;
+    auto* cap = reinterpret_cast<opendal_capability*>(buffer.data());
+    EXPECT_EQ(opendal_operator_info_get_capability(nullptr, cap, buffer.size()), 0u);
+    EXPECT_EQ(buffer, sentinel);
+
+    opendal_capability reference;
+    ASSERT_EQ(opendal_operator_info_get_capability(this->info, &reference, required), required);
+    for (size_t capacity : std::array<size_t, 11>{0, 1, 3, 4, 15, 16, 23, 24, 71, 72, buffer.size()}) {
+        SCOPED_TRACE(capacity);
+        buffer = sentinel;
+        EXPECT_EQ(opendal_operator_info_get_capability(this->info, cap, capacity), required);
+        const auto written = std::min(capacity, required);
+        EXPECT_TRUE(std::equal(buffer.begin() + written, buffer.end(), sentinel.begin() + written));
+        if (written < sizeof(reference.struct_size)) {
+            EXPECT_TRUE(std::none_of(buffer.begin(), buffer.begin() + written,
+                [](unsigned char byte) { return byte == 0xa5; }));
+        } else {
+            uint32_t prefix_size;
+            std::memcpy(&prefix_size, buffer.data(), sizeof(prefix_size));
+            EXPECT_EQ(prefix_size, written);
+        }
+        if (written > sizeof(reference.struct_size)) {
+            const auto* bytes = reinterpret_cast<const unsigned char*>(&reference);
+            EXPECT_EQ(std::memcmp(buffer.data() + sizeof(reference.struct_size),
+                          bytes + sizeof(reference.struct_size), written - sizeof(reference.struct_size)),
+                0);
+        }
+    }
+}
+
+TEST_F(OpendalOperatorInfoTest, Hints)
+{
+    EXPECT_EQ(opendal_operator_info_get_hints(nullptr), 0u);
+    const uint64_t hints = opendal_operator_info_get_hints(this->info);
+    EXPECT_FALSE(opendal_hints_has(hints, OPENDAL_HINT_SHARED));
 }
 
 TEST_F(OpendalOperatorInfoTest, InfoTest)

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use http::StatusCode;
 use log::debug;
-use reqsign_core::ProvideCredentialChain;
+use reqsign_core::ProvideCredential;
 use reqsign_core::ProvideCredentialDyn;
 use reqsign_openstack_keystone::Credential;
 use reqsign_openstack_keystone::KeystoneCredentialProvider;
@@ -41,10 +41,18 @@ use opendal_core::*;
 /// For more information about swift-compatible services, refer to [Compatible Services](#compatible-services).
 #[doc = include_str!("docs.md")]
 #[doc = include_str!("compatible_services.md")]
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SwiftBuilder {
     pub(super) config: SwiftConfig,
-    pub(super) credential_provider_chain: Option<ProvideCredentialChain<Credential>>,
+    pub(super) credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>>,
+}
+
+impl Debug for SwiftBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SwiftBuilder")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SwiftBuilder {
@@ -155,13 +163,18 @@ impl SwiftBuilder {
         self
     }
 
-    /// Use a Reqsign credential provider chain in place of the configured
+    /// Use a custom credential provider or chain in place of the configured
     /// token or Keystone identity options.
     ///
-    /// If the endpoint is omitted, the credentials must include a public
-    /// object-store endpoint in their service catalog.
-    pub fn credential_provider_chain(mut self, chain: ProvideCredentialChain<Credential>) -> Self {
-        self.credential_provider_chain = Some(chain);
+    /// The last call wins. If the endpoint is omitted, the credentials must
+    /// include a public object-store endpoint in their service catalog.
+    /// Use the types from [`opendal_core::reqsign_core`] and
+    /// [`crate::reqsign_openstack_keystone`].
+    pub fn credential_provider(
+        mut self,
+        provider: impl ProvideCredential<Credential = Credential> + 'static,
+    ) -> Self {
+        self.credential_provider = Some(Arc::new(provider));
         self
     }
 
@@ -229,8 +242,8 @@ impl Builder for SwiftBuilder {
         };
 
         let credential_provider: Option<Arc<dyn ProvideCredentialDyn<Credential = Credential>>> =
-            if let Some(chain) = self.credential_provider_chain {
-                Some(Arc::new(chain))
+            if let Some(provider) = self.credential_provider {
+                Some(provider)
             } else if let Some(auth_url) = self.config.auth_url.filter(|url| !url.is_empty()) {
                 let (Some(username), Some(password), Some(project_name)) = (
                     self.config.username.filter(|name| !name.is_empty()),
@@ -282,53 +295,34 @@ impl Builder for SwiftBuilder {
         Ok(SwiftBackend {
             core: Arc::new(SwiftCore {
                 info: ServiceInfo::new(SWIFT_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-                    stat_with_if_match: true,
-                    stat_with_if_none_match: true,
-                    stat_with_if_modified_since: true,
-                    stat_with_if_unmodified_since: true,
-
-                    read: true,
-                    read_with_suffix: true,
-                    read_with_if_match: true,
-                    read_with_if_none_match: true,
-                    read_with_if_modified_since: true,
-                    read_with_if_unmodified_since: true,
-
-                    write: true,
-                    write_can_empty: true,
-                    write_can_multi: true,
-                    write_multi_min_size: Some(5 * 1024 * 1024),
-                    write_multi_max_size: if cfg!(target_pointer_width = "64") {
-                        Some(5 * 1024 * 1024 * 1024)
-                    } else {
-                        Some(usize::MAX)
-                    },
-                    write_with_content_type: true,
-                    write_with_content_disposition: true,
-                    write_with_content_encoding: true,
-                    write_with_cache_control: true,
-                    write_with_user_metadata: true,
-
-                    delete: true,
-                    delete_max_size: Some(10000),
-
-                    copy: true,
-
-                    list: true,
-                    list_with_recursive: true,
-                    list_with_start_after: true,
-
-                    presign: has_temp_url_key,
-                    presign_stat: has_temp_url_key,
-                    presign_read: has_temp_url_key,
-                    presign_write: has_temp_url_key,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_stat_with_if_match(true)
+                    .with_stat_with_if_none_match(true)
+                    .with_stat_with_if_modified_since(true)
+                    .with_stat_with_if_unmodified_since(true)
+                    .with_read(true)
+                    .with_read_with_suffix(true)
+                    .with_read_with_if_match(true)
+                    .with_read_with_if_none_match(true)
+                    .with_read_with_if_modified_since(true)
+                    .with_read_with_if_unmodified_since(true)
+                    .with_write(true)
+                    .with_create_dir(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_multi(true)
+                    .with_write_multi_min_size(Some(5 * 1024 * 1024))
+                    .with_write_multi_max_size(Some(5 * 1024 * 1024 * 1024))
+                    .with_write_with_user_metadata(true)
+                    .with_delete(true)
+                    .with_delete_max_size(Some(10000))
+                    .with_copy(true)
+                    .with_list(true)
+                    .with_list_with_recursive(true)
+                    .with_list_with_start_after(true)
+                    .with_presign_stat(has_temp_url_key)
+                    .with_presign_read(has_temp_url_key)
+                    .with_presign_write(has_temp_url_key),
                 root,
                 endpoint,
                 container,
@@ -363,16 +357,19 @@ impl Service for SwiftBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
+    }
+
     async fn create_dir(
         &self,
-        _ctx: &OperationContext,
-        _path: &str,
-        _args: OpCreateDir,
+        ctx: &OperationContext,
+        path: &str,
+        _: OpCreateDir,
     ) -> Result<RpCreateDir> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "operation is not supported",
-        ))
+        write_empty_dir_marker(self, ctx, path).await
     }
 
     async fn stat(&self, ctx: &OperationContext, path: &str, args: OpStat) -> Result<RpStat> {
@@ -429,7 +426,7 @@ impl Service for SwiftBackend {
         let output: oio::BatchDeleter<SwiftDeleter> = {
             Ok(oio::BatchDeleter::new(
                 SwiftDeleter::new(self.core.clone(), ctx.clone()),
-                self.core.capability.delete_max_size,
+                self.core.capability.delete_max_size(),
             ))
         }?;
 

@@ -18,80 +18,15 @@
  */
 
 #include "gtest/gtest.h"
-#include <cstddef>
 #include <cstdint>
 #include <type_traits>
-#include <utility>
 
 extern "C" {
 #include "opendal.h"
 }
 
-// opendal_stat_options as released before options.rs was generated from core.
-// Its members are C ABI, so the generator must keep their order, types, and
-// offsets, and these functions with these exact prototypes.
 #define ASSERT_SIGNATURE(fn, type) \
     static_assert(std::is_same<decltype(&fn), type>::value, #fn " changed its signature")
-#define ASSERT_MEMBER_TYPE(member, type)                                             \
-    static_assert(std::is_same<decltype(opendal_stat_options::member), type>::value, \
-        "opendal_stat_options." #member " changed its type")
-
-ASSERT_MEMBER_TYPE(version, const char*);
-ASSERT_MEMBER_TYPE(if_match, const char*);
-ASSERT_MEMBER_TYPE(if_none_match, const char*);
-ASSERT_MEMBER_TYPE(has_if_modified_since, bool);
-ASSERT_MEMBER_TYPE(if_modified_since, int64_t);
-ASSERT_MEMBER_TYPE(has_if_unmodified_since, bool);
-ASSERT_MEMBER_TYPE(if_unmodified_since, int64_t);
-ASSERT_MEMBER_TYPE(override_content_type, const char*);
-ASSERT_MEMBER_TYPE(override_cache_control, const char*);
-ASSERT_MEMBER_TYPE(override_content_disposition, const char*);
-
-namespace {
-
-// Converts to any member type, so brace initialization with N of these
-// compiles only when the aggregate has at least N members.
-struct any_member {
-    template <typename T>
-    operator T() const;
-};
-
-template <typename T, typename... Args>
-auto brace_initializable(int) -> decltype(void(T { std::declval<Args>()... }), std::true_type {});
-template <typename T, typename... Args>
-std::false_type brace_initializable(...);
-
-} // namespace
-
-// Exactly the ten members above: an eleventh member fails here.
-static_assert(decltype(brace_initializable<opendal_stat_options,
-                  any_member, any_member, any_member, any_member, any_member,
-                  any_member, any_member, any_member, any_member, any_member>(0))::value,
-    "opendal_stat_options lost a member");
-static_assert(!decltype(brace_initializable<opendal_stat_options,
-                  any_member, any_member, any_member, any_member, any_member,
-                  any_member, any_member, any_member, any_member, any_member, any_member>(0))::value,
-    "opendal_stat_options gained a member");
-
-#if UINTPTR_MAX == UINT64_MAX
-static_assert(sizeof(opendal_stat_options) == 80, "opendal_stat_options changed its size");
-static_assert(offsetof(opendal_stat_options, version) == 0, "version moved");
-static_assert(offsetof(opendal_stat_options, if_match) == 8, "if_match moved");
-static_assert(offsetof(opendal_stat_options, if_none_match) == 16, "if_none_match moved");
-static_assert(offsetof(opendal_stat_options, has_if_modified_since) == 24,
-    "has_if_modified_since moved");
-static_assert(offsetof(opendal_stat_options, if_modified_since) == 32, "if_modified_since moved");
-static_assert(offsetof(opendal_stat_options, has_if_unmodified_since) == 40,
-    "has_if_unmodified_since moved");
-static_assert(offsetof(opendal_stat_options, if_unmodified_since) == 48,
-    "if_unmodified_since moved");
-static_assert(offsetof(opendal_stat_options, override_content_type) == 56,
-    "override_content_type moved");
-static_assert(offsetof(opendal_stat_options, override_cache_control) == 64,
-    "override_cache_control moved");
-static_assert(offsetof(opendal_stat_options, override_content_disposition) == 72,
-    "override_content_disposition moved");
-#endif
 
 ASSERT_SIGNATURE(opendal_stat_options_new, struct opendal_stat_options* (*)(void));
 ASSERT_SIGNATURE(opendal_stat_options_free, void (*)(struct opendal_stat_options*));
@@ -112,58 +47,10 @@ ASSERT_SIGNATURE(opendal_stat_options_set_override_cache_control,
 ASSERT_SIGNATURE(opendal_stat_options_set_override_content_disposition,
     void (*)(struct opendal_stat_options*, const char*));
 
-// The string setters store the caller's pointer, and the timestamp setters
-// also set the matching `has_*` member.
-TEST(OpendalStatOptionsTest, SettersStoreValues)
+TEST(OpendalStatOptionsTest, NullPointerGuards)
 {
-    // Stack strings: freeing one of them fails under AddressSanitizer.
-    char version[] = "v1";
-    char if_match[] = "\"m\"";
-    char if_none_match[] = "\"n\"";
-    char content_type[] = "text/plain";
-    char cache_control[] = "no-cache";
-    char content_disposition[] = "attachment";
-
-    opendal_stat_options_set_version(nullptr, version);
+    opendal_stat_options_set_version(nullptr, "value");
     opendal_stat_options_set_if_modified_since(nullptr, 1);
-
-    opendal_stat_options* opts = opendal_stat_options_new();
-    ASSERT_NE(opts, nullptr);
-    EXPECT_EQ(opts->version, nullptr);
-    EXPECT_EQ(opts->if_match, nullptr);
-    EXPECT_EQ(opts->if_none_match, nullptr);
-    EXPECT_FALSE(opts->has_if_modified_since);
-    EXPECT_EQ(opts->if_modified_since, 0);
-    EXPECT_FALSE(opts->has_if_unmodified_since);
-    EXPECT_EQ(opts->if_unmodified_since, 0);
-    EXPECT_EQ(opts->override_content_type, nullptr);
-    EXPECT_EQ(opts->override_cache_control, nullptr);
-    EXPECT_EQ(opts->override_content_disposition, nullptr);
-
-    opendal_stat_options_set_version(opts, version);
-    opendal_stat_options_set_if_match(opts, if_match);
-    opendal_stat_options_set_if_none_match(opts, if_none_match);
-    opendal_stat_options_set_if_modified_since(opts, 1700000000123);
-    opendal_stat_options_set_if_unmodified_since(opts, -1);
-    opendal_stat_options_set_override_content_type(opts, content_type);
-    opendal_stat_options_set_override_cache_control(opts, cache_control);
-    opendal_stat_options_set_override_content_disposition(opts, content_disposition);
-
-    EXPECT_EQ(opts->version, version);
-    EXPECT_EQ(opts->if_match, if_match);
-    EXPECT_EQ(opts->if_none_match, if_none_match);
-    EXPECT_TRUE(opts->has_if_modified_since);
-    EXPECT_EQ(opts->if_modified_since, 1700000000123);
-    EXPECT_TRUE(opts->has_if_unmodified_since);
-    EXPECT_EQ(opts->if_unmodified_since, -1);
-    EXPECT_EQ(opts->override_content_type, content_type);
-    EXPECT_EQ(opts->override_cache_control, cache_control);
-    EXPECT_EQ(opts->override_content_disposition, content_disposition);
-
-    opendal_stat_options_set_version(opts, nullptr);
-    EXPECT_EQ(opts->version, nullptr);
-
-    opendal_stat_options_free(opts);
 }
 
 class OpendalStatOptionsMemoryTest : public ::testing::Test {

@@ -68,10 +68,9 @@ func (op *Operator) Stat(ctx context.Context, path string, opts ...WithStatFn) (
 	}
 
 	var cOpts *opendalStatOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseStatOptions(opts...)
-		cOpts, keepAlive, err = newOpendalStatOptions(op.ffi, o)
+		cOpts, err = newOpendalStatOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -80,7 +79,6 @@ func (op *Operator) Stat(ctx context.Context, path string, opts ...WithStatFn) (
 	meta, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalMetadata, error) {
 		return op.ffi.operatorStat(inner, path, cOpts, token)
 	})
-	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}

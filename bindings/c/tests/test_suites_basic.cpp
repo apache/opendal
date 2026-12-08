@@ -20,6 +20,7 @@
 #include "test_framework.h"
 
 #include <memory>
+#include <utility>
 
 // Test: Basic check operation
 void test_check(opendal_test_context* ctx)
@@ -29,9 +30,9 @@ void test_check(opendal_test_context* ctx)
     OPENDAL_ASSERT_NOT_NULL(info, "Should be able to get operator info");
 
     opendal_capability cap;
-    opendal_operator_info_get_capability(info, &cap);
+    opendal_operator_info_get_capability(info, &cap, sizeof(cap));
 
-    if (cap.list) {
+    if (opendal_capability_has(&cap, OPENDAL_CAP_LIST)) {
         // Only perform the standard check if list operations are supported
         opendal_error* error = opendal_operator_check(ctx->config->operator_instance);
         OPENDAL_ASSERT_NO_ERROR(error, "Check operation should succeed");
@@ -73,6 +74,56 @@ void test_write_read(opendal_test_context* ctx)
     // Cleanup
     opendal_bytes_free(&read_data);
     opendal_operator_delete(ctx->config->operator_instance, path);
+}
+
+void test_write_with_cache_control(opendal_test_context* ctx)
+{
+    const auto* op = ctx->config->operator_instance;
+    const char* requested = "max-age=60";
+    uint8_t content[] = { 'h', 'e', 'l', 'l', 'o' };
+    const opendal_bytes data = { content, sizeof(content), sizeof(content) };
+    const std::unique_ptr<opendal_write_options, decltype(&opendal_write_options_free)> opts(
+        opendal_write_options_new(), opendal_write_options_free);
+    opendal_write_options_set_cache_control(opts.get(), requested);
+
+    std::unique_ptr<char, decltype(&opendal_string_free)> reported(nullptr, opendal_string_free);
+    for (bool with_option : { true, false }) {
+        const char* path = with_option ? "test_cache_requested.bin" : "test_cache_default.bin";
+        OPENDAL_ASSERT_NO_ERROR(opendal_operator_write_with(op, path, &data, with_option ? opts.get() : nullptr),
+            "Write should succeed with best-effort options or defaults");
+
+        opendal_metadata* raw_meta = nullptr;
+        OPENDAL_ASSERT_NO_ERROR(opendal_operator_stat(op, path, &raw_meta), "Stat should succeed");
+        const std::unique_ptr<opendal_metadata, decltype(&opendal_metadata_free)> meta(raw_meta, opendal_metadata_free);
+        OPENDAL_ASSERT_NOT_NULL(meta.get(), "Stat should return metadata");
+        OPENDAL_ASSERT(opendal_metadata_is_file(meta.get()), "Stat should report a file");
+        OPENDAL_ASSERT_EQ(sizeof(content), opendal_metadata_content_length(meta.get()), "Stat should report the written size");
+        std::unique_ptr<char, decltype(&opendal_string_free)> actual(opendal_metadata_cache_control(meta.get()), opendal_string_free);
+
+        opendal_bytes read_data = {};
+        OPENDAL_ASSERT_NO_ERROR(opendal_operator_read(op, path, &read_data), "Read should succeed");
+        const bool same_bytes = read_data.len == sizeof(content) && read_data.data != nullptr
+            && memcmp(content, read_data.data, sizeof(content)) == 0;
+        opendal_bytes_free(&read_data);
+        OPENDAL_ASSERT_NO_ERROR(opendal_operator_delete(op, path), "Cleanup should succeed");
+        OPENDAL_ASSERT(same_bytes, "Read should return the written bytes");
+
+        if (with_option) {
+            if (strcmp(ctx->config->scheme, "memory") == 0) {
+                OPENDAL_ASSERT_NOT_NULL(actual.get(), "Memory should persist cache control");
+                OPENDAL_ASSERT_STR_EQ(requested, actual.get(), "Memory should return the requested value");
+                return;
+            }
+            if (!actual || strcmp(requested, actual.get()) == 0) {
+                return;
+            }
+            // Compare with a default write to an equivalent object in this fixture.
+            reported = std::move(actual);
+        } else {
+            OPENDAL_ASSERT_NOT_NULL(actual.get(), "The control object should report the service default");
+            OPENDAL_ASSERT_STR_EQ(actual.get(), reported.get(), "Stat should report the service default");
+        }
+    }
 }
 
 // Test: Exists operation
@@ -235,6 +286,12 @@ void test_create_dir(opendal_test_context* ctx)
 opendal_test_case basic_tests[] = {
     { "check", test_check, NO_CAPABILITY },
     { "write_read", test_write_read, make_capability_read_write() },
+    { "write_with_cache_control", test_write_with_cache_control, [] {
+         auto cap = make_capability_write_delete();
+         cap.read = true;
+         cap.stat = true;
+         return cap;
+     }() },
     { "exists", test_exists, make_capability_write() },
     { "stat", test_stat, make_capability_write_stat() },
     { "delete", test_delete, make_capability_write_delete() },

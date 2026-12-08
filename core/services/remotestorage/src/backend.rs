@@ -163,31 +163,17 @@ impl Builder for RemoteStorageBuilder {
             }
         };
 
-        let capability = Capability {
-            stat: true,
-
-            read: true,
-            read_with_suffix: true,
+        let capability = Capability::new()
+            .with_stat(true)
+            .with_read(true)
+            .with_read_with_suffix(true)
             // The specification defines conditional GET for If-None-Match
             // only; servers ignore If-Match on GET.
-            read_with_if_none_match: true,
-
-            write: true,
-            // Servers accept empty documents, but `write_can_empty` would make
-            // the simulate layer fake `create_dir` by writing an empty object
-            // at a folder path, which remoteStorage servers reject: folders
-            // exist only while they contain documents.
-            write_can_empty: false,
-            write_with_content_type: true,
-
-            delete: true,
-
-            list: true,
-
-            shared: true,
-
-            ..Default::default()
-        };
+            .with_read_with_if_none_match(true)
+            .with_write(true)
+            .with_write_can_empty(true)
+            .with_delete(true)
+            .with_list(true);
 
         Ok(RemoteStorageBackend {
             core: Arc::new(RemoteStorageCore {
@@ -223,6 +209,10 @@ impl Service for RemoteStorageBackend {
         self.core.capability
     }
 
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
+    }
+
     async fn create_dir(
         &self,
         _ctx: &OperationContext,
@@ -242,8 +232,27 @@ impl Service for RemoteStorageBackend {
 
         // A folder exists while it contains at least one document, and an
         // empty or missing folder lists no items.
-        if path.ends_with('/') {
-            let desc = self.core.list_folder(ctx, Operation::Stat, path).await?;
+        if let Some(document) = path.strip_suffix('/') {
+            let desc = match self.core.list_folder(ctx, Operation::Stat, path).await {
+                Ok(desc) => desc,
+                Err(err) => {
+                    // Some servers return a conflict for a folder request on a document.
+                    if err.kind() == ErrorKind::Conflict
+                        && self
+                            .core
+                            .head(ctx, document)
+                            .await
+                            .is_ok_and(|resp| resp.status() == StatusCode::OK)
+                    {
+                        return Err(Error::new(
+                            ErrorKind::NotFound,
+                            "remoteStorage path is a document",
+                        )
+                        .set_source(err));
+                    }
+                    return Err(err);
+                }
+            };
             return if desc.items.is_empty() {
                 Err(Error::new(
                     ErrorKind::NotFound,

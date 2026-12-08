@@ -28,17 +28,32 @@ See the [source build instructions](CONTRIBUTING.md#run-the-guide).
 
 #### `opendal_capability` layout
 
-The Go binding mirrors the native `opendal_capability` struct and reads it
-through `opendal_operator_info_get_capability`. In this release the struct
-appends new fields after the released ones and grows in size, and the function
-writes it into caller-provided storage instead of returning it by value.
-Existing `Capability` methods keep their names and signatures. See the
-[C upgrade guide](../c/upgrade.md#opendal_capability-abi-change) for the
-layout change.
+Go v0.2.0 requires native ABI 2 and a capability snapshot of at least 72 bytes.
+The loader validates the ABI and snapshot size before resolving operation
+symbols. If you supply a native library through `OPENDAL_C_LIB_PATH`, rebuild
+it from the matching OpenDAL source.
 
-If you supply a native library, build it from the OpenDAL sources matching
-your Go binding. The binding checks the ABI version, capability layout size,
-and required symbols before using native handles.
+When upgrading from v0.1.16, replace `info.GetFullCapability()` with
+`info.GetCapability()` to query the operations supported by the operator and
+its layers. Go v0.2.0 removes `info.GetNativeCapability()` and exposes only
+the effective capabilities. To check whether operators share storage, replace
+`info.GetFullCapability().Shared()` with `info.GetHints().Shared()`.
+`GetHints()` also exposes `DirStat()` and `FileAndDirCoexist()`.
+
+Capability limit methods now return `uint64`. A zero value indicates an unset
+limit. Compare limits as `uint64` and convert to `uint` or `int` only after checking
+the range required by the allocation or option.
+
+Pass best-effort options such as `WriteWithContentType`,
+`StatWithOverrideContentType`, and `ListWithLimit` directly. Services may
+ignore them. See the [C upgrade guide](../c/upgrade.md#opendal_capability-abi-change)
+for the native snapshot layout.
+
+#### Native operation options
+
+The C list, stat, delete, read, reader, write, and copy options are now opaque
+handles that own their strings and write metadata. Go callers continue to use
+the existing functional options.
 
 #### `context.Context` parameter on I/O operations
 
@@ -73,7 +88,9 @@ _, err = w.Close(ctx)
 ```
 
 Custom native builds must provide the `opendal_cancel_token_*` and
-`*_with_cancel` symbols. Build from the matching OpenDAL sources.
+`*_with_cancel` symbols. The Go binding requires
+`opendal_writer_abort_with_cancel` at load time. Rebuild the native library
+from the matching OpenDAL sources before using it with this binding.
 
 #### Empty string options
 

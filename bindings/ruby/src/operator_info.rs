@@ -24,7 +24,7 @@ use magnus::Error;
 use magnus::RModule;
 use magnus::method;
 
-use crate::capability::Capability;
+use crate::capability::{Capability, Hints};
 use crate::*;
 
 /// Metadata for operator, users can use this metadata to get information of operator.
@@ -69,6 +69,14 @@ impl OperatorInfo {
     pub fn capability(&self) -> Capability {
         Capability::new(self.0.capability())
     }
+
+    /// @yard
+    /// @def hints
+    /// Gets the storage properties of the composed operator.
+    /// @return [OpenDal::Hints]
+    pub fn hints(&self) -> Hints {
+        Hints::new(self.0.hints())
+    }
 }
 
 pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
@@ -77,6 +85,7 @@ pub fn include(ruby: &Ruby, gem_module: &RModule) -> Result<(), Error> {
     class.define_method("root", method!(OperatorInfo::root, 0))?;
     class.define_method("name", method!(OperatorInfo::name, 0))?;
     class.define_method("capability", method!(OperatorInfo::capability, 0))?;
+    class.define_method("hints", method!(OperatorInfo::hints, 0))?;
 
     Ok(())
 }

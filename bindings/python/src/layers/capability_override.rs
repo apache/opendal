@@ -20,7 +20,7 @@ use super::PythonLayer;
 use crate::*;
 use opendal::Operator;
 
-/// A layer that overrides the full capability exposed by an operator.
+/// Override the capabilities and storage hints exposed by an operator.
 #[pyclass(module = "opendal.layers", extends=Layer)]
 #[derive(Clone)]
 pub struct CapabilityOverrideLayer(ocore::layers::CapabilityOverrideLayer);
@@ -37,7 +37,7 @@ impl CapabilityOverrideLayer {
     /// Parameters
     /// ----------
     /// overrides : str
-    ///     Comma-separated capability override entries.
+    ///     Comma-separated capability and storage hint override entries.
     ///
     /// Returns
     /// -------

@@ -471,18 +471,13 @@ pub struct ReadOptions {
     /// the given chunk size. Without `chunk`, OpenDAL does not read concurrently.
     /// `0` has the same behavior as `1`.
     pub concurrent: Option<usize>,
-    /// Set `chunk` for the operation.
+    /// Set the chunk size in bytes. An omitted value or `0` reads the range in a single request.
     ///
-    /// By default, OpenDAL reads the range with a single request instead of in chunks. Users can set chunk
-    /// based on their own needs.
-    /// `0` has the same behavior as `None`.
-    ///
-    /// A read with a positive `chunk` and no `size` first
-    /// stats the file to learn its length, unless `content_length_hint` is set.
-    /// That stat carries the read's version and conditions, so each of them
-    /// also needs its stat capability, such as
-    /// `op.capability().stat_with_if_modified_since` for
-    /// `if_modified_since`; otherwise the read raises
+    /// A read with a positive `chunk` and no `size` first stats the file to
+    /// learn its length, unless `content_length_hint` is set. That stat
+    /// carries the read's version and conditions, so it also needs their
+    /// stat capabilities, such as `op.capability().stat_with_if_modified_since`
+    /// for `if_modified_since`. Missing stat support raises
     /// `opendal.exceptions.Unsupported`.
     pub chunk: Option<usize>,
     /// Each call to `read()` reads a single byte range, and so does each read
@@ -778,10 +773,6 @@ pub struct WriteOptions {
     pub concurrent: Option<usize>,
     /// Sets Cache-Control header for this write operation.
     ///
-    /// ### Capability
-    ///
-    /// Check `op.capability().write_with_cache_control` before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Cache-Control as system metadata on the target file
@@ -804,10 +795,6 @@ pub struct WriteOptions {
     pub cache_control: Option<String>,
     /// Sets `Content-Type` header for this write operation.
     ///
-    /// ## Capability
-    ///
-    /// Check `op.capability().write_with_content_type` before using this feature.
-    ///
     /// ### Behavior
     ///
     /// - If supported, sets Content-Type as system metadata on the target file
@@ -817,10 +804,6 @@ pub struct WriteOptions {
     /// This operation allows specifying the media type of the content being written.
     pub content_type: Option<String>,
     /// Sets Content-Disposition header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check `op.capability().write_with_content_disposition` before using this feature.
     ///
     /// ### Behavior
     ///
@@ -835,10 +818,6 @@ pub struct WriteOptions {
     /// This operation allows controlling how the content should be displayed or downloaded.
     pub content_disposition: Option<String>,
     /// Sets Content-Encoding header for this write request.
-    ///
-    /// ### Capability
-    ///
-    /// Check `op.capability().write_with_content_encoding` before using this feature.
     ///
     /// ### Behavior
     ///
@@ -856,9 +835,8 @@ pub struct WriteOptions {
     /// Sets Content-Language system metadata on the object being written.
     ///
     /// Use a language tag or a comma-separated list of tags, such as `fr-CA, en`.
-    /// Check `op.capability().write_with_content_language` for support. A
-    /// subsequent stat can retrieve the stored value with `Metadata.content_language`.
-    /// Services without support may ignore this option.
+    /// A subsequent stat can retrieve the stored value with `Metadata.content_language`.
+    /// Services can ignore this best-effort option.
     pub content_language: Option<String>,
     /// Write only when the file at the write path has this exact ETag.
     ///
@@ -938,23 +916,15 @@ pub struct WriteOptions {
     ///
     /// ### Capability
     ///
-    /// Check `op.capability().write_with_user_metadata` before using this feature.
+    /// Supplying a map, including an empty one, requires
+    /// `op.capability().write_with_user_metadata`. The write raises
+    /// `opendal.exceptions.Unsupported` when the operator lacks this capability.
     ///
-    /// ### Behavior
+    /// Keys and values are strings. Services may limit their sizes or restrict
+    /// which characters keys can contain. Some services, such as `s3`, return
+    /// keys in lowercase.
     ///
-    /// - If supported, the user metadata will be attached to the object during write
-    /// - Accepts key-value pairs where both key and value are strings
-    /// - Some services, such as `s3`, return keys in lowercase
-    /// - Services may have limitations for user metadata, for example:
-    ///   - Key length is typically limited (e.g., 1024 bytes)
-    ///   - Value length is typically limited (e.g., 4096 bytes)
-    ///   - Total metadata size might be limited
-    ///   - Some characters might be forbidden in keys
-    /// - If not supported, the metadata will be ignored
-    ///
-    /// User metadata provides a way to attach custom metadata to objects during write operations.
-    /// A later `stat()` returns this metadata as `user_metadata` when the
-    /// service exposes user metadata.
+    /// A later `stat()` returns the stored `user_metadata` when the service exposes it.
     pub user_metadata: Option<std::collections::HashMap<String, String>>,
     /// Sets how long the new file lives after the write commits.
     ///

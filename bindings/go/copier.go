@@ -89,10 +89,9 @@ func (op *Operator) Copier(ctx context.Context, src, dest string, opts ...WithCo
 	}
 
 	var cOpts *opendalCopyOptions
-	var keepAlive [][]byte
 	if len(opts) > 0 {
 		o := parseCopyOptions(opts...)
-		cOpts, keepAlive, err = newOpendalCopyOptions(op.ffi, o)
+		cOpts, err = newOpendalCopyOptions(op.ffi, o)
 		if err != nil {
 			return nil, err
 		}
@@ -101,9 +100,6 @@ func (op *Operator) Copier(ctx context.Context, src, dest string, opts ...WithCo
 	inner, err := withCancelTokenValue(op.ffi, ctx, func(token *opendalCancelToken) (*opendalCopier, error) {
 		return op.ffi.operatorCopier(opInner, src, dest, cOpts, token)
 	})
-	// cOpts holds raw pointers into the Go buffers tracked by keepAlive.
-	// Keep them reachable until the native call above has returned.
-	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return nil, err
 	}

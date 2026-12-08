@@ -25,5 +25,6 @@
 namespace opendal::utils {
 
 Capability parse_capability(const ffi::Capability &cap);
+Hints parse_hints(const ffi::Hints &hints);
 
 }  // namespace opendal::utils

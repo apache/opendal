@@ -387,24 +387,21 @@ impl Builder for GoosefsBuilder {
         Ok(GoosefsBackend {
             core: Arc::new(GoosefsCore::new(
                 ServiceInfo::new(GOOSEFS_SCHEME, &root, ""),
-                Capability {
-                    stat: true,
-                    read: true,
-                    write: true,
-                    write_can_multi: true,
+                Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_write(true)
+                    .with_write_can_multi(true)
                     // Authoritative Create: write-via-temp then
                     // GoosefsCore::rename(..., if_not_exists=true), backed by Master
                     // no-replace rename. Not CreateFile on the final path
                     // (writes go to .opendal.tmp.*).
-                    write_with_if_not_exists: true,
-                    create_dir: true,
-                    delete: true,
-                    list: true,
-                    rename: true,
-                    rename_with_if_not_exists: true,
-                    shared: true,
-                    ..Default::default()
-                },
+                    .with_write_with_if_not_exists(true)
+                    .with_create_dir(true)
+                    .with_delete(true)
+                    .with_list(true)
+                    .with_rename(true)
+                    .with_rename_with_if_not_exists(true),
                 root,
                 goosefs_config,
             )),
@@ -431,6 +428,10 @@ impl Service for GoosefsBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(
@@ -801,9 +802,9 @@ mod tests {
             .build()
             .expect("build");
         let cap = backend.capability();
-        assert!(cap.write_with_if_not_exists);
+        assert!(cap.write_with_if_not_exists());
         assert!(
-            cap.rename_with_if_not_exists,
+            cap.rename_with_if_not_exists(),
             "rename_with_if_not_exists must be declared for Create publish"
         );
     }

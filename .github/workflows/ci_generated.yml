@@ -1,0 +1,122 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Generated Code CI
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      # Include the PR paths of each binding workflow that skips regeneration.
+      - "core/Cargo.toml"
+      - "core/Cargo.lock"
+      - "core/src/**"
+      - "core/core/Cargo.toml"
+      - "core/core/src/**"
+      - "!core/core/src/docs/**"
+      - "**/*.rs"
+      - "core/http-transports/**"
+      - "core/layers/concurrent-limit/**"
+      - "core/layers/logging/**"
+      - "core/layers/retry/**"
+      - "core/layers/throttle/**"
+      - "core/layers/timeout/**"
+      - "core/services/gcs-grpc/proto/**"
+      - "dev/**"
+      - "rust-toolchain.toml"
+      - "bindings/c/**"
+      - "bindings/cpp/**"
+      - "bindings/go/**"
+      - "bindings/nodejs/**"
+      - "bindings/ocaml/**"
+      - "bindings/ruby/**"
+      - "examples/cpp/**"
+      - ".github/actions/setup/**"
+      - ".github/actions/setup-ocaml/**"
+      - ".github/workflows/ci_generated.yml"
+      - ".github/workflows/ci_odev.yml"
+      - ".github/workflows/ci_bindings_c.yml"
+      - ".github/workflows/ci_bindings_cpp.yml"
+      - ".github/workflows/ci_bindings_go.yml"
+      - ".github/workflows/ci_bindings_nodejs.yml"
+      - ".github/workflows/ci_bindings_ocaml.yml"
+      - ".github/workflows/ci_bindings_ruby.yml"
+  workflow_call:
+
+concurrency:
+  group: ci-generated-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check_generated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Compare the tested merge commit with its first parent on PRs.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select binding-only generators
+        id: scope
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          # Leaving the scope empty selects the full set of generators.
+          changed_paths=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          declare -A languages=()
+          while IFS= read -r path; do
+            case "$path" in
+              # Rust changes already trigger the full generation check.
+              *.rs) exit 0 ;;
+              bindings/c/*|bindings/go/*) languages[c]=1 ;;
+              bindings/cpp/*|examples/cpp/*) languages[cpp]=1 ;;
+              bindings/nodejs/*) languages[nodejs]=1 ;;
+              bindings/ocaml/*) languages[ocaml]=1 ;;
+              bindings/ruby/*) languages[ruby]=1 ;;
+              *) exit 0 ;;
+            esac
+          done <<< "$changed_paths"
+          echo "languages=${!languages[*]}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust toolchain
+        uses: ./.github/actions/setup
+        with:
+          need-protoc: ${{ steps.scope.outputs.languages == '' }}
+
+      - name: Generate code
+        shell: bash
+        env:
+          LANGUAGES: ${{ steps.scope.outputs.languages || 'gcs-grpc python java dotnet ruby c nodejs ocaml cpp docs' }}
+        run: |
+          for language in $LANGUAGES; do
+            echo "::group::Generate $language"
+            cargo run --locked --manifest-path=dev/Cargo.toml -- generate -l "$language"
+            case "$language" in
+              c|cpp|dotnet|nodejs|ocaml|python|ruby)
+                cargo fmt --manifest-path "bindings/$language/Cargo.toml" --all
+                ;;
+            esac
+            echo "::endgroup::"
+          done
+
+      - name: Check diff
+        run: git diff --exit-code

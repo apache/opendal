@@ -24,7 +24,7 @@ use crate::*;
 pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
     let cap = op.info().capability();
 
-    if cap.read && cap.write && cap.copy {
+    if cap.read() && cap.write() && cap.copy() {
         tests.extend(async_trials!(
             op,
             test_copy_file_with_ascii_name,
@@ -46,7 +46,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         tests.extend(async_trials!(op, test_baidu_netdisk_filename_copy));
     }
 
-    if cap.read && cap.write && cap.copy && cap.copy_can_multi {
+    if cap.read() && cap.write() && cap.copy() && cap.copy_can_multi() {
         tests.extend(async_trials!(
             op,
             test_copy_with_chunk,
@@ -54,7 +54,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if cap.read && cap.write && cap.copy && cap.copy_with_if_not_exists {
+    if cap.read() && cap.write() && cap.copy() && cap.copy_with_if_not_exists() {
         tests.extend(async_trials!(
             op,
             test_copy_with_if_not_exists_to_new_file,
@@ -64,7 +64,7 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if cap.read && cap.write && cap.copy && cap.copy_with_if_match {
+    if cap.read() && cap.write() && cap.copy() && cap.copy_with_if_match() {
         tests.extend(async_trials!(
             op,
             test_copy_with_if_match_match,
@@ -72,29 +72,29 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if cap.read && cap.write && cap.copy && cap.copy_with_if_none_match {
+    if cap.read() && cap.write() && cap.copy() && cap.copy_with_if_none_match() {
         tests.extend(async_trials!(op, test_copy_with_if_none_match))
     }
 
-    if cap.read
-        && cap.write
-        && cap.copy
-        && cap.copy_with_if_version_match
-        && cap.copy_with_if_version_not_match
+    if cap.read()
+        && cap.write()
+        && cap.copy()
+        && cap.copy_with_if_version_match()
+        && cap.copy_with_if_version_not_match()
     {
         tests.extend(async_trials!(op, test_copy_with_version_conditions))
     }
 
-    if cap.read
-        && cap.write
-        && cap.stat
-        && cap.copy
-        && (cap.copy_with_if_match || cap.copy_with_if_version_match)
+    if cap.read()
+        && cap.write()
+        && cap.stat()
+        && cap.copy()
+        && (cap.copy_with_if_match() || cap.copy_with_if_version_match())
     {
         tests.extend(async_trials!(op, test_copy_if_not_changed))
     }
 
-    if cap.read && cap.write && cap.stat && cap.copy && cap.copy_with_source_version {
+    if cap.read() && cap.write() && cap.stat() && cap.copy() && cap.copy_with_source_version() {
         tests.extend(async_trials!(
             op,
             test_copy_with_source_version_to_new_file,
@@ -102,35 +102,33 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
         ))
     }
 
-    if cap.read
-        && cap.write
-        && cap.write_with_user_metadata
-        && cap.stat
-        && cap.copy
-        && cap.copy_with_user_metadata
+    if cap.read()
+        && cap.write()
+        && cap.write_with_user_metadata()
+        && cap.stat()
+        && cap.copy()
+        && cap.copy_with_user_metadata()
     {
         tests.extend(async_trials!(op, test_copy_with_user_metadata_in_place))
     }
 
-    if cap.read
-        && cap.write
-        && cap.write_with_user_metadata
-        && cap.write_with_content_language
-        && cap.stat
-        && cap.copy
-        && cap.copy_with_content_language
+    if cap.read()
+        && cap.write()
+        && cap.write_with_user_metadata()
+        && cap.stat()
+        && cap.copy()
+        && cap.copy_with_content_language()
     {
         tests.extend(async_trials!(op, test_copy_with_content_language_in_place))
     }
 
-    if cap.read
-        && cap.write
-        && cap.write_with_user_metadata
-        && cap.write_with_content_type
-        && cap.stat
-        && cap.copy_can_multi
-        && cap.copy_with_user_metadata
-        && cap.copy_with_content_language
+    if cap.read()
+        && cap.write()
+        && cap.write_with_user_metadata()
+        && cap.stat()
+        && cap.copy_can_multi()
+        && cap.copy_with_user_metadata()
+        && cap.copy_with_content_language()
     {
         tests.extend(async_trials!(op, test_copy_with_metadata_multipart))
     }
@@ -138,10 +136,10 @@ pub fn tests(op: &Operator, tests: &mut Vec<Trial>) {
 
 fn copy_multi_chunk_size(cap: Capability) -> Option<(usize, usize)> {
     let chunk = cap
-        .copy_multi_min_size
+        .copy_multi_min_size()
         .expect("copy_can_multi should set copy_multi_min_size");
     let max_chunk = cap
-        .copy_multi_max_size
+        .copy_multi_max_size()
         .expect("copy_can_multi should set copy_multi_max_size");
     assert!(
         chunk <= max_chunk,
@@ -151,13 +149,16 @@ fn copy_multi_chunk_size(cap: Capability) -> Option<(usize, usize)> {
     let source_size = chunk.checked_add(1)?;
 
     if cap
-        .write_total_max_size
+        .write_total_max_size()
         .is_some_and(|max_size| source_size > max_size)
     {
         return None;
     }
 
-    Some((chunk, source_size))
+    Some((
+        usize::try_from(chunk).ok()?,
+        usize::try_from(source_size).ok()?,
+    ))
 }
 
 /// Copy a file with ascii name and test contents.
@@ -258,7 +259,7 @@ pub async fn test_copy_non_existing_source(op: Operator) -> Result<()> {
 
 /// Copy a dir as source should return an error.
 pub async fn test_copy_source_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
 
@@ -277,7 +278,7 @@ pub async fn test_copy_source_dir(op: Operator) -> Result<()> {
 
 /// Copy to a dir should return an error.
 pub async fn test_copy_target_dir(op: Operator) -> Result<()> {
-    if !op.info().capability().create_dir {
+    if !op.info().capability().create_dir() {
         return Ok(());
     }
 
@@ -381,7 +382,7 @@ pub async fn test_copy_overwrite(op: Operator) -> Result<()> {
 
 /// Copy with if_not_exists to a new file should succeed.
 pub async fn test_copy_with_if_not_exists_to_new_file(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_if_not_exists {
+    if !op.info().capability().copy_with_if_not_exists() {
         return Ok(());
     }
 
@@ -414,7 +415,7 @@ pub async fn test_copy_with_if_not_exists_to_new_file(op: Operator) -> Result<()
 
 /// Copy with if_not_exists to an existing file should fail.
 pub async fn test_copy_with_if_not_exists_to_existing_file(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_if_not_exists {
+    if !op.info().capability().copy_with_if_not_exists() {
         return Ok(());
     }
 
@@ -456,7 +457,7 @@ pub async fn test_copy_with_if_not_exists_to_existing_file(op: Operator) -> Resu
 
 /// Copy with if_match matching the destination ETag should overwrite it.
 pub async fn test_copy_with_if_match_match(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_if_match {
+    if !op.info().capability().copy_with_if_match() {
         return Ok(());
     }
 
@@ -496,7 +497,7 @@ pub async fn test_copy_with_if_match_match(op: Operator) -> Result<()> {
 
 /// Copy with if_match not matching the destination ETag should fail.
 pub async fn test_copy_with_if_match_mismatch(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_if_match {
+    if !op.info().capability().copy_with_if_match() {
         return Ok(());
     }
 
@@ -669,7 +670,7 @@ pub async fn test_copy_if_not_changed(op: Operator) -> Result<()> {
 
 /// Copy with source_version should copy a specific source version to a new file.
 pub async fn test_copy_with_source_version_to_new_file(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_source_version {
+    if !op.info().capability().copy_with_source_version() {
         return Ok(());
     }
 
@@ -710,7 +711,7 @@ pub async fn test_copy_with_source_version_to_new_file(op: Operator) -> Result<(
 
 /// Copy with source_version should allow copying a specific source version to itself.
 pub async fn test_copy_with_source_version_to_same_file(op: Operator) -> Result<()> {
-    if !op.info().capability().copy_with_source_version {
+    if !op.info().capability().copy_with_source_version() {
         return Ok(());
     }
 

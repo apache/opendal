@@ -35,6 +35,11 @@ on:
       - ".github/actions/setup/**"
       - ".github/workflows/ci_bindings_ruby.yml"
   workflow_call:
+    inputs:
+      skip_regeneration:
+        description: "The caller checks generated code separately"
+        type: boolean
+        default: false
   workflow_dispatch:
 
 concurrency:
@@ -54,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
           working-directory: bindings/ruby
@@ -72,6 +77,7 @@ jobs:
         run: cargo clippy -- -D warnings
 
       - name: Regenerate code from core
+        if: github.event_name != 'pull_request' && !inputs.skip_regeneration
         run: |
           cargo run --manifest-path=dev/Cargo.toml -- generate -l ruby
           cargo fmt --manifest-path bindings/ruby/Cargo.toml --all
@@ -93,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
           working-directory: bindings/ruby

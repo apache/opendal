@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bytes::Bytes;
 use http::HeaderMap;
 use http::HeaderValue;
+use http::StatusCode;
 use http::header;
 use serde_json::Value;
 use url::Url;
@@ -104,7 +105,6 @@ pub(super) struct GitCore {
 impl std::fmt::Debug for GitCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GitCore")
-            .field("repository", &self.repository)
             .field("reference", &self.reference)
             .field("root", &self.root)
             .field("username", &self.username)
@@ -605,10 +605,11 @@ impl GitCore {
             .map_err(|_| Error::new(ErrorKind::Unexpected, "failed to build LFS batch request"))?;
 
         let response = ctx.http_transport().fetch(request).await?;
-        if !response.status().is_success() {
+        let status = response.status();
+        if !status.is_success() {
             return Err(Error::new(
                 ErrorKind::Unexpected,
-                format!("LFS batch request failed with status {}", response.status()),
+                format!("LFS batch request failed with status {status}"),
             ));
         }
 
@@ -630,10 +631,15 @@ impl GitCore {
             bufs.push(buf);
         }
         let buffer: Buffer = bufs.into_iter().flatten().collect();
-        Self::parse_lfs_action(&buffer.to_bytes(), oid, size)
+        Self::parse_lfs_action(status, &buffer.to_bytes(), oid, size)
     }
 
-    fn parse_lfs_action(body: &[u8], oid: &str, size: u64) -> Result<LfsAction> {
+    fn parse_lfs_action(
+        status: StatusCode,
+        body: &[u8],
+        oid: &str,
+        size: u64,
+    ) -> Result<LfsAction> {
         let document: Value = serde_json::from_slice(body)
             .map_err(|_| Error::new(ErrorKind::Unexpected, "invalid LFS batch response"))?;
         let objects = document
@@ -662,7 +668,13 @@ impl GitCore {
             .and_then(Value::as_object)
             .and_then(|actions| actions.get("download"))
             .and_then(Value::as_object)
-            .ok_or_else(|| Error::new(ErrorKind::Unexpected, "LFS download action is missing"))?;
+            .ok_or_else(|| {
+                if status == StatusCode::OK && object["error"]["code"].as_u64() == Some(404) {
+                    Error::new(ErrorKind::NotFound, "LFS object not found")
+                } else {
+                    Error::new(ErrorKind::Unexpected, "LFS download action is missing")
+                }
+            })?;
         let href = action
             .get("href")
             .and_then(Value::as_str)
@@ -924,6 +936,42 @@ mod tests {
             "A".repeat(64)
         );
         assert!(GitCore::parse_lfs_pointer(pointer.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn missing_lfs_object_is_not_found() {
+        let oid = "a".repeat(64);
+        let expected_size = 4;
+        for (status, code, size, kind) in [
+            (StatusCode::OK, 404, expected_size, ErrorKind::NotFound),
+            (StatusCode::OK, 410, expected_size, ErrorKind::Unexpected),
+            (
+                StatusCode::CREATED,
+                404,
+                expected_size,
+                ErrorKind::Unexpected,
+            ),
+            (
+                StatusCode::OK,
+                404,
+                expected_size + 1,
+                ErrorKind::Unexpected,
+            ),
+        ] {
+            let response = serde_json::json!({
+                "objects": [{"oid": &oid, "size": size, "error": {"code": code}}]
+            })
+            .to_string();
+            let error = GitCore::parse_lfs_action(status, response.as_bytes(), &oid, expected_size)
+                .err()
+                .expect("expected an LFS batch error");
+            assert_eq!(
+                error.kind(),
+                kind,
+                "HTTP {status}, object error {code}, size {size}"
+            );
+            assert!(!error.is_temporary());
+        }
     }
 
     #[test]

@@ -66,12 +66,10 @@ jobs:
 
       - name: Setup 1Password Connect
         if: inputs.enable_secrets
-        shell: bash
-        run: |
-          echo "::add-mask::${{ secrets.OP_CONNECT_HOST }}"
-          echo "::add-mask::${{ secrets.OP_CONNECT_TOKEN }}"
-          echo "OP_CONNECT_HOST=${{ secrets.OP_CONNECT_HOST }}" >> "$GITHUB_ENV"
-          echo "OP_CONNECT_TOKEN=${{ secrets.OP_CONNECT_TOKEN }}" >> "$GITHUB_ENV"
+        uses: ./.github/actions/setup-1password-connect
+        with:
+          host: ${{ secrets.OP_CONNECT_HOST }}
+          token: ${{ secrets.OP_CONNECT_TOKEN }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: bindings/go/go.mod
@@ -86,17 +84,15 @@ jobs:
         shell: bash
         # Git Bash also provides link.exe, which is a different program.
         run: rm -f /usr/bin/link.exe
-      - name: Test Go binding
+      - name: Test
         id: test
         continue-on-error: ${{ env.RETRY_ENABLED == 'true' }}
         uses: ./.github/actions/test_behavior_binding_go
-        with:
+        with: &test-inputs
           setup: ${{ matrix.cases.setup }}
           service: ${{ matrix.cases.service }}
 
-      - name: Retry Go binding tests
+      - name: Retry Test
         if: steps.test.outcome == 'failure' && inputs.retry_attempts > 1
         uses: ./.github/actions/test_behavior_binding_go
-        with:
-          setup: ${{ matrix.cases.setup }}
-          service: ${{ matrix.cases.service }}
+        with: *test-inputs

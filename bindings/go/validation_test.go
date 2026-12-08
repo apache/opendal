@@ -347,7 +347,7 @@ func TestCopyWithSourceContentLengthHintZero(t *testing.T) {
 		}
 
 		parsed := parseCopyOptions(opts...)
-		built, _, err := newOpendalCopyOptions(ffi, parsed)
+		built, err := newOpendalCopyOptions(ffi, parsed)
 		if err != nil {
 			t.Fatalf("newOpendalCopyOptions failed: %v", err)
 		}

@@ -249,9 +249,22 @@ async fn traces_service_and_io_operations() -> Result<()> {
     assert!(op.stat("dir/file").await?.is_file());
     assert_eq!(op.read("dir/file").await?.to_vec(), b"data");
     let _ = op.copy("dir/file", "dir/copy").await;
-    let _ = op
-        .presign_read("dir/file", std::time::Duration::from_secs(60))
-        .await;
+
+    let expire = std::time::Duration::from_secs(60);
+    let error = op.presign_read("dir/file", expire).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+
+    // Dispatch directly to exercise the probes for the service error.
+    let args = OpPresign::new(
+        PresignOperation::Read(BytesRange::default(), OpRead::default()),
+        expire,
+    );
+    let error = op
+        .service()
+        .presign(op.context(), "dir/file", args)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
 
     PROBES.with_borrow(|probes| {
         assert_eq!(
@@ -344,11 +357,13 @@ impl Service for MockWriteService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            write: true,
-            write_can_copy_from: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_write(true)
+            .with_write_can_copy_from(true)
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
     }
 
     async fn create_dir(

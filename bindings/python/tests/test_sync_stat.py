@@ -70,13 +70,17 @@ def test_sync_stat_dir(service_name, operator, async_operator):
     operator.delete(path)
 
 
-@pytest.mark.need_capability("write", "delete", "stat", "write_with_cache_control")
+@pytest.mark.need_capability("write", "read", "delete", "stat")
 def test_sync_stat_generated_metadata_fields(service_name, operator, async_operator):
     path = f"test_sync_stat_generated_meta_{uuid4()}.txt"
     operator.write(path, b"hello world", cache_control="no-cache")
 
     meta = operator.stat(path)
-    assert meta.cache_control == "no-cache"
+    assert meta.is_file
+    assert operator.read(path) == b"hello world"
+    assert meta.content_length == len(b"hello world")
+    if service_name == "memory":
+        assert meta.cache_control == "no-cache"
     assert meta.content_language is None or isinstance(meta.content_language, str)
     assert meta.is_current is None or isinstance(meta.is_current, bool)
     assert meta.is_deleted is False

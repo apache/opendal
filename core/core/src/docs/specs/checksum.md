@@ -73,16 +73,16 @@ response reports the complete object length and the requested size covers
 that length. For example, an HTTP partial-content response can cover the
 entire object.
 
-On services advertising `read_with_checksum`, the layer requests the digest
-for unbounded and nonempty bounded reads from offset zero. Prefix reads and
+The layer requests the digest for unbounded and nonempty bounded reads from
+offset zero. Prefix reads and
 the first request of a chunked read can therefore request the digest. The
 layer preserves the range and any caller-requested checksum hint.
 
 By default, a whole-object read can succeed without a supported checksum.
-With `require_read(true)`, it fails with `Unsupported` before returning bytes
-if the digest is absent or unsupported. Partial ranges, reads of unknown
-coverage, and reads assembled from multiple partial responses are exempt
-from verification and this requirement.
+In strict mode (`with_require_read(true)`), the layer returns `Unsupported`
+before delivering bytes if the digest is absent or unsupported. Partial
+ranges, reads of unknown coverage, and reads assembled from multiple
+partial responses are exempt from verification and this requirement.
 
 A digest mismatch during verification returns a non-temporary
 `ChecksumMismatch`. A verifying stream checks the digest before yielding the

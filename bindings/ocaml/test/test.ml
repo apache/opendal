@@ -514,6 +514,10 @@ module Wrapped_operator : module type of Opendal.Operator = struct
   module Metadata = struct
     include Opendal.Operator.Metadata
   end
+
+  module Hints = struct
+    include Opendal.Operator.Hints
+  end
 end
 
 (* Compile-time check: every [Capability] accessor that [operator.mli] declared
@@ -527,14 +531,12 @@ module Historical_capability : sig
   val copy : Opendal_core.Operator.capability -> bool
   val rename : Opendal_core.Operator.capability -> bool
   val list : Opendal_core.Operator.capability -> bool
-  val list_with_limit : Opendal_core.Operator.capability -> bool
   val list_with_start_after : Opendal_core.Operator.capability -> bool
   val list_with_recursive : Opendal_core.Operator.capability -> bool
   val presign : Opendal_core.Operator.capability -> bool
   val presign_read : Opendal_core.Operator.capability -> bool
   val presign_stat : Opendal_core.Operator.capability -> bool
   val presign_write : Opendal_core.Operator.capability -> bool
-  val shared : Opendal_core.Operator.capability -> bool
 end =
   Opendal.Operator.Capability
 
@@ -545,6 +547,23 @@ let test_capability_wrapper _ =
   assert_equal
     (Operator.Capability.read cap)
     (Wrapped_operator.Capability.read cap)
+
+let test_storage_hints_and_limits test_ctxt =
+  let memory = new_test_memory_operator () |> Operator.info in
+  let fs = new_test_block_operator test_ctxt |> Operator.info in
+  assert_bool "Memory is private"
+    (not (Operator.Hints.shared (Operator.OperatorInfo.hints memory)));
+  assert_bool "Filesystem operators share storage"
+    (Wrapped_operator.Hints.shared (Operator.OperatorInfo.hints fs));
+  assert_equal None
+    (Operator.Capability.write_multi_max_size
+       (Operator.OperatorInfo.capability memory));
+  let s3 =
+    Operator.new_operator "s3"
+      [ ("bucket", "test"); ("region", "eu-central-1") ]
+    |> test_check_result |> Operator.info |> Operator.OperatorInfo.capability
+  in
+  assert_equal (Some 5368709120L) (Operator.Capability.write_multi_max_size s3)
 
 (** Test that a structurally re-exported Metadata module still works *)
 let test_metadata_wrapper _ =
@@ -583,6 +602,7 @@ let suite =
          >:: test_config_duplicate_key_last_wins;
          "test_capability_wrapper" >:: test_capability_wrapper;
          "test_metadata_wrapper" >:: test_metadata_wrapper;
+         "test_storage_hints_and_limits" >:: test_storage_hints_and_limits;
        ]
 
 let () = run_test_tt_main suite

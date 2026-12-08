@@ -282,30 +282,20 @@ impl Builder for HdfsNativeBuilder {
         Ok(HdfsNativeBackend {
             core: Arc::new(HdfsNativeCore {
                 info: ServiceInfo::new(HDFS_NATIVE_SCHEME, &root, ""),
-                capability: Capability {
-                    stat: true,
-
-                    read: true,
-
-                    write: true,
-                    write_can_multi: true,
-                    write_can_empty: true,
-                    write_can_append: true,
-                    write_with_if_not_exists: true,
-
-                    create_dir: true,
-                    delete: true,
-                    delete_with_recursive: true,
-
-                    list: true,
-
-                    rename: true,
-                    rename_with_if_not_exists: true,
-
-                    shared: true,
-
-                    ..Default::default()
-                },
+                capability: Capability::new()
+                    .with_stat(true)
+                    .with_read(true)
+                    .with_write(true)
+                    .with_write_can_multi(true)
+                    .with_write_can_empty(true)
+                    .with_write_can_append(true)
+                    .with_write_with_if_not_exists(true)
+                    .with_create_dir(true)
+                    .with_delete(true)
+                    .with_delete_with_recursive(true)
+                    .with_list(true)
+                    .with_rename(true)
+                    .with_rename_with_if_not_exists(true),
                 root,
                 client: Arc::new(client),
             }),
@@ -341,6 +331,10 @@ impl Service for HdfsNativeBackend {
 
     fn capability(&self) -> Capability {
         self.core.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new().with_shared(true).with_dir_stat(true)
     }
 
     async fn create_dir(

@@ -451,11 +451,13 @@ impl Service for AbortTrackingService {
     }
 
     fn capability(&self) -> Capability {
-        Capability {
-            write: true,
-            write_can_append: true,
-            ..Default::default()
-        }
+        Capability::new()
+            .with_write(true)
+            .with_write_can_append(true)
+    }
+
+    fn hints(&self) -> opendal::Hints {
+        opendal::Hints::new()
     }
 
     fn write(
@@ -650,8 +652,12 @@ impl Service for DirRenameDenyService {
 
     fn capability(&self) -> Capability {
         let mut capability = self.inner.capability_dyn();
-        capability.rename = true;
+        capability = capability.with_rename(true);
         capability
+    }
+
+    fn hints(&self) -> opendal::Hints {
+        opendal::Hints::new()
     }
 
     async fn create_dir(
@@ -1498,8 +1504,12 @@ impl Service for MemoryWithCopyService {
 
     fn capability(&self) -> Capability {
         let mut cap = self.inner.capability_dyn();
-        cap.copy = true;
+        cap = cap.with_copy(true);
         cap
+    }
+
+    fn hints(&self) -> opendal::Hints {
+        opendal::Hints::new()
     }
 
     async fn create_dir(

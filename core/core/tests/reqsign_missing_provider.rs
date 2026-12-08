@@ -41,12 +41,12 @@ fn missing_crypto_provider_is_config_invalid_with_remedies() {
 }
 
 #[test]
-fn other_sign_failures_stay_unexpected() {
+fn invalid_signing_request_is_config_invalid() {
     let reqsign_err = opendal_core::reqsign_core::Error::request_invalid("bad request");
 
     let err = new_request_sign_error(reqsign_err.into());
 
-    assert_eq!(err.kind(), ErrorKind::Unexpected);
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn other_config_invalid_sign_failures_keep_their_cause() {
 
     let err = new_request_sign_error(reqsign_err.into());
 
-    assert_eq!(err.kind(), ErrorKind::Unexpected);
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
     assert!(!err.message().contains("CryptoProvider"), "{err}");
     assert!(
         err.to_string()

@@ -32,6 +32,7 @@ import zipfile
 from pathlib import Path
 
 import release_lifecycle as lifecycle
+from release_inventory import parse_package_versions
 from sign_source_release import KEYS, verify_signature
 
 MODULE = "github.com/apache/opendal/bindings/go"
@@ -77,9 +78,7 @@ class GoRelease:
         inventory = lifecycle.command(
             "git", "show", f"{sha}:dev/src/release/package.rs"
         )
-        packages = dict(
-            re.findall(r'make_package\(\s*"([^"]+)",\s*"([^"]+)"', inventory)
-        )
+        packages = parse_package_versions(inventory)
         if "bindings/go" not in packages:
             return None
         return cls(sha, packages["core"], packages["bindings/go"])

@@ -193,18 +193,15 @@ pub struct D1Backend {
 impl D1Backend {
     pub fn new(core: D1Core) -> Self {
         let info = ServiceInfo::new(D1_SCHEME, "/", &core.table);
-        let capability = Capability {
-            read: true,
-            stat: true,
-            write: true,
-            write_can_empty: true,
+        let capability = Capability::new()
+            .with_read(true)
+            .with_stat(true)
+            .with_write(true)
+            .with_write_can_empty(true)
             // Cloudflare D1 supports 1MB as max in write_total.
             // refer to https://developers.cloudflare.com/d1/platform/limits/
-            write_total_max_size: Some(1000 * 1000),
-            delete: true,
-            shared: true,
-            ..Default::default()
-        };
+            .with_write_total_max_size(Some(1000 * 1000))
+            .with_delete(true);
 
         Self {
             core: Arc::new(core),
@@ -235,6 +232,12 @@ impl Service for D1Backend {
 
     fn capability(&self) -> Capability {
         self.capability
+    }
+
+    fn hints(&self) -> Hints {
+        Hints::new()
+            .with_shared(true)
+            .with_file_and_dir_coexist(true)
     }
 
     async fn create_dir(
